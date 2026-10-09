@@ -36,7 +36,15 @@ class PageAdapter(
      */
     private val wideSplitEnabled: () -> Boolean = { false },
     /** 是否连续滚动模式（决定长条页要不要撑开到整页高） */
-    private val continuous: () -> Boolean = { false }
+    private val continuous: () -> Boolean = { false },
+    /**
+     * 每一项占几列（双页连续模式是 2）。
+     *
+     * ⚠ 不能从 `itemView.parent` 去问宽度：**首次 bind 时 ViewHolder 还没挂到 RecyclerView 上**，
+     * parent 为 null，只能退回整屏宽 → 长条页高度会算成两倍（画面被拉伸）。
+     * 由宿主直接告诉"几列"是确定性的。
+     */
+    private val columns: () -> Int = { 1 }
 ) : RecyclerView.Adapter<PageAdapter.VH>() {
 
     var pageCount: Int = 0
@@ -92,7 +100,10 @@ class PageAdapter(
         // ⚠ 必须改 **item 根容器（itemView）** 的高度，不能只改里面 ImageView 的：
         //   item 的 layout_height 是 match_parent，RecyclerView 按父容器把每一项都量成一屏，
         //   只把子 View 撑高的话会被裁掉、看起来毫无变化（实测踩到）。
-        val avail = activity.resources.displayMetrics.widthPixels
+        // ⚠ 可用宽度要按"这一项实际占多宽"算：双页连续模式下每项只有半屏宽，
+        //   用整屏宽算出来的长条页高度会**翻倍**（画面被拉伸/只看到一半）。
+        val avail = (activity.resources.displayMetrics.widthPixels / columns().coerceAtLeast(1))
+            .coerceAtLeast(1)
         val wantH = PageSizing.itemHeight(
             l.pageSizeCached(position), avail, continuous(), fitMode() == ZoomImageView.FitMode.FIT_WIDTH
         )
@@ -123,6 +134,7 @@ class PageAdapter(
             }
         }
     }
+
 
     override fun onViewRecycled(holder: VH) {
         super.onViewRecycled(holder)

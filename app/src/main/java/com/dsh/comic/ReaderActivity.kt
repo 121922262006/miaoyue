@@ -128,7 +128,8 @@ class ReaderActivity : AppCompatActivity() {
             { Prefs.sliceCount(this) },
             { rtl },
             { Prefs.wideSplit(this) && !continuous },
-            { continuous }
+            { continuous },
+            { if (continuous && dualPage) 2 else 1 }
         )
         pager.adapter = adapter
         vscroll.layoutManager = if (dualPage) GridLayoutManager(this, 2) else LinearLayoutManager(this)
@@ -184,11 +185,14 @@ class ReaderActivity : AppCompatActivity() {
             applyDirection()
         }
         btnMode.setOnClickListener {
+            // 切模式必须先停自动滚动：连续滚动停了之后它还在给一个不可见的列表发滚动指令
+            stopAutoScroll(null)
             continuous = !continuous
             Prefs.setContinuous(this, continuous)
             applyMode()
         }
         btnDual.setOnClickListener {
+            stopAutoScroll(null)
             dualPage = !dualPage
             Prefs.setDualPage(this, dualPage)
             applyDual()
@@ -273,6 +277,9 @@ class ReaderActivity : AppCompatActivity() {
                         strip
                     )
                 ) {
+                    // 只改**本书**：写全局的话，下一本页漫打开也会变成连续滚动（用户会莫名其妙）。
+                    // 开本书覆盖后所有读写都落到 bk_<key>_*，而且"本书单独设置"是用户可见、可关的。
+                    Prefs.setBookOverride(this@ReaderActivity, true)
                     Prefs.setContinuous(this@ReaderActivity, true)
                     Prefs.setFitMode(this@ReaderActivity, ZoomImageView.FitMode.FIT_WIDTH.ordinal)
                     Prefs.setWebtoonAutoApplied(this@ReaderActivity, s.comic.key, true)
@@ -292,6 +299,9 @@ class ReaderActivity : AppCompatActivity() {
     private fun goTo(pos: Int, ratio: Float = 0f) {
         current = pos.coerceIn(0, (pageCount - 1).coerceAtLeast(0))
         if (continuous) {
+            // 显式跳页（进度条/目录）传 ratio=0：顺手清掉存储里的旧偏移，
+            // 否则下次打开会拿"上一页的比例"去定位新页，落在中间而不是页首
+            if (ratio <= 0f) session?.let { Prefs.setPageOffset(this, it.comic.key, 0f) }
             // 恢复页内偏移：item 高度已知（页尺寸已预热）时按比例定位，否则退回页首
             val h = itemHeightOf(current)
             val off = PageProgress.offsetPxFor(ratio, h)
@@ -311,7 +321,12 @@ class ReaderActivity : AppCompatActivity() {
      */
     private fun savePageOffset(lm: LinearLayoutManager) {
         val s = session ?: return
-        if (!continuous) return
+        if (!continuous) {
+            // 翻页模式下一页就是一屏：清掉旧的页内比例，
+            // 否则用户之后切回连续滚动会莫名其妙落在页中间
+            if (Prefs.pageOffset(this, s.comic.key) != 0f) Prefs.setPageOffset(this, s.comic.key, 0f)
+            return
+        }
         val pos = lm.findFirstVisibleItemPosition()
         if (pos < 0) return
         val v = lm.findViewByPosition(pos) ?: return
@@ -334,13 +349,14 @@ class ReaderActivity : AppCompatActivity() {
     /** 打开后用户是否已经碰过屏幕（决定"尺寸预热完还能不能替他重新定位"） */
     private var userTouched = false
 
+    private var lastTickMs = 0L
+
     private val autoScrollTick = object : Runnable {
-        private var lastMs = 0L
         override fun run() {
             if (!autoScrollOn) return
             val now = android.os.SystemClock.uptimeMillis()
-            val dt = if (lastMs == 0L) TICK_MS else now - lastMs
-            lastMs = now
+            val dt = if (lastTickMs == 0L) TICK_MS else now - lastTickMs
+            lastTickMs = now
             val px = AutoScroll.pxFor(
                 Prefs.autoScrollLevel(this@ReaderActivity), resources.displayMetrics.density, dt
             )
@@ -364,6 +380,7 @@ class ReaderActivity : AppCompatActivity() {
             return
         }
         autoScrollOn = true
+        lastTickMs = 0L          // 必须重置：否则第一帧会把"暂停的这段时间"也算进去，画面猛跳一段
         btnAuto.text = "暂停"
         vscroll.postDelayed(autoScrollTick, TICK_MS)
         val secs = AutoScroll.secondsPerScreen(

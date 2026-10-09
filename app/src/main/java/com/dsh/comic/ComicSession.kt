@@ -52,12 +52,32 @@ class ComicSession private constructor(
     @Throws(IOException::class)
     fun headBytes(index: Int, max: Int): ByteArray {
         zip?.let { return it.readHead(index, max) }
-        val all = imageBytes(index)
+        if (rar == null && folderPages != null) {
+            // 文件夹里的图片：只读前 max 字节，别为了读个头把整页几 MB 拉进来
+            val uri = folderPages[index]
+            appContext.contentResolver.openInputStream(uri)?.use { ins ->
+                val buf = ByteArray(max)
+                var n = 0
+                while (n < max) {
+                    val r = ins.read(buf, n, max - n)
+                    if (r <= 0) break
+                    n += r
+                }
+                return if (n == max) buf else buf.copyOf(n)
+            } ?: throw IOException("读不到第 ${index + 1} 页")
+        }
+        val all = imageBytes(index)   // rar 不支持便宜的部分读取，只能整页读再截断
         return if (all.size <= max) all else all.copyOf(max)
     }
 
-    /** 页尺寸缓存：值是 IntArray(w,h) 或"已查过但没有"的空数组 */
-    private val sizeCache = HashMap<Int, IntArray>()
+    /**
+     * 页尺寸缓存：值是 IntArray(w,h) 或"已查过但没有"的空数组。
+     *
+     * ⚠ 必须用 ConcurrentHashMap：后台协程在写（预热尺寸），
+     * 而 onBindViewHolder 在主线程读（算占位高度）—— HashMap 并发读写会抛
+     * ConcurrentModificationException，甚至（扩容时）死循环。
+     */
+    private val sizeCache = java.util.concurrent.ConcurrentHashMap<Int, IntArray>()
 
     /**
      * 只看缓存、**不做 IO**（给 onBindViewHolder 用：那里在主线程，绝不能读文件）。
