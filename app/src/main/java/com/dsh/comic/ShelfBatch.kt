@@ -263,14 +263,17 @@ class ShelfBatch(
         val loader = Feedback.loading(ctx, "正在新位置里找同名漫画…")
         scope.launch {
             val res = withContext(Dispatchers.IO) {
-                val index = HashMap<String, Comic>()
+                // 同名文件可能不止一个（不同子目录下的 `vol01.cbz`）：保留全部候选，
+                // 匹配时挑**体积最接近**的那个 —— 随口取第一个可能把进度接到另一本书上。
+                val index = HashMap<String, MutableList<Comic>>()
                 runCatching { LibraryScanner.scan(ctx, tree) }
                     .getOrDefault(emptyList())
-                    .forEach { index.putIfAbsent(it.title.trim().lowercase(), it) }
+                    .forEach { index.getOrPut(it.title.trim().lowercase()) { ArrayList() }.add(it) }
                 var moved = 0
                 val missing = ArrayList<String>()
                 for (c in chosen) {
-                    val n = index[c.title.trim().lowercase()]
+                    val cands = index[c.title.trim().lowercase()]
+                    val n = cands?.minByOrNull { kotlin.math.abs(it.sizeBytes - c.sizeBytes) }
                     if (n == null) { missing.add(c.title); continue }
                     if (n.uri == c.uri) continue
                     if (Prefs.mergeProgress(ctx, c.key, n.key)) moved++

@@ -58,21 +58,22 @@ object Prefs {
      */
     fun mergeProgress(c: Context, keyA: String, keyB: String): Boolean {
         if (keyA == keyB) return false
-        val pa = lastPage(c, keyA)
-        val pb = lastPage(c, keyB)
-        val oa = openedAt(c, keyA)
-        val ob = openedAt(c, keyB)
-        val e = sp(c).edit()
-        var moved = false
-        if (pa == 0 && pb > 0) { e.putInt(K_LAST + keyA, pb); moved = true }
-        if (pb == 0 && pa > 0) { e.putInt(K_LAST + keyB, pa); moved = true }
-        val newest = maxOf(oa, ob)
-        if (newest > 0) {
-            if (oa != newest) { e.putLong(K_OPEN + keyA, newest); moved = true }
-            if (ob != newest) { e.putLong(K_OPEN + keyB, newest); moved = true }
-        }
-        e.apply()
-        return moved
+        // ⚠ 两边都有进度时必须**比一比**（时间新的赢、时间相同取更远的页）。
+        //   原实现只在"一边为 0"时才搬运，两边都有就各留各的页码 ——
+        //   于是换源后用户会莫名回到更早的一页（"换源"这件事的意义就没了）。
+        //   规则与跨设备同步的 ProgressSync.merge 保持一致，避免两处各写一套。
+        val d = ProgressMerge.decide(
+            pageA = lastPage(c, keyA), atA = openedAt(c, keyA),
+            pageB = lastPage(c, keyB), atB = openedAt(c, keyB),
+        )
+        if (!d.changed) return false
+        sp(c).edit()
+            .putInt(K_LAST + keyA, d.page)
+            .putInt(K_LAST + keyB, d.page)
+            .putLong(K_OPEN + keyA, d.at)
+            .putLong(K_OPEN + keyB, d.at)
+            .apply()
+        return true
     }
 
     /** 删除某一本的进度（换源出错时回滚用） */

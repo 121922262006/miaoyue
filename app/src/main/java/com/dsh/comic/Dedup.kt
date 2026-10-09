@@ -117,11 +117,43 @@ object Dedup {
     /** 页数差（相对值）；页数未知（0）时给一个中间值，不参与排序歧视 */
     private fun pageCountGap(a: ComicCache.Entry, b: ComicCache.Entry): Int {
         if (a.pageCount <= 0 || b.pageCount <= 0) return 100
-        return kotlin.math.abs(a.pageCount - b.pageCount) * 100 / maxOf(a.pageCount, b.pageCount)
+        // ⚠ 用整数乘法比较、不要先除再截断：`abs*100/max` 截断后会把 26% 算成 20%，
+        //   白白放宽"页数接近"的窗口 —— 而这个窗口直接决定"要不要问用户"，
+        //   放宽的方向恰好是危险的那一侧（少问一次 = 可能误删）。
+        val diff = kotlin.math.abs(a.pageCount - b.pageCount).toLong() * 100
+        return (diff / maxOf(a.pageCount, b.pageCount)).toInt()
+    }
+
+    /** 精确版（不截断）：给出"是否在 [percent]% 以内"的判定，供 [pagesLookSame] 使用 */
+    private fun gapWithin(a: ComicCache.Entry, b: ComicCache.Entry, percent: Int): Boolean {
+        if (a.pageCount <= 0 || b.pageCount <= 0) return false
+        val diff = kotlin.math.abs(a.pageCount - b.pageCount).toLong() * 100
+        return diff <= percent.toLong() * maxOf(a.pageCount, b.pageCount)
     }
 
     /** 页数是否接近（差距 ≤20%）——用来提醒用户「这个大概率是真重复」 */
-    fun pagesLookSame(a: ComicCache.Entry, b: ComicCache.Entry): Boolean = pageCountGap(a, b) <= 20
+    fun pagesLookSame(a: ComicCache.Entry, b: ComicCache.Entry): Boolean = gapWithin(a, b, 20)
+
+    /**
+     * 组内**页数接近**的那些 dup（这些才是可以放心批量删的）。
+     *
+     * 为什么不要求"整组都接近"：一本共用封面的假重复会连累同组里真正的重复本，
+     * 让用户连"确认过的真重复"都删不掉。改成按本判定后，
+     * 批量删除只删高置信度的那些，剩下的明确告诉用户"已跳过，请逐个看"。
+     */
+    fun confidentDups(g: Group): List<Pair<ComicCache.Entry, Int>> =
+        g.dups.filter { pagesLookSame(g.keep, it.first) }
+
+    /**
+     * 这一组是不是**高置信度**的重复（组内每一本都与"保留的那本"页数接近）。'
+     *
+     * 用途：批量删除时**只默认勾选高置信度的组**。
+     * 原因：首图指纹有个已知局限 —— 两本不同的书可能共用同一张封面/扉页
+     * （出版社通用封面、汉化组扉页、样张）。这类假重复一旦被批量删掉，
+     * 应用私有目录里的离线副本就没了；如果原来源已经不在线（网盘/授权被回收），
+     * 那就是**永久丢失**。所以低置信度的组必须让用户逐个确认。
+     */
+    fun confident(g: Group): Boolean = g.dups.all { pagesLookSame(g.keep, it.first) }
 
     /** 重复组摘要文本（给对话框用）。带上页数，让用户能分辨「共用封面」的假重复。 */
     fun describe(g: Group): String {

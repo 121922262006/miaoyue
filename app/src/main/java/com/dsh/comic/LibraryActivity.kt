@@ -1307,20 +1307,52 @@ class LibraryActivity : AppCompatActivity() {
                 Feedback.ok(this@LibraryActivity, "没找到重复书（本次新算 $n 本指纹）", 24)
                 return@launch
             }
-            val msg = groups.take(10).joinToString("\n\n") { Dedup.describe(it) } +
-                if (groups.size > 10) "\n\n…还有 ${groups.size - 10} 组" else ""
+            // ⚠ 不能"一键全删"：首图指纹会把**共用封面/扉页的不同书**也判成重复，
+            //   而删掉的是应用私有目录里的**离线副本** —— 原来源不在线时就是永久丢失。
+            //   所以逐个组让用户勾选，且**只默认勾选高置信度**（组内页数都接近）的组。
+            val labels = groups.map { g ->
+                val sure = Dedup.confidentDups(g).size
+                val unsure = g.dups.size - sure
+                val tail = if (unsure > 0) "（另有 $unsure 本页数差很多，不会删）" else ""
+                "保留「${g.keep.title}」→ 删 $sure 本$tail"
+            }.toTypedArray()
+            // 默认勾选"至少有一本页数接近"的组；组内页数差很多的那些**不会被删**（见 deleteDuplicates）
+            val checked = BooleanArray(groups.size) { Dedup.confidentDups(groups[it]).isNotEmpty() }
+            fun detailText(): String =
+                groups.take(10).joinToString("\n\n") { Dedup.describe(it) } +
+                    if (groups.size > 10) "\n\n…还有 ${groups.size - 10} 组" else ""
             android.app.AlertDialog.Builder(this@LibraryActivity)
-                .setTitle("发现 ${groups.size} 组重复")
-                .setMessage(msg)
-                .setPositiveButton("删除重复（各留最早一本）") { _, _ -> deleteDuplicates(groups) }
+                .setTitle("发现 ${groups.size} 组重复（默认只勾选页数接近的）")
+                .setMultiChoiceItems(labels, checked) { _, which, isChecked -> checked[which] = isChecked }
+                .setPositiveButton("删除勾选的") { _, _ ->
+                    val chosen = groups.filterIndexed { i, _ -> checked.getOrElse(i) { false } }
+                    if (chosen.isEmpty()) {
+                        Feedback.info(this@LibraryActivity, "没有勾选任何一组", 22)
+                    } else {
+                        deleteDuplicates(chosen)
+                    }
+                }
+                .setNeutralButton("看详情") { _, _ ->
+                    android.app.AlertDialog.Builder(this@LibraryActivity)
+                        .setTitle("重复详情（页数差很多的多半是假重复）")
+                        .setMessage(detailText())
+                        .setPositiveButton("知道了", null)
+                        .show()
+                }
                 .setNegativeButton("先留着", null)
                 .show()
         }
     }
 
     private fun deleteDuplicates(groups: List<Dedup.Group>) {
-        val doomed = groups.flatMap { g -> g.dups.map { it.first } }
-        if (doomed.isEmpty()) return
+        // ⚠ 只删**页数接近**的那些：首图指纹会把共用封面/扉页的不同书判成一对，
+        //   而删掉的是应用私有目录里的离线副本 —— 原来源不在线时就是永久丢失。
+        //   低置信度的留给用户自己去书架核对（我们用文案明确告知"不会删"）。
+        val doomed = groups.flatMap { g -> Dedup.confidentDups(g).map { it.first } }
+        if (doomed.isEmpty()) {
+            Feedback.info(this, "这些组里没有把握确认的重复（页数差太多）", 26)
+            return
+        }
         val loader = Feedback.loading(this, "正在删除…")
         lifecycleScope.launch {
             val n = withContext(Dispatchers.IO) {
