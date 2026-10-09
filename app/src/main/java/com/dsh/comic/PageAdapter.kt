@@ -34,7 +34,9 @@ class PageAdapter(
      * 那里的交互是滚动而不是点击，而「按段高适配」会把半页横向撑出屏幕
      * （实测：适高 + 连续滚动下宽页看起来像被切掉了），交给滚动反而更自然。
      */
-    private val wideSplitEnabled: () -> Boolean = { false }
+    private val wideSplitEnabled: () -> Boolean = { false },
+    /** 是否连续滚动模式（决定长条页要不要撑开到整页高） */
+    private val continuous: () -> Boolean = { false }
 ) : RecyclerView.Adapter<PageAdapter.VH>() {
 
     var pageCount: Int = 0
@@ -82,6 +84,30 @@ class PageAdapter(
             onTap(x / w, y / h)
         }
         iv.tag = position
+
+        // 条漫「先占位、不跳动」：连续+适宽时，长条页按「宽度 × 高宽比」把 item 撑到整页高，
+        // 图片解出来正好填满 → 图片到达时布局不再跳（这是条漫最高频的体验问题）。
+        // 尺寸未知（还没读到）就退回原来的一屏一项，绝不让占位本身成为新问题。
+        //
+        // ⚠ 必须改 **item 根容器（itemView）** 的高度，不能只改里面 ImageView 的：
+        //   item 的 layout_height 是 match_parent，RecyclerView 按父容器把每一项都量成一屏，
+        //   只把子 View 撑高的话会被裁掉、看起来毫无变化（实测踩到）。
+        val avail = activity.resources.displayMetrics.widthPixels
+        val wantH = PageSizing.itemHeight(
+            l.pageSizeCached(position), avail, continuous(), fitMode() == ZoomImageView.FitMode.FIT_WIDTH
+        )
+        val newH = if (PageSizing.isSeamless(wantH)) wantH else ViewGroup.LayoutParams.MATCH_PARENT
+
+        val itemLp = holder.itemView.layoutParams
+        if (itemLp != null && itemLp.height != newH) {
+            itemLp.height = newH
+            holder.itemView.layoutParams = itemLp
+        }
+        val lp = iv.layoutParams
+        if (lp.height != ViewGroup.LayoutParams.MATCH_PARENT) {
+            lp.height = ViewGroup.LayoutParams.MATCH_PARENT
+            iv.layoutParams = lp
+        }
 
         activity.lifecycleScope.launch {
             val bmp = withContext(Dispatchers.IO) {

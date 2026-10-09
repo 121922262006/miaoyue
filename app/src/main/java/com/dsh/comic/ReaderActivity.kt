@@ -125,7 +125,8 @@ class ReaderActivity : AppCompatActivity() {
             { slideBrightness },
             { Prefs.sliceCount(this) },
             { rtl },
-            { Prefs.wideSplit(this) && !continuous }
+            { Prefs.wideSplit(this) && !continuous },
+            { continuous }
         )
         pager.adapter = adapter
         vscroll.layoutManager = if (dualPage) GridLayoutManager(this, 2) else LinearLayoutManager(this)
@@ -226,6 +227,34 @@ class ReaderActivity : AppCompatActivity() {
             val resume = Prefs.lastPage(this@ReaderActivity, s.comic.key).coerceIn(0, (pageCount - 1).coerceAtLeast(0))
             goTo(resume)
             onPositionChanged()
+            // 预热页尺寸（条漫展开与自动识别都要提前知道），必要时自动切到条漫模式。
+            // 放协程里：每页只读头部 16KB，但页数多时也不该卡住"打开"这一步。
+            lifecycleScope.launch {
+                val samples = withContext(Dispatchers.IO) {
+                    val want = LinkedHashSet<Int>()
+                    want.addAll(WebtoonDetector.sampleIndexes(pageCount))
+                    for (d in -2..2) want.add(resume + d)
+                    s.warmSizes(want.filter { it in 0 until pageCount })
+                    WebtoonDetector.sampleIndexes(pageCount).map { s.pageSizeCached(it) }
+                }
+                val strip = WebtoonDetector.isLongStrip(samples)
+                if (WebtoonAuto.shouldSwitch(
+                        Prefs.autoWebtoon(this@ReaderActivity),
+                        Prefs.bookOverrideOn(this@ReaderActivity),
+                        Prefs.webtoonAutoApplied(this@ReaderActivity, s.comic.key),
+                        strip
+                    )
+                ) {
+                    Prefs.setContinuous(this@ReaderActivity, true)
+                    Prefs.setFitMode(this@ReaderActivity, ZoomImageView.FitMode.FIT_WIDTH.ordinal)
+                    Prefs.setWebtoonAutoApplied(this@ReaderActivity, s.comic.key, true)
+                    continuous = true
+                    applyReaderSettings()
+                    goTo(resume)
+                    Feedback.info(this@ReaderActivity, "识别为条漫：已切到连续滚动 + 适应宽度", 70)
+                }
+                adapter.notifyDataSetChanged()
+            }
         }
     }
 

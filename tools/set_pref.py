@@ -19,16 +19,19 @@ t = p.read_text(encoding="utf-8")
 tag = {"boolean": "boolean", "int": "int", "long": "long", "string": "string"}[typ]
 new = '<%s name="%s" value="%s" />' % (tag, key, value)
 
-# 两种形态都匹配：自闭合 与 开闭标签
-pat = re.compile(r'<%s name="%s"\s*(?:/>|>.*?</%s>)' % (tag, re.escape(key), tag), re.S)
+# 两种形态都要匹配（踩过两次坑，务必写成这样）：
+#   自闭合：<string name="k" value="v" />     ← 注意 value 在中间，不能写死成 name 后紧跟 />
+#   开闭：  <string name="k"></string>        ← Android 写「空串」用的就是这种
+pat = re.compile(r'<%s name="%s"(?:\s[^>]*)?(?:/>|>.*?</%s>)' % (tag, re.escape(key), tag), re.S)
 
 matches = pat.findall(t)
 if matches:
-    # 第一处替换成新值，其余重复键删掉（否则 Android 读第一个，改动不生效）
-    t = pat.sub(new, t, count=1)
-    while pat.search(t):
-        t = pat.sub("", t, count=1)
-    print("replace %s = %s（并清理了 %d 处重复）" % (key, value, len(matches) - 1))
+    # ⚠ 不能"先替换第一条、再循环删剩下的"：替换出来的新条目**本身也匹配模式**，
+    #    循环会把它一起删掉（实测踩到：改完值条目直接消失）。
+    #    正确做法：全部删掉，再插一条。
+    t = pat.sub("", t)
+    t = t.replace("</map>", "    " + new + "\n</map>")
+    print("replace %s = %s（清理了 %d 处重复）" % (key, value, len(matches) - 1))
 else:
     t = t.replace("</map>", "    " + new + "\n</map>")
     print("insert %s = %s" % (key, value))

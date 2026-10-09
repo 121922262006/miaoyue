@@ -272,6 +272,19 @@ object Prefs {
     /** 宽页拆分：宽高比 ≥1.25 的页面（双页扫描图）自动横拆成左右两屏。 */
     fun wideSplit(c: Context): Boolean = getBoolSetting(c, K_WIDE_SPLIT, "wide", true)
     fun setWideSplit(c: Context, v: Boolean) = setBoolSetting(c, K_WIDE_SPLIT, "wide", v)
+    // ---- 条漫自动识别（阅读体验）----
+
+    /** 自动识别条漫并切到连续+适宽（默认开；关掉就完全手动） */
+    fun autoWebtoon(c: Context): Boolean = sp(c).getBoolean(K_AUTO_WEBTOON, true)
+    fun setAutoWebtoon(c: Context, v: Boolean) { sp(c).edit().putBoolean(K_AUTO_WEBTOON, v).apply() }
+
+    /** 这本书是否已经自动切过（或用户手动改过）——避免每次打开都动人家的设置 */
+    fun webtoonAutoApplied(c: Context, key: String): Boolean =
+        sp(c).getBoolean("webtoon_auto_$key", false)
+
+    fun setWebtoonAutoApplied(c: Context, key: String, v: Boolean) {
+        sp(c).edit().putBoolean("webtoon_auto_$key", v).apply()
+    }
     // ---- 跨设备进度同步（P2-⑯）----
     //
     // 只存用户自己的 WebDAV 凭据，且**只在本机**；App 不参与任何中转。
@@ -389,6 +402,7 @@ object Prefs {
     private const val K_DUAL_COVER = "reader_dual_cover_alone"
     private const val K_EINK_GRAY = "reader_eink_gray"
     private const val K_WIDE_SPLIT = "reader_wide_split"
+    private const val K_AUTO_WEBTOON = "auto_webtoon"
     private const val K_SYNC_URL = "sync_webdav_url"
     private const val K_SYNC_USER = "sync_webdav_user"
     private const val K_SYNC_PASS = "sync_webdav_pass"

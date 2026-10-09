@@ -66,6 +66,57 @@ class ZipArchive private constructor(
     }
 
     @Throws(IOException::class)
+    /**
+     * 只读某个 entry 的**开头若干字节**（给"不解码拿尺寸"用）。
+     *
+     * STORED 直接 seek 读；DEFLATE 必须从头解压，但**够 [max] 字节就停**，
+     * 于是不用为一整页 3 MB 的扫描图付出全部解压成本（SOF/IHDR 通常在前几百字节）。
+     */
+    fun readHead(index: Int, max: Int): ByteArray = readHead(pages[index], max)
+
+    fun readHead(e: Entry, max: Int): ByteArray {
+        if (max <= 0) return ByteArray(0)
+        synchronized(ch) {
+            val lh = ByteBuffer.allocate(30).order(ByteOrder.LITTLE_ENDIAN)
+            readFully(lh, e.localHeaderOffset)
+            lh.rewind()
+            if (lh.int != 0x04034b50) throw IOException("local header 签名不对")
+            lh.position(26)
+            val nameLen = lh.short.toInt() and 0xffff
+            val extraLen = lh.short.toInt() and 0xffff
+            val dataStart = e.localHeaderOffset + 30L + nameLen + extraLen
+            val want = minOf(max.toLong(), e.compressedSize).toInt().coerceAtLeast(1)
+
+            if (e.method == 0) {
+                val out = ByteArray(minOf(want.toLong(), e.size).toInt())
+                readFully(ByteBuffer.wrap(out), dataStart)
+                return out
+            }
+            if (e.method != 8) throw IOException("不支持的压缩方式: ${e.method}")
+
+            // DEFLATE：一次读一小块压缩数据，解到够用就收工
+            val comp = ByteArray(minOf(want, 16 * 1024))
+            readFully(ByteBuffer.wrap(comp), dataStart)
+            val out = ByteArray(minOf(max.toLong(), maxOf(e.size, 1L)).toInt())
+            val inf = Inflater(true)
+            try {
+                inf.setInput(comp)
+                var written = 0
+                while (written < out.size) {
+                    val n = inf.inflate(out, written, out.size - written)
+                    if (n == 0) {
+                        if (inf.finished() || inf.needsDictionary()) break
+                        if (inf.needsInput()) break   // 这块压缩数据用完了，头部也够长了
+                    }
+                    written += n
+                }
+                return if (written == out.size) out else out.copyOf(written)
+            } finally {
+                inf.end()
+            }
+        }
+    }
+
     private fun readRaw(e: Entry): ByteArray {
         synchronized(ch) {
             // ---- local file header ----

@@ -42,6 +42,60 @@ class ComicSession private constructor(
             ?: throw IOException("读不到第 ${index + 1} 页")
     }
 
+    /**
+     * 只读某页图片的**开头若干字节**（不解码、不整页读）。
+     *
+     * zip 走 `readHead`（DEFLATE 也只需解压到够用为止）；
+     * 其它容器退化为"读整页再截断"——rar 格式不支持便宜的部分读取，
+     * 但这条路径只在检测/占位时偶尔用到，不常驻。
+     */
+    @Throws(IOException::class)
+    fun headBytes(index: Int, max: Int): ByteArray {
+        zip?.let { return it.readHead(index, max) }
+        val all = imageBytes(index)
+        return if (all.size <= max) all else all.copyOf(max)
+    }
+
+    /** 页尺寸缓存：值是 IntArray(w,h) 或"已查过但没有"的空数组 */
+    private val sizeCache = HashMap<Int, IntArray>()
+
+    /**
+     * 只看缓存、**不做 IO**（给 onBindViewHolder 用：那里在主线程，绝不能读文件）。
+     * 返回 null 表示"还不知道"，调用方退回默认占位。
+     */
+    fun pageSizeCached(index: Int): ImageSize.Size? {
+        val v = sizeCache[index] ?: return null
+        return if (v.size == 2) ImageSize.Size(v[0], v[1]) else null
+    }
+
+    /** 后台预热若干页的尺寸（条漫展开与自动识别都要提前知道） */
+    fun warmSizes(indexes: Iterable<Int>) {
+        for (i in indexes) if (i in 0 until pageCount && !sizeCache.containsKey(i)) pageSize(i)
+    }
+
+    /**
+     * 拿到某页的像素尺寸（不解码像素）。
+     *
+     * 用途：① 连续滚动时先占位，避免图片加载完"跳一下"；② 自动判断这本是不是条漫。
+     * 读不到就返回 null，调用方退回默认占位（不能因为某页读不出尺寸就出错）。
+     */
+    fun pageSize(index: Int): ImageSize.Size? {
+        if (index < 0 || index >= pageCount) return null
+        sizeCache[index]?.let { return if (it.size == 2) ImageSize.Size(it[0], it[1]) else null }
+        val s: ImageSize.Size? = runCatching {
+            if (isPdf) {
+                val r = pdf ?: return@runCatching null
+                synchronized(r) {
+                    r.openPage(index).use { ImageSize.Size(it.width, it.height) }
+                }
+            } else {
+                ImageSize.read(headBytes(index, HEAD_FOR_SIZE))
+            }
+        }.getOrNull()
+        sizeCache[index] = if (s == null) IntArray(0) else intArrayOf(s.width, s.height)
+        return s
+    }
+
     /** PDF 渲染成 Bitmap（targetW 一般传屏幕宽度） */
     fun renderPdf(index: Int, targetW: Int): Bitmap? {
         val r = pdf ?: return null
@@ -66,6 +120,12 @@ class ComicSession private constructor(
     }
 
     companion object {
+        /**
+         * 读多少字节来判尺寸：JPEG 的 SOF 通常在几百字节内，4 KB 已很宽裕；
+         * 给大一点是为了容忍个别编码器把大段 EXIF/ICC 放在前面。
+         */
+        private const val HEAD_FOR_SIZE = 16 * 1024
+
         @Throws(IOException::class)
         fun open(context: Context, comic: Comic): ComicSession {
             val app = context.applicationContext

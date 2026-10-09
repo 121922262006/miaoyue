@@ -197,6 +197,10 @@ object ReaderSettings {
         box.addView(rowSwitch(ctx, "自动裁边（白边/黑边）", Prefs.cropBorders(ctx)) { v ->
             Prefs.setCropBorders(ctx, v); notify()
         })
+        // 条漫自动识别：识别到长条内容就切「连续滚动 + 适应宽度」，只对没被用户调过的书生效
+        box.addView(rowSwitch(ctx, "自动识别条漫（长条内容）", Prefs.autoWebtoon(ctx)) { v ->
+            Prefs.setAutoWebtoon(ctx, v); notify()
+        })
         box.addView(rowSwitch(ctx, "音量键翻页", Prefs.volKeyPage(ctx)) { v ->
             Prefs.setVolKeyPage(ctx, v); notify()
         })

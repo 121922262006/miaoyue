@@ -71,6 +71,12 @@ class PageLoader(
         runCatching { get(index) }
     }
 
+    /**
+     * 该页的尺寸（只看缓存、不读盘）。
+     * 连续滚动时用它**先占位**：长条页按"宽度 × 高宽比"撑开，图片到了正好填满，不跳。
+     */
+    fun pageSizeCached(index: Int): ImageSize.Size? = session.pageSizeCached(index)
+
     fun evictAll() = cache.evictAll()
 
     private fun decode(index: Int): Bitmap? {
