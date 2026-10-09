@@ -20,6 +20,16 @@ object BorderCrop {
         val bottom: Int get() = top + height
     }
 
+    /**
+     * 裁剪方向。
+     *
+     * ★ 2026-10-10（钉子）：**长条页只裁左右**。
+     *   检测是在缩略图（最长边 ≤256）上做的，再把矩形按比例映射回原图：
+     *   一张 800×6000 的条漫页，纵向 1 个缩略图像素 ≈ 23 个真实像素 ——
+     *   上下多裁一点点，切掉的就是画面。而条漫的留白本来也主要在左右。
+     */
+    enum class Axes { BOTH, HORIZONTAL_ONLY }
+
     data class Options(
         /** 每通道允许的颜色差（0~255）。扫描件的白边通常不纯白，24 比较稳。 */
         val tolerance: Int = 24,
@@ -29,6 +39,8 @@ object BorderCrop {
         val maxCropRatio: Double = 0.30,
         /** 采样步长（像素）。 */
         val step: Int = 1,
+        /** 裁哪些方向（长条页传 [Axes.HORIZONTAL_ONLY]）。 */
+        val axes: Axes = Axes.BOTH,
     )
 
     /** 检测可裁剪区域；不需要裁时返回整图。 */
@@ -70,9 +82,11 @@ object BorderCrop {
         val maxX = (width * options.maxCropRatio).toInt()
 
         var top = 0
-        while (top < maxY && rowIsBg(top)) top++
         var bottom = 0
-        while (bottom < maxY && rowIsBg(height - 1 - bottom)) bottom++
+        if (options.axes == Axes.BOTH) {
+            while (top < maxY && rowIsBg(top)) top++
+            while (bottom < maxY && rowIsBg(height - 1 - bottom)) bottom++
+        }
         var left = 0
         while (left < maxX && colIsBg(left)) left++
         var right = 0

@@ -272,6 +272,15 @@ object Prefs {
     /** 宽页拆分：宽高比 ≥1.25 的页面（双页扫描图）自动横拆成左右两屏。 */
     fun wideSplit(c: Context): Boolean = getBoolSetting(c, K_WIDE_SPLIT, "wide", true)
     fun setWideSplit(c: Context, v: Boolean) = setBoolSetting(c, K_WIDE_SPLIT, "wide", v)
+    /** 自动滚动档位（0=关闭，1~5 由慢到快） */
+    fun autoScrollLevel(c: Context): Int = sp(c).getInt(K_AUTO_SCROLL, 0)
+    fun setAutoScrollLevel(c: Context, v: Int) { sp(c).edit().putInt(K_AUTO_SCROLL, v).apply() }
+    /** 页内偏移比例（0~0.98）：条漫一页多屏，只记页号会丢位置 */
+    fun pageOffset(c: Context, key: String): Float = sp(c).getFloat("off_$key", 0f)
+
+    fun setPageOffset(c: Context, key: String, v: Float) {
+        sp(c).edit().putFloat("off_$key", v.coerceIn(0f, PageProgress.MAX_RATIO)).apply()
+    }
     // ---- 条漫自动识别（阅读体验）----
 
     /** 自动识别条漫并切到连续+适宽（默认开；关掉就完全手动） */
@@ -402,6 +411,7 @@ object Prefs {
     private const val K_DUAL_COVER = "reader_dual_cover_alone"
     private const val K_EINK_GRAY = "reader_eink_gray"
     private const val K_WIDE_SPLIT = "reader_wide_split"
+    private const val K_AUTO_SCROLL = "auto_scroll_level"
     private const val K_AUTO_WEBTOON = "auto_webtoon"
     private const val K_SYNC_URL = "sync_webdav_url"
     private const val K_SYNC_USER = "sync_webdav_user"

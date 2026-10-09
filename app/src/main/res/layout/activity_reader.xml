@@ -116,6 +116,15 @@
                 android:textColor="#FFCFCFCF" />
 
             <com.google.android.material.button.MaterialButton
+                android:id="@+id/btn_auto"
+                style="@style/Widget.Material3.Button.TextButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:minWidth="0dp"
+                android:text="自动"
+                android:textColor="#FFCFCFCF" />
+
+            <com.google.android.material.button.MaterialButton
                 android:id="@+id/btn_settings"
                 style="@style/Widget.Material3.Button.TextButton"
                 android:layout_width="wrap_content"

@@ -53,6 +53,7 @@ class ReaderActivity : AppCompatActivity() {
     private lateinit var btnMode: MaterialButton
     private lateinit var btnDual: MaterialButton
     private lateinit var btnSettings: MaterialButton
+    private lateinit var btnAuto: MaterialButton
     private lateinit var loading: View
 
     private var session: ComicSession? = null
@@ -107,6 +108,7 @@ class ReaderActivity : AppCompatActivity() {
         btnMode = findViewById(R.id.btn_mode)
         btnDual = findViewById(R.id.btn_dual)
         btnSettings = findViewById(R.id.btn_settings)
+        btnAuto = findViewById(R.id.btn_auto)
         loading = findViewById(R.id.loading)
 
         findViewById<TextView>(R.id.title).text = intent.getStringExtra(EXTRA_TITLE) ?: ""
@@ -143,6 +145,8 @@ class ReaderActivity : AppCompatActivity() {
                 val lm = rv.layoutManager as LinearLayoutManager
                 current = lm.findFirstVisibleItemPosition().coerceAtLeast(0)
                 onPositionChanged()
+                // 条漫页内进度：一页 800×6000 等于 8 屏，只记页号会让"读到一半退出"回到页首
+                savePageOffset(lm)
             }
         })
 
@@ -154,6 +158,20 @@ class ReaderActivity : AppCompatActivity() {
             override fun onStopTrackingTouch(sb: SeekBar) {}
         })
 
+        btnAuto.setOnClickListener { toggleAutoScroll() }
+        // 手指一碰就暂停（"手势暂停"）：用户随时接管，重新点「自动」继续
+        vscroll.setOnTouchListener { _, e ->
+            if (e.actionMasked == android.view.MotionEvent.ACTION_DOWN) {
+                stopAutoScroll(null); userTouched = true
+            }
+            false
+        }
+        pager.setOnTouchListener { _, e ->
+            if (e.actionMasked == android.view.MotionEvent.ACTION_DOWN) {
+                stopAutoScroll(null); userTouched = true
+            }
+            false
+        }
         btnFit.setOnClickListener {
             val next = (Prefs.fitMode(this) + 1) % fitModes.size
             Prefs.setFitMode(this, next)
@@ -225,7 +243,8 @@ class ReaderActivity : AppCompatActivity() {
             adapter.pageCount = pageCount
             seek.max = (pageCount - 1).coerceAtLeast(0)
             val resume = Prefs.lastPage(this@ReaderActivity, s.comic.key).coerceIn(0, (pageCount - 1).coerceAtLeast(0))
-            goTo(resume)
+            val resumeOffset = Prefs.pageOffset(this@ReaderActivity, s.comic.key)
+            goTo(resume, resumeOffset)
             onPositionChanged()
             // 预热页尺寸（条漫展开与自动识别都要提前知道），必要时自动切到条漫模式。
             // 放协程里：每页只读头部 16KB，但页数多时也不该卡住"打开"这一步。
@@ -236,6 +255,15 @@ class ReaderActivity : AppCompatActivity() {
                     for (d in -2..2) want.add(resume + d)
                     s.warmSizes(want.filter { it in 0 until pageCount })
                     WebtoonDetector.sampleIndexes(pageCount).map { s.pageSizeCached(it) }
+                }
+                // ⚠ 页内偏移必须在**尺寸预热之后**再定位一次：
+                //   打开那一刻页尺寸还没读到，itemHeightOf 只能退回"一屏"，算出的偏移会小一个数量级
+                //   （实测：0.32 的进度只跳了 230px，而应该是 3072px）。
+                //   用户在这之前已经碰过屏幕就不再动他（他在自己滑）。
+                if (!userTouched) {
+                    goTo(current, resumeOffset)
+                    // 定位完把"修正后的位置"写回：否则存储里留着第一次（高度还没预热时）算出的错值
+                    vscroll.post { (vscroll.layoutManager as? LinearLayoutManager)?.let { savePageOffset(it) } }
                 }
                 val strip = WebtoonDetector.isLongStrip(samples)
                 if (WebtoonAuto.shouldSwitch(
@@ -250,7 +278,7 @@ class ReaderActivity : AppCompatActivity() {
                     Prefs.setWebtoonAutoApplied(this@ReaderActivity, s.comic.key, true)
                     continuous = true
                     applyReaderSettings()
-                    goTo(resume)
+                    goTo(resume, resumeOffset)
                     Feedback.info(this@ReaderActivity, "识别为条漫：已切到连续滚动 + 适应宽度", 70)
                 }
                 adapter.notifyDataSetChanged()
@@ -258,14 +286,108 @@ class ReaderActivity : AppCompatActivity() {
         }
     }
 
-    private fun goTo(pos: Int) {
+    /** 自动滚动的帧间隔（约 60fps）；实际走的距离按真实耗时算，掉帧也不会忽快忽慢 */
+    private val TICK_MS = 16L
+
+    private fun goTo(pos: Int, ratio: Float = 0f) {
         current = pos.coerceIn(0, (pageCount - 1).coerceAtLeast(0))
         if (continuous) {
-            (vscroll.layoutManager as? LinearLayoutManager)?.scrollToPositionWithOffset(current, 0)
+            // 恢复页内偏移：item 高度已知（页尺寸已预热）时按比例定位，否则退回页首
+            val h = itemHeightOf(current)
+            val off = PageProgress.offsetPxFor(ratio, h)
+            (vscroll.layoutManager as? LinearLayoutManager)
+                ?.scrollToPositionWithOffset(current, off)
         } else {
             pager.setCurrentItem(current, false)
         }
         onPositionChanged()
+    }
+
+    /**
+     * 记录"当前页读到哪儿了"。
+     *
+     * 只对**长条页**有意义（一屏一项的页漫比例恒为 0），也不值得为此每帧写盘：
+     * 比例变化小于 1% 就不写。
+     */
+    private fun savePageOffset(lm: LinearLayoutManager) {
+        val s = session ?: return
+        if (!continuous) return
+        val pos = lm.findFirstVisibleItemPosition()
+        if (pos < 0) return
+        val v = lm.findViewByPosition(pos) ?: return
+        val h = v.height
+        if (!PageProgress.isMeaningful(h, resources.displayMetrics.heightPixels)) {
+            // 短页：清掉旧比例，避免下次打开时按老比例偏移（那会跳过头）
+            if (Prefs.pageOffset(this, s.comic.key) != 0f) Prefs.setPageOffset(this, s.comic.key, 0f)
+            return
+        }
+        val ratio = PageProgress.ratioFor(v.top - vscroll.paddingTop, h)
+        if (kotlin.math.abs(ratio - Prefs.pageOffset(this, s.comic.key)) > 0.01f) {
+            Prefs.setPageOffset(this, s.comic.key, ratio)
+        }
+    }
+
+    // ================= 自动滚动（条漫"躺着看"）=================
+
+    private var autoScrollOn = false
+
+    /** 打开后用户是否已经碰过屏幕（决定"尺寸预热完还能不能替他重新定位"） */
+    private var userTouched = false
+
+    private val autoScrollTick = object : Runnable {
+        private var lastMs = 0L
+        override fun run() {
+            if (!autoScrollOn) return
+            val now = android.os.SystemClock.uptimeMillis()
+            val dt = if (lastMs == 0L) TICK_MS else now - lastMs
+            lastMs = now
+            val px = AutoScroll.pxFor(
+                Prefs.autoScrollLevel(this@ReaderActivity), resources.displayMetrics.density, dt
+            )
+            if (px > 0) vscroll.scrollBy(0, px)
+            if (!vscroll.canScrollVertically(1)) {
+                stopAutoScroll("已到底部")
+                return
+            }
+            vscroll.postDelayed(this, TICK_MS)
+        }
+    }
+
+    private fun toggleAutoScroll() {
+        if (autoScrollOn) { stopAutoScroll(null); return }
+        if (!continuous) {
+            Feedback.info(this, "自动滚动只在「连续滚动」模式下可用（点下面的「翻页/连续」切换）", 60)
+            return
+        }
+        if (AutoScroll.dpPerSec(Prefs.autoScrollLevel(this)) <= 0) {
+            Feedback.info(this, "先在「设置 → 自动滚动速度」里选一个速度", 60)
+            return
+        }
+        autoScrollOn = true
+        btnAuto.text = "暂停"
+        vscroll.postDelayed(autoScrollTick, TICK_MS)
+        val secs = AutoScroll.secondsPerScreen(
+            Prefs.autoScrollLevel(this), resources.displayMetrics.heightPixels, resources.displayMetrics.density
+        )
+        Feedback.info(this, "自动滚动：${AutoScroll.labelOf(Prefs.autoScrollLevel(this))}（约 $secs 秒一屏，点屏幕暂停）", 62)
+    }
+
+    private fun stopAutoScroll(reason: String?) {
+        if (!autoScrollOn) return
+        autoScrollOn = false
+        vscroll.removeCallbacks(autoScrollTick)
+        btnAuto.text = "自动"
+        if (reason != null) Feedback.info(this, "自动滚动已停止：$reason", 50)
+    }
+
+    /** 该页当前的 item 高度（连续+适宽+长条页才撑开；其它情况就是一屏） */
+    private fun itemHeightOf(pos: Int): Int {
+        val sz = session?.pageSizeCached(pos)
+        val h = PageSizing.itemHeight(
+            sz, resources.displayMetrics.widthPixels, continuous,
+            fitModes[Prefs.fitMode(this).coerceIn(0, fitModes.size - 1)] == ZoomImageView.FitMode.FIT_WIDTH
+        )
+        return if (PageSizing.isSeamless(h)) h else resources.displayMetrics.heightPixels
     }
 
     private fun onPositionChanged() {
@@ -611,6 +733,7 @@ class ReaderActivity : AppCompatActivity() {
 
     override fun onPause() {
         super.onPause()
+        stopAutoScroll(null)
         // 翻页即"最后阅读时间"：跨设备同步按这个时间戳比谁新，
         // 只在打开书时写的话，"在 A 机读到 50 页"会被"在 B 机刚打开"比下去（P2-⑯）
         session?.let {

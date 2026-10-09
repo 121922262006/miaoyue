@@ -197,6 +197,10 @@ object ReaderSettings {
         box.addView(rowSwitch(ctx, "自动裁边（白边/黑边）", Prefs.cropBorders(ctx)) { v ->
             Prefs.setCropBorders(ctx, v); notify()
         })
+        // 自动滚动速度（0=关闭）：条漫用它"躺着看"；点阅读器底部的「自动」开始/暂停
+        box.addView(rowChoice(ctx, "自动滚动速度", AutoScroll.labelOf(Prefs.autoScrollLevel(ctx)), AutoScroll.LABELS) { idx ->
+            Prefs.setAutoScrollLevel(ctx, idx); notify()
+        })
         // 条漫自动识别：识别到长条内容就切「连续滚动 + 适应宽度」，只对没被用户调过的书生效
         box.addView(rowSwitch(ctx, "自动识别条漫（长条内容）", Prefs.autoWebtoon(ctx)) { v ->
             Prefs.setAutoWebtoon(ctx, v); notify()

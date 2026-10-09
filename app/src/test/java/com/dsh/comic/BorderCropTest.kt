@@ -15,7 +15,6 @@ class BorderCropTest {
     private val white = 0xFFFFFFFF.toInt()
     private val black = 0xFF000000.toInt()
     private val red = 0xFFE85C3A.toInt()
-
     /** 造一张「白底 + 中间一块内容」的图，返回 (pixels, 内容矩形)。 */
     private fun framed(
         w: Int,
@@ -130,5 +129,33 @@ class BorderCropTest {
     fun closeColorHelper() {
         assertTrue(BorderCrop.close(0xFFF0F0F0.toInt(), 0xFFFFFFFF.toInt(), 24))
         assertTrue(!BorderCrop.close(0xFF000000.toInt(), 0xFFFFFFFF.toInt(), 24))
+    }
+
+    // ---------------- 长条页：只裁左右（2026-10-10）----------------
+
+    @Test
+    fun horizontalOnlyKeepsFullHeight() {
+        // 800x6000 的条漫页：上下留白明显，但**绝不能裁上下**——
+        // 检测跑在 ≤256 的缩略图上，纵向 1 像素 ≈ 23 真实像素，裁错一点就是画面。
+        val px = framed(600, 6000, white, contentLeft = 60, contentTop = 300, contentW = 480, contentH = 5400)
+        val both = BorderCrop.detect(px, 600, 6000, BorderCrop.Options())
+        val horizontal = BorderCrop.detect(
+            px, 600, 6000, BorderCrop.Options(axes = BorderCrop.Axes.HORIZONTAL_ONLY)
+        )
+        assertTrue("默认会裁上下（top=${both.top}）", both.top > 0)
+        assertEquals("只裁左右时上下必须保持 0", 0, horizontal.top)
+        assertEquals(0, horizontal.bottom.let { 6000 - horizontal.height - horizontal.top })
+        assertEquals("左右仍然要裁", both.left, horizontal.left)
+        assertEquals(6000, horizontal.height)
+    }
+
+    @Test
+    fun horizontalOnlyStillCropsLeftAndRight() {
+        val px = framed(1000, 3000, white, contentLeft = 100, contentTop = 0, contentW = 800, contentH = 3000)
+        val r = BorderCrop.detect(px, 1000, 3000, BorderCrop.Options(axes = BorderCrop.Axes.HORIZONTAL_ONLY))
+        assertEquals(100, r.left)
+        assertEquals(100, 1000 - r.right)
+        assertEquals(0, r.top)
+        assertEquals(3000, r.height)
     }
 }

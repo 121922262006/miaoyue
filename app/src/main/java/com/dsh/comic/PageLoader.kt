@@ -121,8 +121,9 @@ class PageLoader(
     private fun applyCrop(src: Bitmap): Bitmap {
         if (src.width < 64 || src.height < 64) return src
         return try {
-            val maxSide = maxOf(src.width, src.height)
-            val sampleScale = if (maxSide > CROP_SAMPLE_MAX) CROP_SAMPLE_MAX.toFloat() / maxSide else 1f
+            // 长条页按**宽度**缩（否则 800×6000 会缩成 34×256，左右留白不足 1 像素、列检测失效）
+            val longStrip = src.height.toFloat() / src.width >= PageSizing.LONG_STRIP_RATIO
+            val sampleScale = CropSampling.thumbScale(src.width, src.height, longStrip)
             val sw = (src.width * sampleScale).toInt().coerceAtLeast(16)
             val sh = (src.height * sampleScale).toInt().coerceAtLeast(16)
             val small = if (sampleScale < 1f) Bitmap.createScaledBitmap(src, sw, sh, true) else src
@@ -130,7 +131,17 @@ class PageLoader(
             small.getPixels(px, 0, sw, 0, 0, sw, sh)
             if (small !== src) small.recycle()
 
-            val r = BorderCrop.detect(px, sw, sh, BorderCrop.Options(step = 1))
+            // 长条页（高宽比 ≥ 2.2）**只裁左右**：检测跑在缩略图上再按比例映射回原图 ——
+            // 6000px 高的页上纵向误差会被放得很大，上下裁错一点就是画面
+            // （条漫的留白本来也主要在左右）。
+            val r = BorderCrop.detect(
+                px, sw, sh,
+                BorderCrop.Options(
+                    step = 1,
+                    axes = if (longStrip) BorderCrop.Axes.HORIZONTAL_ONLY else BorderCrop.Axes.BOTH
+                )
+            )
+
             if (r.left == 0 && r.top == 0 && r.width == sw && r.height == sh) return src
 
             // 映射回原图坐标（各自按比例放大，并夹到边界内）
