@@ -48,16 +48,22 @@ $gradle = 'C:\Java\gradle-8.7\bin\gradle.bat'
 # ⚠ 三个坑（都实测过）：
 #   1. 输出必须重定向到**文件**，不能用 `| Tee-Object`：无 TTY 时管道会让 Gradle 卡住不动；
 #   2. 必须 `--console=plain`，否则它按富终端渲染，在 hook 环境里同样会挂；
-#   3. 不要用 `Start-Process -Wait`：它等的是**整个进程树**，而 Gradle 守护进程长期存活 → 永远返回不了。
-#      直接从脚本里用 `&` 调用即可（调用方等的是 Gradle 客户端本身，它会正常退出）。
-#      注意：某些自动化环境里，守护进程会继承调用方的 stdout 句柄，导致上游等不到 EOF；
-#      那种场景请把门禁输出重定向到文件（见 README/HANDOFF），日常 git commit 不受影响。
+#   3. 用 `Start-Process` + 文件重定向，然后**只等客户端进程**（不要 `-Wait`）：
+#      - `-Wait` 等的是整个进程树，而 Gradle 守护进程长期存活 → 永远返回不了；
+#      - 直接 `& gradle` 时，新拉起的守护进程会**继承调用方的 stdout 句柄**，
+#        于是被管道驱动的自动化（CI、脚本、Agent）永远等不到 EOF，表现为"提交卡住"。
+#      重定向到文件后，守护进程拿到的是文件句柄，调用方的管道能正常关闭。
 $log = Join-Path $env:TEMP 'miaoyue-gate.log'
+$errLog = Join-Path $env:TEMP 'miaoyue-gate.err.log'
 $sw = [System.Diagnostics.Stopwatch]::StartNew()
-& $gradle @tasks --console=plain *> $log
-$code = $LASTEXITCODE
+$proc = Start-Process -FilePath $gradle -ArgumentList ($tasks + '--console=plain') `
+    -NoNewWindow -PassThru -RedirectStandardOutput $log -RedirectStandardError $errLog
+$proc.WaitForExit()
+$code = $proc.ExitCode
 $sw.Stop()
-$out = if (Test-Path $log) { Get-Content $log } else { @() }
+$out = @()
+if (Test-Path $log) { $out += Get-Content $log }
+if (Test-Path $errLog) { $out += Get-Content $errLog }
 
 # 单测统计（给一句人能看懂的结论，而不是让作者翻 Gradle 日志）
 $results = Join-Path $root 'app\build\test-results\testDebugUnitTest'
