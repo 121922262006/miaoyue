@@ -287,7 +287,7 @@ class LibraryActivity : AppCompatActivity() {
         batchCancel = findViewById(R.id.batch_cancel)
         setupBatch()
         // 全局下载队列：挂上 applicationContext + 生命周期作用域，跨页面持续跑
-        DownloadQueue.attach(this, lifecycleScope)
+        DownloadQueue.attach(this)
         // 跨设备进度同步（P2-⑯）：启动时静默同步一次。
         // 失败不打扰用户（多设备用户不上心手动点，但网络/网盘抽风也不该弹错）。
 

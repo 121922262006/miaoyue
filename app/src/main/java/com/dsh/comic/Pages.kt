@@ -217,7 +217,7 @@ object Pages {
 
         // ---------- 关于 ----------
         box.addView(UiKit.groupTitle(a, "关于"))
-        box.addView(UiKit.rowAction(a, R.drawable.ic_launcher, "版本", "0.11.4") {})
+        box.addView(UiKit.rowAction(a, R.drawable.ic_launcher, "版本", "0.11.5") {})
         box.addView(UiKit.rowAction(a, R.drawable.ic_launcher, "内容来源",
             "本地文件 + 公开 RSS + 自备书源") {})
     }

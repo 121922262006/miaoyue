@@ -21,6 +21,9 @@ import java.io.File
  */
 object SourceEngine {
 
+    /** 单页图片大小上限（防御规则写错指向大文件；正常漫画页远小于此） */
+    private const val MAX_PAGE_BYTES = 64 * 1024 * 1024
+
     /**
      * 引擎运行时：OkHttp 抓取（源自带请求头由引擎合并 UA）+ Rhino 的 JS 钩子。
      *
@@ -78,6 +81,13 @@ object SourceEngine {
             imgs.forEachIndexed { i, url ->
                 onProgress("正在下载 ${i + 1}/${imgs.size}\n$title")
                 val b = http.getBytes(url, headers)
+                // 单页大小上限：规则写错（指向视频/整包）时不要把它当图片吃进内存与磁盘。
+                // 漫画单页正常几十 KB~几 MB，64MB 已经极其宽裕。
+                if (b.size > MAX_PAGE_BYTES) {
+                    throw IllegalStateException(
+                        "第 ${i + 1} 页异常大（${b.size / 1024 / 1024} MB），疑似源规则指向了非图片地址"
+                    )
+                }
                 File(dir, String.format("%05d.jpg", i)).writeBytes(b)
                 bytes += b.size
             }

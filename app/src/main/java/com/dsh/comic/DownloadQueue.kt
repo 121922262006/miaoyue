@@ -5,6 +5,7 @@ import com.dsh.comic.source.Chapter
 import com.dsh.comic.source.ComicSource
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicInteger
@@ -46,8 +47,23 @@ object DownloadQueue {
     private var scope: CoroutineScope? = null
     private val seq = AtomicInteger(0)
 
+    /**
+     * 队列自己的作用域：**与任何 Activity 无关**，进程活多久它活多久。
+     *
+     * ★ 2026-10-10（钉子）：原来用的是调用方传进来的 **Activity lifecycleScope**，
+     *   于是"返回键退出书架 / 屏幕旋转"销毁 Activity 时，**正在下载的任务会被一起取消** ——
+     *   用户看到的是"我的下载怎么全变已取消了"。下载是后台任务，生命周期不该绑在界面上。
+     */
+    private val appScope: CoroutineScope get() = QueueScope.app
+
     /** 由 Activity 在创建时挂上（用 applicationContext，避免持有 Activity）。 */
-    fun attach(ctx: Context, scope: CoroutineScope) {
+    fun attach(ctx: Context) {
+        appCtx = ctx.applicationContext
+        if (scope == null) scope = appScope
+    }
+
+    /** 仅供测试注入自带作用域；生产代码必须用 [attach]（见 [QueueScope] 的说明）。 */
+    internal fun attachForTest(ctx: Context, scope: CoroutineScope) {
         appCtx = ctx.applicationContext
         this.scope = scope
     }

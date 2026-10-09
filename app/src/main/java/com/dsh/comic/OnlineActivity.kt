@@ -1004,7 +1004,7 @@ class OnlineActivity : AppCompatActivity() {
         }
         // P1-⑪：改为投进**全局下载队列**（跨书排队、可取消/重试、退出页面继续跑）。
         // 队列内部同样是「同源串行、跨源并行」（KeyedLimiter），防封策略不变。
-        DownloadQueue.attach(this, lifecycleScope)
+        DownloadQueue.attach(this)
         val n = DownloadQueue.enqueue(s, book.name, todo)
         status.text = "已加入下载队列 $n 章"
         Feedback.ok(this, "已加入下载队列 $n 章，可在「缓存」页查看进度", 24)
@@ -1319,7 +1319,7 @@ class OnlineActivity : AppCompatActivity() {
                     }
                     h.stop.setOnClickListener {
                         // 现在下载都进了全局队列，这里的「停止」等价于取消本源的排队任务
-                        DownloadQueue.attach(this@OnlineActivity, lifecycleScope)
+                        DownloadQueue.attach(this@OnlineActivity)
                         DownloadQueue.cancelAll()
                         status.text = "已取消队列里的下载"
                         adapter.notifyDataSetChanged()
