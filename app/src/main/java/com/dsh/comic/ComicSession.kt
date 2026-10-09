@@ -141,10 +141,11 @@ class ComicSession private constructor(
 
     companion object {
         /**
-         * 读多少字节来判尺寸：JPEG 的 SOF 通常在几百字节内，4 KB 已很宽裕；
-         * 给大一点是为了容忍个别编码器把大段 EXIF/ICC 放在前面。
+         * 读多少字节来判尺寸：JPEG 的 SOF 通常在前几百字节。
+         * 给到 64 KB 是为了容忍"前面挂着大段 EXIF/ICC"的扫描件（实测有源站的图就是这样），
+         * 而 zip 的 readHead 只解压到够用为止，成本仍然是常数级。
          */
-        private const val HEAD_FOR_SIZE = 16 * 1024
+        private const val HEAD_FOR_SIZE = 64 * 1024
 
         @Throws(IOException::class)
         fun open(context: Context, comic: Comic): ComicSession {

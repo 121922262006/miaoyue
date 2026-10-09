@@ -141,7 +141,9 @@ object SyncEngine {
         for (b in books) {
             val curAt = sp.getLong("opened_at_${b.key}", 0L)
             if (b.at > curAt) {
-                edit.putInt("last_page_${b.key}", b.page)
+                // 兜底再夹一次：decode/merge 已经清洗过，但写盘前多一道防线几乎零成本，
+                // 坏页码（负数）会让书架显示"上次读到 第 -4 页"
+                edit.putInt("last_page_${b.key}", b.page.coerceIn(0, ProgressSync.MAX_PAGE))
                 edit.putLong("opened_at_${b.key}", b.at)
                 changed++
             }

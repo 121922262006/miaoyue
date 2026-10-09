@@ -23,6 +23,33 @@ object Backup {
     const val VERSION = 1
     private const val PREFS = "comic_reader"
 
+    /**
+     * 备份文件大小上限。
+     *
+     * 恢复时用户是从系统文件选择器里挑文件的，**完全可能挑错**（一段视频、一张大图）。
+     * 原来直接 `readBytes()` 会把整个文件读进内存 → 几百 MB 的文件直接把 App 撑爆。
+     * 64 MB 对"纯文本 JSON 备份"来说已经非常宽裕（正常备份几百 KB 到几 MB）。
+     */
+    const val MAX_BACKUP_BYTES = 64 * 1024 * 1024
+
+    /**
+     * 从输入流读备份文本，超过 [maxBytes] 返回 null（调用方据此给出"文件太大"的提示）。
+     * 抽成独立函数是为了能单测：边界、超限、空流、IO 异常。
+     */
+    fun readBackupText(input: java.io.InputStream, maxBytes: Int = MAX_BACKUP_BYTES): String? {
+        val out = java.io.ByteArrayOutputStream()
+        val chunk = ByteArray(64 * 1024)
+        var total = 0L
+        while (true) {
+            val n = input.read(chunk)
+            if (n <= 0) break
+            total += n
+            if (total > maxBytes) return null
+            out.write(chunk, 0, n)
+        }
+        return out.toString("UTF-8")
+    }
+
     /** 生成备份 JSON。 */
     fun exportJson(ctx: Context): String {
         val sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -161,7 +188,9 @@ object Backup {
                 }
                 nPrefs++
             }
-            edit.apply()
+            // 批量恢复用 commit（同步）：几千个键的 apply 是异步的，
+            // 用户恢复完立刻杀进程 / 系统回收，就会留下"只恢复了一半"的状态。
+            edit.commit()
         }
 
         return Result(nSources, nSubs, nIndex, nPrefs)

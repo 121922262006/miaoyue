@@ -123,4 +123,63 @@ class ProgressSyncTest {
         assertTrue(r.books.isEmpty())
         assertEquals(0, r.remoteWon)
     }
+
+    // ---------------- 远端是不可信数据（2026-10-10）----------------
+
+    @Test
+    fun negativeAndAbsurdPagesAreClamped() {
+        // 坏快照：负数页、超大页、超大 total —— 都不能流进本地存储，
+        // 否则书架会显示"上次读到 第 -4 页"
+        val s = ProgressSync.decode(
+            """{"version":1,"deviceId":"d","books":[
+                {"key":"a","page":-5,"total":-3,"at":100},
+                {"key":"b","page":2147483647,"total":99999999,"at":100}
+            ]}"""
+        )!!
+        assertEquals(0, s.books[0].page)
+        assertEquals(0, s.books[0].total)
+        assertEquals(ProgressSync.MAX_PAGE, s.books[1].page)
+        assertEquals(ProgressSync.MAX_PAGE, s.books[1].total)
+    }
+
+    @Test
+    fun absurdlyLongTitlesAreTruncated() {
+        val long = "标".repeat(5000)
+        val s = ProgressSync.decode("""{"version":1,"deviceId":"d","books":[{"key":"a","page":1,"title":"$long"}]}""")!!
+        assertTrue("标题要截断，避免撑爆界面/存储", s.books[0].title.length <= 200)
+    }
+
+    @Test
+    fun futureTimestampsAreIgnoredSoOtherDevicesStillWin() {
+        // 一台设备时钟错乱（时间戳在未来 10 年）→ 它的条目不能"永远赢"，
+        // 否则其它设备的真实阅读位置再也合不进来
+        val now = 1_700_000_000_000L
+        val local = listOf(p("a", 10, now - 1000))
+        val evil = ProgressSync.Snapshot("bad", "坏钟", listOf(p("a", 999, now + 10L * 365 * 86_400_000L)))
+        val r = ProgressSync.merge(local, listOf(evil), now)
+        assertEquals("本机进度必须保留", 10, r.books.first().page)
+        assertEquals(1, r.skippedFuture)
+        assertEquals(0, r.remoteWon)
+    }
+
+    @Test
+    fun slightClockSkewIsStillAccepted() {
+        // 设备间差几分钟是正常的，不能因此丢掉进度（容忍 15 分钟）
+        val now = 1_700_000_000_000L
+        val local = listOf(p("a", 10, now - 1000))
+        val other = ProgressSync.Snapshot("d2", "B", listOf(p("a", 20, now + 5 * 60_000L)))
+        val r = ProgressSync.merge(local, listOf(other), now)
+        assertEquals("5 分钟的时钟偏差应当照常合并", 20, r.books.first().page)
+        assertEquals(0, r.skippedFuture)
+    }
+
+    @Test
+    fun mergeDefaultsToRealClockWhenNowOmitted() {
+        // 默认参数走真实时钟：刚写下的进度（就是"现在"）不能被当成未来丢掉了
+        val local = listOf(p("a", 10, System.currentTimeMillis() - 100))
+        val other = ProgressSync.Snapshot("d2", "B", listOf(p("a", 20, System.currentTimeMillis())))
+        val r = ProgressSync.merge(local, listOf(other))
+        assertEquals(20, r.books.first().page)
+        assertEquals(0, r.skippedFuture)
+    }
 }

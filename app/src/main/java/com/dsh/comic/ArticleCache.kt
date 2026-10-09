@@ -29,7 +29,7 @@ object ArticleCache {
         if (guid.isEmpty() || html.isBlank()) return false
         val f = file(ctx, guid)
         val existed = f.exists() && f.length() > 0
-        runCatching { f.writeText(html) }
+        runCatching { AtomicWrite.write(f, html) }
         return !existed
     }
 

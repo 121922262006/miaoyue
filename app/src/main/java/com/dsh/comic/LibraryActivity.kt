@@ -120,11 +120,23 @@ class LibraryActivity : AppCompatActivity() {
         if (uri == null) return@registerForActivityResult
         val loader = Feedback.loading(this, "正在恢复…")
         lifecycleScope.launch {
+            var tooLarge = false
             val text = withContext(Dispatchers.IO) {
-                runCatching { contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) } }.getOrNull()
+                runCatching {
+                    contentResolver.openInputStream(uri)?.use { ins ->
+                        Backup.readBackupText(ins).also { if (it == null) tooLarge = true }
+                    }
+                }.getOrNull()
             }
             if (text.isNullOrBlank()) {
-                loader.dismiss(); Feedback.err(this@LibraryActivity, "读不到备份文件", 20); return@launch
+                loader.dismiss()
+                Feedback.err(
+                    this@LibraryActivity,
+                    if (tooLarge) "这个文件太大了（超过 ${Backup.MAX_BACKUP_BYTES / 1024 / 1024} MB），不像是喵阅备份"
+                    else "读不到备份文件",
+                    24
+                )
+                return@launch
             }
             val res = withContext(Dispatchers.IO) { runCatching { Backup.importJson(this@LibraryActivity, text) }.getOrNull() }
             loader.dismiss()

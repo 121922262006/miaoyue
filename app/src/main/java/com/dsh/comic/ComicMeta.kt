@@ -86,7 +86,7 @@ object ComicMeta {
         val sidecar = if (e.isDir) File(f, ComicInfoFile.FILE_NAME)
         else File(f.parentFile, f.nameWithoutExtension + "." + ComicInfoFile.FILE_NAME)
         return runCatching {
-            sidecar.writeText(xml)
+            AtomicWrite.write(sidecar, xml)
             sidecar.absolutePath.removePrefix(ctx.filesDir.absolutePath)
         }.getOrNull()
     }

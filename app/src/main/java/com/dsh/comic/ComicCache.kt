@@ -115,7 +115,7 @@ object ComicCache {
                 if (e.dhash.isNotEmpty()) put("dhash", e.dhash)
             })
         }
-        indexFile(ctx).writeText(arr.toString())
+        AtomicWrite.write(indexFile(ctx), arr.toString())
     }
 
     /** 是否存在这个漫画的离线副本 */
@@ -245,10 +245,28 @@ object ComicCache {
         openSource(ctx, comic.uri)?.use { ins ->
             dst.outputStream().use { outs -> ins.copyTo(outs, 128 * 1024) }
         } ?: return null
-        val e = Entry(id, comic.title, comic.kind.name, comic.pageCount, dst.length(), false,
+        val e = Entry(id, comic.title, comic.kind.name, pagesOf(ctx, comic, dst), dst.length(), false,
             System.currentTimeMillis(), comic.uri.toString())
         saveIndex(ctx, list(ctx) + e)
         return e
+    }
+
+    /**
+     * 复制完成后确定"到底多少页"。
+     *
+     * ★ 2026-10-10（钉子）：走「用别的 App 打开 → 收进喵阅」这条路径时，调用方还没打开过这个包，
+     * `comic.pageCount` 是 **0**；照抄就会让索引里永久留着 0 页 ——
+     * 书架与详情显示不准、"继续阅读"没有总数、跨设备同步上报的 total 也是 0。
+     * 文件夹导入（[copyFolder]）与扫描导入本来就是自己数的，这里补齐。
+     */
+    private fun pagesOf(ctx: Context, comic: Comic, dst: File): Int {
+        if (comic.pageCount > 0) return comic.pageCount
+        return runCatching {
+            ComicSession.open(
+                ctx,
+                Comic(Uri.fromFile(dst), comic.title, comic.kind, 0, dst.length())
+            ).use { it.pageCount }
+        }.getOrDefault(0)
     }
 
     /**

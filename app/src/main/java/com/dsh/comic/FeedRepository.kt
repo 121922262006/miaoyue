@@ -70,7 +70,7 @@ object FeedRepository {
             try {
                 val bytes = httpGet(url)
                 f.writeBytes(bytes)
-                timeFile(ctx, url).writeText(System.currentTimeMillis().toString())
+                AtomicWrite.write(timeFile(ctx, url), System.currentTimeMillis().toString())
                 val feed = bytes.inputStream().use { RssParser.parse(it) }
                 Loaded(feed, false, System.currentTimeMillis())
             } catch (e: Exception) {

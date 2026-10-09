@@ -82,9 +82,12 @@ object Follow {
             )
         }
         runCatching {
-            file(ctx).writeText(JSONObject().apply {
-                put("version", VERSION); put("items", arr)
-            }.toString())
+            AtomicWrite.write(
+                file(ctx),
+                JSONObject().apply {
+                    put("version", VERSION); put("items", arr)
+                }.toString()
+            )
         }
     }
 

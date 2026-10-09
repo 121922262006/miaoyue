@@ -18,6 +18,12 @@ object ProgressSync {
 
     const val VERSION = 1
 
+    /** 页码上限：挡住坏数据撑爆显示（正常漫画不会有 100 万页） */
+    const val MAX_PAGE = 1_000_000
+
+    /** 容忍的未来时间偏差（设备间时钟不会差太多；超过就认为是错的） */
+    const val FUTURE_TOLERANCE_MS = 15 * 60 * 1000L
+
     data class BookProgress(
         /** 与本地 `Prefs.lastPage` 用同一个键（Comic.key） */
         val key: String,
@@ -43,6 +49,8 @@ object ProgressSync {
         val remoteWon: Int = 0,
         /** 只有远端有（本机没读过）→ 新增 */
         val remoteOnly: Int = 0,
+        /** 因为"时间戳在未来"被忽略的条目数（设备时钟错乱时会 >0） */
+        val skippedFuture: Int = 0,
     )
 
     fun encode(s: Snapshot): String {
@@ -80,9 +88,11 @@ object ProgressSync {
             books.add(
                 BookProgress(
                     key = key,
-                    title = m["title"]?.toString().orEmpty(),
-                    page = (m["page"] as? Number)?.toInt() ?: 0,
-                    total = (m["total"] as? Number)?.toInt() ?: 0,
+                    // 远端是**外部数据**：负数会让书架显示"上次读到 第 -4 页"，
+                    // 超大值会撑爆显示。在这里就夹住，别让它流进本地存储。
+                    title = (m["title"]?.toString().orEmpty()).take(200),
+                    page = ((m["page"] as? Number)?.toInt() ?: 0).coerceIn(0, MAX_PAGE),
+                    total = ((m["total"] as? Number)?.toInt() ?: 0).coerceIn(0, MAX_PAGE),
                     at = (m["at"] as? Number)?.toLong() ?: 0L,
                 )
             )
@@ -100,16 +110,31 @@ object ProgressSync {
      * - 页数为 0（读过但翻回第 1 页）也算有效状态，不能被"更旧的较大页码"覆盖——
      *   所以比较的**只有 `at`**，绝不能拿 page 比大小。
      */
-    fun merge(local: List<BookProgress>, remotes: List<Snapshot>): MergeResult {
+    fun merge(
+        local: List<BookProgress>,
+        remotes: List<Snapshot>,
+        /** 当前时间：用于挡掉"未来时间戳"。参数化是为了能单测。 */
+        now: Long = System.currentTimeMillis(),
+    ): MergeResult {
+        // 设备时钟错乱（或有人手改时间）会让某条进度带着**未来时间戳**，
+        // 于是它永远赢下每一次合并 —— 其它设备的真实阅读位置再也合不进来。
+        // 这里直接忽略这种条目（只影响"未来"那些，正常时钟完全不受影响）。
+        val maxAllowedAt = now + FUTURE_TOLERANCE_MS
         val byKey = LinkedHashMap<String, BookProgress>()
         var localKept = 0
         var remoteWon = 0
         var remoteOnly = 0
+        var skippedFuture = 0
 
         for (b in local) byKey[b.key] = b
 
         for (snap in remotes) {
-            for (r in snap.books) {
+            for (r0 in snap.books) {
+                if (r0.at > maxAllowedAt) {
+                    skippedFuture++
+                    continue
+                }
+                val r = r0
                 val cur = byKey[r.key]
                 when {
                     cur == null -> {
@@ -130,6 +155,7 @@ object ProgressSync {
             localKept = localKept,
             remoteWon = remoteWon,
             remoteOnly = remoteOnly,
+            skippedFuture = skippedFuture,
         )
     }
 }

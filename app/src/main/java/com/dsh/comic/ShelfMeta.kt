@@ -48,7 +48,7 @@ object ShelfMeta {
 
     @Synchronized
     private fun save(ctx: Context, map: Map<String, Meta>) {
-        runCatching { file(ctx).writeText(ShelfMetaCodec.encode(map)) }
+        runCatching { AtomicWrite.write(file(ctx), ShelfMetaCodec.encode(map)) }
     }
 
     fun get(ctx: Context, key: String): Meta = all(ctx)[key] ?: Meta()

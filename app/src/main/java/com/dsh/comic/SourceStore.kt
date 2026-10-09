@@ -52,7 +52,7 @@ object SourceStore {
             "version" to 1,
             "sources" to list.map { it.toJson() },
         )
-        runCatching { file(ctx).writeText(Json.encode(payload)) }
+        runCatching { AtomicWrite.write(file(ctx), Json.encode(payload)) }
         cache = list
     }
 
