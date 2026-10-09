@@ -1,4 +1,4 @@
-﻿# 提交前门禁（喵阅）
+# 提交前门禁（喵阅）
 #
 # 为什么要它：这个项目的单测已经覆盖 237 项（规则引擎/合辑编解码/dHash/WebDAV/解码尺寸…），
 # 但它们只有在"有人记得跑"的时候才起作用。门禁把它变成提交的硬约束。
@@ -26,7 +26,9 @@ try {
     $changed = & git diff --cached --name-only 2>$null
 } catch { }
 if ($changed.Count -gt 0) {
-    $code = $changed | Where-Object { $_ -match '\.(kt|java|xml|gradle|pro)$' }
+    # 脚本也算"代码"：改 gate.ps1 / pre-commit 本身当然要重新验证
+    # （之前只认 kt/java/xml，导致"门禁脚本改了但门禁跳过"这种滑稽情况）
+    $code = $changed | Where-Object { $_ -match '\.(kt|java|xml|gradle|pro|ps1|sh|py|json|yml|yaml)$' }
     if (-not $code) {
         Write-Host "[gate] 本次只改了文档/资源，跳过编译与单测" -ForegroundColor DarkGray
         exit 0
