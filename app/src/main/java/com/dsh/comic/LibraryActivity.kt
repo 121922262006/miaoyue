@@ -211,7 +211,9 @@ class LibraryActivity : AppCompatActivity() {
         val days = Prefs.autoCleanDays(this)
         val now = System.currentTimeMillis()
         if (days > 0 && now - Prefs.lastClean(this) > days * 86_400_000L) {
-            CoverLoader.clear(this)
+            // 按"超过 N 天"删，而不是全删（全删会让整个书架重新解码封面，
+            // 源不在线时封面还会直接消失）
+            CoverLoader.deleteOlderThan(this, days)
             ArticleCache.deleteOlderThan(this, days)
             Prefs.setLastClean(this, now)
         }

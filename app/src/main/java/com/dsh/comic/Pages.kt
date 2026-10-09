@@ -164,7 +164,12 @@ object Pages {
             a.restoreFrom()
         })
         box.addView(UiKit.rowAction(a, R.drawable.ic_settings, "清除全部阅读进度") {
-            Prefs.clearAllProgress(a); a.refreshShelf(); a.flash("已清除全部阅读进度")
+            confirmClear(
+                a, "清除全部阅读进度？",
+                "将清掉 ${a.progressCount()} 本书的阅读位置。\n\n" +
+                    "清除后这些书都会从第 1 页开始（漫画文件、合集与标签不受影响）。",
+                "清除"
+            ) { Prefs.clearAllProgress(a); a.refreshShelf(); a.flash("已清除全部阅读进度") }
         })
         box.addView(UiKit.rowAction(a, R.drawable.ic_cache, "清空封面缓存",
             "${CoverLoader.diskCount(a)} 张 · ${fmt(CoverLoader.bytes(a))}") {
@@ -212,7 +217,7 @@ object Pages {
 
         // ---------- 关于 ----------
         box.addView(UiKit.groupTitle(a, "关于"))
-        box.addView(UiKit.rowAction(a, R.drawable.ic_launcher, "版本", "0.11.2") {})
+        box.addView(UiKit.rowAction(a, R.drawable.ic_launcher, "版本", "0.11.3") {})
         box.addView(UiKit.rowAction(a, R.drawable.ic_launcher, "内容来源",
             "本地文件 + 公开 RSS + 自备书源") {})
     }
@@ -603,10 +608,22 @@ object Pages {
         box.addView(UiKit.groupTitle(a, "漫画离线缓存"))
         box.addView(UiKit.rowAction(a, R.drawable.ic_shelf, "已下载到本地",
             "${ComicCache.count(a)} 本 · ${fmt(ComicCache.bytes(a))}") {
-            val freed = ComicCache.clear(a)
-            buildCache(a, box)
-            a.refreshShelf()
-            a.flash("已清空漫画离线副本，释放 ${fmt(freed)}")
+            // ⚠ 这一行看起来像"信息行"，点一下却会把**全部离线副本**删掉。
+            //   离线副本可能正是唯一能读的形态（源在网盘/授权被回收），必须确认。
+            val n = ComicCache.count(a)
+            val size = fmt(ComicCache.bytes(a))
+            confirmClear(
+                a, "清空离线副本？",
+                "将删除 $n 本离线副本（$size）。\n\n" +
+                    "删除后这些书要重新「缓存到本地」才能离线阅读；" +
+                    "原漫画文件不受影响。",
+                "清空"
+            ) {
+                val freed = ComicCache.clear(a)
+                buildCache(a, box)
+                a.refreshShelf()
+                a.flash("已清空漫画离线副本，释放 ${fmt(freed)}")
+            }
         })
         a.emptyRow(
             box, "怎么离线看漫画",
@@ -625,15 +642,21 @@ object Pages {
         box.addView(UiKit.groupTitle(a, "订阅缓存"))
         box.addView(UiKit.rowAction(a, R.drawable.ic_discover, "订阅源文件",
             "${FeedRepository.cacheCount(a)} 个 · ${fmt(FeedRepository.cacheBytes(a))}") {
-            val freed = FeedRepository.clearCache(a)
-            buildCache(a, box)
-            a.flash("已清空订阅源缓存，释放 ${fmt(freed)}")
+            val n = FeedRepository.cacheCount(a)
+            confirmClear(a, "清空订阅源缓存？", "将删除 $n 个已缓存的订阅列表（${fmt(FeedRepository.cacheBytes(a))}）。\n\n断网时就看不到列表了，联网后会重新抓取。", "清空") {
+                val freed = FeedRepository.clearCache(a)
+                buildCache(a, box)
+                a.flash("已清空订阅源缓存，释放 ${fmt(freed)}")
+            }
         })
         box.addView(UiKit.rowAction(a, R.drawable.ic_download, "文章正文",
             "${ArticleCache.count(a)} 篇 · ${fmt(ArticleCache.bytes(a))}") {
-            val freed = ArticleCache.clear(a)
-            buildCache(a, box)
-            a.flash("已清空正文缓存，释放 ${fmt(freed)}")
+            val n = ArticleCache.count(a)
+            confirmClear(a, "清空正文缓存？", "将删除 $n 篇已缓存的正文（${fmt(ArticleCache.bytes(a))}）。\n\n断网时就看不到这些文章了，联网后会重新抓取。", "清空") {
+                val freed = ArticleCache.clear(a)
+                buildCache(a, box)
+                a.flash("已清空正文缓存，释放 ${fmt(freed)}")
+            }
         })
         box.addView(UiKit.rowValue(a, R.drawable.ic_cache, "自动清理",
             CLEAN_LABELS[Prefs.autoClean(a)]) {
@@ -645,7 +668,14 @@ object Pages {
         box.addView(UiKit.gap(a))
         box.addView(UiKit.groupTitle(a, "离线"))
         box.addView(UiKit.rowAction(a, R.drawable.ic_download, "缓存全部订阅的正文",
-            "${Prefs.enabledSources(a).size} 个源") { a.cacheAllOffline() })
+            "${Prefs.enabledSources(a).size} 个源") {
+            val n = Prefs.enabledSources(a).size
+            confirmClear(
+                a, "缓存全部正文？",
+                "会从 $n 个启用的源抓取正文并存到本地，可能消耗较多流量与存储。\n\n建议在 Wi-Fi 下进行；过程中可以在「下载队列」里看进度。",
+                "开始缓存"
+            ) { a.cacheAllOffline() }
+        })
         a.emptyRow(
             box, "离线怎么用",
             "订阅源文件（列表）与文章正文（内容）都在本地后，断网也能打开列表和阅读。" +
@@ -657,7 +687,10 @@ object Pages {
         box.addView(UiKit.groupTitle(a, "图片缓存"))
         box.addView(UiKit.rowAction(a, R.drawable.ic_cache, "封面缓存",
             "${CoverLoader.diskCount(a)} 张 · ${fmt(CoverLoader.bytes(a))}") {
-            CoverLoader.clear(a); buildCache(a, box); a.flash("封面缓存已清空")
+            val n = CoverLoader.diskCount(a)
+            confirmClear(a, "清空封面缓存？", "将删除 $n 张已缓存的封面。\n\n书架会重新解码封面（大库会慢一会儿）；源文件夹不在线时，这些封面暂时显示不出来。", "清空") {
+                CoverLoader.clear(a); buildCache(a, box); a.flash("封面缓存已清空")
+            }
         })
 
         // ---------- 阅读数据 ----------
@@ -666,7 +699,12 @@ object Pages {
         box.addView(UiKit.rowAction(a, R.drawable.ic_settings, "已记录进度",
             "${a.progressCount()} 本") {})
         box.addView(UiKit.rowAction(a, R.drawable.ic_settings, "清除全部阅读进度") {
-            Prefs.clearAllProgress(a); buildCache(a, box); a.refreshShelf(); a.flash("阅读进度已清除")
+            confirmClear(
+                a, "清除全部阅读进度？",
+                "将清掉 ${a.progressCount()} 本书的阅读位置。\n\n" +
+                    "清除后这些书都会从第 1 页开始（漫画文件、合集与标签不受影响）。",
+                "清除"
+            ) { Prefs.clearAllProgress(a); buildCache(a, box); a.refreshShelf(); a.flash("阅读进度已清除") }
         })
 
         // ---------- 汇总 ----------
@@ -696,6 +734,20 @@ object Pages {
 
     private fun dp(a: LibraryActivity, v: Int): Int = (v * a.resources.displayMetrics.density).toInt()
 
+    /**
+     * 清空/批量类操作的统一确认。
+     *
+     * 这些行在设置里看起来像"信息行"（右边显示计数与体积），点一下却会真删东西。
+     * 凡是**不可一键恢复**或**代价较大**的动作（离线副本、批量下载）都必须先问一句。
+     */
+    private fun confirmClear(a: LibraryActivity, title: String, message: String, okLabel: String, onOk: () -> Unit) {
+        androidx.appcompat.app.AlertDialog.Builder(a)
+            .setTitle(title)
+            .setMessage(message)
+            .setPositiveButton(okLabel) { _, _ -> onOk() }
+            .setNegativeButton("取消", null)
+            .show()
+    }
     // ================= 跨设备进度同步（P2-⑯） =================
 
     /**

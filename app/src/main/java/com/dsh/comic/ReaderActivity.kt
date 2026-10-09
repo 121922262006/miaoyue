@@ -759,6 +759,19 @@ class ReaderActivity : AppCompatActivity() {
         }
     }
 
+    /**
+     * 内存压力：把已解码的页面缓存放掉（磁盘/压缩包不受影响，重新解码即可）。
+     * 首页缓存有 [PageLoader.maxSize] 上限，但那是"正常情况"，系统喊内存紧张时应当更早让路。
+     */
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level == android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN ||
+            level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW
+        ) {
+            loader?.evictAll()
+        }
+    }
+
     override fun onDestroy() {
         super.onDestroy()
         statsTick?.cancel()

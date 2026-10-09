@@ -214,6 +214,26 @@ object CoverLoader {
     }
 
     /**
+     * 只删**超过 [days] 天**的封面（按文件修改时间）。
+     *
+     * ★ 2026-10-10（钉子）：自动清理的设置写的是"超过 N 天"，
+     *   但之前直接调 [clear] 把**所有**封面删了 —— 后果是整个书架的封面重新解码
+     *   （慢、耗电），而且源文件夹不在线（网盘/授权被回收）时封面直接消失。
+     */
+    fun deleteOlderThan(ctx: android.content.Context, days: Int): Int {
+        if (days <= 0) return 0
+        val cutoff = System.currentTimeMillis() - days * 86_400_000L
+        var n = 0
+        dir(ctx).listFiles()?.forEach {
+            if (it.isFile && it.lastModified() < cutoff && it.delete()) {
+                n++
+            }
+        }
+        if (n > 0) cache.evictAll()   // 磁盘变了，内存里那份也别留
+        return n
+    }
+
+    /**
      * 直接放一张现成的封面进磁盘缓存。
      * 用在导入场景：与其拿第一页顶替，不如用来源自带的那张封面图。
      * （存成 .png 名字，内容可以是 JPEG，BitmapFactory 按内容识别格式）

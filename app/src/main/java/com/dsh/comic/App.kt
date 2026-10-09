@@ -1,6 +1,8 @@
 package com.dsh.comic
 
 import android.app.Application
+import android.content.ComponentCallbacks2
+import android.content.res.Configuration
 
 /**
  * 进程级初始化。
@@ -18,5 +20,28 @@ class App : Application() {
         runCatching {
             if (Follow.list(this).isNotEmpty()) UpdateWorker.reschedule(this)
         }
+    }
+
+    /**
+     * 内存压力：把**内存里**的封面缓存放掉（磁盘缓存不动）。
+     *
+     * 之前全 App 都没处理 `onTrimMemory` —— 切到后台、或前台内存吃紧时，
+     * 那几十 MB 已解码的封面位图就一直占着，进程更容易被系统回收
+     * （用户回来时书架又要重新解码一遍，反而是双输）。
+     *
+     * `TRIM_MEMORY_UI_HIDDEN` 表示界面已不可见、`RUNNING_LOW/CRITICAL` 表示正在吃紧，
+     * 这两种情况都值得把缓存让出去。页面缓存由 ReaderActivity 自己处理。
+     */
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level == ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN ||
+            level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW
+        ) {
+            runCatching { CoverLoader.clear(null) }
+        }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
     }
 }
