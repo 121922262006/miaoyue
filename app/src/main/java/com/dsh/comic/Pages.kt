@@ -156,6 +156,13 @@ object Pages {
             "${Follow.list(a).size} 部 · 每 ${Prefs.followIntervalHours(a)} 小时") {
             Follow.showSettings(a)
         })
+        box.addView(UiKit.rowChevron(a, R.drawable.ic_download, "在线书更新",
+            if (!Prefs.onlineUpdateEnabled(a)) "已关闭"
+            else Prefs.onlineLastSummary(a).ifEmpty {
+                "${OnlineBooks.list(a).size} 部 · 每 ${Prefs.onlineUpdateIntervalHours(a)} 小时"
+            }) {
+            showOnlineUpdateDialog(a)
+        })
         box.addView(UiKit.rowChevron(a, R.drawable.ic_recent, "阅读统计", statsBrief(a)) {
             showStatsDialog(a)
         })
@@ -873,6 +880,78 @@ object Pages {
             loader.dismiss()
             if (msg.startsWith("连接成功")) Feedback.ok(a, msg, 26) else Feedback.err(a, msg, 30)
         }
+    }
+
+    // ================= 在线书更新检查 =================
+
+    /**
+     * 「在线书更新」设置：开关 + 间隔 + 立即检查 + 名单。
+     *
+     * 与追更页的区别：这里的书是**自动登记**的（你下载过章节的书），
+     * 所以主体是"有哪些书在盯着"，而不是"加/减关注"。
+     */
+    fun showOnlineUpdateDialog(a: LibraryActivity) {
+        val items = OnlineBooks.list(a)
+        val enabled = Prefs.onlineUpdateEnabled(a)
+        val intervals = intArrayOf(6, 12, 24, 48)
+        val labels = intervals.map { "${it} 小时" }
+        val cur = intervals.indexOf(Prefs.onlineUpdateIntervalHours(a)).coerceAtLeast(0)
+        val last = Prefs.onlineLastSummary(a)
+        val followNote = if (Follow.list(a).isNotEmpty()) {
+            "\n\n提示：手动「追更」的书由另一个名单单独管（设置里那行「追更」），互不干扰。"
+        } else ""
+
+        val msg = buildString {
+            append("你从在线源下载过章节的书会自动进这个名单，App 定期比对章节数，有新章就通知。\n")
+            append("不需要手动添加——下载过一次就算在意这本书。\n\n")
+            append(if (items.isEmpty()) "名单还是空的：去「在线漫画」里下载或打开任意一章就会自动登记。"
+            else "正在盯 ${items.size} 部：" + items.take(6).joinToString("、") { "《${it.title}》" } +
+                if (items.size > 6) "…等" else "")
+            if (last.isNotEmpty()) append("\n\n上次：$last")
+            append(followNote)
+        }
+
+        val dlg = androidx.appcompat.app.AlertDialog.Builder(a)
+            .setTitle("在线书更新（${items.size} 部）")
+            .setMessage(msg)
+            .setPositiveButton(if (enabled) "检查：开" else "检查：关") { _, _ ->
+                Prefs.setOnlineUpdateEnabled(a, !enabled)
+                OnlineUpdateWorker.reschedule(a)
+                Feedback.ok(a, if (!enabled) "已开启在线书更新检查" else "已关闭在线书更新检查", 20)
+            }
+            .setNeutralButton("立即检查") { _, _ -> checkOnlineNow(a) }
+            .setNegativeButton("间隔", null)
+            .create()
+        dlg.show()
+        // 间隔用单选项子菜单（和追更一致），点完刷新
+        dlg.getButton(androidx.appcompat.app.AlertDialog.BUTTON_NEGATIVE).setOnClickListener {
+            dlg.dismiss()
+            androidx.appcompat.app.AlertDialog.Builder(a)
+                .setTitle("检查间隔")
+                .setSingleChoiceItems(labels.toTypedArray(), cur) { d2, which ->
+                    Prefs.setOnlineUpdateIntervalHours(a, intervals[which])
+                    OnlineUpdateWorker.reschedule(a)
+                    Feedback.ok(a, "已改为每 ${intervals[which]} 小时检查", 20)
+                    d2.dismiss()
+                }
+                .setNegativeButton("取消", null)
+                .show()
+        }
+    }
+
+    /** 立即跑一次在线书更新检查（交给 WorkManager，不占当前页面）。 */
+    private fun checkOnlineNow(a: LibraryActivity) {
+        val n = OnlineBooks.list(a).size
+        if (n == 0) {
+            Feedback.info(a, "名单是空的：去「在线漫画」下载或打开一章就会自动登记", 26)
+            return
+        }
+        a.ensureNotify()
+        runCatching {
+            val req = androidx.work.OneTimeWorkRequest.Builder(OnlineUpdateWorker::class.java).build()
+            androidx.work.WorkManager.getInstance(a).enqueue(req)
+        }
+        Feedback.ok(a, "已在后台检查 $n 部，有新章会通知你", 24)
     }
 
     fun runSync(a: LibraryActivity) {

@@ -1,0 +1,132 @@
+package com.dsh.comic
+
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import androidx.work.Constraints
+import androidx.work.CoroutineWorker
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.WorkerParameters
+import com.dsh.comic.source.Book
+import java.util.concurrent.TimeUnit
+
+/**
+ * 在线书更新检查：替「你抓过章节的在线书」盯着有没有新章。
+ *
+ * 与 [UpdateWorker]（追更）的关系：**同一套机制、两个名单**。
+ * 追更管"我主动关注的"，这里管"我下载过的"（见 [OnlineBooks] 的说明）。
+ * 刻意分成两个 worker / 两个频道 / 两个间隔，用户能分别关：
+ * 有人只想要自己关注的，不想被"下载过的书"打扰。
+ *
+ * 只比对**章节总数**，不抓正文（同追更的取舍：省流量、失败面小）。
+ */
+class OnlineUpdateWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
+
+    override suspend fun doWork(): Result {
+        val ctx = applicationContext
+        if (!Prefs.onlineUpdateEnabled(ctx)) return Result.success()
+        val items = OnlineBooks.list(ctx)
+        if (items.isEmpty()) return Result.success()
+
+        val sources = SourceStore.list(ctx).associateBy { it.id }
+        val fresh = ArrayList<Pair<OnlineBooks.Item, Int>>()
+        // 最久没检查的优先 + 单轮上限（同 FollowPlan 的理由：防单轮 10 分钟超时 + 防饿死）
+        val batch = OnlineBooks.select(items, System.currentTimeMillis())
+        var checked = 0
+        for (it in batch) {
+            val src = sources[it.sourceId] ?: continue
+            if (!src.enabled) continue
+            val got = runCatching {
+                val (_, chapters) = SourceEngine.detail(src, Book(name = it.title, bookUrl = it.bookUrl))
+                chapters.size
+            }.getOrNull() ?: continue
+            checked++
+            val freshN = it.freshCount(got)
+            if (freshN > 0) fresh.add(it to freshN)
+            OnlineBooks.update(ctx, it.key, got, freshN)
+        }
+
+        // 回写摘要：设置页那行能看到"上次检查了几本、发现几本有更新"
+        runCatching {
+            val stamp = shortTime()
+            Prefs.setOnlineLastSummary(
+                ctx,
+                if (fresh.isEmpty()) "$stamp 检查 $checked 部 · 暂无新章"
+                else "$stamp 检查 $checked 部 · ${fresh.size} 部有新章"
+            )
+        }
+
+        if (fresh.isNotEmpty()) notifyUpdates(ctx, fresh)
+        return Result.success()
+    }
+
+    private fun shortTime(): String {
+        val fmt = java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.getDefault())
+        return fmt.format(java.util.Date())
+    }
+
+    private fun notifyUpdates(ctx: Context, fresh: List<Pair<OnlineBooks.Item, Int>>) {
+        val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            nm.createNotificationChannel(
+                NotificationChannel(CHANNEL, "在线书更新", NotificationManager.IMPORTANCE_DEFAULT).apply {
+                    description = "你下载过的在线漫画有新章节时提醒"
+                }
+            )
+        }
+        val title = if (fresh.size == 1) "《${fresh[0].first.title}》有新章" else "${fresh.size} 部在线漫画更新了"
+        val text = fresh.take(4).joinToString("\n") { (it, n) -> "《${it.title}》 +$n 章" } +
+            if (fresh.size > 4) "\n…还有 ${fresh.size - 4} 部" else ""
+
+        val open = PendingIntent.getActivity(
+            ctx, 0,
+            Intent(ctx, LibraryActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        val n = NotificationCompat.Builder(ctx, CHANNEL)
+            .setSmallIcon(R.drawable.ic_discover)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setContentIntent(open)
+            .setAutoCancel(true)
+            .build()
+        runCatching { nm.notify(NOTIFY_ID, n) }
+    }
+
+    companion object {
+        const val CHANNEL = "online_updates"
+        private const val NOTIFY_ID = 1002
+        private const val WORK_NAME = "online_update_check"
+
+        /** 按当前设置重新排期（改间隔/开关时调用）。关了就取消。 */
+        fun reschedule(ctx: Context) {
+            if (!Prefs.onlineUpdateEnabled(ctx)) {
+                cancel(ctx)
+                return
+            }
+            val interval = Prefs.onlineUpdateIntervalHours(ctx).coerceAtLeast(6).toLong()
+            val constraints = Constraints.Builder()
+                .setRequiredNetworkType(NetworkType.CONNECTED)
+                .build()
+            val req = PeriodicWorkRequestBuilder<OnlineUpdateWorker>(interval, TimeUnit.HOURS)
+                .setConstraints(constraints)
+                .build()
+            runCatching {
+                WorkManager.getInstance(ctx)
+                    .enqueueUniquePeriodicWork(WORK_NAME, ExistingPeriodicWorkPolicy.UPDATE, req)
+            }
+        }
+
+        fun cancel(ctx: Context) {
+            runCatching { WorkManager.getInstance(ctx).cancelUniqueWork(WORK_NAME) }
+        }
+    }
+}

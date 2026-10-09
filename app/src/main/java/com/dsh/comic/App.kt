@@ -20,6 +20,12 @@ class App : Application() {
         runCatching {
             if (Follow.list(this).isNotEmpty()) UpdateWorker.reschedule(this)
         }
+        // 在线书更新：名单非空且开关打开时才排（关了就不会自己冒出来）
+        runCatching {
+            if (Prefs.onlineUpdateEnabled(this) && OnlineBooks.list(this).isNotEmpty()) {
+                OnlineUpdateWorker.reschedule(this)
+            }
+        }
     }
 
     /**

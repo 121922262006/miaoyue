@@ -1059,6 +1059,15 @@ class OnlineActivity : AppCompatActivity() {
                 }
             }
             jobs.joinAll()
+            // 自动登记：下载过章节 = 用户在意这本书 → 替他把新章盯着（见 OnlineBooks）
+            runCatching {
+                val cachedNow = chapters.count { SourceEngine.originOf(s, it.url) in cachedOrigins }
+                OnlineBooks.register(
+                    this@OnlineActivity, s.id, book.bookUrl, book.name, book.coverUrl,
+                    chapterCount = chapters.size, cachedCount = cachedNow,
+                )
+                OnlineUpdateWorker.reschedule(this@OnlineActivity)
+            }
             withContext(Dispatchers.Main) {
                 // 重新渲染详情：这样「下载未读（N）」的计数和每行的「已缓存」都同步刷新
                 renderDetail(s, book, chapters)
@@ -1093,6 +1102,15 @@ class OnlineActivity : AppCompatActivity() {
                     Feedback.err(this@OnlineActivity, "这一章没能落盘", 20)
                 } else {
                     cachedOrigins = cachedOrigins + origin
+                    // 自动登记（同批量下载）：抓过一章就算"在意这本书"，替他盯着新章
+                    runCatching {
+                        val cachedNow = detailChapters.count { SourceEngine.originOf(s, it.url) in cachedOrigins }
+                        OnlineBooks.register(
+                            this@OnlineActivity, s.id, book.bookUrl, book.name, book.coverUrl,
+                            chapterCount = detailChapters.size, cachedCount = cachedNow,
+                        )
+                        OnlineUpdateWorker.reschedule(this@OnlineActivity)
+                    }
                     Feedback.ok(this@OnlineActivity, "已收进喵阅：${e.title}", 20)
                     openCached(e)
                 }

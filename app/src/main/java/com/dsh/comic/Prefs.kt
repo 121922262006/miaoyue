@@ -356,6 +356,20 @@ object Prefs {
     fun followWifiOnly(c: Context): Boolean = sp(c).getBoolean(K_FOLLOW_WIFI, false)
     fun setFollowWifiOnly(c: Context, v: Boolean) { sp(c).edit().putBoolean(K_FOLLOW_WIFI, v).apply() }
 
+    // ---- 在线书更新检查（自动登记已入库的在线书；与追更各有各的开关/间隔）----
+
+    /** 是否开启「在线书更新检查」。默认**开**：自动登记的书本来就少，替用户盯着更省心。 */
+    fun onlineUpdateEnabled(c: Context): Boolean = sp(c).getBoolean(K_ONLINE_UPDATE, true)
+    fun setOnlineUpdateEnabled(c: Context, v: Boolean) { sp(c).edit().putBoolean(K_ONLINE_UPDATE, v).apply() }
+
+    /** 在线书更新检查间隔（小时）；默认 24（比追更更省，防封）。 */
+    fun onlineUpdateIntervalHours(c: Context): Int = sp(c).getInt(K_ONLINE_INTERVAL, 24)
+    fun setOnlineUpdateIntervalHours(c: Context, v: Int) { sp(c).edit().putInt(K_ONLINE_INTERVAL, v).apply() }
+
+    /** 上次在线书更新检查的结果摘要（设置页那行显示用）。 */
+    fun onlineLastSummary(c: Context): String = sp(c).getString(K_ONLINE_SUMMARY, "") ?: ""
+    fun setOnlineLastSummary(c: Context, v: String) { sp(c).edit().putString(K_ONLINE_SUMMARY, v).apply() }
+
     // ---- 阅读统计 ----
     /** 某天的阅读秒数（key 形如 `stat_sec_20261009`）。 */
     fun addReadingSeconds(c: Context, day: String, seconds: Long) {
@@ -427,6 +441,9 @@ object Prefs {
     private const val K_SYNC_LAST = "sync_last_at"
     private const val K_FOLLOW_INTERVAL = "follow_interval_hours"
     private const val K_FOLLOW_WIFI = "follow_wifi_only"
+    private const val K_ONLINE_UPDATE = "online_update_enabled"
+    private const val K_ONLINE_INTERVAL = "online_update_interval_hours"
+    private const val K_ONLINE_SUMMARY = "online_update_summary"
     private const val K_STATUSBAR = "reader_show_statusbar"
     private const val K_INDICATOR = "reader_show_indicator"
 

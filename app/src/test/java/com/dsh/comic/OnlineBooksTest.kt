@@ -1,0 +1,92 @@
+package com.dsh.comic
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * 在线书更新检查的纯逻辑。
+ *
+ * 这里不碰 Context（[OnlineBooks] 的 list/save 需要文件系统），只测两件容易写错的判断：
+ * ① 一轮跑哪些书（防单轮超时 + 防饿死，同 [FollowPlan] 的思路）；
+ * ② 「比上次多几章」——把"第一次检查"和"有更新"分清楚，别刚登记就报"更新了全部章"。
+ */
+class OnlineBooksTest {
+
+    private fun item(key: String, lastCheckAt: Long, lastCount: Int = -1) = OnlineBooks.Item(
+        key = key,
+        sourceId = "src",
+        bookUrl = "http://x/$key",
+        title = key,
+        lastCount = lastCount,
+        lastCheckAt = lastCheckAt,
+    )
+
+    // ---------- 单轮选谁 ----------
+
+    @Test
+    fun stalestGoFirst() {
+        val items = listOf(item("新", 9000), item("最旧", 1000), item("中间", 5000))
+        assertEquals(listOf("最旧", "中间", "新"), OnlineBooks.select(items, 10_000).map { it.title })
+    }
+
+    @Test
+    fun neverCheckedCountsAsStalest() {
+        val items = listOf(item("检查过", 9000), item("没检查过", 0))
+        assertEquals(listOf("没检查过", "检查过"), OnlineBooks.select(items, 10_000).map { it.title })
+    }
+
+    @Test
+    fun batchIsCapped() {
+        val items = (1..100).map { item("书$it", it.toLong()) }
+        val batch = OnlineBooks.select(items, 10_000)
+        assertEquals(OnlineBooks.MAX_PER_RUN, batch.size)
+        assertEquals("书1", batch.first().title)
+
+        val after = items.map { if (it.title in batch.map { b -> b.title }) it.copy(lastCheckAt = 10_000) else it }
+        val second = OnlineBooks.select(after, 10_000)
+        assertEquals(25, second.size)
+        assertEquals("书26", second.first().title)
+    }
+
+    @Test
+    fun intervalSkipsJustChecked() {
+        val items = listOf(item("刚查过", 9_900), item("很久没查", 1_000))
+        assertEquals(listOf("很久没查"), OnlineBooks.select(items, 10_000, minIntervalMs = 5_000).map { it.title })
+    }
+
+    @Test
+    fun zeroCapYieldsNothing() {
+        assertTrue(OnlineBooks.select(listOf(item("a", 0)), 10_000, maxPerRun = 0).isEmpty())
+    }
+
+    @Test
+    fun emptyIsFine() {
+        assertTrue(OnlineBooks.select(emptyList(), 10_000).isEmpty())
+    }
+
+    // ---------- 新章判定 ----------
+
+    @Test
+    fun firstCheckIsBaselineNotAnUpdate() {
+        // lastCount = -1（没检查过）：哪怕源说有 100 章，也不算"更新了 100 章"
+        assertEquals(0, item("x", 0, lastCount = -1).freshCount(100))
+    }
+
+    @Test
+    fun moreChaptersIsAnUpdate() {
+        assertEquals(3, item("x", 0, lastCount = 10).freshCount(13))
+    }
+
+    @Test
+    fun sameOrFewerIsNotAnUpdate() {
+        assertEquals(0, item("x", 0, lastCount = 10).freshCount(10))
+        // 源偶尔会"变少"（下架章节/改规则），不该报负数更新
+        assertEquals(0, item("x", 0, lastCount = 10).freshCount(8))
+    }
+
+    @Test
+    fun keyIsStableAcrossSourceAndUrl() {
+        assertEquals("s1|http://a/b", OnlineBooks.Item.keyOf("s1", "http://a/b"))
+    }
+}
