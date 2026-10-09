@@ -183,7 +183,6 @@ class LibraryActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
         // 暗黑模式（-1 跟随系统 / 0 关 / 1 开）
         when (Prefs.darkMode(this)) {
             1 -> androidx.appcompat.app.AppCompatDelegate.setDefaultNightMode(
@@ -277,6 +276,7 @@ class LibraryActivity : AppCompatActivity() {
         DownloadQueue.attach(this, lifecycleScope)
         // 跨设备进度同步（P2-⑯）：启动时静默同步一次。
         // 失败不打扰用户（多设备用户不上心手动点，但网络/网盘抽风也不该弹错）。
+
         if (Prefs.syncAuto(this) && SyncEngine.configured(this)) {
             lifecycleScope.launch {
                 val r = withContext(Dispatchers.IO) {

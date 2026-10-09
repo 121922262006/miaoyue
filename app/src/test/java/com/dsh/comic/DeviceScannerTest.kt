@@ -75,15 +75,28 @@ class DeviceScannerTest {
         assertEquals(1, DeviceScanner.scanRoots(listOf(root)).size)
     }
 
+
     @Test
-    fun aFolderWithImagesAndSubdirsRecursesInstead() {
-        // 同时有图片和子目录 → 一律往下钻（宁可多扫出几本，也不能把整棵子树吞掉）
+    fun realBookWithASmallSubdirIsStillOneBook() {
+        // ★ 修"吞掉子树"那个 bug 时**差点引入的回归**：真漫画目录常带 `特典/`、`scans/`
+        //   这类小子目录。如果简单改成"有子目录就往下钻"，整本书会被弄丢
+        //   （父目录 200 张图被忽略，子目录又不满 8 张 → 什么都不剩）。
         val root = tmp.newFolder("root")
-        val mixed = images(File(root, "Mixed"), 10)
-        images(File(mixed, "Inner"), 12)
+        val book = images(File(root, "真漫画"), 200)
+        images(File(book, "特典"), 3)
+        File(book, "info.txt").writeText("x")
         val found = DeviceScanner.scanRoots(listOf(root))
         assertEquals(1, found.size)
-        assertEquals("Inner", found[0].title)
+        assertEquals("真漫画", found[0].title)
+        assertEquals(200, found[0].pageCount)
+    }
+
+    @Test
+    fun subdirThatIsItselfABookWins() {
+        val root = tmp.newFolder("root")
+        val outer = images(File(root, "外层"), 20)
+        images(File(outer, "内层真漫画"), 50)
+        assertEquals(listOf("内层真漫画"), DeviceScanner.scanRoots(listOf(root)).map { it.title })
     }
 
     @Test

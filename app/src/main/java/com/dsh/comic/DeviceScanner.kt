@@ -141,6 +141,27 @@ object DeviceScanner {
         return out.sortedWith { a, b -> NaturalOrder.compare(a.title, b.title) }
     }
 
+    /**
+     * 子目录里有没有"自己就像一本书"的（直接装着 ≥ [MIN_IMAGES_FOLDER] 张图）。
+     *
+     * 用来决定"当前目录算一本"还是"让位给子目录"：只看图片数会把整棵子树吞掉，
+     * 只看"有没有子目录"又会把带 `特典/` 的真漫画弄丢。这个判断是两者的折中，
+     * 成本只是对每个子目录列一次目录。
+     */
+    private fun hasBookLikeSubdir(subDirs: List<File>): Boolean {
+        for (d in subDirs) {
+            var n = 0
+            for (f in safeList(d)) {
+                val name = f.name ?: continue
+                if (f.isDirectory) continue
+                if (name.startsWith(".")) continue
+                if (LibraryScanner.kindOf(name) == null && ZipArchive.isImage(name)) n++
+                if (n >= MIN_IMAGES_FOLDER) return true
+            }
+        }
+        return false
+    }
+
     private fun walk(
         dir: File, depth: Int, maxDepth: Int,
         out: MutableList<Found>, seen: HashSet<String>,
@@ -197,14 +218,16 @@ object DeviceScanner {
             }
         }
 
-        if (images >= MIN_IMAGES_FOLDER && subDirs.isEmpty()) {
+        if (images >= MIN_IMAGES_FOLDER && !hasBookLikeSubdir(subDirs)) {
             // 直接装着图片 → 算一本，不再往里钻
             //
-            // ★ 2026-10-10（钉子）：**必须要求"没有子目录"**。
-            //   原实现只看图片数，于是「根目录里有 8 张散图 + 若干本漫画子目录」时，
-            //   根目录会被判成一本，然后**停止递归** —— 用户的现象就是
-            //   "我明明有一堆漫画，扫出来只剩一个名字叫迅雷下载的东西"。
-            //   单测 `looseImagesDoNotSwallowRealBooksBelow` 钉住这个场景。
+            // ★ 2026-10-10（钉子）：判定条件里加了 `!hasBookLikeSubdir(subDirs)`。
+            //   原实现只看图片数就判定成一本并**停止递归**，于是
+            //   「根目录里有 8 张散图 + 若干本漫画子目录」时，根目录会吞掉整棵子树 ——
+            //   用户的现象是"我明明有一堆漫画，扫出来只剩一个叫迅雷下载的东西"。
+            //   ⚠ 但也不能简单地改成"有子目录就递归"：真漫画目录常常带着一个
+            //   `特典/`、`scans/` 之类的小子目录，那样会把整本书弄丢。
+            //   所以只在"子目录本身像一本书"时才让位给它。
             if (seen.add(dir.absolutePath)) {
                 onProgress("发现 ${dir.name}")
                 out.add(Found(dir, dir.name, Comic.Kind.FOLDER, 0, images))

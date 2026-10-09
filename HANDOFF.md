@@ -564,6 +564,36 @@ git 把消息的每个词当成了 pathspec（报 `pathspec 'Keystore' did not m
 必须 `assembleDebug` + `install` 之后再做；这类假失败/假通过最容易浪费时间。
 
 ---
+### 34. 华为 EMUI：`input swipe` 被禁、日志缓冲只有 256 KiB（2026-10-10）
+
+- `adb shell input swipe` → `SecurityException: Injecting to another application requires INJECT_EVENTS permission`
+  （`input tap` 却正常，`input roll` 也不行）。长列表/需要滚动的 UI 验证在华为上做不了。
+- App 日志会被系统噪声几秒内挤出环形缓冲，看起来像"没打日志"。
+  先 `adb shell logcat -G 8M` 扩容，再复现 → 日志就稳定了。
+
+**通用经验**：把"这台设备能不能做 UI 自动化"当成**前置假设去验证**，别默认和模拟器一样。
+
+---
+
+### 35. 外部改 SharedPreferences 在华为上不生效（2026-10-10）
+
+**做法**：`run-as` 把配置写进 App 的 `shared_prefs/*.xml`，冷启动 App 让它读取。
+**结果**：App 读到的仍是旧值 —— 用文件探针证明 `dataDir`/`spFile`/`spKeys` 全对，就是那个键读出空串；
+即使 `am force-stop` 后再 `am start -W`（报告 COLD）也一样。
+
+**教训**：**"注入配置"这条快捷路径不要当成通用手段**。验证"配置类功能"要用 App 自己的 UI
+（配置界面本身就是被测对象的一部分）；外部注入只适合做**只读观测**。
+
+---
+
+### 36. Android 的空字符串 prefs 是开闭标签形态（2026-10-10）
+
+`<string name="k"></string>`（空串）≠ `<string name="k" value="" />`。
+自写脚本若只匹配自闭合标签，就会**追加重复键**而不是替换 —— 而 Android 对重复键的取值行为
+不是你能依赖的东西，于是出现"我明明写了值，App 读到空"这种极难排查的现象。
+`tools/set_pref.py` 现已两种形态都匹配，并在替换时清理历史重复键。
+
+---
 ## 六、真机测试手册
 
 **设备**：华为 JLN-AL00（Android 12 / API 31 / 1080×2388 / density 480），序列号 `2HMYD22331403589`
@@ -690,6 +720,41 @@ App 里填 `http://127.0.0.1:8081`（真机同 LAN 时用电脑的内网 IP；�
 
 ---
 
+### ✅ 已做：真机验证（2026-10-10，华为 JLN-AL00）
+
+#### 大图内存（真机数据，heap growth limit **384 MB**）
+
+| 场景 | 结果 |
+|---|---|
+| 8000×12000 扫描页 · 默认档 | native 80 MB / PSS 172 MB |
+| 8000×12000 扫描页 · **原图档** | native **36 MB** / PSS 116 MB，日志 `大图降级解码 sample=4 ≈22MB` |
+
+修复前这个档位要解出 **384 MB** —— 正好等于这台机器的堆增长上限，几乎必被 LMK 杀掉。
+现在真机上稳定在 36 MB。压测素材已清理，书架恢复到测试前的 43 本，`sources.json` md5 未变。
+
+#### ⚠ 华为 EMUI 上做自动化验证的三个坑（都实际卡过）
+
+1. **`input swipe` 被禁**：报 `Injecting to another application requires INJECT_EVENTS permission`
+   → 只能 `input tap`；需要滚动/长列表的验证在华为上做不了（`input roll` 也不行）。
+2. **应用日志缓冲只有 256 KiB**：机器日志噪声极大，App 的日志几秒就被挤掉，看起来像"没打日志"。
+   解决：`adb shell logcat -G 8M` 把环形缓冲调大，再 `logcat -c` + 复现。
+3. **外部改 SharedPreferences 在这台机器上不生效**（本次最大的时间坑）：
+   用 `run-as` 把配置写进 `shared_prefs/comic_reader.xml`，App 冷启动后读到的仍是旧值
+   （用"文件探针"证明：`dataDir`、`spFile`、`spKeys=55` 都对，就是那个键读出空串）。
+   结论：**这台设备上"注入 prefs"这条验证路径不可靠**，要验证"配置类"功能必须走 App 自己的 UI。
+
+> 由此也修正了上一轮的一个错误结论：模拟器上"预置同步配置读不到、以为是对话框把空值写回去了" ——
+> 真正的原因是 `tools/set_pref.py` 只匹配自闭合标签，而 **Android 写空串用的是
+> `<string name="k"></string>` 这种开闭形态**，于是脚本没替换、而是**追加了重复键**。
+> 脚本已修（两种形态都匹配 + 清理重复键）。
+
+#### 状态
+
+- 手机：0.9.0，书架 43 本，`sources.json` md5 `6d331ddc8e45ea77d2c2e3743bcbde41` 未变
+- 跨设备同步与凭据加密：**端到端已在模拟器验证**（上传/合并双向/换机守卫/明文迁移）；
+  手机上的"配置"环节需要用户在 App 设置里手动填一次（外部注入不可靠，见上）
+
+---
 ### ✅ 已做：凭据加密（2026-10-10，0.9.0）
 
 WebDAV 密码原先**明文**存在 `shared_prefs/comic_reader.xml`。三条真实泄露路径：
