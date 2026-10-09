@@ -512,6 +512,47 @@ AniList 却"成功但为空"——看起来像两个源都不认识这本书。
 尤其是配置文件与脚本本身。
 
 ---
+### 29. Kotlin 的块注释**会嵌套**（2026-10-10）
+
+**现象**：`SecretStore.kt` 编译报 `Unclosed comment`（指向文件末尾），连带 `Prefs.kt` 报 `Unresolved reference`。
+**根因**：KDoc 里写了一行路径 `` `/data/data/<pkg>/shared_prefs/*.xml` `` —— 其中的 `/*` 打开了
+**嵌套块注释**，而 Kotlin 的块注释是可以嵌套的，于是它一直没闭合，把后面整个文件吞了。
+**修复**：注释里避免出现 `/*`（改写成"应用私有目录里的 shared_prefs XML"）。
+
+**通用经验**：在 KDoc 里贴**路径、glob、正则**时要小心 `/*` 与 `*/`。报错指向文件末尾时，
+先往上找"谁开了个注释没关"。
+
+---
+
+### 30. 纯逻辑别依赖 Android API——单测里它们是桩（2026-10-10）
+
+`SecretEnvelope` 一开始用 `android.util.Base64` 做编码，结果 JVM 单测里它返回 null / 抛 "Stub!"。
+改成**自己写的十六进制**（40 行，显然正确，还能用已知向量断言 `"hello" → 68656c6c6f`）。
+同理：`android.graphics.*`、`android.text.*` 都不该出现在可单测的模块里。
+
+---
+
+### 31. 从"被管道驱动"的环境跑 Gradle：守护进程会拖住调用方（2026-10-10）
+
+**现象**：门禁脚本本身在终端里跑 2~8 秒就结束；但从自动化（CI / 脚本 / Agent）里
+`pwsh -File gate.ps1 | Select-Object ...` 调用时，**永远不返回**。
+**根因**：Gradle 拉起的**守护进程**继承了调用方的 stdout 句柄，上游等不到 EOF 就一直挂着。
+另外 `Start-Process -Wait` 等的是**整棵进程树**，而守护进程长期存活 → 同样永不返回。
+**可行写法**：`Start-Process -FilePath gradle.bat -NoNewWindow -PassThru -RedirectStandardOutput <文件> -RedirectStandardError <文件>`
+然后**只** `$proc.WaitForExit()`（等客户端，不等树）。
+
+**通用经验**：任何"启动常驻后台进程"的工具，在 hook/CI 里都要显式重定向 stdout/stderr，
+否则"命令跑完了但调用方不返回"会非常难查。
+
+---
+
+### 32. `Start-Process` 不会替你给参数加引号（2026-10-10）
+
+用 `Start-Process git -ArgumentList @('commit','-m','带 空格 的消息')` 时，参数被**拆成多个**，
+git 把消息的每个词当成了 pathspec（报 `pathspec 'Keystore' did not match`）。
+**修复**：提交信息写进文件，用 `git commit -F <文件>`（也顺便避免中文/换行的引号问题）。
+
+---
 ## 六、真机测试手册
 
 **设备**：华为 JLN-AL00（Android 12 / API 31 / 1080×2388 / density 480），序列号 `2HMYD22331403589`
@@ -638,6 +679,30 @@ App 里填 `http://127.0.0.1:8081`（真机同 LAN 时用电脑的内网 IP；�
 
 ---
 
+### ✅ 已做：凭据加密（2026-10-10，0.9.0）
+
+WebDAV 密码原先**明文**存在 `shared_prefs/comic_reader.xml`。三条真实泄露路径：
+
+1. **系统云备份**：manifest 里 `allowBackup="true"` → 换机恢复 / `adb backup` 会把明文带走；
+2. **我们自己的「整库备份」**：`Backup.exportJson` 是把 SharedPreferences **整个导出**成 JSON 的，
+   用户很可能把备份丢网盘或发给自己 —— 密码就跟着跑了；
+3. **root / 开过 USB 调试的手机**：应用私有目录里的 XML 明文可读。
+
+修法（`SecretStore.kt`）：
+
+- Android Keystore 生成**不可导出**的 AES 密钥，AES-GCM 加密（随机 IV，`setUserAuthenticationRequired(false)`
+  因为启动时会静默同步，不能弹指纹）；
+- `SecretEnvelope` 定义**三态**存储格式：`enc:v1:<hex>` / `plain:<明文>`（API<23 无 Keystore 时退化）/
+  无前缀（迁移前的旧明文）。分不清这三态就会出现"把密文当明文再加密一遍"的事故；
+- `Prefs.syncPass` 读取时**自动迁移**：老用户什么都不用做；
+- **换设备后必然解不开**（Keystore 密钥设备绑定）—— 这时 `syncPass` 返回空、
+  `Prefs.syncPassUnreadable` 为真、同步引擎给出**明确提示**（而不是让它去报 401 说是"地址不可写"）；
+- 于是**备份文件里只有密文**，换台手机解不开 —— 这正是想要的效果：凭据不跟着备份跑。
+
+单测：`SecretEnvelopeTest` 7 项（十六进制往返、三态识别、坏数据必须抛而不是返回垃圾、前缀不能撞车）。
+⚠ **设备验证待补**：Keystore 加解密与迁移路径需要真机/模拟器（当时 MuMu 未运行、手机未连接）。
+
+---
 ### ✅ 已做：提交前门禁 + 大图内存压测（2026-10-10，0.9.0）
 
 #### 提交前门禁
