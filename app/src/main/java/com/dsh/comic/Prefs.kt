@@ -22,6 +22,7 @@ object Prefs {
     private const val K_LASTCLEAN = "last_clean_at"
     private const val K_ONBOARD = "onboarded"
     private const val K_PPCAT_CLEAN = "ppcat_clean_after_import"
+    private const val K_NOTIFY_ASKED = "notify_permission_asked"
     private const val K_HEALTH_KEY = "source_health_keyword"
 
     // 排序模式
@@ -481,6 +482,16 @@ object Prefs {
     /** 从皮皮猫导入后，是否顺手清掉那边的源缓存（省一半空间） */
     fun ppcatClean(c: Context): Boolean = sp(c).getBoolean(K_PPCAT_CLEAN, false)
     fun setPpcatClean(c: Context, v: Boolean) { sp(c).edit().putBoolean(K_PPCAT_CLEAN, v).apply() }
+
+    /**
+     * 是否已经为"追更通知"申请过一次权限。
+     *
+     * 为什么要记：Android 13+ 的运行时权限，系统只愿意弹一次窗；
+     * 用户点过"不允许"之后再申请会**静默返回拒绝**（用户看不到任何反应）。
+     * 记下来就能在第二次起改成"引导去系统设置"，而不是假装又申请了一次。
+     */
+    fun notifyAsked(c: Context): Boolean = sp(c).getBoolean(K_NOTIFY_ASKED, false)
+    fun setNotifyAsked(c: Context, v: Boolean) { sp(c).edit().putBoolean(K_NOTIFY_ASKED, v).apply() }
 
     /** 书源体检用的搜索关键词（随便一个有结果的书名即可）。 */
     fun healthKeyword(c: Context): String = sp(c).getString(K_HEALTH_KEY, "漫画") ?: "漫画"

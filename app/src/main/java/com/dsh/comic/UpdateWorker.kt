@@ -36,7 +36,11 @@ class UpdateWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
 
         val sources = SourceStore.list(ctx).associateBy { it.id }
         val fresh = ArrayList<Pair<Follow.Item, Int>>()   // 有更新的：(条目, 新增数)
-        for (it in items) {
+        // ★ 每轮只跑一批（最久没检查的优先）：WorkManager 给单个 worker 的上限是 10 分钟，
+        //   原来"全部条目挨个请求"在名单大时会跑到一半被掐断，后面的书**永远不检查**，
+        //   而且用户只看到"有的书会提醒、有的一直不提醒"。
+        val batch = FollowPlan.select(items, System.currentTimeMillis())
+        for (it in batch) {
             val src = sources[it.sourceId] ?: continue
             if (!src.enabled) continue
             val got = runCatching {

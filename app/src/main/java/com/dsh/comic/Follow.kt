@@ -163,7 +163,7 @@ object Follow {
             .setTitle("追更（${items.size} 部）")
             .setMessage(
                 "按固定间隔静默比对章节数，有新章才通知。\n" +
-                    "低频是刻意的：目标站按 IP 限速，追更没必要高频打扰源站。\n\n$lastText"
+                    "低频是刻意的：目标站按 IP 限速，追更没必要高频打扰源站。\n\n$lastText" + notifyNote(a)
             )
             .setSingleChoiceItems(labels, cur) { d, which ->
                 Prefs.setFollowIntervalHours(a, intervals[which])
@@ -181,6 +181,13 @@ object Follow {
             .show()
     }
 
+    /** 追更页里那句"通知没开"的提醒（没开才显示，开了不啰嗦）。 */
+    private fun notifyNote(a: android.app.Activity): String {
+        val enabled = androidx.core.app.NotificationManagerCompat.from(a).areNotificationsEnabled()
+        val action = NotifyGate.plan(android.os.Build.VERSION.SDK_INT, enabled, mayAsk = !Prefs.notifyAsked(a))
+        return if (action == NotifyGate.Action.NONE) "" else "\n\n⚠ ${NotifyGate.hint(action)}（点「立即检查」会帮你处理）"
+    }
+
     /** 立即跑一次检查（交给 WorkManager，不占当前页面）。 */
     fun checkNow(a: android.app.Activity) {
         val items = list(a)
@@ -188,6 +195,8 @@ object Follow {
             Feedback.info(a, "追更名单是空的：在在线漫画详情页点「追更」", 26)
             return
         }
+        // 先确保通知能发出来：否则"检查完了但什么都没提醒"，用户会以为功能坏了
+        (a as? LibraryActivity)?.ensureNotify()
         runCatching {
             val req = androidx.work.OneTimeWorkRequest.Builder(UpdateWorker::class.java).build()
             androidx.work.WorkManager.getInstance(a).enqueue(req)
@@ -203,6 +212,8 @@ object Follow {
         } else {
             add(a, sourceId, bookUrl, title, coverUrl, chapterCount)
             UpdateWorker.reschedule(a)
+            // 刚订阅就是"最需要通知"的时刻：这时把权限要到，别等第一次检查才发现发不出通知
+            (a as? LibraryActivity)?.ensureNotify()
             Feedback.ok(a, "已追更《$title》，有新章会通知", 22)
         }
     }

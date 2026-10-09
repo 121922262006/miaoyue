@@ -116,6 +116,62 @@ class LibraryActivity : AppCompatActivity() {
         }
     }
 
+    /**
+     * 追更通知权限（Android 13+ 必需）。
+     *
+     * ★ 2026-10-10（钉子）：清单里声明了 POST_NOTIFICATIONS，但代码从不申请也不检查 ——
+     *   13+ 上没授权时通知会被**静默丢弃**："追更"永远不提醒，用户只以为功能坏了。
+     *   13 以下没有这个运行时权限，关掉通知只能去系统设置，所以走 [NotifyGate] 分流。
+     */
+    private val notifyPermLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            Feedback.ok(this, "已开启通知：追更发现新章会提醒你", 22)
+        } else {
+            android.app.AlertDialog.Builder(this)
+                .setTitle("通知还是关着的")
+                .setMessage("不给通知权限的话，追更发现新章也不会提醒你。\n\n去系统设置的「应用 → 喵阅 → 通知」里打开。")
+                .setPositiveButton("去设置") { _, _ -> openNotificationSettings() }
+                .setNegativeButton("先不用", null)
+                .show()
+        }
+    }
+
+    /** 追更（或点「立即检查」）时调用：确保通知真的能发出来。 */
+    fun ensureNotify() {
+        val enabled = androidx.core.app.NotificationManagerCompat.from(this).areNotificationsEnabled()
+        when (NotifyGate.plan(android.os.Build.VERSION.SDK_INT, enabled, mayAsk = !Prefs.notifyAsked(this))) {
+            NotifyGate.Action.NONE -> Feedback.ok(this, "通知正常：有新章会提醒你", 20)
+            NotifyGate.Action.REQUEST -> {
+                Prefs.setNotifyAsked(this, true)
+                notifyPermLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+            }
+            NotifyGate.Action.OPEN_SETTINGS -> {
+                Feedback.info(this, NotifyGate.hint(NotifyGate.Action.OPEN_SETTINGS), 78)
+                openNotificationSettings()
+            }
+        }
+    }
+
+    /**
+     * 跳去系统的通知开关。
+     *
+     * ★ 2026-10-10（钉子）：原本用 `ACTION_APP_NOTIFICATION_SETTINGS`（直达通知页，主流 ROM 上最好）。
+     *   实测 MuMu 的 Android 12 镜像上这个 action **能解析、却打不开**（点了没反应，也不报错）——
+     *   用户以为"去设置"坏了。`ACTION_APPLICATION_DETAILS_SETTINGS`（应用详情页，通知开关就在里面）
+     *   在各家 ROM 上都稳定可用，所以改用它：**多一次点击，换"一定打得开"**。
+     *   同时把落点写进提示文案，用户知道该点哪里。
+     */
+    private fun openNotificationSettings() {
+        val detail = Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+            .setData(android.net.Uri.fromParts("package", packageName, null))
+        val ok = runCatching { startActivity(detail); true }.getOrDefault(false)
+        if (!ok) {
+            // 连应用详情页都打不开（极少数定制 ROM）：至少告诉用户手该往哪点
+            Feedback.err(this, "打不开系统设置，请手动进 设置 → 应用 → 喵阅 → 通知", 30)
+        }
+    }
     private val openBackup = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@registerForActivityResult
         val loader = Feedback.loading(this, "正在恢复…")
@@ -218,6 +274,16 @@ class LibraryActivity : AppCompatActivity() {
             Prefs.setLastClean(this, now)
         }
 
+        // 追更通知的可诊断状态：Android 13+ 没授权时通知会被静默丢弃，
+        // 出了问题（"追更从不提醒"）总得有个地方能看出"App 认为通知是开还是关"。
+        runCatching {
+            val nm = androidx.core.app.NotificationManagerCompat.from(this)
+            android.util.Log.i(
+                "MiaoYue",
+                "diag notify enabled=${nm.areNotificationsEnabled()} sdk=${android.os.Build.VERSION.SDK_INT} " +
+                    "asked=${Prefs.notifyAsked(this)}"
+            )
+        }
         grid = findViewById(R.id.grid)
         empty = findViewById(R.id.empty)
         subtitle = findViewById(R.id.subtitle)
