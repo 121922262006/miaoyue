@@ -331,6 +331,11 @@ class LibraryActivity : AppCompatActivity() {
         findViewById<ImageButton>(R.id.btn_view).setOnClickListener {
             Feedback.pressEffect(it); cycleSpan()
         }
+        // 书源入口：从设置→更多里提出来，放在书架工具栏（对应皮皮猫「发现」页聚合书源入口的思路）
+        findViewById<ImageButton>(R.id.btn_discover).setOnClickListener {
+            Feedback.pressEffect(it)
+            startActivity(android.content.Intent(this, OnlineActivity::class.java))
+        }
 
         findViewById<View>(R.id.tab_all).setOnClickListener { setShelfTab(FILTER_ALL) }
         findViewById<View>(R.id.tab_recent).setOnClickListener { setShelfTab(FILTER_RECENT) }
@@ -401,9 +406,36 @@ class LibraryActivity : AppCompatActivity() {
 
         diagnoseStorageAccess()
 
+        // 源订阅：启动时静默检查新版本（一天最多一次；只拉 meta、不自动应用）。
+        // 放在页面就绪之后跑，失败静默，绝不阻塞启动。
+        maybeCheckSourceRepos()
+
         // 首次使用：三步引导
         if (!Prefs.onboarded(this)) {
             showOnboarding()
+        }
+    }
+
+    /**
+     * 源订阅启动检查：只拉 meta 比版本，发现更新就**提示用户去手动更新**。
+     *
+     * 刻意不自动应用：改源规则 = 改变抓取行为，得用户自己拍板（同 ppcat/ruleAuto 语义）。
+     */
+    private fun maybeCheckSourceRepos() {
+        if (!Prefs.repoAutoCheck(this)) return
+        val subs = SourceSubs.all(this)
+        val now = System.currentTimeMillis()
+        if (!SourceRepoCheck.shouldRun(subs, Prefs.repoCheckAt(this), now)) return
+        lifecycleScope.launch {
+            val fresh = runCatching { SourceRepoCheck.run(this@LibraryActivity) }.getOrDefault(emptyList())
+            if (fresh.isEmpty()) return@launch
+            val n = fresh.size
+            val names = fresh.take(3).joinToString("、") { it.repo }
+            Feedback.info(
+                this@LibraryActivity,
+                "有 $n 个源订阅可更新（$names${if (n > 3) "…" else ""}）\n去 在线漫画 → ⋮ → 检查更新",
+                32
+            )
         }
     }
 

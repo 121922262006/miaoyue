@@ -304,6 +304,16 @@
             android:contentDescription="视图"
             android:src="@drawable/ic_view" android:tint="@color/icon_tint"
             />
+
+        <!-- 书源/在线漫画 入口（原本藏在 设置→更多，2026-10-11 提到书架工具栏） -->
+        <ImageButton
+            android:id="@+id/btn_discover"
+            android:layout_width="42dp"
+            android:layout_height="42dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="书源"
+            android:src="@drawable/ic_discover" android:tint="@color/icon_tint"
+            />
     </LinearLayout>
 
     <!--

@@ -370,6 +370,16 @@ object Prefs {
     fun onlineLastSummary(c: Context): String = sp(c).getString(K_ONLINE_SUMMARY, "") ?: ""
     fun setOnlineLastSummary(c: Context, v: String) { sp(c).edit().putString(K_ONLINE_SUMMARY, v).apply() }
 
+    // ---- 源订阅启动检查 ----
+
+    /** 是否在启动时静默检查源订阅的新版本（默认开）。 */
+    fun repoAutoCheck(c: Context): Boolean = sp(c).getBoolean(K_REPO_AUTO, true)
+    fun setRepoAutoCheck(c: Context, v: Boolean) { sp(c).edit().putBoolean(K_REPO_AUTO, v).apply() }
+
+    /** 上次检查源订阅的时间戳（用于限制"一天最多一次"）。 */
+    fun repoCheckAt(c: Context): Long = sp(c).getLong(K_REPO_CHECK_AT, 0L)
+    fun setRepoCheckAt(c: Context, v: Long) { sp(c).edit().putLong(K_REPO_CHECK_AT, v).apply() }
+
     // ---- 阅读统计 ----
     /** 某天的阅读秒数（key 形如 `stat_sec_20261009`）。 */
     fun addReadingSeconds(c: Context, day: String, seconds: Long) {
@@ -444,6 +454,8 @@ object Prefs {
     private const val K_ONLINE_UPDATE = "online_update_enabled"
     private const val K_ONLINE_INTERVAL = "online_update_interval_hours"
     private const val K_ONLINE_SUMMARY = "online_update_summary"
+    private const val K_REPO_AUTO = "repo_auto_check"
+    private const val K_REPO_CHECK_AT = "repo_check_at"
     private const val K_STATUSBAR = "reader_show_statusbar"
     private const val K_INDICATOR = "reader_show_indicator"
 

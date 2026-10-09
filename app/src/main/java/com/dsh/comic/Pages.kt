@@ -209,6 +209,11 @@ object Pages {
             "${SourceStore.list(a).size} 个") {
             a.startActivity(android.content.Intent(a, OnlineActivity::class.java))
         })
+        box.addView(UiKit.rowSwitch(a, R.drawable.ic_download, "启动时检查源订阅更新",
+            Prefs.repoAutoCheck(a)) { on ->
+            Prefs.setRepoAutoCheck(a, on)
+            a.toastOk(if (on) "启动时会静默比对新版本（一天最多一次）" else "不再自动检查源订阅")
+        })
         box.addView(UiKit.rowAction(a, R.drawable.ic_download, "导入漫画文件",
             "整批收进喵阅") { a.importFolderPick() })
         box.addView(UiKit.rowAction(a, R.drawable.ic_scan, "扫描手机上的漫画",
