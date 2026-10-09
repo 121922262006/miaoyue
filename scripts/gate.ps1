@@ -1,4 +1,4 @@
-# 提交前门禁（喵阅）
+﻿# 提交前门禁（喵阅）
 #
 # 为什么要它：这个项目的单测已经覆盖 237 项（规则引擎/合辑编解码/dHash/WebDAV/解码尺寸…），
 # 但它们只有在"有人记得跑"的时候才起作用。门禁把它变成提交的硬约束。
@@ -11,7 +11,7 @@ param(
     [switch]$Full
 )
 
-$ErrorActionPreference = 'Stop'
+$ErrorActionPreference = 'Continue'   # 原生命令的非零退出由我们自己判断，不靠异常
 if ($env:SKIP_GATE -eq '1') {
     Write-Host "[gate] SKIP_GATE=1，跳过检查" -ForegroundColor Yellow
     exit 0
@@ -40,11 +40,18 @@ $env:ANDROID_SDK_ROOT = $env:ANDROID_HOME
 $gradle = 'C:\Java\gradle-8.7\bin\gradle.bat'
 
 # 用守护进程（不加 --no-daemon）：门禁会在每次提交时跑，冷启动 60s 太痛
-$tasks = if ($Full) { 'testDebugUnitTest', 'assembleDebug' } else { 'testDebugUnitTest' }
+# ⚠ 必须显式声明 [string[]]：PowerShell 会把 `if` 输出的**单元素数组塌缩成字符串**，
+#   而 `@tasks` 展开字符串时会按**字符**拆开 → Gradle 收到 "t"（报 "Task 't' is ambiguous"）。
+[string[]]$tasks = if ($Full) { @('testDebugUnitTest', 'assembleDebug') } else { @('testDebugUnitTest') }
+# ⚠ 两个坑（都实测过）：
+#   1. 输出必须重定向到**文件**，不能用 `| Tee-Object`：无 TTY 时管道会让 Gradle 卡住不动；
+#   2. 必须 `--console=plain`，否则它按富终端渲染，在 hook 环境里同样会挂。
+$log = Join-Path $env:TEMP 'miaoyue-gate.log'
 $sw = [System.Diagnostics.Stopwatch]::StartNew()
-& $gradle @tasks 2>&1 | Tee-Object -Variable out | Out-Null
+& $gradle @tasks --console=plain *> $log
 $code = $LASTEXITCODE
 $sw.Stop()
+$out = if (Test-Path $log) { Get-Content $log } else { @() }
 
 # 单测统计（给一句人能看懂的结论，而不是让作者翻 Gradle 日志）
 $results = Join-Path $root 'app\build\test-results\testDebugUnitTest'
@@ -59,12 +66,13 @@ if (Test-Path $results) {
 
 if ($code -ne 0 -or $fail -gt 0) {
     Write-Host ""
-    Write-Host "[gate] ✗ 未通过：$fail 项失败 / 共 $total 项（用时 $([int]$sw.Elapsed.TotalSeconds)s）" -ForegroundColor Red
+    Write-Host "[gate] x 未通过：$fail 项失败 / 共 $total 项（用时 $([int]$sw.Elapsed.TotalSeconds)s）" -ForegroundColor Red
     $out | Select-String -Pattern 'FAILED|error:|e: |Execution failed' | Select-Object -First 25 |
         ForEach-Object { Write-Host "    $($_.Line.Trim())" -ForegroundColor DarkRed }
+    Write-Host "  完整日志：$log" -ForegroundColor DarkGray
     Write-Host "  修好后重试；确实要绕过：git commit --no-verify" -ForegroundColor Yellow
     exit 1
 }
 
-Write-Host "[gate] ✓ 通过：$total 项单测全绿（用时 $([int]$sw.Elapsed.TotalSeconds)s）" -ForegroundColor Green
+Write-Host "[gate] OK 通过：$total 项单测全绿（用时 $([int]$sw.Elapsed.TotalSeconds)s）" -ForegroundColor Green
 exit 0
