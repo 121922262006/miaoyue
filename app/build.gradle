@@ -11,8 +11,8 @@ android {
         applicationId "com.dsh.comic"
         minSdk 21
         targetSdk 34
-        versionCode 21
-        versionName "0.11.10"
+        versionCode 22
+        versionName "0.11.11"
         vectorDrawables { useSupportLibrary true }
     }
 
@@ -33,7 +33,12 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = '17' }
-    buildFeatures { viewBinding true }
+    buildFeatures {
+        viewBinding true
+        // 打开 BuildConfig：设置页的「版本」直接读 BuildConfig.VERSION_NAME，
+        // 免得每次发版都忘了同步那个硬编码字符串。
+        buildConfig true
+    }
 }
 
 dependencies {

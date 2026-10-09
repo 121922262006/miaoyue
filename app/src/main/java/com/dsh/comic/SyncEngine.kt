@@ -27,10 +27,23 @@ object SyncEngine {
         val remoteWon: Int = 0,
         val remoteOnly: Int = 0,
         val localKept: Int = 0,
+        /** 因为"时间戳在未来"被忽略的条目（设备时钟错乱） */
+        val skippedFuture: Int = 0,
+        /** 双方读数不同的明细（给用户看"我的进度怎么变了"） */
+        val conflicts: List<ProgressSync.Conflict> = emptyList(),
         /** 非空表示失败原因；成功时为空 */
         val error: String = "",
     ) {
         val ok: Boolean get() = error.isEmpty()
+
+        /** 一句话摘要（设置页"上次同步"与提示条都用它） */
+        fun summary(): String = buildString {
+            append("上传 ${uploaded} 条 · 读到 ${downloaded} 台设备")
+            if (remoteWon + remoteOnly > 0) append(" · 采用远端 ${remoteWon + remoteOnly} 条")
+            if (localKept > 0) append(" · 保留本地 $localKept 条")
+            if (conflicts.isNotEmpty()) append(" · 冲突 ${conflicts.size} 条")
+            if (skippedFuture > 0) append(" · 忽略未来时间戳 $skippedFuture 条")
+        }
     }
 
     private fun cfg(ctx: Context) = WebDav.Config(
@@ -119,13 +132,18 @@ object SyncEngine {
         val merged = ProgressSync.merge(snap.books, remotes)
         applyLocal(ctx, merged.books)
         Prefs.setSyncLastAt(ctx, System.currentTimeMillis())
-        Result(
+        val r = Result(
             uploaded = snap.books.size,
             downloaded = downloaded,
             remoteWon = merged.remoteWon,
             remoteOnly = merged.remoteOnly,
             localKept = merged.localKept,
+            skippedFuture = merged.skippedFuture,
+            conflicts = merged.conflicts,
         )
+        // 记住这次同步的样子：设置页要回答"上次同步发生了什么"
+        Prefs.setSyncLastSummary(ctx, r.summary())
+        r
     }
 
     /**

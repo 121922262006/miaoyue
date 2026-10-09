@@ -1,6 +1,7 @@
 package com.dsh.comic
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -181,5 +182,63 @@ class ProgressSyncTest {
         val r = ProgressSync.merge(local, listOf(other))
         assertEquals(20, r.books.first().page)
         assertEquals(0, r.skippedFuture)
+    }
+
+    // ---------- 冲突明细（2026-10-10 新增：同步不再静默） ----------
+
+    @Test
+    fun conflictsListBothSidesWhenPagesDiffer() {
+        val local = listOf(p("k1", 12, 1000L), p("k2", 5, 1000L))
+        val remote = ProgressSync.Snapshot(
+            deviceId = "b", deviceName = "另一台",
+            books = listOf(p("k1", 40, 2000L), p("k2", 5, 3000L))
+        )
+        val r = ProgressSync.merge(local, listOf(remote), now = 10_000L)
+        // k1：远端更新且页码不同 → 记一条"采用远端"
+        // k2：远端更新但页码相同 → 不算冲突（读数一样没什么好提醒的）
+        assertEquals(1, r.conflicts.size)
+        val c = r.conflicts[0]
+        assertEquals("k1", c.key)
+        assertEquals(12, c.localPage)
+        assertEquals(40, c.remotePage)
+        assertTrue("远端更新 → remoteWon 应为 true", c.remoteWon)
+        assertTrue(c.describe().contains("采用远端"))
+    }
+
+    @Test
+    fun conflictKeepsLocalWhenLocalIsNewer() {
+        val local = listOf(p("k1", 90, 5000L))
+        val remote = ProgressSync.Snapshot("b", "另一台", listOf(p("k1", 3, 1000L)))
+        val r = ProgressSync.merge(local, listOf(remote), now = 10_000L)
+        assertEquals(1, r.conflicts.size)
+        assertFalse(r.conflicts[0].remoteWon)
+        assertEquals(90, r.conflicts[0].localPage)
+        assertTrue(r.conflicts[0].describe().contains("保留本地"))
+    }
+
+    @Test
+    fun identicalProgressIsNotAConflict() {
+        val local = listOf(p("k1", 7, 1000L))
+        val remote = ProgressSync.Snapshot("b", "另一台", listOf(p("k1", 7, 2000L)))
+        val r = ProgressSync.merge(local, listOf(remote), now = 10_000L)
+        assertTrue("读数一样就不该打扰用户", r.conflicts.isEmpty())
+    }
+
+    @Test
+    fun remoteOnlyBookIsNotAConflict() {
+        val remote = ProgressSync.Snapshot("b", "另一台", listOf(p("新书", 33, 2000L)))
+        val r = ProgressSync.merge(emptyList(), listOf(remote), now = 10_000L)
+        assertTrue("本机没读过的不算冲突（是新增）", r.conflicts.isEmpty())
+        assertEquals(1, r.remoteOnly)
+    }
+
+    @Test
+    fun futureTimestampIsCountedAndNotAConflict() {
+        val local = listOf(p("k1", 10, 1000L))
+        val remote = ProgressSync.Snapshot("b", "另一台", listOf(p("k1", 99, 10_000_000L)))
+        val r = ProgressSync.merge(local, listOf(remote), now = 10_000L)
+        assertEquals(1, r.skippedFuture)
+        assertTrue(r.conflicts.isEmpty())
+        assertEquals("被忽略的条目不能改本地进度", 10, r.books.first { it.key == "k1" }.page)
     }
 }

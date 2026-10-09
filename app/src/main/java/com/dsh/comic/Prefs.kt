@@ -23,6 +23,9 @@ object Prefs {
     private const val K_ONBOARD = "onboarded"
     private const val K_PPCAT_CLEAN = "ppcat_clean_after_import"
     private const val K_NOTIFY_ASKED = "notify_permission_asked"
+    private const val K_CACHE_LIMIT_MB = "cache_limit_mb"
+    private const val K_AUTO_TRIM = "cache_auto_trim"
+    private const val K_SYNC_SUMMARY = "sync_last_summary"
     private const val K_HEALTH_KEY = "source_health_keyword"
 
     // 排序模式
@@ -496,6 +499,23 @@ object Prefs {
     /** 书源体检用的搜索关键词（随便一个有结果的书名即可）。 */
     fun healthKeyword(c: Context): String = sp(c).getString(K_HEALTH_KEY, "漫画") ?: "漫画"
     fun setHealthKeyword(c: Context, v: String) { sp(c).edit().putString(K_HEALTH_KEY, v).apply() }
+
+    /** 上次同步的一句话摘要（设置页展示"上次同步发生了什么"） */
+    fun syncLastSummary(c: Context): String = sp(c).getString(K_SYNC_SUMMARY, "") ?: ""
+    fun setSyncLastSummary(c: Context, v: String) { sp(c).edit().putString(K_SYNC_SUMMARY, v).apply() }
+
+    /**
+     * 离线缓存上限（MB）；0 = 不限制。
+     *
+     * 为什么要有：离线副本以前**没有上限**，看久了只会一直涨（大库用户迟早撞上）。
+     * 默认为 0（不限制）是刻意的 —— 删副本是危险动作，不能让用户"升级完发现东西少了"。
+     */
+    fun cacheLimitMb(c: Context): Int = sp(c).getInt(K_CACHE_LIMIT_MB, 0)
+    fun setCacheLimitMb(c: Context, v: Int) { sp(c).edit().putInt(K_CACHE_LIMIT_MB, v).apply() }
+
+    /** 超限时是否自动清理最久没打开的副本（默认关：必须用户显式同意才自动删） */
+    fun autoTrimCache(c: Context): Boolean = sp(c).getBoolean(K_AUTO_TRIM, false)
+    fun setAutoTrimCache(c: Context, v: Boolean) { sp(c).edit().putBoolean(K_AUTO_TRIM, v).apply() }
 
     /** 是否看过首启引导 */
     fun onboarded(c: Context): Boolean = sp(c).getBoolean(K_ONBOARD, false)

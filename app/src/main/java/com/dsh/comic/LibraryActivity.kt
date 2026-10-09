@@ -284,6 +284,16 @@ class LibraryActivity : AppCompatActivity() {
                     "asked=${Prefs.notifyAsked(this)}"
             )
         }
+        // 同步配置的可诊断状态：只在日志里记"是否配好 + 长度 + 密码能否解开"，
+        // **绝不记地址/账号/密码本身**（日志会被分享出去）。
+        runCatching {
+            android.util.Log.i(
+                "MiaoYue",
+                "diag sync configured=${SyncEngine.configured(this)} " +
+                    "urlLen=${Prefs.syncUrl(this).length} userLen=${Prefs.syncUser(this).length} " +
+                    "passUnreadable=${Prefs.syncPassUnreadable(this)} auto=${Prefs.syncAuto(this)}"
+            )
+        }
         grid = findViewById(R.id.grid)
         empty = findViewById(R.id.empty)
         subtitle = findViewById(R.id.subtitle)

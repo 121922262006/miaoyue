@@ -148,7 +148,8 @@ object Pages {
             a.findDuplicates()
         })
         box.addView(UiKit.rowChevron(a, R.drawable.ic_download, "跨设备进度同步",
-            if (!SyncEngine.configured(a)) "未配置" else "${Prefs.syncDir(a)} · ${Prefs.syncUser(a)}") {
+            if (!SyncEngine.configured(a)) "未配置"
+            else Prefs.syncLastSummary(a).ifEmpty { "${Prefs.syncDir(a)} · ${Prefs.syncUser(a)}" }) {
             showSyncDialog(a)
         })
         box.addView(UiKit.rowChevron(a, R.drawable.ic_recent, "追更",
@@ -217,7 +218,7 @@ object Pages {
 
         // ---------- 关于 ----------
         box.addView(UiKit.groupTitle(a, "关于"))
-        box.addView(UiKit.rowAction(a, R.drawable.ic_launcher, "版本", "0.11.10") {})
+        box.addView(UiKit.rowAction(a, R.drawable.ic_launcher, "版本", BuildConfig.VERSION_NAME) {})
         box.addView(UiKit.rowAction(a, R.drawable.ic_launcher, "内容来源",
             "本地文件 + 公开 RSS + 自备书源") {})
     }
@@ -625,6 +626,55 @@ object Pages {
                 a.flash("已清空漫画离线副本，释放 ${fmt(freed)}")
             }
         })
+        // ---------- 离线缓存上限 ----------
+        val limitMb = Prefs.cacheLimitMb(a)
+        val usedBytes = ComicCache.bytes(a)
+        val limitBytes = limitMb.toLong() * 1024 * 1024
+        val over = limitMb > 0 && usedBytes > limitBytes
+        box.addView(
+            UiKit.rowValue(a, R.drawable.ic_cache, "离线缓存上限",
+                if (limitMb <= 0) "不限制（点一下设置）" else "${fmt(limitBytes)}（点一下切换）") {
+                val steps = intArrayOf(0, 512, 1024, 2048, 5120, 10240)
+                val next = steps[(steps.indexOf(limitMb).coerceAtLeast(0) + 1) % steps.size]
+                Prefs.setCacheLimitMb(a, next)
+                buildCache(a, box)
+                a.flash(if (next <= 0) "已改为不限制" else "上限已设为 ${next} MB")
+            })
+        if (over) {
+            val plan = CacheTrim.plan(
+                ComicCache.trimItems(a), limitBytes, System.currentTimeMillis(), graceMs = 0
+            )
+            box.addView(
+                UiKit.rowAction(a, R.drawable.ic_download, "清理超出的缓存",
+                    "超出 ${fmt(usedBytes - limitBytes)} · 最久没打开的优先") {
+                    if (plan.nothingToDo) {
+                        Feedback.info(a, "没有可清理的副本（都在用）", 22)
+                    } else {
+                        confirmClear(
+                            a, "清理超出的缓存？",
+                            "将删除 ${plan.remove.size} 本最久没打开的离线副本，释放约 ${fmt(plan.removeBytes)}。\n\n" +
+                                plan.remove.take(6).joinToString("\n") { "· ${it.title}" } +
+                                (if (plan.remove.size > 6) "\n…还有 ${plan.remove.size - 6} 本" else "") +
+                                "\n\n删除后这些书要重新「缓存到本地」才能离线阅读（原漫画文件不受影响）。",
+                            "清理"
+                        ) {
+                            val freed = ComicCache.applyTrim(a, plan.remove.map { it.key })
+                            buildCache(a, box)
+                            a.refreshShelf()
+                            a.flash("已释放 ${fmt(freed)}")
+                        }
+                    }
+                })
+        }
+        box.addView(
+            UiKit.rowSwitch(a, R.drawable.ic_cache, "超限时自动清理",
+                Prefs.autoTrimCache(a)) { on ->
+                Prefs.setAutoTrimCache(a, on)
+                a.toastOk(
+                    if (on) "超出上限时会自动清理最久没打开的副本（7 天内看过的绝不动）"
+                    else "不再自动清理，超限只提示"
+                )
+            })
         a.emptyRow(
             box, "怎么离线看漫画",
             "书架里长按任意一本 → 「缓存到本地」，副本会存进应用私有目录。" +
@@ -837,12 +887,19 @@ object Pages {
             if (!r.ok) {
                 Feedback.err(a, r.error, 30)
             } else {
-                Feedback.ok(
-                    a,
-                    "已上传 ${r.uploaded} 条 · 读到 ${r.downloaded} 台设备 · " +
-                        "采用远端 ${r.remoteWon + r.remoteOnly} 条",
-                    26
-                )
+                Feedback.ok(a, r.summary(), 28)
+                // ★ 冲突明细：以前同步是静默的，用户发现"进度被改了"却不知道是哪几本、变成多少页
+                if (r.conflicts.isNotEmpty()) {
+                    androidx.appcompat.app.AlertDialog.Builder(a)
+                        .setTitle("有 ${r.conflicts.size} 本书两边读数不同")
+                        .setMessage(
+                            r.conflicts.take(12).joinToString("\n") { it.describe() } +
+                                (if (r.conflicts.size > 12) "\n…还有 ${r.conflicts.size - 12} 本" else "") +
+                                "\n\n规则：按「最后阅读时间」取新的那台；时间相同保留本机。"
+                        )
+                        .setPositiveButton("知道了", null)
+                        .show()
+                }
                 a.refreshShelf()
             }
         }

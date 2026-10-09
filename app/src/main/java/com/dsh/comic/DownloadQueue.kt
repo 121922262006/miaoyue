@@ -161,6 +161,8 @@ object DownloadQueue {
                     t.note = "失败"
                 } finally {
                     synchronized(this) { jobs.remove(t.id) }
+                    // 下载是离线缓存增长的主要来源：收尾时按用户开关做一次自动清理
+                    runCatching { OfflineTrim.autoTrimIfEnabled(ctx) }
                     // 一个任务结束后接着排下一个（同源会自然被 limiter 串起来）
                     synchronized(this) { pump() }
                 }

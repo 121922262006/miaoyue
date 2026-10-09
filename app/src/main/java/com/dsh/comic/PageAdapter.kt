@@ -19,6 +19,8 @@ class PageAdapter(
     private val loader: () -> PageLoader?,
     private val fitMode: () -> ZoomImageView.FitMode,
     private val onTap: (fx: Float, fy: Float) -> Unit,
+    /** 长按页面（保存图片 / 跳页）；默认空实现，保持向后兼容 */
+    private val onLongPress: () -> Unit = {},
     /** 左右缘上下滑（调亮度/音量）；默认空实现，保持向后兼容 */
     private val onEdgeDrag: (side: Int, dy: Float) -> Unit = { _, _ -> },
     /** 是否允许边缘拖动（双页模式等场景可关） */
@@ -84,6 +86,7 @@ class PageAdapter(
         // 恢复该页上次停留的段位（视图回收后不能丢）
         iv.restoreSlice(sliceIndexOf(position))
         iv.onSliceChanged = { idx -> setSliceIndexOf(position, idx) }
+        iv.onLongPress = { onLongPress() }
         iv.onEdgeVerticalDrag = { side, dy -> onEdgeDrag(side, dy) }
         // 传归一化坐标（0..1），避免依赖 displayMetrics 与控件实际尺寸不一致
         iv.onTap = { x, y ->

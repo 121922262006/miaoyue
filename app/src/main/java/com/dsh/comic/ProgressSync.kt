@@ -51,7 +51,32 @@ object ProgressSync {
         val remoteOnly: Int = 0,
         /** 因为"时间戳在未来"被忽略的条目数（设备时钟错乱时会 >0） */
         val skippedFuture: Int = 0,
+        /**
+         * 双方都有、且**读数不一样**的条目（真正意义上的"冲突"）。
+         *
+         * ★ 2026-10-10：以前合并是**完全静默**的 —— 用户在两台设备上读到不同位置，
+         *   同步完只会看到"采用远端 3 条"，却不知道**具体是哪几本、被改成了多少页**。
+         *   把明细带出来，UI 才能回答"我的进度怎么变了"。
+         */
+        val conflicts: List<Conflict> = emptyList(),
     )
+
+    /** 一次"同一本书两边读数不同"的冲突记录 */
+    data class Conflict(
+        val key: String,
+        val title: String,
+        val localPage: Int,
+        val localAt: Long,
+        val remotePage: Int,
+        val remoteAt: Long,
+        /** true = 采用远端，false = 保留本地 */
+        val remoteWon: Boolean,
+    ) {
+        fun describe(): String {
+            val t = title.ifEmpty { key.substringAfterLast('/').substringBeforeLast('.') }
+            return "《$t》本地 $localPage 页 / 远端 $remotePage 页 → ${if (remoteWon) "采用远端" else "保留本地"}"
+        }
+    }
 
     fun encode(s: Snapshot): String {
         val arr = JSONArray()
@@ -125,6 +150,8 @@ object ProgressSync {
         var remoteWon = 0
         var remoteOnly = 0
         var skippedFuture = 0
+        // 双方都有、且读数不一样的条目（真正意义上的"冲突"）：带出去给 UI 展示
+        val conflicts = ArrayList<Conflict>()
 
         for (b in local) byKey[b.key] = b
 
@@ -145,8 +172,16 @@ object ProgressSync {
                         // 标题取信息更全的那个，页数取远端的（它是较新的阅读位置）
                         byKey[r.key] = r.copy(title = r.title.ifEmpty { cur.title }, total = if (r.total > 0) r.total else cur.total)
                         remoteWon++
+                        if (r.page != cur.page) conflicts.add(
+                            Conflict(r.key, r.title.ifEmpty { cur.title }, cur.page, cur.at, r.page, r.at, true)
+                        )
                     }
-                    else -> localKept++
+                    else -> {
+                        localKept++
+                        if (r.page != cur.page) conflicts.add(
+                            Conflict(r.key, cur.title.ifEmpty { r.title }, cur.page, cur.at, r.page, r.at, false)
+                        )
+                    }
                 }
             }
         }
@@ -156,6 +191,7 @@ object ProgressSync {
             remoteWon = remoteWon,
             remoteOnly = remoteOnly,
             skippedFuture = skippedFuture,
+            conflicts = conflicts,
         )
     }
 }

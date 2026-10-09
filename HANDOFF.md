@@ -1,6 +1,6 @@
 # 喵阅（com.dsh.comic）— 项目交接文档
 
-> 最后更新：2026-10-09　当前版本：0.4.0（versionCode 4）
+> 最后更新：2026-10-10　当前版本：0.11.11（versionCode 22）
 > 位置：`C:\Users\17003\.zcode\workspace\default\comic_reader`
 >
 > 📄 相关文档：
@@ -1032,7 +1032,25 @@ JSON 源里写 `ruleSearchName = name`（legado 系源的标准写法）时，�
 另外把"设备端并发跑一遍"只当**补充证据**（它修复前也可能通过）。
 
 **通用经验**：验证并发/时序类修复，要能**构造出失败**（对照组），否则你的"验证通过"没有信息量。
-同类做法：故意放大交错窗口（`Thread.yield()`）、注入延迟、用确定性调度器。## 六、真机测试手册
+同类做法：故意放大交错窗口（`Thread.yield()`）、注入延迟、用确定性调度器。
+
+### 68. 原生数组参数要显式包住，`run-as` 写不了 `/sdcard`（2026-10-10）
+
+两件小坑，都跟"在设备外面改设备里面的东西"有关：
+
+1. **`run-as com.dsh.comic cp /sdcard/x.xml …` 报 `Permission denied`** —— 不是 `cp` 的问题，
+   是 `run-as` 的 UID 读不了 `/sdcard`（SELinux 把 sdcard 划给了 media 域）。
+   **正解**：用管道绕过文件读取：
+   `adb shell "cat /sdcard/x.xml | run-as com.dsh.comic sh -c 'cat > /data/data/…/comic_reader.xml'"`。
+2. **注入 prefs 后 UI 没变，先查键名**（呼应坑 41）：同步的键是 `sync_webdav_url` /
+   `sync_webdav_user`，不是 `sync_url` / `sync_user`；对着 `Prefs.kt` 的 `K_SYNC_*` 常量核对即可。
+   另外**别在 XML 里留同名重复键**——SharedPreferences 解析时后出现的覆盖前面的，
+   你以为写进去的"有值那条"可能正好被文件末尾的"空值那条"盖掉。
+
+**通用经验**：改设备上的状态后"没生效"，八成是**你写的地方和被读的地方不是一处**（键名/路径/容器）；
+先确认"读的那一端到底从哪读"，再动手写。
+
+## 六、真机测试手册
 
 **设备**：华为 JLN-AL00（Android 12 / API 31 / 1080×2388 / density 480），序列号 `2HMYD22331403589`
 
@@ -1155,6 +1173,41 @@ App 里填 `http://127.0.0.1:8081`（真机同 LAN 时用电脑的内网 IP；�
   （协作类 + `Host` 回调接口，因为 Kotlin 没有 partial class）。
   「导入」部分仍在 LibraryActivity，可继续拆。
 - 在线书源**没有做「用户自备源」之外的任何辅助**：不内置、不推荐、不检索源列表（这是刻意的）。
+
+---
+
+### ✅ 已做：三项新功能（缓存上限 / 保存这一页 / 同步冲突明细，0.11.11）
+
+这一轮补了三件用户直接能摸到的功能，都是「纯逻辑 + UI」的分层写法（逻辑进 android-free
+单文件 → 单测覆盖，UI 只做接线），并在 MuMu（127.0.0.1:16416，Android 12）上逐项验证。
+
+| 功能 | 新增/改动 | 关键点 |
+|---|---|---|
+| **离线缓存上限 + 自动清理** | `CacheTrim.kt`(新) / `OfflineTrim.kt`(新) / `ComicCache.trimItems+applyTrim` / `Prefs` / `Pages.kt` | 纯函数 `plan(items, limitBytes, now, protect, graceMs)` 选「最久没打开」的副本删到限额以下；7 天宽限期；正在读的书保护；`applyTrim` 加 `@Synchronized`（沿用 0.11.10 的教训） |
+| **保存这一页 / 跳到第 N 页** | `PageSave.kt`(新) / `ReaderActivity` / `ZoomImageView` / `PageAdapter` | Android 10+ 走 `MediaStore`（免权限），否则落 `APP_DIR`；文件名清洗非法字符、按总页数补零；长按出菜单 |
+| **同步冲突明细** | `ProgressSync.Conflict`(新) / `SyncEngine.Result.conflicts+summary()` / `Pages.kt` | 合并时页码不同就记一条冲突（本地页/远端页/各自时间/谁赢）；结果写 `Prefs.syncLastSummary`，设置页那一行直接显示「已同步 N 本 · 冲突 M 处」 |
+
+**为什么这么分层**：缓存清理的"删哪本"、页码文件的"叫什么名"、冲突的"谁赢"，都是**判断逻辑**，
+容易写错又难在 UI 上回归——抽成纯函数后各写一组单测（`CacheTrimTest` 9 项、`PageSaveTest` 8 项、
+`ProgressSyncTest` 冲突 5 项），跑起来毫秒级。
+
+**验证情况（MuMu 127.0.0.1:16416，全部实测通过）**：
+- **缓存上限**：手动构造一本 7.6MB 的离线副本 → 设上限 1.0MB → 该行显示「超出 6.3 MB」→
+  点「清理超出的缓存」出确认框（"将删除 1 本最久没打开的离线副本，释放约 7.3 MB"）→
+  取消保留 ✓、确认后 `BigBook.cbz` 消失、索引变空、UI 显示「0 本 · 0 B」 ✓；
+  「超限时自动清理」开关落盘 `cache_auto_trim=true` ✓。验完还原为「不限 / 关」。
+- **保存这一页**：长按出菜单「第 1 / 6 页 → 保存这一页 / 跳到第 N 页（共 6 页）」→
+  「保存这一页」写出 `/sdcard/Pictures/喵阅/测试漫画N_1.jpg`（130454 字节） ✓。
+- **跳到第 N 页**：输入「5」→ `last_page_<key>` 落盘为 `4`（0 基索引）= 精确到第 5 页 ✓。
+- **同步冲突明细**：直接改 `comic_reader.xml` 注入 `sync_last_summary=已同步 3 本 · 冲突 1 处` +
+  填上 WebDAV url/user 让 `SyncEngine.configured()` 为真 → 重启后设置页
+  「跨设备进度同步」那一行显示「**已同步 3 本 · 冲突 1 处**」（而不是回退的「未配置」） ✓；
+  点开同步对话框 UI 正常 ✓。验完清掉注入值，恢复「未配置」。
+
+> **踩坑记录**：同步的 prefs 键名是 `sync_webdav_url` / `sync_webdav_user`
+> （**不是** `sync_url` / `sync_user`）——第一次注入写错了键，UI 仍显示"未配置"，
+> 对着 `Prefs.kt` 的 `K_SYNC_*` 常量才发现。另外 `run-as` 读不了 `/sdcard`
+> （SELinux），要用 `cat /sdcard/x.xml | run-as ... sh -c 'cat > 目标'` 管道写。
 
 ---
 

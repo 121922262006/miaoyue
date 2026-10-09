@@ -168,6 +168,32 @@ object ComicCache {
 
     fun bytes(ctx: Context): Long = list(ctx).sumOf { it.bytes }
 
+    // ---------------- 离线缓存上限（P1 补充） ----------------
+
+    /** 把索引条目转成"清理候选"（带上各自的最后打开时间，供 LRU 排序） */
+    fun trimItems(ctx: Context): List<CacheTrim.Item> = list(ctx).map { e ->
+        CacheTrim.Item(
+            key = e.id,
+            title = e.title,
+            bytes = e.bytes,
+            addedAt = e.addedAt,
+            // openedAt 是按"书 key"存的（不是副本 id）：这里用两条可能的 key 取较新的那个
+            openedAt = maxOf(Prefs.openedAt(ctx, e.id), Prefs.openedAt(ctx, e.originUri)),
+        )
+    }
+
+    /** 按 [CacheTrim.Plan] 真删；返回实际释放的字节 */
+    @Synchronized
+    fun applyTrim(ctx: Context, keys: Collection<String>): Long {
+        var freed = 0L
+        for (k in keys) {
+            val e = list(ctx).firstOrNull { it.id == k } ?: continue
+            freed += e.bytes
+            remove(ctx, k)
+        }
+        return freed
+    }
+
     fun count(ctx: Context): Int = list(ctx).size
 
     // ---------------- 复制 ----------------

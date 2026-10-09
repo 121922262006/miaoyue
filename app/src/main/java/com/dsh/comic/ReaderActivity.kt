@@ -123,6 +123,7 @@ class ReaderActivity : AppCompatActivity() {
         adapter = PageAdapter(
             this, { loader }, { fitModes[Prefs.fitMode(this).coerceIn(0, fitModes.size - 1)] },
             { x, y -> onPageTap(x, y) },
+            { onPageLongPress() },
             { side, dy -> onEdgeDrag(side, dy) },
             { slideBrightness },
             { Prefs.sliceCount(this) },
@@ -633,6 +634,94 @@ class ReaderActivity : AppCompatActivity() {
             }
             TapZones.Action.NONE -> Unit
         }
+    }
+
+    /**
+     * 长按页面：弹"这一页能做什么"。
+     *
+     * 以前长按没有任何反应；想存一张图只能截图（还带着工具栏），想翻到第 200 页只能一页页划。
+     */
+    private fun onPageLongPress() {
+        val total = session?.pageCount ?: 0
+        if (total <= 0) return
+        val labels = arrayOf("保存这一页", "跳到第 N 页（共 $total 页）")
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("第 ${current + 1} / $total 页")
+            .setItems(labels) { _, which ->
+                when (which) {
+                    0 -> saveCurrentPage()
+                    1 -> askJumpToPage(total)
+                }
+            }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
+    /** 保存当前页到相册（或应用目录） */
+    private fun saveCurrentPage() {
+        val s = session ?: return
+        val idx = current.coerceIn(0, (s.pageCount - 1).coerceAtLeast(0))
+        val title = intent.getStringExtra(EXTRA_TITLE) ?: ""
+        val name = PageSave.fileName(title, idx + 1, s.pageCount)
+        val loader = Feedback.loading(this, "正在保存…")
+        lifecycleScope.launch {
+            val where = withContext(Dispatchers.IO) {
+                runCatching {
+                    val bytes: ByteArray? = if (s.isPdf) {
+                        // PDF 没有原始字节：按屏宽渲染后压成 JPEG
+                        val w = resources.displayMetrics.widthPixels.coerceAtLeast(1)
+                        s.renderPdf(idx, w)?.let { bmp ->
+                            val b = PageSave.bitmapToJpeg(bmp)
+                            bmp.recycle()
+                            b
+                        }
+                    } else {
+                        s.imageBytes(idx)
+                    }
+                    bytes?.let { PageSave.save(this@ReaderActivity, it, name, PageSave.mimeOf("jpg")) }
+                }.getOrNull()
+            }
+            loader.dismiss()
+            if (where == null) Feedback.err(this@ReaderActivity, "保存失败（可能没有可写空间）", 26)
+            else Feedback.ok(this@ReaderActivity, "已保存到 $where", 26)
+        }
+    }
+
+    /** 跳到第 N 页 */
+    private fun askJumpToPage(total: Int) {
+        val input = android.widget.EditText(this).apply {
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            hint = "1 - $total"
+            setText((current + 1).toString())
+            setSelectAllOnFocus(true)
+        }
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("跳到第几页")
+            .setView(input)
+            .setPositiveButton("跳转") { _, _ ->
+                val n = input.text.toString().trim().toIntOrNull()
+                if (n == null || n < 1 || n > total) {
+                    Feedback.err(this, "请输入 1 - $total 之间的页码", 24)
+                } else {
+                    gotoPage(n - 1)
+                }
+            }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
+    /** 跳到指定页（自动适配连续滚动 / 左右翻页两种模式） */
+    private fun gotoPage(index: Int) {
+        val s = session ?: return
+        val i = index.coerceIn(0, (s.pageCount - 1).coerceAtLeast(0))
+        current = i
+        if (continuous) {
+            vscroll.scrollToPosition(i)
+        } else {
+            pager.setCurrentItem(i, false)
+        }
+        onPositionChanged()
+        if (barsShown) updateBarVisibility()
     }
 
     /** 翻页前先消耗纵切段位 */

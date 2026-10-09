@@ -84,6 +84,9 @@ class ZoomImageView @JvmOverloads constructor(
     /** 单击回调：(x, y, 是否位于中间 1/3) */
     var onTap: ((x: Float, y: Float) -> Unit)? = null
 
+    /** 长按：阅读器用它弹"保存这一页 / 跳到第 N 页" */
+    var onLongPress: (() -> Unit)? = null
+
     /**
      * 左/右垂直滑动回调（2026-10-09 新增）：(边, 归一化纵向位移)
      * side = -1 左缘，+1 右缘；dy 为手指**向上**移动的归一化比例（>0 = 向上 = 变亮）
@@ -155,6 +158,16 @@ class ZoomImageView @JvmOverloads constructor(
             override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
                 onTap?.invoke(e.x, e.y)
                 return true
+            }
+
+            /**
+             * 长按：交给阅读器弹"这一页能做什么"（保存图片 / 跳到第 N 页）。
+             *
+             * ★ 2026-10-10：阅读器此前**没有任何长按入口** —— 用户想存一张图
+             *   只能截图（还带着工具栏），想翻到第 200 页只能一页页划。
+             */
+            override fun onLongPress(e: MotionEvent) {
+                onLongPress?.invoke()
             }
 
             override fun onDoubleTap(e: MotionEvent): Boolean {
