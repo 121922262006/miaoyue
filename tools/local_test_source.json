@@ -15,5 +15,8 @@
     "chapterName": "name",
     "chapterUrl": "url",
     "contentUrl": "$.data"
+  },
+  "headers": {
+    "User-Agent": "MiaoYueTest/1.0"
   }
 }

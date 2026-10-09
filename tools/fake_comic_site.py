@@ -32,6 +32,7 @@ except ImportError:  # 没有 Pillow 时退回最小 JPEG（仍可被 BitmapFact
 PORT = 8077
 IMG_DELAY = 0.3
 PAGES = 6
+REQUIRE_UA = ""   # 非空时，/img/* 只接受 User-Agent 含该串的请求（用来验证"取图是否带源级 UA"）
 
 # 一张极小的合法 JPEG（1x1 灰点），仅在没有 Pillow 时使用
 FALLBACK_JPEG = bytes.fromhex(
@@ -123,6 +124,14 @@ class Handler(BaseHTTPRequestHandler):
 
         # ---- 图片：故意慢，便于测"下载中途退出界面" ----
         if u.path.startswith("/img/"):
+            ua = self.headers.get("User-Agent", "")
+            sys.stderr.write("[fake] img UA=%r referer=%r\n" % (ua, self.headers.get("Referer", "")))
+            if REQUIRE_UA and REQUIRE_UA not in ua:
+                sys.stderr.write("[fake] 拒绝：UA 不含 %r\n" % REQUIRE_UA)
+                self.send_response(403)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
             parts = u.path.strip("/").split("/")
             try:
                 chapter = int(parts[1].split("-")[-1])
@@ -138,13 +147,16 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
-    global PORT, IMG_DELAY, PAGES
+    global PORT, IMG_DELAY, PAGES, REQUIRE_UA
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int, default=8077)
     ap.add_argument("--delay", type=float, default=0.3, help="每张图的延迟秒数")
     ap.add_argument("--pages", type=int, default=6, help="每章页数")
+    ap.add_argument("--require-ua", default="", help="非空时 /img/* 只接受含该串的 User-Agent")
     a = ap.parse_args()
     PORT, IMG_DELAY, PAGES = a.port, a.delay, a.pages
+    global REQUIRE_UA
+    REQUIRE_UA = a.require_ua
 
     srv = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
     print(f"假漫画站已启动: http://127.0.0.1:{PORT}/  每图延迟 {IMG_DELAY}s，每章 {PAGES} 页", flush=True)
