@@ -90,3 +90,5 @@ object DecodeSizing {
         return decodedBytes(w, h, s, bpp) > byteCap
     }
 }
+
+// gate hook test (will be reverted)

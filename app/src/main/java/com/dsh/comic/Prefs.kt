@@ -282,8 +282,29 @@ object Prefs {
     fun syncUser(c: Context): String = sp(c).getString(K_SYNC_USER, "") ?: ""
     fun setSyncUser(c: Context, v: String) { sp(c).edit().putString(K_SYNC_USER, v.trim()).apply() }
 
-    fun syncPass(c: Context): String = sp(c).getString(K_SYNC_PASS, "") ?: ""
-    fun setSyncPass(c: Context, v: String) { sp(c).edit().putString(K_SYNC_PASS, v).apply() }
+    /**
+     * WebDAV 密码：**加密存储**（见 [SecretStore]）。
+     *
+     * 读取时顺带把历史明文迁移成密文——老用户不用做任何事。
+     * 解密失败（换设备 / Keystore 密钥被清 / 备份文件搬到新机）返回空串，
+     * 由 UI 提示重填：这是刻意的，凭据就不该跟着备份跑。
+     */
+    fun syncPass(c: Context): String = SecretStore.readAndMigrate(
+        K_SYNC_PASS,
+        get = { k: String -> sp(c).getString(k, "") },
+        put = { k: String, v: String -> sp(c).edit().putString(k, v).apply() },
+    )
+
+    fun setSyncPass(c: Context, v: String) {
+        val stored = if (v.isEmpty()) "" else SecretStore.encrypt(v)
+        sp(c).edit().putString(K_SYNC_PASS, stored).apply()
+    }
+
+    /** 存储里是否有一份**解不开**的密码（换设备/恢复备份后的典型情况），UI 用它给提示 */
+    fun syncPassUnreadable(c: Context): Boolean {
+        val raw = sp(c).getString(K_SYNC_PASS, "") ?: ""
+        return raw.isNotEmpty() && SecretEnvelope.isEncrypted(raw) && SecretStore.decrypt(raw) == null
+    }
 
     fun syncDir(c: Context): String = sp(c).getString(K_SYNC_DIR, "miaoyue") ?: "miaoyue"
     fun setSyncDir(c: Context, v: String) { sp(c).edit().putString(K_SYNC_DIR, v.trim()).apply() }

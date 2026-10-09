@@ -1,4 +1,4 @@
-# 提交前门禁（喵阅）
+﻿# 提交前门禁（喵阅）
 #
 # 为什么要它：这个项目的单测已经覆盖 237 项（规则引擎/合辑编解码/dHash/WebDAV/解码尺寸…），
 # 但它们只有在"有人记得跑"的时候才起作用。门禁把它变成提交的硬约束。
@@ -45,9 +45,13 @@ $gradle = 'C:\Java\gradle-8.7\bin\gradle.bat'
 # ⚠ 必须显式声明 [string[]]：PowerShell 会把 `if` 输出的**单元素数组塌缩成字符串**，
 #   而 `@tasks` 展开字符串时会按**字符**拆开 → Gradle 收到 "t"（报 "Task 't' is ambiguous"）。
 [string[]]$tasks = if ($Full) { @('testDebugUnitTest', 'assembleDebug') } else { @('testDebugUnitTest') }
-# ⚠ 两个坑（都实测过）：
+# ⚠ 三个坑（都实测过）：
 #   1. 输出必须重定向到**文件**，不能用 `| Tee-Object`：无 TTY 时管道会让 Gradle 卡住不动；
-#   2. 必须 `--console=plain`，否则它按富终端渲染，在 hook 环境里同样会挂。
+#   2. 必须 `--console=plain`，否则它按富终端渲染，在 hook 环境里同样会挂；
+#   3. 不要用 `Start-Process -Wait`：它等的是**整个进程树**，而 Gradle 守护进程长期存活 → 永远返回不了。
+#      直接从脚本里用 `&` 调用即可（调用方等的是 Gradle 客户端本身，它会正常退出）。
+#      注意：某些自动化环境里，守护进程会继承调用方的 stdout 句柄，导致上游等不到 EOF；
+#      那种场景请把门禁输出重定向到文件（见 README/HANDOFF），日常 git commit 不受影响。
 $log = Join-Path $env:TEMP 'miaoyue-gate.log'
 $sw = [System.Diagnostics.Stopwatch]::StartNew()
 & $gradle @tasks --console=plain *> $log

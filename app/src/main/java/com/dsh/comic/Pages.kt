@@ -725,9 +725,18 @@ object Pages {
             hint = "子目录（默认 miaoyue）"; setText(Prefs.syncDir(a)); maxLines = 1
         }
         listOf(url, user, pass, dir).forEach { box.addView(it) }
+        val unreadable = Prefs.syncPassUnreadable(a)
         box.addView(TextView(a).apply {
-            text = "提示：http:// 是明文传输，账号密码会被同一网络的人看到；" +
-                "能开 https 就用 https。目录需要你事先在网盘里建好。"
+            text = buildString {
+                if (unreadable) {
+                    append("⚠ 存储里的密码在当前设备上解不开（换机或恢复过备份），请重新填写。\n")
+                }
+                if (!SecretStore.supported) {
+                    append("⚠ 这台设备系统过旧（低于 Android 6），密码只能明文保存。\n")
+                }
+                append("提示：http:// 是明文传输，账号密码会被同一网络的人看到；能开 https 就用 https。")
+                append("目录需要你事先在网盘里建好。密码本身在本机是加密存储的，且不会随备份离开本机。")
+            }
             textSize = 11f
             setPadding(0, dp(a, 8), 0, 0)
             setTextColor(androidx.core.content.ContextCompat.getColor(a, R.color.text_value))

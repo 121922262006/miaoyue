@@ -87,6 +87,11 @@ object SyncEngine {
     /** 完整同步一轮。调用方负责放到 IO 线程（本函数自己也会切）。 */
     suspend fun sync(ctx: Context, titleOf: (String) -> String = { "" }): Result = withContext(Dispatchers.IO) {
         if (!configured(ctx)) return@withContext Result(error = "还没配置 WebDAV")
+        // 换设备/恢复备份后，密码密文解不开 —— 直接说清原因，
+        // 否则会走到 401，报成"地址/账号/目录不可写"，用户会去乱改地址
+        if (Prefs.syncPassUnreadable(ctx)) {
+            return@withContext Result(error = "存储里的密码在当前设备解不开（换机或恢复过备份），请在设置里重新填写")
+        }
         val cfg = cfg(ctx)
         val me = deviceId(ctx)
         val snap = localSnapshot(ctx, titleOf)
