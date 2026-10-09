@@ -21,6 +21,11 @@ android {
             minifyEnabled false
             signingConfig signingConfigs.debug   // 便于直接 adb install 验证
         }
+        debug {
+            // 单测覆盖率：跑 `gradle createDebugUnitTestCoverageReport` 出报告。
+            // **刻意不进提交前门禁**——门禁要保持 2~6 秒，覆盖率是"想知道哪里没测到"时才看。
+            enableUnitTestCoverage true
+        }
     }
 
     compileOptions {

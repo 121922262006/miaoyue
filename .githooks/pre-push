@@ -1,0 +1,17 @@
+#!/bin/sh
+# 推送前门禁：单测 + **构建 APK**（scripts/gate.ps1 -Full）。
+#
+# 为什么 pre-push 还要额外构建 APK：
+#   2026-10-10 实际踩到过 —— 提交前门禁只跑单测，于是"加了新逻辑但没重新打包"时，
+#   设备上装的还是旧包，验证出来的结论是**假的**（守卫看起来没生效）。
+#   构建 APK 会走到资源/清单/打包这些单测覆盖不到的环节，代价约 10~30 秒。
+#
+# 紧急绕过：git push --no-verify
+HERE=$(dirname "$0")
+GATE="$HERE/../scripts/gate.ps1"
+if command -v pwsh >/dev/null 2>&1; then
+    pwsh -NoProfile -File "$GATE" -Full
+else
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$GATE" -Full
+fi
+exit $?

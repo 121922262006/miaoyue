@@ -82,7 +82,7 @@ if ($code -ne 0 -or $fail -gt 0) {
     $out | Select-String -Pattern 'FAILED|error:|e: |Execution failed' | Select-Object -First 25 |
         ForEach-Object { Write-Host "    $($_.Line.Trim())" -ForegroundColor DarkRed }
     Write-Host "  完整日志：$log" -ForegroundColor DarkGray
-    Write-Host "  修好后重试；确实要绕过：git commit --no-verify" -ForegroundColor Yellow
+    Write-Host "  修好后重试；确实要绕过：git commit --no-verify（提交）或 git push --no-verify（推送）" -ForegroundColor Yellow
     exit 1
 }
 

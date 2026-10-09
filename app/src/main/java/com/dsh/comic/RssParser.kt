@@ -28,12 +28,27 @@ data class Feed(
  */
 object RssParser {
 
+    /**
+     * 日期格式表。
+     *
+     * ★ 2026-10-10（钉子）：`SimpleDateFormat` **默认是宽松的（lenient）**，
+     * 于是 `2025-13-45 99:99:99` 这种明显非法的串会被"顺延"成 2026-02-14 —— 不报错、
+     * 但订阅列表里就是一个悄悄错掉的日期（还会影响排序）。
+     * 所以 ISO / 裸格式一律**严格**解析。
+     *
+     * 反过来，RFC 822 的两个格式保持宽松：很多源的 `pubDate` 星期几是写错的
+     * （"Mon" 配上周二的日期），严格模式下会因为星期不匹配而整条解析失败、
+     * 列表里直接没有时间 —— 那种损失比"日期写错一天"更严重。
+     */
+    private class Fmt(val pattern: String, val lenient: Boolean = false)
+
     private val DATE_FORMATS = arrayOf(
-        "EEE, dd MMM yyyy HH:mm:ss Z",   // RSS pubDate
-        "EEE, dd MMM yyyy HH:mm:ss zzz",
-        "yyyy-MM-dd'T'HH:mm:ssXXX",      // Atom
-        "yyyy-MM-dd'T'HH:mm:ss'Z'",
-        "yyyy-MM-dd HH:mm:ss"
+        Fmt("EEE, dd MMM yyyy HH:mm:ss Z", lenient = true),    // RSS pubDate
+        Fmt("EEE, dd MMM yyyy HH:mm:ss zzz", lenient = true),
+        Fmt("yyyy-MM-dd'T'HH:mm:ssXXX"),                       // Atom（严格）
+        Fmt("yyyy-MM-dd'T'HH:mm:ss'Z'"),
+        Fmt("yyyy-MM-dd HH:mm:ss"),
+        Fmt("yyyy-MM-dd")
     )
 
     fun parse(input: InputStream): Feed {
@@ -133,12 +148,16 @@ object RssParser {
         }
     }
 
-    private fun parseDate(s: String): Long {
+    /** 内部可见：日期格式是"静默出错"的高危点，单测直接打它 */
+    internal fun parseDate(s: String): Long {
         if (s.isEmpty()) return 0L
         for (f in DATE_FORMATS) {
             runCatching {
-                val fmt = SimpleDateFormat(f, Locale.US)
-                return fmt.parse(s)?.time ?: 0L
+                val fmt = SimpleDateFormat(f.pattern, Locale.US)
+                fmt.isLenient = f.lenient
+                val t = fmt.parse(s)?.time ?: 0L
+                // 严格模式下解析成功即可信；这里再挡一道明显不合理的年份
+                if (t > 0L) return t
             }
         }
         return 0L

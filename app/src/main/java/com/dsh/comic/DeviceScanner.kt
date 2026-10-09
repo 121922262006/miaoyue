@@ -123,10 +123,18 @@ object DeviceScanner {
         return out.toList()
     }
 
-    fun scan(onProgress: (String) -> Unit = {}): List<Found> {
+    fun scan(onProgress: (String) -> Unit = {}): List<Found> = scanRoots(roots(), onProgress)
+
+    /**
+     * 扫描指定的若干根目录（[scan] 去掉"去哪找根目录"之后的**纯逻辑**）。
+     *
+     * 单独抽出来是为了能在 JVM 单测里用临时目录驱动它 —— 扫描逻辑一旦出错，
+     * 用户看到的现象就是"我的漫画扫不出来"，而这类 bug 很难靠人工点几下发现。
+     */
+    fun scanRoots(roots: List<File>, onProgress: (String) -> Unit = {}): List<Found> {
         val out = ArrayList<Found>()
         val seen = HashSet<String>()
-        for (root in roots()) {
+        for (root in roots) {
             onProgress("正在扫描 ${root.name}…")
             walk(root, 0, 3, out, seen, onProgress)
         }
@@ -189,8 +197,14 @@ object DeviceScanner {
             }
         }
 
-        if (images >= MIN_IMAGES_FOLDER) {
+        if (images >= MIN_IMAGES_FOLDER && subDirs.isEmpty()) {
             // 直接装着图片 → 算一本，不再往里钻
+            //
+            // ★ 2026-10-10（钉子）：**必须要求"没有子目录"**。
+            //   原实现只看图片数，于是「根目录里有 8 张散图 + 若干本漫画子目录」时，
+            //   根目录会被判成一本，然后**停止递归** —— 用户的现象就是
+            //   "我明明有一堆漫画，扫出来只剩一个名字叫迅雷下载的东西"。
+            //   单测 `looseImagesDoNotSwallowRealBooksBelow` 钉住这个场景。
             if (seen.add(dir.absolutePath)) {
                 onProgress("发现 ${dir.name}")
                 out.add(Found(dir, dir.name, Comic.Kind.FOLDER, 0, images))
