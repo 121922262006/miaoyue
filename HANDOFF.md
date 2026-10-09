@@ -759,7 +759,9 @@ App 读的是前者，值是 false。
 `ReaderActivity.onTrimMemory` 放掉页面缓存。
 
 **通用经验**：**"缓存有上限"不等于"会主动让路"**。系统的内存信号（`onTrimMemory`）
-是免费的优化机会，处理它只要十几行。### 51. 批量删除要先问"删错了会怎样"（2026-10-10）
+是免费的优化机会，处理它只要十几行。
+
+### 51. 批量删除要先问"删错了会怎样"（2026-10-10）
 
 重复书检测用**首图指纹**，而"两本不同的书共用同一张封面/扉页"是真实存在的
 （出版社通用封面、汉化组扉页、样张）。原来的流程：对话框里给可疑的组标上"⚠ 页数差很多"，
@@ -813,7 +815,9 @@ App 读的是前者，值是 false。
 
 **通用经验**：做阈值判断时**用乘法比较，不要先除再截断**：
 `diff * 100 <= percent * max` 比 `diff * 100 / max <= percent` 严格且不丢精度。
-凡是"这个边界决定要不要打扰用户/要不要删数据"的地方，都值得写成精确比较并补一条边界单测。### 54. 后台任务的作用域绝不能是 Activity 的 lifecycleScope（2026-10-10）
+凡是"这个边界决定要不要打扰用户/要不要删数据"的地方，都值得写成精确比较并补一条边界单测。
+
+### 54. 后台任务的作用域绝不能是 Activity 的 lifecycleScope（2026-10-10）
 
 下载队列原来这样接线：`DownloadQueue.attach(this, lifecycleScope)`。
 后果：用户**按下返回键退出书架**（或屏幕旋转）导致 Activity 销毁时，
@@ -866,7 +870,9 @@ App 读的是前者，值是 false。
 会把几百 MB 一次性 `getBytes` 进内存再写盘。漫画单页正常几十 KB~几 MB，64 MB 已极宽裕。
 
 **通用经验**：与"外部输入要夹取"（坑 47）同一条，但这次是**空间量级**：
-凡是"下载/解析外部内容"的地方都该问一句"如果对方给的东西大得离谱会怎样"。### 57. "静默失败"是最难查的一类（2026-10-10）
+凡是"下载/解析外部内容"的地方都该问一句"如果对方给的东西大得离谱会怎样"。
+
+### 57. "静默失败"是最难查的一类（2026-10-10）
 
 JSON 源里写 `ruleSearchName = name`（legado 系源的标准写法）时，引擎把裸键当 CSS 处理，
 而 CSS 遇到 JSON 节点只会返回空 —— 于是**搜不到任何结果**。
@@ -948,7 +954,9 @@ JSON 源里写 `ruleSearchName = name`（legado 系源的标准写法）时，�
 同类的还有"路径中间的 `.*`"（3 个源，暂未做）。
 
 **通用经验**：**解析外部 DSL 时，把"合法形态"写成一张表并逐条覆盖**，
-别用"startsWith 一个前缀"来代表一整类语法；每种形态都要有单测钉住（本次补了 `RuleJsonDeepTest` 9 项）。### 63. 权限声明 ≠ 权限可用（2026-10-10）
+别用"startsWith 一个前缀"来代表一整类语法；每种形态都要有单测钉住（本次补了 `RuleJsonDeepTest` 9 项）。
+
+### 63. 权限声明 ≠ 权限可用（2026-10-10）
 
 `AndroidManifest` 里写了 `POST_NOTIFICATIONS`，但代码从不申请、也不检查。
 在 Android 13+ 上，没授权的通知会被**静默丢弃** —— "追更"永远不提醒，且没有任何报错。
@@ -995,7 +1003,9 @@ JSON 源里写 `ruleSearchName = name`（legado 系源的标准写法）时，�
 
 **通用经验**：**引导用户去系统设置的跳转，优先选最通用、最老牌的那个 action**，
 必要时用"多一次点击"换可靠性；并且**跳转失败要能说话**（至少告诉用户手动路径），
-否则用户只会觉得按钮坏了。### 66. "原子写"不等于"并发安全"（2026-10-10）
+否则用户只会觉得按钮坏了。
+
+### 66. "原子写"不等于"并发安全"（2026-10-10）
 
 前几轮我把落盘改成了临时文件 + rename（`AtomicWrite`），解决了"文件被写坏"。
 但这轮审计发现另一类问题：**两次"整份读改写"互相覆盖** ——
@@ -1142,17 +1152,21 @@ App 里填 `http://127.0.0.1:8081`（真机同 LAN 时用电脑的内网 IP；�
   - **原图分辨率档**（不降采样）与**双页「封面独占一页」对齐**（来自阅读体验调研）
 - [x] **P2-⑯ 跨设备进度同步**（0.9.0，2026-10-10）：用户自备 WebDAV（坚果云/NAS/Nextcloud），
       每台设备写自己那份 `progress-<设备>.json`，读的时候按**最后阅读时间**合并；
-      启动自动同步 + 设置页手动同步 + 测试连接。**不经过任何我们的服务器**- [x] **P2-⑲ 元数据刮削**（0.8.0，2026-10-10）：Bangumi + AniList 双源并行搜索 → 候选挑选 →
+      启动自动同步 + 设置页手动同步 + 测试连接。**不经过任何我们的服务器**
+- [x] **P2-⑲ 元数据刮削**（0.8.0，2026-10-10）：Bangumi + AniList 双源并行搜索 → 候选挑选 →
       写显示标题/作者/标签 + 下载封面 + 写 ComicInfo.xml
 - [⏸] **P2-⑰ 翻译**：spike 完成（见 `docs/research/05-翻译可行性-spike.md`）→
       用户库存以汉化版为主，**函数价值不足，暂缓**；资产与参数已归档，续做时走「换漫画专用检测器」路线
-- [ ] P2-⑯ 跨设备进度同步（koreader-sync 协议 + WebDAV）/ ⑱ 超分 / ⑳ 源在服务器跑- [x] **P1 全部六项**（0.7.0，2026-10-10）：
+- [ ] **P2 剩余**：⑱ 超分（本地放大）/ ⑳ 源在服务器跑（把抓取放到自建服务端）。
+      （⑯ 跨设备进度同步已做，见 0.9.0 / 本文件「P2-⑯」条）
+- [x] **P1 全部六项**（0.7.0，2026-10-10）：
   - **⑫ 书架搜索 + 合集/标签**：搜索框（默认收起，点 🔍 展开）+ 合集筛选行 + 批量「合集」按钮
   - **⑬ 重复书检测**：首图感知哈希（dHash）+ 汉明距离，带页数差提示防空判
   - **⑭ ComicInfo.xml 读写**：导入时自动读元数据（作者/系列），可写回原目录或副本旁
   - **⑮ 书籍级设置覆盖**：一本书单独设阅读模式/方向/裁边等（开启时从当前全局值复制一份）
   - **⑪ 全局下载队列**：跨书排队、可取消/重试/清理，详情页「下载」直接入队
-  - **⑩ 追更**：WorkManager 定期比对章节数，有新章才通知（默认 12 小时，可 6/12/24/48）- [x] **P0-⑨ 宽页拆分**（0.6.0 收尾）：**复用已有的「切段」机制改轴**，不给 adapter 加虚拟页
+  - **⑩ 追更**：WorkManager 定期比对章节数，有新章才通知（默认 12 小时，可 6/12/24/48）
+- [x] **P0-⑨ 宽页拆分**（0.6.0 收尾）：**复用已有的「切段」机制改轴**，不给 adapter 加虚拟页
       —— 宽高比 ≥1.25 的页面自动横拆左右两屏，翻页先消耗「段位」；含**段裁剪**防相邻半页渗出
       （原本设想的是虚拟页映射，实测发现不必：切段机制完全够用，且不动索引/进度/预加载）
 - [x] **JS 引擎**：接 Rhino（沙箱 + 看门狗），`$function getImgList` 类源能取图了
@@ -1487,7 +1501,9 @@ App 里填 `http://127.0.0.1:8081`（真机同 LAN 时用电脑的内网 IP；�
 装 0.11.1 跑了一遍全流程：引导页正常 → 导入 → 索引 JSON 合法且**零 `.tmp` 残留** →
 条漫自动切换只写 `bk_<key>_*`（全局 `continuous` 键**根本不存在**）→ 页数记为 4（修好了）。
 
-#### MuMu 多开用法（下次直接用）
+#
+
+### MuMu 多开用法（下次直接用）
 
 ```powershell
 & 'C:\Program Files\Netease\MuMu Player 12\nx_main\MuMuManager.exe' info -v all   # 看实例与 adb 端口
@@ -1565,7 +1581,9 @@ adb connect 127.0.0.1:16416     # 实例 1（实例 0 是 16384）
 ---
 ### ✅ 已做：真机验证（2026-10-10，华为 JLN-AL00）
 
-#### 大图内存（真机数据，heap growth limit **384 MB**）
+#
+
+### 大图内存（真机数据，heap growth limit **384 MB**）
 
 | 场景 | 结果 |
 |---|---|
@@ -1575,7 +1593,9 @@ adb connect 127.0.0.1:16416     # 实例 1（实例 0 是 16384）
 修复前这个档位要解出 **384 MB** —— 正好等于这台机器的堆增长上限，几乎必被 LMK 杀掉。
 现在真机上稳定在 36 MB。压测素材已清理，书架恢复到测试前的 43 本，`sources.json` md5 未变。
 
-#### ⚠ 华为 EMUI 上做自动化验证的三个坑（都实际卡过）
+#
+
+### ⚠ 华为 EMUI 上做自动化验证的三个坑（都实际卡过）
 
 1. **`input swipe` 被禁**：报 `Injecting to another application requires INJECT_EVENTS permission`
    → 只能 `input tap`；需要滚动/长列表的验证在华为上做不了（`input roll` 也不行）。
@@ -1591,7 +1611,9 @@ adb connect 127.0.0.1:16416     # 实例 1（实例 0 是 16384）
 > `<string name="k"></string>` 这种开闭形态**，于是脚本没替换、而是**追加了重复键**。
 > 脚本已修（两种形态都匹配 + 清理重复键）。
 
-#### 状态
+#
+
+### 状态
 
 - 手机：0.9.0，书架 43 本，`sources.json` md5 `6d331ddc8e45ea77d2c2e3743bcbde41` 未变
 - 跨设备同步与凭据加密：**端到端已在模拟器验证**（上传/合并双向/换机守卫/明文迁移）；
@@ -1624,7 +1646,9 @@ WebDAV 密码原先**明文**存在 `shared_prefs/comic_reader.xml`。三条真�
 ---
 ### ✅ 已做：提交前门禁 + 大图内存压测（2026-10-10，0.9.0）
 
-#### 提交前门禁
+#
+
+### 提交前门禁
 
 项目原本**不是 git 仓库**——237 项单测只有"有人记得跑"时才起作用。现在：
 
@@ -1638,7 +1662,9 @@ WebDAV 密码原先**明文**存在 `shared_prefs/comic_reader.xml`。三条真�
 三条路径都实测过：改代码 → 跑检查；改 md → 跳过；**故意写坏一条断言 → 提交被拒**（exit=1，
 并指出是哪条测试、日志在哪）。
 
-#### 大图内存压测（真机实测数据驱动）
+#
+
+### 大图内存压测（真机实测数据驱动）
 
 在模拟器（512 MB 堆）上用 8000×12000 的扫描页实测：
 
@@ -1661,13 +1687,17 @@ WebDAV 密码原先**明文**存在 `shared_prefs/comic_reader.xml`。三条真�
 
 > 起因：用户「用 3 台手机看」，进度不同步就没法接续。
 
-#### 为什么用「你自己的 WebDAV」而不是做云
+#
+
+### 为什么用「你自己的 WebDAV」而不是做云
 
 项目定位是本地优先、无账号。所以同步落在一个**用户自己的网盘**上：坚果云 / Nextcloud / NAS / alist
 都提供 WebDAV，App 只做三件事——**PROPFIND 列目录 / GET 读 / PUT 写**。
 地址、账号、密码只存本机 SharedPreferences，**不经过任何我们的服务器**。
 
-#### 协议与合并策略（都抽成纯函数 + 单测）
+#
+
+### 协议与合并策略（都抽成纯函数 + 单测）
 
 - **每台设备写自己那一份** `progress-<deviceId>.json`，不共写同一个文件 → 免掉锁与覆盖冲突；
 - 同步顺序是**先上传再拉取**：先把自己的最新进度推上去，再合并别人的，
@@ -1677,7 +1707,9 @@ WebDAV 密码原先**明文**存在 `shared_prefs/comic_reader.xml`。三条真�
 - 顺带修了一个语义问题：`opened_at_`（"最后阅读时间"）原来只在**打开书**时写，
   翻页不更新 → "在 A 机读到 50 页"会被"在 B 机刚打开"比下去。现在**每次翻页都刷新**。
 
-#### 验收（本地起了一个最小 WebDAV 服务，`tools/dav_server.py`，adb reverse 给模拟器用）
+#
+
+### 验收（本地起了一个最小 WebDAV 服务，`tools/dav_server.py`，adb reverse 给模拟器用）
 
 | 场景 | 期望 | 实测 |
 |---|---|---|
@@ -1694,7 +1726,9 @@ WebDAV 密码原先**明文**存在 `shared_prefs/comic_reader.xml`。三条真�
 
 > 来源：对比报告的 P1 清单（第 9 条体检已在 P0 阶段完成）。**199 项单测全绿**，逐项在模拟器集成验证。
 
-#### ⑫ 书架搜索 + 合集/标签分组
+#
+
+### ⑫ 书架搜索 + 合集/标签分组
 
 - **搜索**：按书名 / 路径 / 标签 / 合集名匹配，空格分隔多关键词（全部命中才算），
   搜到后在标题栏追加「· 搜「xxx」」。
@@ -1706,7 +1740,9 @@ WebDAV 密码原先**明文**存在 `shared_prefs/comic_reader.xml`。三条真�
   入口放在**多选的「合集」按钮**（合集天然是批量操作），筛选行有合集时才显示。
 - 单测：`ShelfMetaCodecTest` 7 项（坏 JSON / 脏值 / 中文与特殊字符 / 空记录丢弃）。
 
-#### ⑬ 重复书检测（首图感知哈希）
+#
+
+### ⑬ 重复书检测（首图感知哈希）
 
 - `PerceptualHash`：纯整数 dHash（9×8 缩略 → 64 位差分），13 项单测；
   `Dedup`：位图 → 灰度 → 哈希，`0L` 约定为「无效」（退化输入与纯色页都会得到 0，
@@ -1717,7 +1753,9 @@ WebDAV 密码原先**明文**存在 `shared_prefs/comic_reader.xml`。三条真�
   页数差 >20% 的标「⚠ 页数差很多」，并且**必须用户手动确认**才删。
   实测就命中了这样一对（封面差异 0、12 页 vs 24 页）——提示语正好发挥作用。
 
-#### ⑭ ComicInfo.xml 读写
+#
+
+### ⑭ ComicInfo.xml 读写
 
 - `ComicInfo` + `ComicInfoFile.parse/toXml`（jsoup XML 模式，19 项单测：BOM/CRLF/命名空间/
   大小写/非数字/转义/往返）。
@@ -1726,7 +1764,9 @@ WebDAV 密码原先**明文**存在 `shared_prefs/comic_reader.xml`。三条真�
 - **写**：`ComicMeta.writeComicInfo` 优先写回**用户原目录**（这样 Komga/Kavita 也能读到），
   原目录只读时退到离线副本旁边。
 
-#### ⑮ 书籍级设置覆盖
+#
+
+### ⑮ 书籍级设置覆盖
 
 - 动机：一部条漫 + 一部页漫混着看时，「全局一套设置」必然有一边难受。
 - 实现：`Prefs.setReaderScope(comicKey)` + `bk_<key>_<name>` 键。
@@ -1736,7 +1776,9 @@ WebDAV 密码原先**明文**存在 `shared_prefs/comic_reader.xml`。三条真�
 - 作用域是**进程级静态字段**（阅读器同一时刻只开一本），避免把 scope 参数一路透传到
   `ReaderSettings`/`PageAdapter`；`onDestroy` 里还原为 null，否则会污染下一本。
 
-#### ⑪ 全局下载队列
+#
+
+### ⑪ 全局下载队列
 
 - `DownloadQueue`：跨书排队 + **同源串行、跨源并行**（复用 `KeyedLimiter`，防封策略不变）；
   支持取消单个/全部、失败重试、清理已完成。
@@ -1745,7 +1787,9 @@ WebDAV 密码原先**明文**存在 `shared_prefs/comic_reader.xml`。三条真�
 - 单测：`DownloadQueueTest` 8 项（入队计数/同源同章去重/不同源同 url 不算重复/
   取消/清理/全取消/计数/文案非空）。
 
-#### ⑩ 追更（后台检查新章）
+#
+
+### ⑩ 追更（后台检查新章）
 
 - 依赖：`androidx.work:work-runtime-ktx:2.9.0`（Android 唯一被系统认可的后台调度）。
 - `Follow`（`follows.json`）存追更名单 + 上次章节数；`UpdateWorker` 按间隔比对章节数，
@@ -1759,7 +1803,9 @@ WebDAV 密码原先**明文**存在 `shared_prefs/comic_reader.xml`。三条真�
 
 > 阅读体验的用户声音与出处见 [`docs/research/04-阅读体验-用户之声.md`](docs/research/04-阅读体验-用户之声.md)。
 
-#### ① 点击翻页区预设 + 反转（用户调研里痛感最高、成本最低的一条）
+#
+
+### ① 点击翻页区预设 + 反转（用户调研里痛感最高、成本最低的一条）
 
 - 六档预设（与 `ReaderActivity.onPageTap` 的 when 分支一一对应）：
   `默认（左中右三分区）/ L 形（下半屏翻页）/ Kindle 式（外侧 15%）/ 仅边缘（12%，中间不弹栏）/ 左右各半 / 关闭`；
@@ -1768,7 +1814,9 @@ WebDAV 密码原先**明文**存在 `shared_prefs/comic_reader.xml`。三条真�
   「左手握持时手指勾不到右半区翻下一页」、[Mihon#527](https://github.com/mihonapp/mihon/issues/527)。
 - 注意：右→左阅读时「左侧 = 下一页」，代码里用 `forwardLeft` 统一，避免各预设各写一遍方向判断。
 
-#### ② 夜间调光 + 墨水屏（残影 / 单色）
+#
+
+### ② 夜间调光 + 墨水屏（残影 / 单色）
 
 - **夜间调光**：一层黑色遮罩（20/35/50/65/80%），**只压 App 画面、不动系统亮度**，退出自动恢复。
 - **墨水屏刷新**：每 1/3/5/10 页做一次「黑→白」全屏闪，清电纸书残影。
@@ -1776,19 +1824,25 @@ WebDAV 密码原先**明文**存在 `shared_prefs/comic_reader.xml`。三条真�
 - 依据：[venera#834](https://github.com/venera-app/venera/issues/834)「残影逐渐累积」、
   Mihon #1747（单色主题）/ #585（闪黑）、r/ereader 的 overlay 实测（黑白电纸书有效、彩墨几乎无效）。
 
-#### ③ 阅读统计
+#
+
+### ③ 阅读统计
 
 - 今日 / 近 7 天 / 累计（时长 + 页数）+ 最近 7 天明细；**只在 Activity RESUMED 时计时**（切后台不计），
   数据全在本地 SharedPreferences，不上传。
 - 依据：PicaComic#709「希望更直观显示上次看的是哪一话」。
 
-#### ④ 书源导出 / 分享 / 锁定
+#
+
+### ④ 书源导出 / 分享 / 锁定
 
 - 长按源行 → `锁定（防误删）/ 复制这个源到剪贴板 / 分享这个源 / 导出全部 N 个源…`；
   锁定的源在标题前显示 🔒，删除时被拦下。
 - **合规**：导出的只是**用户自己设备上的源**；App 不做源商店、不托管、不代发。
 
-#### ⑤ 整库备份 / 恢复（`Backup.kt`）
+#
+
+### ⑤ 整库备份 / 恢复（`Backup.kt`）
 
 - 备份内容：**阅读进度 + 全部偏好 + 书源 + 订阅表 + 离线副本索引**（不含漫画本体），一个 JSON。
 - 恢复：书源与偏好覆盖写回；离线索引**只恢复文件还在的条目**；RSS 已读标记等 StringSet 也在。
@@ -1797,13 +1851,17 @@ WebDAV 密码原先**明文**存在 `shared_prefs/comic_reader.xml`。三条真�
   2. 恢复时嵌套的 `rules` 还是 `JSONObject`，`ComicSource.fromJson` 只认 `Map` →
      **483 个源的规则全被静默丢掉**（sources.json 从 5.2 MB 缩成 114 KB）。
 
-#### ⑥ 阅读体验调研驱动的两条小改进
+#
+
+### ⑥ 阅读体验调研驱动的两条小改进
 
 - **原图分辨率档**：`inSampleSize` 恒为 1（依据 PicaComic#646「导入本地漫画画质变低」）。
 - **双页「封面独占一页」**：`GridLayoutManager.SpanSizeLookup` 让第 0 页占满整行，
   后面才两两成对（依据 PicaComic#304、venera#647 的「双页错位」）。
 
-#### ⑦ 宽页拆分（双页扫描图拆左右）—— 用「切段」实现，不碰 adapter 索引
+#
+
+### ⑦ 宽页拆分（双页扫描图拆左右）—— 用「切段」实现，不碰 adapter 索引
 
 原计划是「虚拟页映射」（`itemCount` = Σ槽位），但那要改 `PageAdapter`/`ReaderActivity`/`PageLoader`
 三处，还得提前扫全书画幅，**回归风险最高**。实际做法改成复用已有的**纵切段位机制**：
@@ -1818,7 +1876,9 @@ WebDAV 密码原先**明文**存在 `shared_prefs/comic_reader.xml`。三条真�
 验收（模拟器，1600×900 双页扫描图 + 一页竖版）：
 起点显示**左半**（1/2）→ 点右侧变**右半**（仍 1/2）→ 再点才到第 2 页（2/2）。
 
-#### ⑧ 顺手修掉的点击方向 bug
+#
+
+### ⑧ 顺手修掉的点击方向 bug
 
 重构点击区时把左右两侧的动作**写反了**（左→右阅读时，左侧本该「上一页」却成了「下一页」）。
 现在映射抽到 `TapZones.resolve()`，用 11 项单测把「6 种预设 × 左右方向 × 上下/左右反转」全钉住。
@@ -1829,7 +1889,9 @@ WebDAV 密码原先**明文**存在 `shared_prefs/comic_reader.xml`。三条真�
 
 > 来源：[`docs/功能对比与改进建议-20261009.md`](docs/功能对比与改进建议-20261009.md) 的路线图。
 
-#### ① 章节批量下载：单源串行、跨源并行（防封）
+#
+
+### ① 章节批量下载：单源串行、跨源并行（防封）
 
 - 新增 `KeyedLimiter.kt`：**同一个 key 串行、不同 key 最多并行 N 个**（先取 key 锁再取全局许可，
   顺序固定不会死锁）。下载用它把「同一本书的多个章节」串起来 —— 目标站几乎都按 IP 限速/封禁，
@@ -1838,7 +1900,9 @@ WebDAV 密码原先**明文**存在 `shared_prefs/comic_reader.xml`。三条真�
 - 验收：`KeyedLimiterTest` 4 项（同 key 峰值并发必须 = 1、不同 key 能并行且不超上限、
   异常不会卡死 key、跟踪的 key 数正确）。
 
-#### ② 发现页浏览（引擎早有，UI 一直没接）
+#
+
+### ② 发现页浏览（引擎早有，UI 一直没接）
 
 - `SourceEngine.exploreEntries()/hasExplore()/explore()` 包装引擎能力；
 - `OnlineActivity` 新增 `Mode.EXPLORE`：源行上多一个「**浏览**」按钮（**只有配了
@@ -1848,7 +1912,9 @@ WebDAV 密码原先**明文**存在 `shared_prefs/comic_reader.xml`。三条真�
   2. 下一页 404/取不到时**不要弹错误**，按「到底了」处理（源站经常就是没有第 N 页）；
   3. 返回键：详情页要知道自己是从搜索结果还是从发现页进来的（`detailFromExplore`），否则会串页。
 
-#### ③ 源体检升级为三档探针（生态里没有的东西）
+#
+
+### ③ 源体检升级为三档探针（生态里没有的东西）
 
 - `SourceEngine.probe(src, keyword, quick)`：
   **①搜索命中 → ②详情/目录解析 → ③取图规则给出图片地址 → ③b 真实取回第一张图**。
@@ -1859,7 +1925,9 @@ WebDAV 密码原先**明文**存在 `shared_prefs/comic_reader.xml`。三条真�
 - 背景：社区现有的「书源检测」工具只判 HTTP 200，用户实测「3500 个源只有 20 个能搜到」，
   Mihon/legado 生态**没有官方源体检**——这条是我们的差异化。
 
-#### ④ 自动裁边（裁白边/黑边）
+#
+
+### ④ 自动裁边（裁白边/黑边）
 
 - `BorderCrop.kt`：**纯 `IntArray` 运算、不碰 `android.graphics.Bitmap`**，所以能在 JVM 单测里
   验算法本身；四角多数色作背景参考、单边最多裁 30%、**内容区仍是纯色就不裁**（空白/占位页）。
@@ -1872,7 +1940,9 @@ WebDAV 密码原先**明文**存在 `shared_prefs/comic_reader.xml`。三条真�
 
 ### ✅ 已做：JS 引擎（Rhino）+ 源仓库订阅 + 章节批量下载 + 皮皮喵源导入（2026-10-09 下午）
 
-#### A. JS 引擎（Rhino）—— 「`$function getImgList` 类源抓不到图」的解法
+#
+
+### A. JS 引擎（Rhino）—— 「`$function getImgList` 类源抓不到图」的解法
 
 - 依赖 `org.mozilla:rhino:1.7.15`（纯 Java、无原生依赖、minSdk 21 可用；QuickJS 要 NDK 产物，弃）。
 - `App.kt`（新增 `Application`）+ manifest `android:name=".App"` → 进程启动即 `RhinoJs.install()`。
@@ -1894,7 +1964,9 @@ WebDAV 密码原先**明文**存在 `shared_prefs/comic_reader.xml`。三条真�
   3. `toText` 别把 JS 明确返回的字符串 `"null"` / `"undefined"` 当失败吞掉
      （`String(java.getHostObj(...))` 的结果就是 `"null"`，吞了会误判成取不到图）。
 
-#### B. 源仓库订阅（repo_client / ppcat_store / tolerant_inflate 移植）
+#
+
+### B. 源仓库订阅（repo_client / ppcat_store / tolerant_inflate 移植）
 
 - `source/RepoClient.kt`：
   - `RepoRef.parse`：`github.com/u/r`、`u/r` 简写、`gitee.com/u/r`、`http(s)` 源列表 URL；
@@ -1912,13 +1984,17 @@ WebDAV 密码原先**明文**存在 `shared_prefs/comic_reader.xml`。三条真�
   同键读 String 直接 `ClassCastException: HashSet cannot be cast to String`（实测崩在打开订阅对话框）。
   现用 `source_repo_subs_v1`，并把 Prefs 里那个已废弃的常量删掉。
 
-#### C. 章节批量下载
+#
+
+### C. 章节批量下载
 
 - 详情页顶部一行：`下载全部（N）` / `下载未读（M）` / `停止`；并发 3，逐章独立成败，
   失败不中断整批，完成后重渲染详情（计数与「已缓存」标记同步刷新）。
 - 实测：2 章的书 → 「下载完成：成功 2 / 失败 0（共 2 章）」，两章都标「已缓存」。
 
-#### D. 皮皮喵源导入（483 条去重有效集）
+#
+
+### D. 皮皮喵源导入（483 条去重有效集）
 
 - 数据源两个，**交叉验证过是同一批源**：
   1. 官方仓库 `github.com/AcgLibrary/ppcat_store`（`meta` v2009113 + 加密 `store` 205 KB）→ 能解出 198 条；
@@ -1944,7 +2020,9 @@ WebDAV 密码原先**明文**存在 `shared_prefs/comic_reader.xml`。三条真�
 `C:\Users\17003\.zcode\workspace\default\comic_forge_src\comic-forge-main\engine`
 （37 个文件 / 6169 行，110 项单测）—— 跨语言，只能**整包重写**，不是搬。
 
-#### 落点：`app/src/main/java/com/dsh/comic/source/`（新包，纯 Kotlin + Jsoup）
+#
+
+### 落点：`app/src/main/java/com/dsh/comic/source/`（新包，纯 Kotlin + Jsoup）
 
 | 文件 | 对应 Dart | 说明 |
 |---|---|---|
@@ -1955,7 +2033,9 @@ WebDAV 密码原先**明文**存在 `shared_prefs/comic_reader.xml`。三条真�
 | `SourceRequest.kt` `Fetcher.kt` `Urls.kt` | net/request.dart fetcher.dart | ppcat `@` 语法（POST form / PostJson / `@Header:`）、OkHttp 抓取、RFC 3986 解析 |
 | `SourceRuntime.kt` | source_runtime.dart | **对外主入口**：search / exploreEntries / explore / detail / images / imageRequestHeaders |
 
-#### 接线（喵阅侧）
+#
+
+### 接线（喵阅侧）
 
 - `SourceStore.kt`：`filesDir/sources.json`，导入（粘贴/URL）、开关、删除、健康回报。
   **只存用户导入的源**——App 里没有任何源快照。
@@ -1965,7 +2045,9 @@ WebDAV 密码原先**明文**存在 `shared_prefs/comic_reader.xml`。三条真�
 - `OnlineActivity.kt`：书源管理 / 跨源搜索（带进度）/ 详情章节 / 抓章入库 / 已缓存直接打开；
   从阅读器回来时刷新「已缓存」标记。
 
-#### 验收
+#
+
+### 验收
 
 1. **单测 78 项全绿**（`gradle testDebugUnitTest`）——逐条对齐 Dart 侧基准：
    `js_lite`(9) `rule_analyzer`(13) `rule_evaluator`(13) `request`(?) `source_runtime`(12)
@@ -1984,7 +2066,9 @@ WebDAV 密码原先**明文**存在 `shared_prefs/comic_reader.xml`。三条真�
 
 ### ✅ 已修：.cbr/.rar 支持 + 阅读器设置抽屉（2026-10-09，钉子）
 
-#### .cbr / .rar
+#
+
+### .cbr / .rar
 - `app/build.gradle`：`com.github.junrar:junrar:8.1.1`。
   ⚠️ **必须 8.x**：7.5.5 只支持 RAR4，遇 WinRAR 默认生成的 RAR5 会抛
   `UnsupportedRarV5Exception`（实测复现）。8.x 的 API 用 `getFileName()`
@@ -2000,7 +2084,9 @@ WebDAV 密码原先**明文**存在 `shared_prefs/comic_reader.xml`。三条真�
   （x≈78），点文字行（x=540）不会勾中；且 `uiautomator dump` **不暴露** MultiChoice 的
   checked 状态，只能截图肉眼确认。曾因此误判「cbr 导入没落盘」。
 
-#### 阅读器设置抽屉
+#
+
+### 阅读器设置抽屉
 - `ReaderSettings.kt`（新）：底部抽屉，可滚，含
   **模式**（左右翻页/纵向连续/横向连续）· **方向**（系统默认/左→右/右→左）· **默认适配**
   · **纵切**（不切割/2/3/4 段）· **预载**（关/1/3/5/10 页）· **分辨率**
@@ -2018,11 +2104,15 @@ WebDAV 密码原先**明文**存在 `shared_prefs/comic_reader.xml`。三条真�
 
 ### ✅ 已修：纵切（slice）真机跑通 + 修了「段位被重置」的真 bug（2026-10-09）
 
-#### 症状
+#
+
+### 症状
 长图（800×6000 的条漫页）在开了「切 3 段」后，点画面**只能看到第 1 段**，
 再点就报「已经是最后一页了」——第 2、3 段永远够不到。
 
-#### 两个真根因
+#
+
+### 两个真根因
 1. **取错了 view**：`advanceSlice()` 里非连续模式用的是
    `pager.getChildAt(0)?.findViewById(R.id.page)`。
    ViewPager2 开了 `offscreenPageLimit = 1` 后**同时挂着 3 个 child**，
@@ -2034,7 +2124,9 @@ WebDAV 密码原先**明文**存在 `shared_prefs/comic_reader.xml`。三条真�
    `ZoomImageView` 加 `onSliceChanged` 回调 + `restoreSlice(idx)`（不触发回调），
    bind 时先 `restoreSlice` 再让 bitmap setter 触发 `resetToFit()`。
 
-#### 真机验证（RarTest10 同机、`TallSlice.cbz` 1 张 800×6000 + 5 张普通图）
+#
+
+### 真机验证（RarTest10 同机、`TallSlice.cbz` 1 张 800×6000 + 5 张普通图）
 - 段位 1→2→3 前进：截图三张**互不相同**（30979 / 32523 / 32463 字节），
   内容依次是 `SEG 1-2` / `SEG 3-4` / `SEG 5-6`（测试图自带分区标注）。
 - 段位 3→2 后退：字节数精确回落到 32523 → 后退可用。
@@ -2043,7 +2135,9 @@ WebDAV 密码原先**明文**存在 `shared_prefs/comic_reader.xml`。三条真�
   `prefs` 落盘 `reader_slice_count=2`（2 是 `SLICE_LABELS` 里「切 3 段」的下标）。
 - 测试后已把 `reader_slice_count`、`TallSlice` 索引项/文件全部清掉，设备回到干净状态。
 
-#### ★ 通用踩坑：`adb shell` 写二进制到应用私有目录会**截断**
+#
+
+### ★ 通用踩坑：`adb shell` 写二进制到应用私有目录会**截断**
 用 `adb shell "run-as pkg sh -c 'cat > f'" < file` 只写进去 **655 字节**
 （shell 会对二进制做行处理）。
 → **必须用 `adb exec-in`**（binary-safe）：
@@ -2055,7 +2149,9 @@ adb -s <SN> exec-in 'run-as com.dsh.comic sh -c "cat > files/comics/<id>.cbz"' <
 推 `/sdcard/Download` 成功但 `run-as` 读不了（scoped storage）——
 所以**只有 `exec-in + run-as` 这条路走得通**。
 
-#### 手工注入一条库条目的完整流程（造测试数据用）
+#
+
+### 手工注入一条库条目的完整流程（造测试数据用）
 1. `id = md5(originUri 字符串)`，文件落到 `files/comics/<id>.cbz`（kind=ZIP 时后缀 `.cbz`）。
 2. `files/comics/index.json` 加一条：
    `{"id","title","kind":"ZIP","pageCount","bytes":<字节数>,"isDir":false,"addedAt":<ms>,"originUri":...}`
@@ -2075,7 +2171,9 @@ adb -s <SN> exec-in 'run-as com.dsh.comic sh -c "cat > files/comics/<id>.cbz"' <
 内存 LruCache → 磁盘 `files/covers/<md5(comic.key)>.png` → 回源解码。
 「回源解码」默认就是**拿第 0 页当封面**（`it.imageBytes(0)` / `it.renderPdf(0, …)`）。
 
-#### A. 皮皮猫自带 `Cover` —— 真机逐字节验证通过 ✅
+#
+
+### A. 皮皮猫自带 `Cover` —— 真机逐字节验证通过 ✅
 
 `PpcatImporter` 导入时已经会把皮皮喵目录里的 `Cover` 文件用
 `CoverLoader.putDisk(ctx, key, cover)` 直接写进磁盘缓存，但之前**没在真机上验证过**。
@@ -2093,7 +2191,9 @@ adb -s <SN> exec-in 'run-as com.dsh.comic sh -c "cat > files/comics/<id>.cbz"' <
 - ⚠️ 注意 `fileOf()` 存的是 `.png` 名字但**内容可以是 JPEG**，
   `BitmapFactory` 按内容识别格式，所以字节数能直接对齐来源文件。
 
-#### B. 远程下载 / 分享接收进来的书 —— 结论 + sidecar 探测
+#
+
+### B. 远程下载 / 分享接收进来的书 —— 结论 + sidecar 探测
 
 **结论：对通用 WebDAV / HTTP 目录来源，协议里没有「封面」这个概念。**
 - `RemoteSource` 只有 `id/name/type/baseUrl/user/pass`；
@@ -2133,7 +2233,9 @@ adb -s <SN> exec-in 'run-as com.dsh.comic sh -c "cat > files/comics/<id>.cbz"' <
 md5 `ba038340a37c1bb7c8747fd3ec56505d`，与源 `封面.png` 逐字节相同**
 （认的是 `封面.*`，没拿灰色的第 0 页）。
 
-#### C. ★顺手挖出的真 bug：收进喵阅之后，封面/进度**对不上**
+#
+
+### C. ★顺手挖出的真 bug：收进喵阅之后，封面/进度**对不上**
 
 验证 B 的时候发现：SidecarTest 明明已经收进喵阅了，封面缓存里也**确实**是那张
 独立封面（逐字节验过），但书架卡片还显示第 0 页的灰块。
@@ -2159,7 +2261,9 @@ merged.add(ComicCache.toComic(this, e).copy(cached = true))
 
 **验证**：重装后 SidecarTest 卡片显示**洋红色**独立封面（不是灰块）。
 
-#### D. 共享/接收进来的书（`OpenFileActivity`）
+#
+
+### D. 共享/接收进来的书（`OpenFileActivity`）
 
 走的是 `ComicCache.import()`，所以自动吃到 `copySidecarCover()`：
 用户「分享」过来的如果是一整个文件夹（含 `cover.jpg`），那封面也能认出来；
