@@ -98,6 +98,23 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/search":
             key = (q.get("q") or q.get("keyword") or [""])[0]
             time.sleep(0.2)  # 模拟网络
+            if q.get("deep"):
+                # 深层嵌套形态：给 `..`（递归下降）路径用的语料
+                # 源规则：list=$..items[*]、name=..title、url=..link
+                return self._json({
+                    "result": {
+                        "wrapper": {
+                            "items": [
+                                {
+                                    "meta": {
+                                        "title": f"深层嵌套漫画 {key or 'all'}",
+                                        "link": f"http://{host}/book/1",
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                })
             items = [
                 {
                     "name": f"本地测试漫画 {key or 'all'}",

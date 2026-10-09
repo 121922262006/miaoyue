@@ -1,0 +1,17 @@
+{
+  "id": "local-test-deep",
+  "name": "本地测试源(递归路径)",
+  "url": "http://127.0.0.1:8077",
+  "enabled": true,
+  "comment": "专门测 `..` 递归下降：list=$..items[*]、name=..title、url=..link；对应假站 /search?deep=1",
+  "rules": {
+    "searchUrl": "http://127.0.0.1:8077/search?q=searchKey&deep=1",
+    "searchList": "$..items[*]",
+    "searchName": "..title",
+    "searchBookUrl": "..link",
+    "chapterList": "$.data.chapters",
+    "chapterName": "name",
+    "chapterUrl": "url",
+    "contentUrl": "$.data"
+  }
+}

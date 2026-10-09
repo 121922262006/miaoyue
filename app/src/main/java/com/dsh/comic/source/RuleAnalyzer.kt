@@ -88,12 +88,31 @@ class RuleAnalyzer(private val source: String) {
             if (parts.size >= 3) postReplacement = parts[2]
         }
 
-        // JSONPath（注意：postRegex 必须挂到 Seg 上，早期 return 很容易漏）
-        if (body.startsWith("$.")) {
+        // JSONPath
+        //
+        // ★ 2026-10-10（钉子）：原来只认 `$.`，于是 **`$..data[*]` 这类"根开始递归下降"的写法
+        //   会掉进 CSS 分支静默取空** —— 真实语料里有 **43 个源**这么写
+        //   （例：动漫之家 `$..data[*]`、有妖气 `@JSon:$..image_list.*`）。
+        //   另外 `@json:`/`@JSon:` 前缀（4 个源）也是"这是 JSON 路径"的显式写法。
+        val jsonBody = when {
+            body.startsWith("$") -> body
+            body.startsWith("@json:", ignoreCase = true) -> body.substring(6).trim()
+            else -> null
+        }
+        if (jsonBody != null) {
+            // 形状要和历史一致（既有单测 pin 住了）：`$.a.b` → `a.b`；
+            // `$..a` 必须**保留** `..`（那是递归下降的语义，不能当普通点号吞掉）。
+            val path = when {
+                jsonBody.startsWith("$..") -> jsonBody.substring(1)
+                jsonBody.startsWith("$.") -> jsonBody.substring(2)
+                jsonBody == "$" -> ""
+                jsonBody.startsWith("$") -> jsonBody.substring(1)
+                else -> jsonBody
+            }
             return listOf(
                 Seg(
                     type = "json",
-                    value = body.substring(2),
+                    value = path,
                     regex = postRegex,
                     replacement = postReplacement,
                 )
@@ -110,6 +129,10 @@ class RuleAnalyzer(private val source: String) {
                 )
             )
         }
+
+        // ★ 2026-10-10（钉子）：`url@NoFetch` 这类**修饰符**只是"这已经是完整地址，别再拼/请求"的提示，
+        //   不参与取值。之前它会被当成 CSS 属性名（`@NoFetch`），整条规则取到空 —— 11 个源受影响。
+        body = stripModifiers(body)
 
         var rest = body
         var type: String? = null
@@ -162,13 +185,32 @@ class RuleAnalyzer(private val source: String) {
     }
 
     companion object {
+        /** 取值无关的修饰符（结尾出现即剥离） */
+        private val MODIFIERS = listOf("NoFetch", "noFetch")
+
         fun isExtractFn(s: String): Boolean = when (s) {
             "text", "textNodes", "html", "all",
             "href", "src", "content", "alt", "title", "value" -> true
             else -> false
         }
 
-        /** 剥离 `@put:{...}`（花括号配对扫描）。 */
+        /**
+     * 剥离**取值无关的修饰符**（大小写不敏感）：`@NoFetch` 等。
+     *
+     * 这些是 legado 家族的"元信息"后缀，含义是"这个值已经是最终地址了，别再拼接/请求"，
+     * 引擎本来就不做二次请求，所以直接去掉即可；留着会被当成 CSS 属性名而取到空值。
+     */
+    private fun stripModifiers(rule: String): String {
+        var out = rule
+        for (m in MODIFIERS) {
+            // 只在**结尾**去掉，避免误伤规则中间的同名文本
+            val re = Regex("""(?i)@${Regex.escape(m)}\s*$""")
+            out = re.replace(out, "")
+        }
+        return out.trim()
+    }
+
+    /** 剥离 `@put:{...}`（花括号配对扫描）。 */
         fun stripPutBlocks(rule0: String): String {
             var out = rule0
             while (true) {

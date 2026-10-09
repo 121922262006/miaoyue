@@ -356,10 +356,10 @@ class RuleEvaluator {
         for (t in jsonTokens(path)) {
             val next = mutableListOf<Any?>()
             for (v in cur) {
-                if (t.all) {
-                    next.addAll(jsonAll(v))
-                } else {
-                    jsonGet(v, t)?.let { next.add(it) }
+                when {
+                    t.deep -> next.addAll(jsonDeep(v, t.key))
+                    t.all -> next.addAll(jsonAll(v))
+                    else -> jsonGet(v, t)?.let { next.add(it) }
                 }
             }
             cur = next
@@ -369,7 +369,7 @@ class RuleEvaluator {
 
     private fun jsonTokens(path: String): List<JTok> {
         val out = mutableListOf<JTok>()
-        val re = Regex("""\.([A-Za-z_][\w-]*)|\[(\*|-?\d+)]""")
+        val re = Regex("""\.\.([A-Za-z_][\w-]*)\.([A-Za-z_][\w-]*)|\.\.([A-Za-z_][\w-]*)|\.([A-Za-z_][\w-]*)|\[(\*|-?\d+)]""")
         var i = 0
         // 首段裸键（无前导点）：如 data.list[*]
         Regex("""^([A-Za-z_][\w-]*)""").find(path)?.let { bare ->
@@ -379,18 +379,50 @@ class RuleEvaluator {
         while (i < path.length) {
             val m = re.find(path, i) ?: break
             if (m.range.first != i) break
-            val g1 = m.groupValues[1]
-            val g2 = m.groupValues[2]
-            if (g1.isNotEmpty()) {
-                out.add(JTok(g1))
-            } else if (g2 == "*") {
-                out.add(JTok("", all = true))
-            } else {
-                g2.toIntOrNull()?.let { out.add(JTok("", index = it)) }
+            val g1 = m.groupValues[1]   // `..a.b` 的 a
+            val g2 = m.groupValues[2]   // `..a.b` 的 b
+            val g3 = m.groupValues[3]   // `..a`
+            val g4 = m.groupValues[4]   // `.a`
+            val g5 = m.groupValues[5]   // `[*]` / `[3]`
+            when {
+                // ★ `..a.b`：先递归找 a，再在结果里取 b（真实源里 `$.data.author..name` 这种写法很多）
+                g1.isNotEmpty() -> {
+                    out.add(JTok(g1, deep = true))
+                    out.add(JTok(g2))
+                }
+                g3.isNotEmpty() -> out.add(JTok(g3, deep = true))
+                g4.isNotEmpty() -> out.add(JTok(g4))
+                g5 == "*" -> out.add(JTok("", all = true))
+                else -> g5.toIntOrNull()?.let { out.add(JTok("", index = it)) }
             }
             i = m.range.last + 1
         }
         return out
+    }
+
+    /**
+     * 递归查找第一个叫 [key] 的字段（深度优先，含当前层）。
+     *
+     * ★ 2026-10-10（钉子）：真实源里 `..`（递归下降）写法出现在 **43 个源**里，
+     *   例如 `$.data.author..name`、`$..image_list.*`。
+     *   之前的 token 解析只认 `.key`，遇到 `..key` 会**在那一处停下**，
+     *   于是整条路径静默少了一段（取到的是中间节点而不是目标值）。
+     *   语义取"深度优先找到的第一个" —— 与源作者的意图一致（作者也不知道确切层级才写 `..`）。
+     */
+    private fun jsonDeep(v: Any?, key: String): List<Any?> {
+        if (v is Map<*, *>) {
+            v[key]?.let { return listOf(it) }
+            for (x in v.values) {
+                val r = jsonDeep(x, key)
+                if (r.isNotEmpty()) return r
+            }
+        } else if (v is List<*>) {
+            for (x in v) {
+                val r = jsonDeep(x, key)
+                if (r.isNotEmpty()) return r
+            }
+        }
+        return emptyList()
     }
 
     private fun jsonGet(v: Any?, t: JTok): Any? {
@@ -455,7 +487,13 @@ class RuleEvaluator {
      * 起初写成 `val index: Int = 0`，于是每个键 token 都被 [jsonGet] 当成「下标 0」
      * 处理，`$.data.list[0].name` 之类**全部读空**（5 个单测同时红）。
      */
-    private data class JTok(val key: String, val index: Int? = null, val all: Boolean = false)
+    private data class JTok(
+        val key: String,
+        val index: Int? = null,
+        val all: Boolean = false,
+        /** `..key`：在当前节点以下**递归找**第一个同名字段 */
+        val deep: Boolean = false,
+    )
 }
 
 /**
