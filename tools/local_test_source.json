@@ -1,0 +1,19 @@
+{
+  "id": "local-test-8077",
+  "name": "本地测试源(下载验证)",
+  "url": "http://127.0.0.1:8077",
+  "enabled": true,
+  "comment": "指向 tools/fake_comic_site.py；仅用于自动化测试。字段规则故意混用裸名与 $. 两种写法，兼作 JSON 规则回归样本",
+  "rules": {
+    "searchUrl": "http://127.0.0.1:8077/search?q=searchKey&page=searchPage",
+    "searchList": "$.data",
+    "searchName": "name",
+    "searchAuthor": "author",
+    "searchBookUrl": "url",
+    "bookName": "$.data.name",
+    "chapterList": "$.data.chapters",
+    "chapterName": "name",
+    "chapterUrl": "url",
+    "contentUrl": "$.data"
+  }
+}

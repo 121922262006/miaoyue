@@ -63,9 +63,32 @@ class RuleEvaluator {
     private fun evalSeg(node: Any?, seg: Seg): List<Any?> = when (seg.type) {
         "json" -> evalJsonPath(node, seg.value)
         "xpath" -> evalXPath(node, seg.value, seg.attr)
-        "css", "shorthand", "self" -> evalCss(node, seg)
+        "css", "shorthand", "self" -> evalCssOrJson(node, seg)
         "jstemplate" -> evalJsTemplate(node, seg)
         else -> emptyList()
+    }
+
+    /**
+     * CSS 段的入口：**节点是 JSON（Map/List）时，裸键按 JSON 属性读**。
+     *
+     * ★ 2026-10-10（钉子）：legado 系的书源里，JSON 源的常见写法是
+     *   `ruleSearchName = name`、`ruleSearchAuthor = author`（裸字段名，靠"节点是什么类型"决定语义）。
+     *   之前裸键一律走 CSS，而 CSS 遇到 Map/List 只会返回空 ——
+     *   于是这类源**静默搜不到任何结果**：HTTP 200、返回的 JSON 完全正确，界面上却是"没有结果"，
+     *   用户只会以为"这个源坏了"。
+     *
+     * CSS 选择器对 Map/List 本来就没有意义，所以这个回退是安全的（HTML 侧行为完全不变）。
+     */
+    private fun evalCssOrJson(node: Any?, seg: Seg): List<Any?> {
+        if (node is Map<*, *> || node is List<*>) {
+            val v = seg.value.trim()
+            if (v.isNotEmpty()) {
+                val byJson = evalJsonPath(node, v)
+                if (byJson.isNotEmpty()) return byJson
+            }
+            return emptyList()
+        }
+        return evalCss(node, seg)
     }
 
     /**
