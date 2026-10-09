@@ -97,10 +97,12 @@ object ComicCache {
      *
      * 与逐条 register* 的区别：这里是「快照覆盖」语义，调用方负责过滤掉文件已不存在的条目。
      */
+    @Synchronized
     fun replaceIndex(ctx: Context, list: List<Entry>) {
         saveIndex(ctx, list)
     }
 
+    @Synchronized
     private fun saveIndex(ctx: Context, list: List<Entry>) {
         val arr = JSONArray()
         for (e in list) {
@@ -152,6 +154,7 @@ object ComicCache {
      * 漫画换位置后副本仍然有效，只是要记到新地址上，
      * 这样书架上显示成「已缓存」的正常条目，而不是孤立的一本。
      */
+    @Synchronized
     fun relink(ctx: Context, oldOrigin: String, newOrigin: String): Boolean {
         if (oldOrigin == newOrigin) return false
         val list = list(ctx).toMutableList()
@@ -173,6 +176,7 @@ object ComicCache {
      * 把一本漫画复制到私有目录。在 IO 线程调用。
      * @return 成功返回新 Entry，失败返回 null
      */
+    @Synchronized
     fun import(ctx: Context, comic: Comic): Entry? {
         val id = idOf(comic)
         if (list(ctx).any { it.id == id }) return list(ctx).first { it.id == id }
@@ -321,6 +325,7 @@ object ComicCache {
         list(ctx).any { it.originUri == originUrl }
 
     /** 下载完成后登记到索引，书架就会把它当成"已缓存的一本"列出来 */
+    @Synchronized
     fun registerRemote(
         ctx: Context, title: String, kind: Comic.Kind, originUrl: String,
         bytes: Long, pageCount: Int
@@ -339,6 +344,7 @@ object ComicCache {
     // ---------------- 目录型副本（整章图片已复制进 filesDir/comics/<id>/）----------------
 
     /** 给已经填好内容的目录登记索引，书架就会把它当成「已收进喵阅」的一本 */
+    @Synchronized
     fun registerDir(
         ctx: Context, id: String, title: String, pageCount: Int, bytes: Long, origin: String
     ): Entry? {
@@ -363,6 +369,7 @@ object ComicCache {
      * 从本地路径导入。与 import() 的区别是不依赖 SAF 的 content://，
      * 直接按 File 读，覆盖迅雷下载目录、外插 SD 卡这类场景。
      */
+    @Synchronized
     fun importLocal(
         ctx: Context,
         f: DeviceScanner.Found,
@@ -411,6 +418,7 @@ object ComicCache {
 
     // ---------------- 删除 ----------------
 
+    @Synchronized
     fun remove(ctx: Context, id: String) {
         val list = list(ctx)
         val e = list.firstOrNull { it.id == id } ?: return
@@ -421,6 +429,7 @@ object ComicCache {
         saveIndex(ctx, list.filter { it.id != id })
     }
 
+    @Synchronized
     fun clear(ctx: Context): Long {
         var freed = 0L
         list(ctx).forEach { e ->
