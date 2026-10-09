@@ -1,0 +1,213 @@
+package com.dsh.comic
+
+import android.animation.ObjectAnimator
+import android.app.Activity
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.view.animation.AnimationUtils
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.TextView
+import androidx.core.content.ContextCompat
+
+/**
+ * 统一反馈层：底部提示条 + 全屏加载遮罩。
+ *
+ * 相比裸 Toast：
+ *  - 有图标与语义色（成功绿 / 失败红 / 警告黄 / 信息蓝），一眼能分辨结果
+ *  - 有进场/退场动画，不打断操作
+ *  - 加载遮罩能挡住误触，并显示「正在做什么」，避免用户重复点击
+ */
+object Feedback {
+
+    enum class Kind { OK, ERR, WARN, INFO }
+
+    private const val TAG_BAR = "feedback_bar"
+    private const val TAG_LOADING = "feedback_loading"
+
+    private fun root(a: Activity): ViewGroup? =
+        a.findViewById<ViewGroup>(android.R.id.content)
+
+    private fun dp(a: Activity, v: Int): Int =
+        TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), a.resources.displayMetrics).toInt()
+
+    private fun colorOf(a: Activity, kind: Kind): Int = ContextCompat.getColor(
+        a, when (kind) {
+            Kind.OK -> R.color.ok
+            Kind.ERR -> R.color.err
+            Kind.WARN -> R.color.warn
+            Kind.INFO -> R.color.info
+        }
+    )
+
+    private fun iconOf(kind: Kind): Int = when (kind) {
+        Kind.OK -> R.drawable.ic_ok
+        Kind.ERR -> R.drawable.ic_warn
+        Kind.WARN -> R.drawable.ic_warn
+        Kind.INFO -> R.drawable.ic_info
+    }
+
+    fun ok(a: Activity, msg: String, bottomMarginDp: Int = 24) = show(a, msg, Kind.OK, bottomMarginDp)
+    fun err(a: Activity, msg: String, bottomMarginDp: Int = 24) = show(a, msg, Kind.ERR, bottomMarginDp)
+    fun warn(a: Activity, msg: String, bottomMarginDp: Int = 24) = show(a, msg, Kind.WARN, bottomMarginDp)
+    fun info(a: Activity, msg: String, bottomMarginDp: Int = 24) = show(a, msg, Kind.INFO, bottomMarginDp)
+
+    /**
+     * 底部提示条。
+     * @param bottomMarginDp 距底部距离；有底部导航的页面传大一点，免得盖住导航
+     */
+    fun show(a: Activity, msg: String, kind: Kind = Kind.INFO, bottomMarginDp: Int = 24) {
+        val host = root(a) ?: return
+        host.findViewWithTag<View>(TAG_BAR)?.let { host.removeView(it) }
+
+        val bar = LinearLayout(a).apply {
+            tag = TAG_BAR
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(a, 16), dp(a, 12), dp(a, 20), dp(a, 12))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(a, 16).toFloat()
+                setColor(colorOf(a, kind))
+            }
+            elevation = dp(a, 6).toFloat()
+        }
+        bar.addView(ImageView(a).apply {
+            setImageResource(iconOf(kind))
+            setColorFilter(Color.WHITE)
+            layoutParams = LinearLayout.LayoutParams(dp(a, 20), dp(a, 20)).apply { marginEnd = dp(a, 10) }
+        })
+        bar.addView(TextView(a).apply {
+            text = msg
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            maxLines = 3
+        })
+
+        val lp = FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT
+        ).apply {
+            gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+            leftMargin = dp(a, 16); rightMargin = dp(a, 16)
+            bottomMargin = dp(a, bottomMarginDp)
+        }
+        host.addView(bar, lp)
+        bar.startAnimation(AnimationUtils.loadAnimation(a, R.anim.toast_in))
+
+        bar.postDelayed({
+            if (bar.parent === host) {
+                bar.startAnimation(AnimationUtils.loadAnimation(a, R.anim.toast_out))
+                bar.postDelayed({ if (bar.parent === host) host.removeView(bar) }, 220)
+            }
+        }, 2200)
+    }
+
+    // ================= 加载遮罩 =================
+
+    class Loading internal constructor(
+        private val a: Activity, private val overlay: View, private val label: TextView
+    ) {
+        fun setText(msg: String) { label.text = msg }
+        fun dismiss() {
+            if (overlay.parent == null) return
+            overlay.animate().alpha(0f).setDuration(160).withEndAction {
+                (overlay.parent as? ViewGroup)?.removeView(overlay)
+            }.start()
+        }
+    }
+
+    /** 全屏加载遮罩：挡住误触 + 说明正在做什么 */
+    fun loading(a: Activity, msg: String = "处理中…"): Loading {
+        root(a)?.findViewWithTag<View>(TAG_LOADING)?.let { (it.parent as? ViewGroup)?.removeView(it) }
+
+        val host = root(a) ?: return Loading(a, View(a), TextView(a))
+        val overlay = FrameLayout(a).apply {
+            tag = TAG_LOADING
+            setBackgroundColor(0x66000000)
+            isClickable = true          // 吃掉点击，防止重复触发
+            isFocusable = true
+        }
+        val card = LinearLayout(a).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(a, 26), dp(a, 22), dp(a, 26), dp(a, 22))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(a, 18).toFloat()
+                setColor(ContextCompat.getColor(a, R.color.bg_row))
+            }
+            elevation = dp(a, 8).toFloat()
+        }
+        card.addView(ProgressBar(a).apply {
+            indeterminateTintList = android.content.res.ColorStateList.valueOf(
+                ContextCompat.getColor(a, R.color.accent)
+            )
+        })
+        val label = TextView(a).apply {
+            text = msg
+            setTextColor(ContextCompat.getColor(a, R.color.text_title))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            gravity = Gravity.CENTER
+            setPadding(0, dp(a, 12), 0, 0)
+        }
+        card.addView(label)
+
+        overlay.addView(card, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT
+        ).apply { gravity = Gravity.CENTER })
+
+        host.addView(overlay, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
+        ))
+        overlay.alpha = 0f
+        overlay.animate().alpha(1f).setDuration(180).start()
+        return Loading(a, overlay, label)
+    }
+
+    // ================= 小动画工具 =================
+
+    /** 收起软键盘（清空搜索框后顺手收掉，别让它挡着书架） */
+    fun hideKeyboard(a: Activity) {
+        runCatching {
+            val imm = a.getSystemService(android.content.Context.INPUT_METHOD_SERVICE)
+                as android.view.inputmethod.InputMethodManager
+            val v = a.currentFocus ?: return@runCatching
+            imm.hideSoftInputFromWindow(v.windowToken, 0)
+            v.clearFocus()
+        }
+    }
+
+    /** 按压缩放反馈：手指按下缩到 0.97，抬起弹回 */
+    fun pressEffect(v: View) {
+        v.setOnTouchListener { view, e ->
+            when (e.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN ->
+                    view.animate().scaleX(0.97f).scaleY(0.97f).setDuration(90).start()
+                android.view.MotionEvent.ACTION_UP,
+                android.view.MotionEvent.ACTION_CANCEL ->
+                    view.animate().scaleX(1f).scaleY(1f).setDuration(140).start()
+            }
+            false
+        }
+    }
+
+    /** 内容切换：淡入 + 轻微上移 */
+    fun swapIn(v: View) {
+        v.alpha = 0f
+        v.translationY = dp2(v, 10)
+        v.animate().alpha(1f).translationY(0f).setDuration(220).start()
+    }
+
+    /** 强调一下某个控件（比如刚被点中的图标） */
+    fun bump(v: View) {
+        ObjectAnimator.ofFloat(v, "scaleX", 1f, 1.18f, 1f).setDuration(220).start()
+        ObjectAnimator.ofFloat(v, "scaleY", 1f, 1.18f, 1f).setDuration(220).start()
+    }
+
+    private fun dp2(v: View, d: Int): Float =
+        TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, d.toFloat(), v.resources.displayMetrics)
+}

@@ -1,0 +1,868 @@
+package com.dsh.comic
+
+import android.content.res.Configuration
+import android.graphics.Color
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.View
+import android.widget.CheckBox
+import android.widget.EditText
+import android.text.TextWatcher
+import android.text.Editable
+import android.widget.ImageView
+import android.widget.LinearLayout
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
+import android.widget.TextView
+import androidx.appcompat.app.AppCompatDelegate
+import androidx.core.content.ContextCompat
+import com.google.android.material.button.MaterialButton
+
+/** 发现 / 缓存 / 设置三个页面的内容构建（皮皮猫式列表） */
+object Pages {
+
+    private val FIT_LABELS = arrayOf("整页", "适宽", "适高", "原始")
+    private val RES_LABELS = arrayOf("省流量", "默认", "高清")
+    private val CLEAN_LABELS = arrayOf("从不", "超过 1 天", "超过 3 天", "超过 7 天")
+    /** 下标 = Prefs.darkMode() + 1 */
+    private val DARK_LABELS = arrayOf("跟随系统", "关", "开")
+    private val DIR_LABELS = arrayOf("系统默认", "左 → 右", "右 → 左")
+    private val SLICE_LABELS = arrayOf("不切割", "切 2 段", "切 3 段", "切 4 段")
+
+    // ==================================================================
+    //  设置页
+    // ==================================================================
+    fun buildSettings(a: LibraryActivity, box: LinearLayout) {
+        box.removeAllViews()
+
+        // ---------- 阅读偏好 ----------
+        box.addView(UiKit.groupTitle(a, "阅读偏好"))
+        box.addView(UiKit.rowValue(a, R.drawable.ic_view, "翻页方向",
+            DIR_LABELS[Prefs.dirMode(a).coerceIn(0, 2)]) {
+            val n = (Prefs.dirMode(a) + 1) % 3
+            Prefs.setDirMode(a, n); Prefs.setRtl(a, n == 2)
+            buildSettings(a, box); a.flash("翻页方向：" + DIR_LABELS[n])
+        })
+        box.addView(UiKit.rowValue(a, R.drawable.ic_view, "默认适配",
+            FIT_LABELS[Prefs.fitMode(a)]) {
+            val n = (Prefs.fitMode(a) + 1) % FIT_LABELS.size
+            Prefs.setFitMode(a, n); buildSettings(a, box); a.flash("默认适配：" + FIT_LABELS[n])
+        })
+        box.addView(UiKit.rowValue(a, R.drawable.ic_view, "阅读方式",
+            ReaderSettings.modeLabel(a)) {
+            // 左右翻页 → 纵向连续 → 横向连续 三态循环
+            val next = when {
+                !Prefs.continuous(a) -> 1
+                Prefs.dualPage(a) -> 0
+                else -> 2
+            }
+            Prefs.setContinuous(a, next != 0)
+            Prefs.setDualPage(a, next == 2)
+            buildSettings(a, box); a.flash("阅读方式：" + ReaderSettings.modeLabel(a))
+        })
+        box.addView(UiKit.rowValue(a, R.drawable.ic_view, "纵切",
+            SLICE_LABELS[Prefs.sliceCount(a).coerceIn(0, 3)]) {
+            val n = (Prefs.sliceCount(a) + 1) % SLICE_LABELS.size
+            Prefs.setSliceCount(a, n); buildSettings(a, box); a.flash("纵切：" + SLICE_LABELS[n])
+        })
+        box.addView(UiKit.rowValue(a, R.drawable.ic_view, "预载",
+            if (Prefs.preloadPages(a) <= 0) "关" else "预加载 ${Prefs.preloadPages(a)} 页") {
+            val opts = intArrayOf(0, 1, 3, 5, 10)
+            val cur = opts.indexOfFirst { it == Prefs.preloadPages(a) }.coerceAtLeast(0)
+            val n = opts[(cur + 1) % opts.size]
+            Prefs.setPreloadPages(a, n)
+            buildSettings(a, box)
+            a.flash(if (n <= 0) "预载：关" else "预载：$n 页")
+        })
+        box.addView(UiKit.rowSwitch(a, R.drawable.ic_view, "音量键翻页", Prefs.volKeyPage(a)) { on ->
+            Prefs.setVolKeyPage(a, on)
+            a.flash(if (on) "音量键改为翻页" else "音量键恢复调音量")
+        })
+        box.addView(UiKit.rowSwitch(a, R.drawable.ic_view, "左缘滑动调亮度",
+            Prefs.slideBrightness(a)) { on ->
+            Prefs.setSlideBrightness(a, on)
+            a.flash(if (on) "左缘上下滑可调亮度" else "已关闭边缘调亮度")
+        })
+        box.addView(UiKit.rowSwitch(a, R.drawable.ic_view, "显示状态栏",
+            Prefs.showStatusBar(a)) { on ->
+            Prefs.setShowStatusBar(a, on)
+            a.flash(if (on) "阅读时保留系统状态栏" else "阅读时进入全屏沉浸")
+        })
+        box.addView(UiKit.rowSwitch(a, R.drawable.ic_view, "显示指示栏",
+            Prefs.showIndicator(a)) { on ->
+            Prefs.setShowIndicator(a, on)
+            a.flash(if (on) "显示底部页码与进度" else "隐藏底部页码与进度")
+        })
+
+        box.addView(UiKit.gap(a))
+
+        // ---------- 外观 ----------
+        box.addView(UiKit.groupTitle(a, "外观"))
+        // 三态：开关只有开/关，会丢掉"跟随系统"，所以用值行循环
+        box.addView(UiKit.rowValue(a, R.drawable.ic_settings, "暗黑模式",
+            DARK_LABELS[Prefs.darkMode(a) + 1]) {
+            val next = ((Prefs.darkMode(a) + 2) % 3) - 1
+            Prefs.setDarkMode(a, next)
+            AppCompatDelegate.setDefaultNightMode(
+                when (next) {
+                    1 -> AppCompatDelegate.MODE_NIGHT_YES
+                    0 -> AppCompatDelegate.MODE_NIGHT_NO
+                    else -> AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
+                }
+            )
+            buildSettings(a, box)
+        })
+        box.addView(UiKit.rowSwitch(a, R.drawable.ic_view, "瀑布流显示", Prefs.waterfall(a)) { on ->
+            Prefs.setWaterfall(a, on)
+            a.applySpan()
+        })
+        box.addView(UiKit.rowSwitch(a, R.drawable.ic_view, "总是显示顶栏封面",
+            Prefs.showHeaderCover(a)) { on ->
+            Prefs.setShowHeaderCover(a, on)
+            a.refreshHeader()
+        })
+
+        box.addView(UiKit.gap(a))
+
+        // ---------- 性能 ----------
+        box.addView(UiKit.groupTitle(a, "性能"))
+        box.addView(UiKit.rowValue(a, R.drawable.ic_view, "分辨率调节",
+            RES_LABELS[Prefs.resolution(a)]) {
+            val n = (Prefs.resolution(a) + 1) % RES_LABELS.size
+            Prefs.setResolution(a, n); buildSettings(a, box); a.flash("分辨率：" + RES_LABELS[n])
+        })
+        box.addView(UiKit.rowValue(a, R.drawable.ic_cache, "自动清理图片缓存",
+            CLEAN_LABELS[Prefs.autoClean(a)]) {
+            val n = (Prefs.autoClean(a) + 1) % CLEAN_LABELS.size
+            Prefs.setAutoClean(a, n); buildSettings(a, box); a.flash("自动清理：" + CLEAN_LABELS[n])
+        })
+
+        box.addView(UiKit.gap(a))
+
+        // ---------- 数据 ----------
+        box.addView(UiKit.groupTitle(a, "数据"))
+        box.addView(UiKit.rowChevron(a, R.drawable.ic_shelf, "管理书架合集", "重命名 / 解散") {
+            a.manageCollections()
+        })
+        box.addView(UiKit.rowChevron(a, R.drawable.ic_info, "查找重复书", "按首图指纹比对") {
+            a.findDuplicates()
+        })
+        box.addView(UiKit.rowChevron(a, R.drawable.ic_download, "跨设备进度同步",
+            if (!SyncEngine.configured(a)) "未配置" else "${Prefs.syncDir(a)} · ${Prefs.syncUser(a)}") {
+            showSyncDialog(a)
+        })
+        box.addView(UiKit.rowChevron(a, R.drawable.ic_recent, "追更",
+            "${Follow.list(a).size} 部 · 每 ${Prefs.followIntervalHours(a)} 小时") {
+            Follow.showSettings(a)
+        })
+        box.addView(UiKit.rowChevron(a, R.drawable.ic_recent, "阅读统计", statsBrief(a)) {
+            showStatsDialog(a)
+        })
+        box.addView(UiKit.rowChevron(a, R.drawable.ic_download, "备份全部数据",
+            "进度 · 源 · 订阅 · 偏好") { a.backupTo() })
+        box.addView(UiKit.rowChevron(a, R.drawable.ic_folder, "从备份恢复…", "选一个备份文件") {
+            a.restoreFrom()
+        })
+        box.addView(UiKit.rowAction(a, R.drawable.ic_settings, "清除全部阅读进度") {
+            Prefs.clearAllProgress(a); a.refreshShelf(); a.flash("已清除全部阅读进度")
+        })
+        box.addView(UiKit.rowAction(a, R.drawable.ic_cache, "清空封面缓存",
+            "${CoverLoader.diskCount(a)} 张 · ${fmt(CoverLoader.bytes(a))}") {
+            CoverLoader.clear(a); buildSettings(a, box); a.flash("封面缓存已清空")
+        })
+        box.addView(UiKit.rowAction(a, R.drawable.ic_settings, "重新选择漫画文件夹") {
+            a.pickFolder()
+        })
+
+        box.addView(UiKit.gap(a))
+
+        // ---------- 子页入口 ----------
+        box.addView(UiKit.groupTitle(a, "更多"))
+        box.addView(UiKit.rowChevron(a, R.drawable.ic_view, "阅读器设置") {
+            showReaderSettings(a)
+        })
+        box.addView(UiKit.rowChevron(a, R.drawable.ic_discover, "订阅管理",
+            "${Prefs.enabledSources(a).size} 个") {
+            a.switchTab(LibraryActivity.TAB_DISCOVER)
+        })
+        box.addView(UiKit.rowChevron(a, R.drawable.ic_cache, "缓存管理") {
+            a.switchTab(LibraryActivity.TAB_CACHE)
+        })
+        box.addView(UiKit.rowChevron(a, R.drawable.ic_discover, "网络来源",
+            "${Prefs.remoteSources(a).size} 个") {
+            a.startActivity(android.content.Intent(a, RemoteActivity::class.java))
+        })
+        box.addView(UiKit.rowChevron(a, R.drawable.ic_search, "在线漫画（书源）",
+            "${SourceStore.list(a).size} 个") {
+            a.startActivity(android.content.Intent(a, OnlineActivity::class.java))
+        })
+        box.addView(UiKit.rowAction(a, R.drawable.ic_download, "导入漫画文件",
+            "整批收进喵阅") { a.importFolderPick() })
+        box.addView(UiKit.rowAction(a, R.drawable.ic_scan, "扫描手机上的漫画",
+            "下载目录 / 存储卡") { a.scanDeviceForComics() })
+        box.addView(UiKit.rowChevron(a, R.drawable.ic_shelf, "从皮皮猫导入",
+            if (PpcatImporter.available()) "已就绪" else "未设置") { a.importFromPpcat() })
+        box.addView(UiKit.rowSwitch(a, R.drawable.ic_cache, "导入后清理源缓存",
+            Prefs.ppcatClean(a)) { on ->
+            Prefs.setPpcatClean(a, on)
+            a.toastOk(if (on) "导入成功后会清掉皮皮猫那边的源文件，省一半空间" else "不再自动清理皮皮猫缓存")
+        })
+
+        box.addView(UiKit.gap(a))
+
+        // ---------- 关于 ----------
+        box.addView(UiKit.groupTitle(a, "关于"))
+        box.addView(UiKit.rowAction(a, R.drawable.ic_launcher, "版本", "0.9.0") {})
+        box.addView(UiKit.rowAction(a, R.drawable.ic_launcher, "内容来源",
+            "本地文件 + 公开 RSS + 自备书源") {})
+    }
+
+    private fun showReaderSettings(a: LibraryActivity) {
+        // 复用阅读器里那套抽屉面板（同一份 UI，设置页/阅读中改都是一致的）
+        ReaderSettings.show(a) { a.flash("阅读设置已更新") }
+    }
+
+    // ==================================================================
+    //  发现页（订阅源管理：搜索 / 添加 / 导入 OPML / 多选批量 / 禁用 / 删除）
+    // ==================================================================
+    fun buildDiscover(a: LibraryActivity, box: LinearLayout) {
+        box.removeAllViews()
+
+        // ---------- 顶部操作条 ----------
+        val bar = LinearLayout(a).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(UiKit.dp(a, 12), UiKit.dp(a, 12), UiKit.dp(a, 12), UiKit.dp(a, 4))
+        }
+        bar.addView(MaterialButton(a).apply {
+            text = "+ 添加订阅源"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            minWidth = 0; minimumWidth = 0
+            layoutParams = LinearLayout.LayoutParams(0, UiKit.dp(a, 40), 1f)
+            setOnClickListener { showAddSourceDialog(a) { a.rebuildDiscover() } }
+        })
+        bar.addView(MaterialButton(a, null,
+            com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
+            text = "导入 OPML"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            minWidth = 0; minimumWidth = 0
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, UiKit.dp(a, 40)
+            ).apply { marginStart = UiKit.dp(a, 8) }
+            setOnClickListener { a.importOpml() }
+        })
+        bar.addView(MaterialButton(a, null,
+            com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
+            text = "恢复内置"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            minWidth = 0; minimumWidth = 0
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, UiKit.dp(a, 40)
+            ).apply { marginStart = UiKit.dp(a, 8) }
+            setOnClickListener {
+                val n = Prefs.restoreBuiltins(a)
+                a.flash(if (n > 0) "已恢复 $n 个内置源" else "内置源都还在")
+                a.rebuildDiscover()
+            }
+        })
+
+        // ---------- 搜索框 ----------
+        val search = android.widget.EditText(a).apply {
+            hint = "搜索名称 / 网址 / 描述"
+            setSingleLine()
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setTextColor(UiKit.cTitle(a))
+            setHintTextColor(UiKit.cValue(a))
+            setText(a.discQuery)
+            setPadding(UiKit.dp(a, 14), UiKit.dp(a, 8), UiKit.dp(a, 14), UiKit.dp(a, 8))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = UiKit.dp(a, 10).toFloat()
+                setColor(ContextCompat.getColor(a, R.color.bg_row))
+                setStroke(UiKit.dp(a, 1), 0xFFDDDDDD.toInt())
+            }
+        }
+        val searchWrap = LinearLayout(a).apply {
+            setPadding(UiKit.dp(a, 12), 0, UiKit.dp(a, 12), UiKit.dp(a, 4))
+        }
+        searchWrap.addView(search, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, UiKit.dp(a, 42)
+        ))
+
+        // ---------- 先建容器与函数，再创建视图 ----------
+        val all = Prefs.sources(a)
+        val cats = ArrayList<String>()
+        cats.add("全部")
+        all.map { it.category }.distinct().sorted().forEach { cats.add(it) }
+
+        val chips = LinearLayout(a).apply { orientation = LinearLayout.HORIZONTAL }
+        val chipViews = ArrayList<TextView>()
+        val listBox = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL }
+
+        fun styleChips() {
+            for (tv in chipViews) {
+                val on = tv.text.toString() == a.discCat
+                tv.setTextColor(if (on) Color.WHITE else ContextCompat.getColor(a, R.color.text_title))
+                tv.background = chipBg(a, on)
+            }
+        }
+
+        fun rebuildList() {
+            listBox.removeAllViews()
+            val list = a.discoverList()
+            val sum = UiKit.text(
+                a,
+                "共 ${all.size} 个 · 启用 ${all.count { it.enabled }} · 显示 ${list.size}" +
+                    if (a.selectMode) " ｜ 多选：点条目勾选" else " ｜ 长按可多选",
+                12f, UiKit.cValue(a)
+            )
+            sum.setPadding(UiKit.dp(a, 16), UiKit.dp(a, 4), UiKit.dp(a, 16), UiKit.dp(a, 6))
+            listBox.addView(sum)
+
+            if (list.isEmpty()) {
+                val t = UiKit.text(a, "没有匹配的来源。换个关键词，或点「+ 添加订阅源」。", 13f, UiKit.cValue(a))
+                t.setPadding(UiKit.dp(a, 18), UiKit.dp(a, 10), UiKit.dp(a, 18), UiKit.dp(a, 10))
+                listBox.addView(t)
+                return
+            }
+            for (s in list) listBox.addView(sourceCard(a, s) { rebuildList() })
+        }
+
+        // ---------- 按顺序装配 ----------
+        box.addView(bar)
+        box.addView(searchWrap)
+
+        val hsv = android.widget.HorizontalScrollView(a).apply {
+            isHorizontalScrollBarEnabled = false
+            setPadding(UiKit.dp(a, 12), 0, UiKit.dp(a, 12), UiKit.dp(a, 6))
+            addView(chips)
+        }
+        box.addView(hsv)
+        for (c in cats) {
+            val tv = TextView(a).apply {
+                text = c
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                setPadding(UiKit.dp(a, 14), UiKit.dp(a, 6), UiKit.dp(a, 14), UiKit.dp(a, 6))
+                setOnClickListener {
+                    a.discCat = c
+                    styleChips()
+                    rebuildList()
+                }
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { rightMargin = UiKit.dp(a, 8) }
+            }
+            chipViews.add(tv)
+            chips.addView(tv)
+        }
+
+        box.addView(listBox)
+        styleChips()
+        rebuildList()
+
+        search.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, a1: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a1: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(s: android.text.Editable?) {
+                a.discQuery = s?.toString() ?: ""
+                rebuildList()
+            }
+        })
+
+        // ---------- 说明 ----------
+        box.addView(UiKit.gap(a))
+        val tip = UiKit.text(
+            a,
+            "OPML 是各家 RSS 阅读器通用的订阅清单格式——一个文件一次导入一批源。\n" +
+            "批量操作：长按任意条目进入多选，再用底部「全选 / 启用 / 禁用 / 删除」。\n" +
+            "这些都是站点自己公开发布的 RSS/Atom 地址，不含抓取规则，也不指向盗版站点。",
+            12f, UiKit.cValue(a)
+        )
+        tip.setPadding(UiKit.dp(a, 18), UiKit.dp(a, 6), UiKit.dp(a, 18), UiKit.dp(a, 12))
+        tip.setLineSpacing(UiKit.dp(a, 4).toFloat(), 1f)
+        box.addView(tip)
+    }
+
+    private fun chipBg(a: LibraryActivity, on: Boolean) =
+        android.graphics.drawable.GradientDrawable().apply {
+            cornerRadius = UiKit.dp(a, 14).toFloat()
+            setColor(if (on) 0xFF1A1A1A.toInt() else ContextCompat.getColor(a, R.color.bg_row))
+            if (on) setStroke(0, Color.TRANSPARENT)
+            else setStroke(UiKit.dp(a, 1), 0xFFDDDDDD.toInt())
+        }
+
+    /** 单个来源卡片：多选时显示勾选框；否则显示启用开关 + 删除 */
+    private fun sourceCard(a: LibraryActivity, s: RssSource, onChange: () -> Unit): View {
+        val card = UiKit.card(a)
+        val picked = a.selected.contains(s.url)
+        card.alpha = when {
+            a.selectMode -> if (picked) 1f else 0.65f
+            s.enabled -> 1f
+            else -> 0.45f
+        }
+
+        val head = LinearLayout(a).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        if (a.selectMode) {
+            head.addView(android.widget.CheckBox(a).apply {
+                isChecked = picked
+                isClickable = false
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { marginEnd = UiKit.dp(a, 6) }
+            })
+        }
+        head.addView(
+            UiKit.text(a, s.name, 16f, UiKit.cTitle(a), true),
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        )
+        if (!a.selectMode) {
+            // 锁定：防止批量删除时手滑删掉常用的源
+            head.addView(ImageView(a).apply {
+                setImageResource(if (s.locked) R.drawable.ic_lock else R.drawable.ic_lock_open)
+                setColorFilter(
+                    ContextCompat.getColor(a, if (s.locked) R.color.accent else R.color.text_value)
+                )
+                alpha = if (s.locked) 1f else 0.55f
+                layoutParams = LinearLayout.LayoutParams(UiKit.dp(a, 20), UiKit.dp(a, 20))
+                    .apply { marginEnd = UiKit.dp(a, 10) }
+                setOnClickListener {
+                    val now = Prefs.toggleLock(a, s.url)
+                    a.flash(if (now) "已锁定「${s.name}」" else "已解锁「${s.name}」")
+                    Feedback.bump(it)
+                    onChange()
+                }
+            })
+            head.addView(androidx.appcompat.widget.SwitchCompat(a).apply {
+                isChecked = s.enabled
+                setOnCheckedChangeListener { _, v ->
+                    Prefs.toggleSource(a, s.url)
+                    a.flash(if (v) "已启用「${s.name}」" else "已禁用「${s.name}」")
+                    onChange()
+                }
+            })
+            head.addView(ImageView(a).apply {
+                setImageResource(R.drawable.ic_delete)
+                setColorFilter(ContextCompat.getColor(a, R.color.text_value))
+                alpha = if (s.locked) 0.3f else 1f
+                layoutParams = LinearLayout.LayoutParams(UiKit.dp(a, 20), UiKit.dp(a, 20))
+                    .apply { marginStart = UiKit.dp(a, 12) }
+                setOnClickListener { confirmDelete(a, s, onChange) }
+            })
+        }
+        card.addView(head)
+
+        card.addView(UiKit.text(a, s.url, 11.5f, UiKit.cValue(a)).apply {
+            setPadding(0, UiKit.dp(a, 6), 0, 0)
+        })
+        val tag = buildString {
+            append(s.category)
+            if (s.desc.isNotEmpty()) append(" · ").append(s.desc)
+            if (!s.builtin) append("  [自定义]")
+            if (!s.enabled) append("  [已禁用]")
+            if (s.locked) append("  [已锁定]")
+        }
+        card.addView(UiKit.text(a, tag, 12f, UiKit.cValue(a)).apply {
+            setPadding(0, UiKit.dp(a, 4), 0, 0)
+        })
+
+        // 底部两个小入口，对应皮皮猫卡片上的「筛选 / 搜索」
+        if (!a.selectMode) {
+            val actions = LinearLayout(a).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, UiKit.dp(a, 10), 0, 0)
+            }
+            actions.addView(smallBtn(a, "筛选", R.drawable.ic_view) { showFilterDialog(a, s) })
+            actions.addView(smallBtn(a, "搜索", R.drawable.ic_discover) {
+                a.openFeed(s, FeedActivity.FILTER_ALL, focusSearch = true)
+            })
+            card.addView(actions)
+        }
+
+        card.isClickable = true
+        card.setOnClickListener {
+            if (a.selectMode) a.toggleSelect(s.url)
+            else if (s.enabled) a.openFeed(s)
+            else a.flash("「${s.name}」已禁用，先打开开关")
+        }
+        card.setOnLongClickListener {
+            if (a.selectMode) a.exitSelect() else a.enterSelect(s.url)
+            true
+        }
+        return card
+    }
+
+    private fun confirmDelete(a: LibraryActivity, s: RssSource, onChange: () -> Unit) {
+        if (s.locked) {
+            Feedback.warn(a, "「${s.name}」已锁定，先解锁再删", bottomMarginDp = 78)
+            return
+        }
+        android.app.AlertDialog.Builder(a)
+            .setTitle("删除来源")
+            .setMessage("确定删除「${s.name}」吗？\n${s.url}")
+            .setPositiveButton("删除") { _, _ ->
+                if (Prefs.deleteSource(a, s.url)) {
+                    a.toastOk("已删除「${s.name}」")
+                    onChange()
+                } else {
+                    Feedback.warn(a, "「${s.name}」已锁定，没删", bottomMarginDp = 78)
+                }
+            }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
+    /** 卡片底部的小圆角按钮 */
+    private fun smallBtn(a: LibraryActivity, label: String, icon: Int, onClick: () -> Unit): View {
+        val tv = TextView(a).apply {
+            text = label
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            setTextColor(ContextCompat.getColor(a, R.color.accent_deep))
+            setCompoundDrawablesWithIntrinsicBounds(icon, 0, 0, 0)
+            compoundDrawablePadding = UiKit.dp(a, 5)
+            setPadding(UiKit.dp(a, 12), UiKit.dp(a, 6), UiKit.dp(a, 14), UiKit.dp(a, 6))
+            background = chipBg(a, false)
+            setOnClickListener { onClick() }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { rightMargin = UiKit.dp(a, 8) }
+        }
+        tv.compoundDrawables.forEach { d ->
+            d?.setTint(ContextCompat.getColor(a, R.color.accent_deep))
+        }
+        Feedback.pressEffect(tv)
+        return tv
+    }
+
+    /** 单本来源的「筛选」：选好条件后带着条件打开文章列表 */
+    private fun showFilterDialog(a: LibraryActivity, s: RssSource) {
+        val items = arrayOf(
+            "全部文章", "只看未读", "只看已读", "今天更新", "近 7 天更新"
+        )
+        android.app.AlertDialog.Builder(a)
+            .setTitle("筛选「${s.name}」")
+            .setItems(items) { _, which ->
+                a.openFeed(s, which, focusSearch = false)
+            }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
+    /** 添加订阅源对话框：名称 + RSS/Atom 地址 + 分类 */
+    private fun showAddSourceDialog(a: LibraryActivity, onDone: () -> Unit) {
+        val pad = UiKit.dp(a, 20)
+        val box = LinearLayout(a).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, UiKit.dp(a, 8), pad, 0)
+        }
+        val etName = android.widget.EditText(a).apply { hint = "名称（例如：某某博客）"; setSingleLine() }
+        val etUrl = android.widget.EditText(a).apply {
+            hint = "RSS / Atom 地址（https://…）"
+            setSingleLine()
+            inputType = android.text.InputType.TYPE_TEXT_VARIATION_URI
+        }
+        val etCat = android.widget.EditText(a).apply { hint = "分类（可留空，默认「自定义」）"; setSingleLine() }
+        box.addView(etName); box.addView(etUrl); box.addView(etCat)
+
+        val dlg = android.app.AlertDialog.Builder(a)
+            .setTitle("添加订阅源")
+            .setView(box)
+            .setPositiveButton("添加", null)
+            .setNegativeButton("取消", null)
+            .create()
+        dlg.show()
+        dlg.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val name = etName.text.toString().trim()
+            var url = etUrl.text.toString().trim()
+            val cat = etCat.text.toString().trim().ifEmpty { "自定义" }
+            if (url.isEmpty()) { a.flash("请填写 RSS 地址"); return@setOnClickListener }
+            if (!url.startsWith("http://") && !url.startsWith("https://")) url = "https://$url"
+            val finalName = name.ifEmpty {
+                runCatching { java.net.URI(url).host ?: url }.getOrDefault(url)
+            }
+            val ok = Prefs.addSource(a, RssSource(finalName, url, cat, "自定义添加"))
+            if (ok) {
+                a.flash("已添加「$finalName」")
+                dlg.dismiss()
+                onDone()
+            } else {
+                a.flash("这个地址已经存在了")
+            }
+        }
+    }
+
+    // ==================================================================
+    //  缓存页
+    // ==================================================================
+    fun buildCache(a: LibraryActivity, box: LinearLayout) {
+        box.removeAllViews()
+
+        // ---------- 漫画离线缓存 ----------
+        box.addView(UiKit.groupTitle(a, "漫画离线缓存"))
+        box.addView(UiKit.rowAction(a, R.drawable.ic_shelf, "已下载到本地",
+            "${ComicCache.count(a)} 本 · ${fmt(ComicCache.bytes(a))}") {
+            val freed = ComicCache.clear(a)
+            buildCache(a, box)
+            a.refreshShelf()
+            a.flash("已清空漫画离线副本，释放 ${fmt(freed)}")
+        })
+        a.emptyRow(
+            box, "怎么离线看漫画",
+            "书架里长按任意一本 → 「缓存到本地」，副本会存进应用私有目录。" +
+                "之后就算原文件夹在网盘上、或系统回收了授权，也照样能打开阅读。"
+        )
+
+        // ---------- 下载队列 ----------
+        box.addView(UiKit.gap(a))
+        box.addView(UiKit.groupTitle(a, "下载队列"))
+        box.addView(UiKit.rowChevron(a, R.drawable.ic_download, "下载队列",
+            queueBrief()) { a.showDownloadQueue() })
+
+        // ---------- 订阅缓存 ----------
+        box.addView(UiKit.gap(a))
+        box.addView(UiKit.groupTitle(a, "订阅缓存"))
+        box.addView(UiKit.rowAction(a, R.drawable.ic_discover, "订阅源文件",
+            "${FeedRepository.cacheCount(a)} 个 · ${fmt(FeedRepository.cacheBytes(a))}") {
+            val freed = FeedRepository.clearCache(a)
+            buildCache(a, box)
+            a.flash("已清空订阅源缓存，释放 ${fmt(freed)}")
+        })
+        box.addView(UiKit.rowAction(a, R.drawable.ic_download, "文章正文",
+            "${ArticleCache.count(a)} 篇 · ${fmt(ArticleCache.bytes(a))}") {
+            val freed = ArticleCache.clear(a)
+            buildCache(a, box)
+            a.flash("已清空正文缓存，释放 ${fmt(freed)}")
+        })
+        box.addView(UiKit.rowValue(a, R.drawable.ic_cache, "自动清理",
+            CLEAN_LABELS[Prefs.autoClean(a)]) {
+            val n = (Prefs.autoClean(a) + 1) % CLEAN_LABELS.size
+            Prefs.setAutoClean(a, n); buildCache(a, box)
+        })
+
+        // ---------- 离线 ----------
+        box.addView(UiKit.gap(a))
+        box.addView(UiKit.groupTitle(a, "离线"))
+        box.addView(UiKit.rowAction(a, R.drawable.ic_download, "缓存全部订阅的正文",
+            "${Prefs.enabledSources(a).size} 个源") { a.cacheAllOffline() })
+        a.emptyRow(
+            box, "离线怎么用",
+            "订阅源文件（列表）与文章正文（内容）都在本地后，断网也能打开列表和阅读。" +
+                "注意：缓存的是订阅源自己发布的内容；只有摘要的源，离线也只能看摘要。"
+        )
+
+        // ---------- 图片缓存 ----------
+        box.addView(UiKit.gap(a))
+        box.addView(UiKit.groupTitle(a, "图片缓存"))
+        box.addView(UiKit.rowAction(a, R.drawable.ic_cache, "封面缓存",
+            "${CoverLoader.diskCount(a)} 张 · ${fmt(CoverLoader.bytes(a))}") {
+            CoverLoader.clear(a); buildCache(a, box); a.flash("封面缓存已清空")
+        })
+
+        // ---------- 阅读数据 ----------
+        box.addView(UiKit.gap(a))
+        box.addView(UiKit.groupTitle(a, "阅读数据"))
+        box.addView(UiKit.rowAction(a, R.drawable.ic_settings, "已记录进度",
+            "${a.progressCount()} 本") {})
+        box.addView(UiKit.rowAction(a, R.drawable.ic_settings, "清除全部阅读进度") {
+            Prefs.clearAllProgress(a); buildCache(a, box); a.refreshShelf(); a.flash("阅读进度已清除")
+        })
+
+        // ---------- 汇总 ----------
+        box.addView(UiKit.gap(a))
+        box.addView(UiKit.groupTitle(a, "占用汇总"))
+        val total = FeedRepository.cacheBytes(a) + ArticleCache.bytes(a) +
+            CoverLoader.bytes(a) + ComicCache.bytes(a)
+        a.emptyRow(
+            box, "本地共占用 ${fmt(total)}",
+            "漫画 ${fmt(ComicCache.bytes(a))} · 订阅源 ${fmt(FeedRepository.cacheBytes(a))} · " +
+                "正文 ${fmt(ArticleCache.bytes(a))} · 封面 ${fmt(CoverLoader.bytes(a))} · " +
+                "来源 ${Prefs.enabledSources(a).size}/${Prefs.sources(a).size} 个在用"
+        )
+    }
+
+    // ==================================================================
+    private fun isDarkNow(a: LibraryActivity): Boolean {
+        val mode = a.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
+        return mode == Configuration.UI_MODE_NIGHT_YES
+    }
+
+    fun fmt(bytes: Long): String = when {
+        bytes >= 1024 * 1024 -> String.format("%.1f MB", bytes / 1048576.0)
+        bytes >= 1024 -> "${bytes / 1024} KB"
+        else -> "$bytes B"
+    }
+
+    private fun dp(a: LibraryActivity, v: Int): Int = (v * a.resources.displayMetrics.density).toInt()
+
+    // ================= 跨设备进度同步（P2-⑯） =================
+
+    /**
+     * 同步设置与手动同步。
+     *
+     * 用「你自己网盘的 WebDAV」而不是我们做云：地址/账号/密码只存本机，
+     * 多台设备各写自己那份 `progress-<设备>.json`，读的时候按最后阅读时间合并。
+     */
+    fun showSyncDialog(a: LibraryActivity) {
+        val box = LinearLayout(a).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(a, 20), dp(a, 8), dp(a, 20), 0)
+        }
+        val url = android.widget.EditText(a).apply {
+            hint = "WebDAV 地址，如 https://dav.jianguoyun.com/dav/"
+            setText(Prefs.syncUrl(a)); maxLines = 1
+        }
+        val user = android.widget.EditText(a).apply {
+            hint = "账号"; setText(Prefs.syncUser(a)); maxLines = 1
+        }
+        val pass = android.widget.EditText(a).apply {
+            hint = "密码 / 应用密码"; setText(Prefs.syncPass(a)); maxLines = 1
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or
+                android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        val dir = android.widget.EditText(a).apply {
+            hint = "子目录（默认 miaoyue）"; setText(Prefs.syncDir(a)); maxLines = 1
+        }
+        listOf(url, user, pass, dir).forEach { box.addView(it) }
+        box.addView(TextView(a).apply {
+            text = "提示：http:// 是明文传输，账号密码会被同一网络的人看到；" +
+                "能开 https 就用 https。目录需要你事先在网盘里建好。"
+            textSize = 11f
+            setPadding(0, dp(a, 8), 0, 0)
+            setTextColor(androidx.core.content.ContextCompat.getColor(a, R.color.text_value))
+        })
+
+        val dlg = androidx.appcompat.app.AlertDialog.Builder(a)
+            .setTitle("跨设备进度同步")
+            .setView(box)
+            .setPositiveButton("保存并同步") { _, _ ->
+                Prefs.setSyncUrl(a, url.text.toString())
+                Prefs.setSyncUser(a, user.text.toString())
+                Prefs.setSyncPass(a, pass.text.toString())
+                Prefs.setSyncDir(a, dir.text.toString().ifBlank { "miaoyue" })
+                runSync(a)
+            }
+            .setNeutralButton("测试连接") { _, _ ->
+                Prefs.setSyncUrl(a, url.text.toString())
+                Prefs.setSyncUser(a, user.text.toString())
+                Prefs.setSyncPass(a, pass.text.toString())
+                Prefs.setSyncDir(a, dir.text.toString().ifBlank { "miaoyue" })
+                testSync(a)
+            }
+            .setNegativeButton("关闭", null)
+            .create()
+        dlg.show()
+    }
+
+    private fun testSync(a: LibraryActivity) {
+        val loader = Feedback.loading(a, "正在连接…")
+        a.lifecycleScope.launch {
+            val msg = SyncEngine.test(a)
+            loader.dismiss()
+            if (msg.startsWith("连接成功")) Feedback.ok(a, msg, 26) else Feedback.err(a, msg, 30)
+        }
+    }
+
+    fun runSync(a: LibraryActivity) {
+        if (!SyncEngine.configured(a)) {
+            Feedback.info(a, "先填 WebDAV 地址和账号", 26)
+            return
+        }
+        val loader = Feedback.loading(a, "正在同步进度…")
+        a.lifecycleScope.launch {
+            val r = SyncEngine.sync(a) { key -> key.substringAfterLast('/').substringBeforeLast('.') }
+            loader.dismiss()
+            if (!r.ok) {
+                Feedback.err(a, r.error, 30)
+            } else {
+                Feedback.ok(
+                    a,
+                    "已上传 ${r.uploaded} 条 · 读到 ${r.downloaded} 台设备 · " +
+                        "采用远端 ${r.remoteWon + r.remoteOnly} 条",
+                    26
+                )
+                a.refreshShelf()
+            }
+        }
+    }
+    // ================= 阅读统计 =================
+
+    /** 缓存页「下载队列」右侧摘要 */
+    fun queueBrief(): String {
+        val c = DownloadQueue.counts()
+        val running = c[DownloadQueue.State.RUNNING.ordinal]
+        val queued = c[DownloadQueue.State.QUEUED.ordinal]
+        val failed = c[DownloadQueue.State.FAILED.ordinal]
+        if (running == 0 && queued == 0 && failed == 0) return "空闲"
+        return buildString {
+            if (running > 0) append("进行 $running")
+            if (queued > 0) { if (isNotEmpty()) append(" · "); append("排队 $queued") }
+            if (failed > 0) { if (isNotEmpty()) append(" · "); append("失败 $failed") }
+        }
+    }
+
+    private fun dayKey(offsetDays: Int = 0): String {
+        val cal = java.util.Calendar.getInstance()
+        cal.add(java.util.Calendar.DAY_OF_YEAR, offsetDays)
+        return java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.US).format(cal.time)
+    }
+
+    fun fmtDuration(seconds: Long): String = when {
+        seconds <= 0 -> "0 分钟"
+        seconds < 60 -> "$seconds 秒"
+        seconds < 3600 -> "${seconds / 60} 分钟"
+        else -> "${seconds / 3600} 小时 ${(seconds % 3600) / 60} 分"
+    }
+
+    /** 设置页那一行右侧的摘要：今日阅读时长。 */
+    fun statsBrief(a: android.content.Context): String {
+        val today = Prefs.readingSeconds(a, dayKey())
+        val pages = Prefs.pagesRead(a, dayKey())
+        return if (today <= 0 && pages <= 0) "今天还没读" else "今天 ${fmtDuration(today)} · $pages 页"
+    }
+
+    /** 阅读统计对话框：今日 / 近 7 天 / 累计 + 最近 7 天明细。 */
+    fun showStatsDialog(a: LibraryActivity) {
+        val todaySec = Prefs.readingSeconds(a, dayKey())
+        val todayPages = Prefs.pagesRead(a, dayKey())
+        var weekSec = 0L
+        var weekPages = 0
+        val lines = mutableListOf<String>()
+        for (i in 0 until 7) {
+            val key = dayKey(-i)
+            val s = Prefs.readingSeconds(a, key)
+            val p = Prefs.pagesRead(a, key)
+            weekSec += s
+            weekPages += p
+            if (s > 0 || p > 0) {
+                val label = if (i == 0) "今天" else "$i 天前"
+                lines.add("　$label　${fmtDuration(s)} · $p 页")
+            }
+        }
+        val msg = buildString {
+            append("今天：${fmtDuration(todaySec)} · $todayPages 页\n")
+            append("近 7 天：${fmtDuration(weekSec)} · $weekPages 页\n")
+            append("累计：${fmtDuration(Prefs.totalReadingSeconds(a))} · ${Prefs.totalPagesRead(a)} 页\n")
+            if (lines.isNotEmpty()) {
+                append("\n最近 7 天明细：\n")
+                append(lines.joinToString("\n"))
+            }
+        }
+        android.app.AlertDialog.Builder(a)
+            .setTitle("阅读统计")
+            .setMessage(msg)
+            .setNeutralButton("清零统计") { _, _ -> clearStats(a) }
+            .setPositiveButton("知道了", null)
+            .show()
+    }
+
+    private fun clearStats(a: LibraryActivity) {
+        val sp = a.getSharedPreferences("comic_reader", android.content.Context.MODE_PRIVATE)
+        val edit = sp.edit()
+        sp.all.keys.filter { it.startsWith("stat_sec_") || it.startsWith("stat_pages_") }
+            .forEach { edit.remove(it) }
+        edit.apply()
+        Feedback.ok(a, "阅读统计已清零", 20)
+    }
+}

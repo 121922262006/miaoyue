@@ -1,0 +1,202 @@
+package com.dsh.comic
+
+import android.os.Environment
+import java.io.File
+
+/**
+ * 按**文件路径**扫描手机上的漫画（区别于 LibraryScanner 走 SAF 的 DocumentFile）。
+ *
+ * 用武之地：
+ *  - 迅雷/夸克/浏览器下载目录（常见是 /sdcard/ThunderDownload 之类）
+ *  - 手机自带的 Download / Documents
+ *  - **外插 SD 卡**（挂在 /storage/XXXX-XXXX/）
+ * 这些都靠「所有文件访问」权限直接读，不用再让用户一个个去 SAF 里翻。
+ */
+object DeviceScanner {
+
+    /**
+     * ⚠️ 不要直接用 File.listFiles() 扫外部目录！
+     *
+     * Android 的 `UnixFileSystem.list0` 在 native 层用 `NewStringUTF` 解文件名，
+     * 一旦某个文件名是**截断的非法 UTF-8**（实测：「出包王女三维?」这种），
+     * JNI 会直接 `SIGABRT` 掉整个进程 —— try/catch 拦不住，是硬崩溃。
+     *
+     * `java.nio.file.Files.newDirectoryStream` 在 Java 层用 CharsetDecoder 解码，
+     * 非法字节最多是替换字符或抛可捕获的异常，不会崩。
+     * API < 26 没有 java.nio.file，只能退回（那种老机器上遇到坏文件名仍会崩，
+     * 但至少新机器安全）。
+     */
+    fun safeList(dir: File): List<File> {
+        if (!dir.isDirectory) return emptyList()
+        return if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+            runCatching {
+                java.nio.file.Files.newDirectoryStream(dir.toPath()).use { s ->
+                    s.map { it.toFile() }
+                }
+            }.getOrNull() ?: emptyList()
+        } else {
+            runCatching { dir.listFiles()?.toList() }.getOrNull() ?: emptyList()
+        }
+    }
+
+    data class Found(
+        val file: File,
+        val title: String,
+        val kind: Comic.Kind,
+        val bytes: Long,
+        val pageCount: Int
+    ) {
+        val origin: String get() = file.absolutePath
+    }
+
+    /** 这些目录进去没意义，跳过省时间 */
+    private val SKIP_DIRS = setOf(
+        "Android", "data", "obb", "DCIM", "Pictures", "Movies", "Music", "Alarms",
+        "Notifications", "Ringtones", "Podcasts", "MIUI", "backup", "Backups", "tencent",
+        ".thumbnails", ".trash", ".cache", "logs", "Crash", "cache", "temp", "tmp",
+        "Telegram", "WeChat", "MicroMsg", "QQ", "baidu", "BaiduNetdisk", "huawei",
+        // ★ 2026-10-09（钉子）：补丁/备份类目录 —— 实测 `所有补丁备份` 里塞着
+        //   zip 补丁（内容是 json 数据 + 零图片），会被按扩展名误收成漫画。
+        //   ⚠️ 注意别用「下划线前缀」一刀切：实测 `/本子/_delA1` 里其实装着
+        //   6 部真漫画（`999973-1565374` 1000 张图那种），排掉会误伤用户真实内容。
+        "所有补丁备份", "补丁备份", "补丁", "备份", "缓存", "回收"
+    )
+
+    /**
+     * ★ 2026-10-09（钉子）：**图片文件夹的收录阈值：从 3 提到 8**。
+     *
+     * 实测误报（真机 /sdcard 扫描，e1_test 对照）：
+     *   `[Pixiv] abmayo`(3 张)     —— 单张 pixiv 图，不是漫画
+     *   `【汉化】…万华镜1…`(5 张)   —— ONS 模拟器游戏目录，不是漫画
+     *   `597535-999962`(4 张)      —— 游戏/杂项
+     * 而真漫画样本 `E1-漫画B` 也有 12 张 —— 所以阈值卡在 8 张能
+     * 「滤掉零散图片、保留真漫画」。（皮皮喵那种一话几页的结构走 ChapterDir 另一条路，
+     *   不受这里影响。）
+     */
+    private const val MIN_IMAGES_FOLDER = 8
+
+    /**
+     * ★ 2026-10-09（钉子）：**压缩包（zip/cbz）的最小页数**。
+     *   实测 `N2-小说打包.zip`（90.7 MB，纯 txt）被按扩展名当成漫画收进来。
+     *   ZipArchive 构造时已能数出包内图片数（无图会抛异常），
+     *   这里再加一道下限：页数 < 5 的 zip 不当作漫画（防"小说/资料 zip 里夹一两张图"）。
+     */
+    private const val MIN_PAGES_ARCHIVE = 5
+
+    /**
+     * 只扫「漫画/下载类」目录。
+     * 刻意**不收**通用的 Download / Documents —— 那里什么都有（学习资料、安装包…），
+     * 扫出来几十个无关 PDF 反而是干扰。要手动挑的话用「导入漫画文件」。
+     */
+    fun downloadRoots(): List<File> {
+        val ext = Environment.getExternalStorageDirectory() ?: File("/sdcard")
+        val names = listOf(
+            "ThunderDownload", "XunLei", "xunlei", "迅雷下载",     // 迅雷
+            "QuarkDownloads", "QwenDownloads", "UCDownloads",     // 夸克 / UC
+            "QQBrowser/download", "QQBrowser/下载",                // QQ 浏览器
+            "Books", "Comics", "Manga", "manga",                  // 通用
+            "漫画", "本子", "漫画下载"                              // 中文习惯
+        )
+        val out = ArrayList<File>()
+        names.forEach { n -> File(ext, n).takeIf { it.isDirectory }?.let { out.add(it) } }
+        return out
+    }
+
+    /**
+     * 外插存储卡。可移动卡在 /storage/<UUID> 下（形如 1234-ABCD）。
+     * emulated / self / sdcard0 都是内置存储的别名，排掉免得重复扫。
+     */
+    fun sdRoots(): List<File> {
+        val storage = File("/storage")
+        return safeList(storage)
+            .filter { it.isDirectory }
+            .filter { it.name !in setOf("emulated", "self", "sdcard0", "enc_emulated") }
+            .filter { it.canRead() }
+    }
+
+    /** 所有候选根目录（下载目录 + SD 卡 + 应用自己的目录） */
+    fun roots(): List<File> {
+        val out = LinkedHashSet<File>()
+        out.addAll(downloadRoots())
+        out.addAll(sdRoots())
+        File("/sdcard/皮皮喵/DownData").takeIf { it.isDirectory }?.let { out.add(it) }
+        return out.toList()
+    }
+
+    fun scan(onProgress: (String) -> Unit = {}): List<Found> {
+        val out = ArrayList<Found>()
+        val seen = HashSet<String>()
+        for (root in roots()) {
+            onProgress("正在扫描 ${root.name}…")
+            walk(root, 0, 3, out, seen, onProgress)
+        }
+        return out.sortedWith { a, b -> NaturalOrder.compare(a.title, b.title) }
+    }
+
+    private fun walk(
+        dir: File, depth: Int, maxDepth: Int,
+        out: MutableList<Found>, seen: HashSet<String>,
+        onProgress: (String) -> Unit
+    ) {
+        if (depth > maxDepth) return
+        val children = safeList(dir)
+        if (children.isEmpty()) return
+        var images = 0
+        val subDirs = ArrayList<File>()
+
+        for (f in children) {
+            val name = f.name ?: continue
+            if (name.startsWith(".")) continue
+            if (f.isDirectory) {
+                if (name in SKIP_DIRS) continue
+                subDirs.add(f)
+                continue
+            }
+            // 皮皮喵那种「章节目录 + 无扩展名页」的结构单独处理，避免误判
+            when (LibraryScanner.kindOf(name)) {
+                Comic.Kind.ZIP -> {
+                    // ★ 2026-10-09（钉子）：**必须验内容**，不能只看扩展名。
+                    //   实测 `N2-小说打包.zip`（90.7 MB 纯 txt）就是这样被误收的。
+                    //   openFile() 会数出包内图片数（无图直接抛异常），页数太少的一律跳过。
+                    if (seen.add(f.absolutePath)) {
+                        val pages = runCatching { ZipArchive.openFile(f).use { it.pageCount } }
+                            .getOrDefault(0)
+                        if (pages >= MIN_PAGES_ARCHIVE) {
+                            out.add(Found(f, name.substringBeforeLast('.'), Comic.Kind.ZIP,
+                                f.length(), pages))
+                        }
+                    }
+                }
+                Comic.Kind.RAR -> {
+                    // ★ 2026-10-09（钉子）：rar 同样验内容（不只看扩展名）。
+                    //   注意 rar 必须整文件流式读，这里拿到的是真实路径，成本可以接受；
+                    //   页数太少的当作杂项/资料包跳过。
+                    if (seen.add(f.absolutePath)) {
+                        val pages = runCatching { RarArchive.openFile(f).use { it.pageCount } }
+                            .getOrDefault(0)
+                        if (pages >= MIN_PAGES_ARCHIVE) {
+                            out.add(Found(f, name.substringBeforeLast('.'), Comic.Kind.RAR,
+                                f.length(), pages))
+                        }
+                    }
+                }
+                Comic.Kind.PDF -> {
+                    if (seen.add(f.absolutePath)) {
+                        out.add(Found(f, name.substringBeforeLast('.'), Comic.Kind.PDF, f.length(), 0))
+                    }
+                }
+                else -> if (ZipArchive.isImage(name)) images++
+            }
+        }
+
+        if (images >= MIN_IMAGES_FOLDER) {
+            // 直接装着图片 → 算一本，不再往里钻
+            if (seen.add(dir.absolutePath)) {
+                onProgress("发现 ${dir.name}")
+                out.add(Found(dir, dir.name, Comic.Kind.FOLDER, 0, images))
+            }
+        } else {
+            for (d in subDirs) walk(d, depth + 1, maxDepth, out, seen, onProgress)
+        }
+    }
+}

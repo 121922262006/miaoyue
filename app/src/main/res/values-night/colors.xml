@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="bg_page">#FF171512</color>
+    <color name="bg_row">#FF221E1A</color>
+    <color name="bg_nav">#FF1E1A17</color>
+    <color name="bg_card">#FF221E1A</color>
+    <color name="bg_header">#FF0F0D0B</color>
+    <color name="bg_header_end">#FF241C18</color>
+    <color name="bg_cover_ph">#FF2A2521</color>
+
+    <color name="text_title">#FFF0EAE5</color>
+    <color name="text_value">#FF9A908A</color>
+    <color name="text_header">#FFFFFFFF</color>
+    <color name="text_on_header_sub">#FFB5A9A2</color>
+    <color name="icon_tint">#FFB0A49D</color>
+
+    <color name="accent">#FFFF8A6B</color>
+    <color name="accent_deep">#FFFFA184</color>
+    <color name="accent_soft">#FF3A2A24</color>
+    <color name="on_accent">#FF2A1A14</color>
+
+    <color name="ok">#FF4ED08C</color>
+    <color name="warn">#FFF5BE5E</color>
+    <color name="err">#FFFF6F61</color>
+    <color name="info">#FF6BB0F5</color>
+
+    <color name="divider">#FF2E2925</color>
+    <color name="hairline">#FF342E29</color>
+</resources>

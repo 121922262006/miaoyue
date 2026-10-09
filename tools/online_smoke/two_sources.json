@@ -1,0 +1,52 @@
+{
+ "version": 1,
+ "sources": [
+  {
+   "id": "smoke-local",
+   "name": "本地烟雾测试源",
+   "group": "测试",
+   "url": "http://127.0.0.1:8080",
+   "enabled": true,
+   "rules": {
+    "searchUrl": "/search.html?q={{key}}",
+    "searchList": ".item",
+    "searchName": ".title@text",
+    "searchAuthor": ".author@text",
+    "searchCoverUrl": "img.cover@src",
+    "searchBookUrl": "a.title@href",
+    "bookName": ".name@text",
+    "bookAuthor": ".author@text",
+    "bookIntroduce": ".intro@text",
+    "chapterList": ".chapters a",
+    "chapterName": "@text",
+    "chapterUrl": "@href",
+    "contentUrl": "img.pic@src",
+    "findUrl": "连载::/list_p{{page}}.html\n完结::/list_p1.html",
+    "findList": ".item",
+    "findName": ".title@text",
+    "findAuthor": ".author@text",
+    "findBookUrl": "a.title@href"
+   }
+  },
+  {
+   "id": "smoke-js",
+   "name": "本地JS取图源",
+   "group": "测试",
+   "url": "http://127.0.0.1:8080",
+   "enabled": true,
+   "rules": {
+    "searchUrl": "/search.html?q={{key}}",
+    "searchList": ".item",
+    "searchName": ".title@text",
+    "searchAuthor": ".author@text",
+    "searchBookUrl": "a.title@href",
+    "bookName": ".name@text",
+    "bookIntroduce": ".intro@text",
+    "chapterList": ".chapters a",
+    "chapterName": "@text",
+    "chapterUrl": "@href",
+    "contentUrl": "$function getImgList(html){\n  var m = html.match(/\\/img\\/a\\d\\.jpg/g);\n  return m;\n}\ngetImgList(html)"
+   }
+  }
+ ]
+}

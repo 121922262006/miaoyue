@@ -1,0 +1,24 @@
+# 构建产物与本地环境
+build/
+.gradle/
+local.properties
+*.apk
+*.aab
+
+# 大体积素材：OCR 模型（23 MB，按需重新下载）与压测用大图
+tools/ocr_models/*.onnx
+tools/ocr_models/__pycache__/
+tools/**/*.cbz
+tools/**/*.pdf
+tools/**/*.jpg
+tools/**/*.png
+
+# 本地书库/缓存（不该进版本库）
+comics/
+app/build/
+*.iml
+.idea/
+
+# 零散产物
+*.log
+*.tmp

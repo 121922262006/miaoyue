@@ -1,0 +1,111 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- 书架 / 发现 / 缓存 / 设置：DayNight，跟随"暗黑模式"开关 -->
+    <style name="Theme.Comic" parent="Theme.Material3.DayNight.NoActionBar">
+        <!-- 主题色：珊瑚橘 -->
+        <item name="colorPrimary">@color/accent</item>
+        <item name="colorOnPrimary">@color/on_accent</item>
+        <item name="colorPrimaryContainer">@color/accent_soft</item>
+        <item name="colorOnPrimaryContainer">@color/accent_deep</item>
+        <item name="colorSecondary">@color/accent</item>
+        <item name="colorOnSecondary">@color/on_accent</item>
+        <item name="colorSecondaryContainer">@color/accent_soft</item>
+        <item name="colorOnSecondaryContainer">@color/accent_deep</item>
+        <item name="colorTertiary">@color/info</item>
+
+        <!-- 面与文字 -->
+        <item name="android:colorBackground">@color/bg_page</item>
+        <item name="colorSurface">@color/bg_row</item>
+        <item name="colorSurfaceVariant">@color/bg_page</item>
+        <item name="colorOnSurface">@color/text_title</item>
+        <item name="colorOnSurfaceVariant">@color/text_value</item>
+        <item name="colorOutline">@color/hairline</item>
+        <item name="colorOutlineVariant">@color/divider</item>
+        <item name="colorError">@color/err</item>
+
+        <!-- 对话框/卡片用的面层级：不覆盖的话 M3 会自动调出一层紫色调，跟暖色主题打架 -->
+        <item name="colorSurfaceDim">@color/bg_page</item>
+        <item name="colorSurfaceBright">@color/bg_row</item>
+        <item name="colorSurfaceContainerLowest">@color/bg_row</item>
+        <item name="colorSurfaceContainerLow">@color/bg_row</item>
+        <item name="colorSurfaceContainer">@color/bg_row</item>
+        <item name="colorSurfaceContainerHigh">@color/bg_row</item>
+        <item name="colorSurfaceContainerHighest">@color/bg_row</item>
+        <item name="colorSurfaceInverse">@color/text_title</item>
+        <item name="colorOnSurfaceInverse">@color/bg_row</item>
+
+        <!-- 状态栏 / 导航栏 -->
+        <item name="android:statusBarColor">@color/bg_header</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:navigationBarColor">@color/bg_nav</item>
+        <item name="android:windowBackground">@color/bg_page</item>
+
+        <!-- 弹窗圆角（更柔和） -->
+        <item name="materialAlertDialogTheme">@style/Theme.Comic.Dialog</item>
+        <item name="android:windowAnimationStyle">@style/Anim.Comic.Window</item>
+    </style>
+
+    <style name="Theme.Comic.Dialog" parent="ThemeOverlay.Material3.MaterialAlertDialog">
+        <item name="shapeAppearanceOverlay">@style/Shape.Comic.Dialog</item>
+    </style>
+
+    <style name="Shape.Comic.Dialog" parent="">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSize">20dp</item>
+    </style>
+
+    <!-- 页面进出：淡入 + 轻微上移，比默认的左右滑更柔和 -->
+    <style name="Anim.Comic.Window" parent="@android:style/Animation.Activity">
+        <item name="android:activityOpenEnterAnimation">@anim/page_enter</item>
+        <item name="android:activityOpenExitAnimation">@anim/page_exit</item>
+        <item name="android:activityCloseEnterAnimation">@anim/page_back_enter</item>
+        <item name="android:activityCloseExitAnimation">@anim/page_back_exit</item>
+    </style>
+
+    <!-- 接收外部文件时用的透明页：只借窗口做提示与搬运，不显示界面 -->
+    <style name="Theme.Comic.Transparent" parent="Theme.Comic">
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowContentOverlay">@null</item>
+        <item name="android:windowAnimationStyle">@null</item>
+        <item name="android:backgroundDimEnabled">false</item>
+    </style>
+
+    <!-- 阅读器：纯黑全屏 -->
+    <style name="Theme.Comic.Reader" parent="Theme.Material3.Dark.NoActionBar">        <item name="android:windowFullscreen">true</item>
+        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
+        <item name="android:windowBackground">#FF000000</item>
+        <item name="android:statusBarColor">#FF000000</item>
+        <item name="android:navigationBarColor">#FF000000</item>
+        <item name="android:windowAnimationStyle">@style/Anim.Comic.Reader</item>
+    </style>
+
+    <style name="Anim.Comic.Reader" parent="@android:style/Animation.Activity">
+        <item name="android:activityOpenEnterAnimation">@anim/reader_enter</item>
+        <item name="android:activityOpenExitAnimation">@anim/reader_exit</item>
+        <item name="android:activityCloseEnterAnimation">@anim/reader_exit</item>
+        <item name="android:activityCloseExitAnimation">@anim/reader_enter</item>
+    </style>
+
+    <!-- 按钮：圆角更圆润，够大的点击区 -->
+    <style name="Widget.Comic.Button" parent="Widget.Material3.Button">
+        <item name="cornerRadius">24dp</item>
+        <item name="android:minHeight">46dp</item>
+        <item name="android:textSize">14sp</item>
+    </style>
+
+    <style name="Widget.Comic.Button.Outlined" parent="Widget.Material3.Button.OutlinedButton">
+        <item name="cornerRadius">24dp</item>
+        <item name="android:minHeight">46dp</item>
+        <item name="android:textSize">14sp</item>
+        <item name="strokeColor">@color/hairline</item>
+    </style>
+
+    <style name="Widget.Comic.Button.Text" parent="Widget.Material3.Button.TextButton">
+        <item name="cornerRadius">22dp</item>
+        <item name="android:minHeight">42dp</item>
+        <item name="android:textSize">14sp</item>
+    </style>
+</resources>

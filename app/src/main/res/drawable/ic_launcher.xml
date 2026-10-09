@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- 背景圆角方块 -->
+    <path
+        android:fillColor="#7A5AF8"
+        android:pathData="M20,14 h68 a8,8 0 0 1 8,8 v64 a8,8 0 0 1 -8,8 h-68 a8,8 0 0 1 -8,-8 v-64 a8,8 0 0 1 8,-8 z" />
+
+    <!-- 白色书页 -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M30,30 h48 v6 h-48 z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M30,44 h48 v6 h-48 z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M30,58 h30 v6 h-30 z" />
+
+    <!-- 右下角对话气泡（漫画感） -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M64,66 h22 a5,5 0 0 1 5,5 v13 a5,5 0 0 1 -5,5 h-12 l-9,9 v-9 h-1 a5,5 0 0 1 -5,-5 v-13 a5,5 0 0 1 5,-5 z" />
+</vector>

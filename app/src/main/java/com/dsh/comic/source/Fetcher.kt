@@ -1,0 +1,190 @@
+package com.dsh.comic.source
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+
+/**
+ * 抓取抽象：引擎不绑定具体 HTTP 栈，应用层可注入带 UA/Cookie/代理的实现。
+ *
+ * 移植自 comic-forge `engine/lib/src/net/fetcher.dart`（MIT）。
+ */
+interface Fetcher {
+    /** 返回解码后的文本。 */
+    suspend fun getString(url: String, headers: Map<String, String>? = null, charset: String? = null): String
+
+    /** 返回原始字节。 */
+    suspend fun getBytes(url: String, headers: Map<String, String>? = null): ByteArray
+
+    /** 发送完整请求（支持 POST form/JSON 与附加请求头）。 */
+    suspend fun send(request: SourceRequest, headers: Map<String, String>? = null): ByteArray
+}
+
+/** 主机访问策略：在真正发起请求前拦一道（域名黑名单等）。 */
+interface NetworkPolicy {
+    /** 不允许时抛 [FetchException]。 */
+    fun assertAllowed(url: String)
+}
+
+/** 在委托前按 [NetworkPolicy] 拦截主机。 */
+class PolicyFetcher(
+    private val inner: Fetcher,
+    private val policy: NetworkPolicy,
+) : Fetcher {
+    override suspend fun getString(url: String, headers: Map<String, String>?, charset: String?): String {
+        policy.assertAllowed(url)
+        return inner.getString(url, headers, charset)
+    }
+
+    override suspend fun getBytes(url: String, headers: Map<String, String>?): ByteArray {
+        policy.assertAllowed(url)
+        return inner.getBytes(url, headers)
+    }
+
+    override suspend fun send(request: SourceRequest, headers: Map<String, String>?): ByteArray {
+        policy.assertAllowed(request.url)
+        return inner.send(request, headers)
+    }
+}
+
+/**
+ * 默认实现：OkHttp 直连；挂上 [policy] 后会关闭自动跟随，
+ * 逐跳解析 Location 并套用策略（含相对 / 协议相对地址）。
+ */
+class HttpFetcher(
+    private val client: OkHttpClient = defaultClient(),
+    private val defaultHeaders: Map<String, String>? = null,
+    var policy: NetworkPolicy? = null,
+    private val maxRedirects: Int = 5,
+) : Fetcher {
+
+    override suspend fun getString(url: String, headers: Map<String, String>?, charset: String?): String {
+        val bytes = getBytes(url, headers)
+        return decode(bytes, charset)
+    }
+
+    override suspend fun getBytes(url: String, headers: Map<String, String>?): ByteArray {
+        val h = LinkedHashMap<String, String>()
+        defaultHeaders?.let { h.putAll(it) }
+        headers?.let { h.putAll(it) }
+        if (policy != null) return exchange("GET", url, h, null)
+        val res = execute(url, "GET", h, null)
+        if (res.first >= 400) throw FetchException("HTTP ${res.first} for $url")
+        return res.second
+    }
+
+    override suspend fun send(request: SourceRequest, headers: Map<String, String>?): ByteArray {
+        val h = LinkedHashMap<String, String>()
+        defaultHeaders?.let { h.putAll(it) }
+        h.putAll(request.headers)
+        headers?.let { h.putAll(it) }
+        val method = if (request.isPost) "POST" else "GET"
+        if (policy != null) {
+            return exchange(method, request.url, h, if (request.isPost) request.body else null)
+        }
+        val res = execute(request.url, method, h, if (request.isPost) request.body else null)
+        if (res.first >= 400) throw FetchException("HTTP ${res.first} for ${request.url}")
+        return res.second
+    }
+
+    /** 关闭自动跟随，逐跳解析 Location 并套用黑名单。 */
+    private suspend fun exchange(
+        method: String,
+        url: String,
+        headers: Map<String, String>,
+        body: String?,
+    ): ByteArray {
+        var currentMethod = method.uppercase()
+        var currentUrl = url
+        var currentBody = body
+        val seen = mutableSetOf<String>()
+
+        for (hop in 0..maxRedirects) {
+            policy?.assertAllowed(currentUrl)
+            val stamp = "$currentMethod $currentUrl"
+            if (!seen.add(stamp)) throw FetchException("Redirect loop for $url")
+
+            val res = execute(currentUrl, currentMethod, headers, currentBody, noFollow = true)
+            val code = res.first
+            if (code in 300..399) {
+                val location = res.third?.trim()
+                if (location.isNullOrEmpty()) throw FetchException("HTTP $code for $currentUrl")
+                val next = resolveUrl(currentUrl, location)
+                if (code == 303 || (currentMethod == "POST" && (code == 301 || code == 302))) {
+                    currentMethod = "GET"
+                    currentBody = null
+                }
+                currentUrl = next
+                continue
+            }
+            if (code >= 400) throw FetchException("HTTP $code for $currentUrl")
+            return res.second
+        }
+        throw FetchException("Too many redirects for $url")
+    }
+
+    /** @return Triple(statusCode, bodyBytes, locationHeader) */
+    private suspend fun execute(
+        url: String,
+        method: String,
+        headers: Map<String, String>,
+        body: String?,
+        noFollow: Boolean = false,
+    ): Triple<Int, ByteArray, String?> = withContext(Dispatchers.IO) {
+        val builder = Request.Builder().url(url)
+        headers.forEach { (k, v) -> builder.header(k, v) }
+        val requestBody = if (method == "POST") {
+            (body ?: "").toRequestBody(null)
+        } else {
+            null
+        }
+        builder.method(method, requestBody)
+        // ⚠ noFollow 必须真的生效：OkHttp 默认自动跟随重定向，
+        // 若这里仍用 client，exchange() 永远看不到 3xx，逐跳策略（域名黑名单）形同虚设。
+        val call = (if (noFollow) noFollowClient else client).newCall(builder.build())
+        try {
+            call.execute().use { resp ->
+                Triple(resp.code, resp.body?.bytes() ?: ByteArray(0), resp.header("Location"))
+            }
+        } catch (e: IOException) {
+            throw FetchException("${e.javaClass.simpleName}: ${e.message} ($url)")
+        }
+    }
+
+    /** 关闭自动跟随的客户端副本（策略逐跳校验用）。 */
+    private val noFollowClient: OkHttpClient by lazy {
+        client.newBuilder().followRedirects(false).followSslRedirects(false).build()
+    }
+
+    companion object {
+        fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .callTimeout(30, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .build()
+
+        /** 相对 / 协议相对地址解析（与 Dart 的 `Uri.resolve` 等价，见 [Urls]）。 */
+        fun resolveUrl(base: String, ref: String): String = Urls.resolve(base, ref)
+
+        fun decode(bytes: ByteArray, charset: String?): String {
+            if (!charset.isNullOrEmpty()) {
+                return try {
+                    bytes.toString(charset(charset))
+                } catch (_: Throwable) {
+                    String(bytes, Charsets.UTF_8)
+                }
+            }
+            return String(bytes, Charsets.UTF_8)
+        }
+    }
+}
+
+class FetchException(message: String) : Exception(message) {
+    override fun toString(): String = "FetchException: ${message}"
+}

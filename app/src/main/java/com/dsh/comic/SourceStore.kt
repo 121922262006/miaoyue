@@ -1,0 +1,234 @@
+package com.dsh.comic
+
+import android.content.Context
+import com.dsh.comic.source.ComicSource
+import com.dsh.comic.source.Json
+import java.io.File
+
+/**
+ * 用户的「在线漫画书源」仓库（`filesDir/sources.json`）。
+ *
+ * ## 纪律（别破坏）
+ * 只存**用户自己导入**的源：**不预置、不分发**任何社区源快照
+ * （喵阅 HANDOFF §一 的边界 + 2026-10-09 与用户确认过的取舍：
+ * 移植的是**引擎**，不是那 493 条指向盗版站的源规则）。
+ *
+ * 存储格式与 [ComicCache] 的索引一致：`{"version":1,"sources":[...]}`，
+ * 每个源用 [ComicSource.toJson] 落盘，读回走 [ComicSource.fromJson]（未知键不丢）。
+ */
+object SourceStore {
+
+    /**
+     * 内存缓存：483 条源的 JSON 有 ~5 MB，每次 `list()` 都重新解析会让
+     * 设置页/书源页明显卡顿。所有写路径都会刷新它。
+     */
+    @Volatile
+    private var cache: List<ComicSource>? = null
+
+    private fun file(ctx: Context): File = File(ctx.filesDir, "sources.json")
+
+    @Synchronized
+    fun list(ctx: Context): List<ComicSource> {
+        cache?.let { return it }
+        val parsed = readFromDisk(ctx)
+        cache = parsed
+        return parsed
+    }
+
+    private fun readFromDisk(ctx: Context): List<ComicSource> {
+        val f = file(ctx)
+        if (!f.exists()) return emptyList()
+        val root = runCatching { Json.decode(f.readText()) }.getOrNull() as? Map<*, *> ?: return emptyList()
+        val arr = root["sources"] as? List<*> ?: return emptyList()
+        return arr.mapNotNull { raw ->
+            val m = raw as? Map<*, *> ?: return@mapNotNull null
+            runCatching { ComicSource.fromJson(m.toStrMap()) }.getOrNull()
+        }
+    }
+
+    @Synchronized
+    fun save(ctx: Context, list: List<ComicSource>) {
+        val payload = mapOf<String, Any>(
+            "version" to 1,
+            "sources" to list.map { it.toJson() },
+        )
+        runCatching { file(ctx).writeText(Json.encode(payload)) }
+        cache = list
+    }
+
+    /** 新增（按 id 去重：重复导入 = 覆盖更新，不会堆重复源）。 */
+    @Synchronized
+    fun add(ctx: Context, incoming: List<ComicSource>): Int {
+        if (incoming.isEmpty()) return 0
+        val cur = list(ctx).toMutableList()
+        var added = 0
+        for (s in incoming) {
+            if (s.id.isEmpty()) continue
+            val idx = cur.indexOfFirst { it.id == s.id }
+            if (idx >= 0) {
+                // 保留用户设置的健康状态与启用开关
+                s.enabled = cur[idx].enabled
+                s.failCount = cur[idx].failCount
+                s.lastError = cur[idx].lastError
+                s.lastFailedAt = cur[idx].lastFailedAt
+                s.lastOkAt = cur[idx].lastOkAt
+                cur[idx] = s
+            } else {
+                cur.add(s)
+                added++
+            }
+        }
+        save(ctx, cur)
+        return added
+    }
+
+    @Synchronized
+    fun remove(ctx: Context, id: String) {
+        save(ctx, list(ctx).filterNot { it.id == id })
+    }
+
+    @Synchronized
+    fun setEnabled(ctx: Context, id: String, enabled: Boolean) {
+        save(ctx, list(ctx).map { if (it.id == id) it.apply { this.enabled = enabled } else it })
+    }
+
+    /** 记录一次源健康回报（供后续「失效源一键禁用」用）。 */
+    @Synchronized
+    fun reportHealth(ctx: Context, id: String, ok: Boolean, error: String = "") {
+        reportHealthBatch(ctx, listOf(Triple(id, ok, error)))
+    }
+
+    /**
+     * 批量健康回报：**一次**读-改-写。
+     *
+     * ⚠ 别在并发搜索里逐条调 [reportHealth]：那是「读全量 → 改一条 → 写全量」，
+     * 483 个源并发跑会变成 O(n²) 磁盘 IO，而且读改写相互覆盖会丢结果。
+     */
+    @Synchronized
+    fun reportHealthBatch(ctx: Context, results: List<Triple<String, Boolean, String>>) {
+        if (results.isEmpty()) return
+        val now = System.currentTimeMillis()
+        val byId = results.groupBy({ it.first }, { it })
+        save(
+            ctx,
+            list(ctx).map { s ->
+                val hits = byId[s.id] ?: return@map s
+                s.apply {
+                    // 同一源在一次批次里多次回报时，按「最后一次」定状态
+                    val last = hits.last()
+                    if (last.second) {
+                        lastOkAt = now; lastError = ""; failCount = 0
+                    } else {
+                        lastFailedAt = now; lastError = last.third; failCount += 1
+                    }
+                }
+            }
+        )
+    }
+
+    /** 批量启用/禁用（体检后一键收拾失效源）。 */
+    @Synchronized
+    fun setEnabledMany(ctx: Context, ids: Set<String>, enabled: Boolean) {
+        if (ids.isEmpty()) return
+        save(ctx, list(ctx).map { if (it.id in ids) it.apply { this.enabled = enabled } else it })
+    }
+
+    /** 锁定/解锁（锁定的源不会被误删）。 */
+    @Synchronized
+    fun setLocked(ctx: Context, id: String, locked: Boolean) {
+        save(ctx, list(ctx).map { if (it.id == id) it.apply { this.locked = locked } else it })
+    }
+
+    /**
+     * 导出源为 JSON 文本（单个或全部）。
+     *
+     * ⚠ 合规：导出的**只能是用户自己导入/订阅进来的源**，App 不内置也不代发；
+     * 分享功能因此只做「把自己设备上的源导出成文本/文件」，不做任何源商店或托管。
+     */
+    fun exportJson(ctx: Context, sources: List<ComicSource>): String {
+        val payload = mapOf<String, Any>(
+            "version" to 1,
+            "exportedAt" to System.currentTimeMillis(),
+            "sources" to sources.map { it.toJson() },
+        )
+        return Json.encode(payload)
+    }
+
+    /** 一次体检的结论。 */
+    data class ProbeReport(
+        val id: String,
+        val score: Int,
+        val total: Int,
+        val note: String,
+    )
+
+    /**
+     * 批量写回体检结果：一次读-改-写，顺带维护成功/失败计数与最近时间。
+     * 与 [reportHealthBatch] 一样，别在并发流程里逐条调用。
+     */
+    @Synchronized
+    fun reportProbeBatch(ctx: Context, reports: List<ProbeReport>) {
+        if (reports.isEmpty()) return
+        val now = System.currentTimeMillis()
+        val byId = reports.groupBy { it.id }
+        save(
+            ctx,
+            list(ctx).map { s ->
+                val hits = byId[s.id] ?: return@map s
+                val last = hits.last()
+                s.apply {
+                    healthScore = last.score
+                    healthTotal = last.total
+                    healthCheckedAt = now
+                    if (last.score > 0) {
+                        lastOkAt = now
+                        lastError = if (last.score < last.total) last.note else ""
+                        failCount = 0
+                    } else {
+                        lastFailedAt = now
+                        lastError = last.note
+                        failCount += 1
+                    }
+                }
+            }
+        )
+    }
+
+    fun enabled(ctx: Context): List<ComicSource> = list(ctx).filter { it.enabled }
+
+    /**
+     * 解析导入文本，接受这些形态：
+     * - 单个嵌套源 `{"id":..,"rules":{...}}`
+     * - ppcat 平铺源 `{"bookSourceName":..,"ruleSearchUrl":..}`
+     * - 数组 `[ {...}, {...} ]`
+     * - 仓库快照 `{"sources":[ ... ]}`
+     */
+    fun parseImport(text: String): List<ComicSource> {
+        val v = runCatching { Json.decode(text) }.getOrNull() ?: return emptyList()
+        val out = mutableListOf<ComicSource>()
+
+        fun one(m: Map<*, *>) {
+            val j = m.toStrMap()
+            val nested = j["rules"] is Map<*, *>
+            val flat = j.keys.any { it.startsWith("rule") || it.startsWith("bookSource") }
+            val s = if (nested || !flat) ComicSource.fromJson(j) else ComicSource.fromPpcatFlat(j)
+            if (s.id.isEmpty()) return
+            val usable = s.rules.searchUrl.isNotEmpty() || s.rules.findUrl.isNotEmpty() ||
+                s.rules.searchList.isNotEmpty() || s.rules.findList.isNotEmpty()
+            if (usable) out.add(s)
+        }
+
+        when (v) {
+            is List<*> -> v.forEach { (it as? Map<*, *>)?.let(::one) }
+            is Map<*, *> -> {
+                val sources = v["sources"]
+                if (sources is List<*>) sources.forEach { (it as? Map<*, *>)?.let(::one) }
+                else one(v)
+            }
+        }
+        return out
+    }
+
+    private fun Map<*, *>.toStrMap(): Map<String, Any?> =
+        entries.associate { (k, v) -> k.toString() to v }
+}

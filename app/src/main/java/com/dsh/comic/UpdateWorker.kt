@@ -1,0 +1,112 @@
+package com.dsh.comic
+
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import androidx.work.Constraints
+import androidx.work.CoroutineWorker
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.WorkerParameters
+import com.dsh.comic.source.Book
+import java.util.concurrent.TimeUnit
+
+/**
+ * 追更：后台定期检查新章（P1-⑩）。
+ *
+ * 设计取舍：
+ * - **用 WorkManager**，不用前台服务：系统在 Doze 下也会给窗口，且不用常驻通知；
+ * - **低频**（默认 12 小时）是刻意的：目标站按 IP 限速，追更这种「非即时」需求
+ *   没必要高频打扰源站（也降低被封概率）；
+ * - **只比对章节数**，不抓正文：省流量、快、失败面小；
+ * - 检查完把 `lastCount` 回写，**下次只报新增**，不会重复通知。
+ */
+class UpdateWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
+
+    override suspend fun doWork(): Result {
+        val ctx = applicationContext
+        val items = Follow.list(ctx)
+        if (items.isEmpty()) return Result.success()
+
+        val sources = SourceStore.list(ctx).associateBy { it.id }
+        val fresh = ArrayList<Pair<Follow.Item, Int>>()   // 有更新的：(条目, 新增数)
+        for (it in items) {
+            val src = sources[it.sourceId] ?: continue
+            if (!src.enabled) continue
+            val got = runCatching {
+                val (_, chapters) = SourceEngine.detail(src, Book(name = it.title, bookUrl = it.bookUrl))
+                chapters.size
+            }.getOrNull() ?: continue
+            // -1 表示第一次检查：只记基线，不报"更新了全部章"
+            if (it.lastCount >= 0 && got > it.lastCount) {
+                fresh.add(it to (got - it.lastCount))
+            }
+            Follow.update(ctx, it.key, got, if (it.lastCount >= 0 && got > it.lastCount) got - it.lastCount else 0)
+        }
+
+        if (fresh.isNotEmpty()) notifyUpdates(ctx, fresh)
+        return Result.success()
+    }
+
+    private fun notifyUpdates(ctx: Context, fresh: List<Pair<Follow.Item, Int>>) {
+        val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            nm.createNotificationChannel(
+                NotificationChannel(CHANNEL, "追更提醒", NotificationManager.IMPORTANCE_DEFAULT).apply {
+                    description = "关注的漫画有新章节时提醒"
+                }
+            )
+        }
+        val title = if (fresh.size == 1) "《${fresh[0].first.title}》更新了" else "${fresh.size} 部漫画更新了"
+        val text = fresh.take(4).joinToString("\n") { (it, n) -> "《${it.title}》 +$n 章" } +
+            if (fresh.size > 4) "\n…还有 ${fresh.size - 4} 部" else ""
+
+        val open = PendingIntent.getActivity(
+            ctx, 0,
+            Intent(ctx, LibraryActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        val n = NotificationCompat.Builder(ctx, CHANNEL)
+            .setSmallIcon(R.drawable.ic_discover)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setContentIntent(open)
+            .setAutoCancel(true)
+            .build()
+        runCatching { nm.notify(NOTIFY_ID, n) }
+    }
+
+    companion object {
+        const val CHANNEL = "follow_updates"
+        private const val NOTIFY_ID = 1001
+        private const val WORK_NAME = "follow_check"
+
+        /** 重新按当前设置排期（设置里改间隔后调用） */
+        fun reschedule(ctx: Context) {
+            val interval = Prefs.followIntervalHours(ctx).coerceAtLeast(6).toLong()
+            val constraints = Constraints.Builder()
+                .setRequiredNetworkType(
+                    if (Prefs.followWifiOnly(ctx)) NetworkType.UNMETERED else NetworkType.CONNECTED
+                )
+                .build()
+            val req = PeriodicWorkRequestBuilder<UpdateWorker>(interval, TimeUnit.HOURS)
+                .setConstraints(constraints)
+                .build()
+            runCatching {
+                WorkManager.getInstance(ctx)
+                    .enqueueUniquePeriodicWork(WORK_NAME, ExistingPeriodicWorkPolicy.UPDATE, req)
+            }
+        }
+
+        fun cancel(ctx: Context) {
+            runCatching { WorkManager.getInstance(ctx).cancelUniqueWork(WORK_NAME) }
+        }
+    }
+}

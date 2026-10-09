@@ -1,0 +1,9 @@
+#!/bin/sh
+# 提交前门禁：跑编译 + 全量单测（见 scripts/gate.ps1）。
+#
+# 设计取舍：
+# - 门禁**不做联网**、不构建 APK（那是发布前的事，用 gate.ps1 -Full）；
+# - 只改了文档的提交会被脚本自己跳过，不浪费你十几秒；
+# - 紧急情况用 `git commit --no-verify` 或 `SKIP_GATE=1`。
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$(dirname "$0")/../scripts/gate.ps1"
+exit $?

@@ -1,0 +1,355 @@
+package com.dsh.comic
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.RectF
+import android.util.AttributeSet
+import android.view.GestureDetector
+import android.view.MotionEvent
+import android.view.ScaleGestureDetector
+import android.view.View
+import kotlin.math.abs
+import kotlin.math.min
+
+/**
+ * 漫画页显示控件：适配模式 + 双指缩放 + 拖动 + 双击放大 + 单击回调。
+ * 缩放后会把触摸事件"扣下"（requestDisallowInterceptTouchEvent），避免被外层 ViewPager 抢去翻页。
+ */
+class ZoomImageView @JvmOverloads constructor(
+    context: Context, attrs: AttributeSet? = null, defStyle: Int = 0
+) : View(context, attrs, defStyle) {
+
+    enum class FitMode { FIT_SCREEN, FIT_WIDTH, FIT_HEIGHT, ORIGINAL }
+
+    var bitmap: Bitmap? = null
+        set(value) {
+            field = value
+            autoWide = false
+            recomputeAutoWide()
+            resetToFit()
+        }
+
+    var fitMode: FitMode = FitMode.FIT_SCREEN
+        set(value) { field = value; resetToFit() }
+
+    /**
+     * 纵切：把「一张超长图」按垂直方向切成 N 段分别显示（0/1 = 不切）。
+     * 皮皮猫的「纵切」就是给条漫那种一图几千 px 的页面用，避免整页缩成一条细线。
+     * 切段后每次只显示当前段的画面，靠内部翻段切换。
+     */
+    var sliceCount: Int = 0
+        set(value) { field = value.coerceIn(0, 8); resetToFit() }
+
+    /**
+     * 宽页拆分：**宽高比 ≥ [WIDE_RATIO] 的页面自动横向拆成左右两半**。
+     *
+     * 为什么复用「切段」机制而不是给 adapter 加虚拟页：双页扫描图（一张图里并排两页）
+     * 用「同一页内左右切换」就能看，不需要改 `itemCount`，
+     * 也就不会牵动 ViewPager2/RecyclerView 的索引、进度、预加载一整套逻辑。
+     *
+     * 判定在拿到位图后做（`bitmap` 的 setter 里，见 [recomputeAutoWide]）。
+     */
+    var wideSplit: Boolean = true
+        set(value) {
+            field = value
+            recomputeAutoWide()
+            resetToFit()
+        }
+
+    /** 本页是否被判定为「宽页」并已自动横拆。 */
+    private var autoWide = false
+
+    /** 右→左阅读：宽页先看右半（宿主从翻页方向设置里传进来）。 */
+    var wideSplitReversed: Boolean = false
+        set(value) {
+            field = value
+            if (autoWide) resetToFit()
+        }
+
+    private fun recomputeAutoWide() {
+        val bmp = bitmap
+        autoWide = bmp != null && PageSlicing.isWidePage(bmp.width, bmp.height, wideSplit)
+    }
+
+    /** 当前显示的是第几段（0-based）；切片数 <=1 时恒为 0 */
+    var sliceIndex: Int = 0
+        internal set
+
+    /** 段位变化回调，宿主用它把「看到第几段」记到每页上 */
+    var onSliceChanged: ((index: Int) -> Unit)? = null
+
+    /** 单击回调：(x, y, 是否位于中间 1/3) */
+    var onTap: ((x: Float, y: Float) -> Unit)? = null
+
+    /**
+     * 左/右垂直滑动回调（2026-10-09 新增）：(边, 归一化纵向位移)
+     * side = -1 左缘，+1 右缘；dy 为手指**向上**移动的归一化比例（>0 = 向上 = 变亮）
+     */
+    var onEdgeVerticalDrag: ((side: Int, dy: Float) -> Unit)? = null
+
+    /** 是否启用边缘纵向滑动手势（缩放状态下不触发，避免和拖动冲突） */
+    var edgeDragEnabled: Boolean = true
+
+    private var downX = 0f
+    private var downY = 0f
+    private var edgeSide = 0
+    private var dragging = false
+
+    private val matrix = Matrix()
+    private val fitMatrix = Matrix()
+    private val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
+
+    /**
+     * 颜色滤镜（墨水屏单色 = 灰度矩阵）。设 null 恢复正常。
+     * 直接落到绘制用的 [paint] 上，不需要重建位图。
+     */
+    var colorFilter: android.graphics.ColorFilter?
+        get() = paint.colorFilter
+        set(v) {
+            paint.colorFilter = v
+            invalidate()
+        }
+    private val tmpRect = RectF()
+
+    private var minScale = 1f
+    private var maxScale = 6f
+
+    // 当前段的屏幕矩形（切段时 onDraw 用它裁剪，避免相邻段渗出）
+    private var clipX = 0f
+    private var clipY = 0f
+    private var clipW = 0f
+    private var clipH = 0f
+
+    val isZoomed: Boolean
+        get() = run {
+            bitmap?.let { bmp ->
+                val cur = FloatArray(9).also { matrix.getValues(it) }[Matrix.MSCALE_X]
+                val fit = FloatArray(9).also { fitMatrix.getValues(it) }[Matrix.MSCALE_X]
+                cur > fit * 1.02f
+            } ?: false
+        }
+
+    private val scaleDetector = ScaleGestureDetector(context,
+        object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            override fun onScale(d: ScaleGestureDetector): Boolean {
+                var s = d.scaleFactor
+                val cur = currentScale()
+                if (cur * s < minScale) s = minScale / cur
+                if (cur * s > maxScale) s = maxScale / cur
+                if (s.isFinite() && s > 0f) {
+                    matrix.postScale(s, s, d.focusX, d.focusY)
+                    clamp()
+                    invalidate()
+                }
+                return true
+            }
+        })
+
+    private val gestureDetector = GestureDetector(context,
+        object : GestureDetector.SimpleOnGestureListener() {
+            override fun onDown(e: MotionEvent) = true
+
+            override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
+                onTap?.invoke(e.x, e.y)
+                return true
+            }
+
+            override fun onDoubleTap(e: MotionEvent): Boolean {
+                if (isZoomed) resetToFit()
+                else zoomTo(2.5f, e.x, e.y)
+                return true
+            }
+
+            override fun onScroll(e1: MotionEvent?, e2: MotionEvent, dx: Float, dy: Float): Boolean {
+                if (!isZoomed && !scaleDetector.isInProgress) return false
+                matrix.postTranslate(-dx, -dy)
+                clamp()
+                invalidate()
+                return true
+            }
+        })
+
+    init {
+        isClickable = true
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        parent?.requestDisallowInterceptTouchEvent(isZoomed || dragging)
+        val handled = handleEdgeDrag(event)
+        scaleDetector.onTouchEvent(event)
+        gestureDetector.onTouchEvent(event)
+        return handled || true
+    }
+
+    /**
+     * 左/右缘上下滑动手势（亮度/音量）。只在**未缩放**时生效：
+     *  - 只有按下点落在屏幕左右各 1/4 区域，且纵向位移明显大于横向，才判定为边缘拖动
+     *  - 判定为拖动后立刻拦截事件，不让 ViewPager 拿去翻页
+     */
+    private fun handleEdgeDrag(e: MotionEvent): Boolean {
+        if (!edgeDragEnabled || isZoomed || onEdgeVerticalDrag == null) return false
+        val w = width.toFloat()
+        val quadrant = w * 0.25f
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                downX = e.x; downY = e.y
+                edgeSide = if (e.x <= quadrant) -1 else if (e.x >= w - quadrant) +1 else 0
+                dragging = false
+                return false
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (edgeSide == 0) return false
+                val dx = abs(e.x - downX)
+                val dyUp = downY - e.y          // 向上为正
+                if (!dragging) {
+                    // 纵向位移超过 24px 且明显大于横向 → 进入拖动
+                    if (abs(dyUp) > 24f && abs(dyUp) > dx * 1.5f) dragging = true
+                    else return false
+                }
+                val norm = (downY - e.y) / (height.toFloat().coerceAtLeast(1f))
+                onEdgeVerticalDrag?.invoke(edgeSide, norm)
+                downY = e.y
+                downX = e.x
+                return true
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                val was = dragging
+                dragging = false
+                edgeSide = 0
+                return was
+            }
+        }
+        return false
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        resetToFit()
+    }
+
+    fun resetToFit() {
+        val bmp = bitmap ?: return
+        if (width == 0 || height == 0) return
+
+        // 切段：纵切按高分段；宽页拆分按宽分半（同一套绘制逻辑，只是换轴）
+        val segH = if (!autoWide && sliceCount > 1) bmp.height.toFloat() / sliceCount else bmp.height.toFloat()
+        val segW = if (autoWide) bmp.width.toFloat() / WIDE_SEGMENTS else bmp.width.toFloat()
+        val sx = width.toFloat() / segW
+        val sy = height.toFloat() / segH
+        val s = when (fitMode) {
+            FitMode.FIT_SCREEN -> min(sx, sy)
+            FitMode.FIT_WIDTH -> sx
+            FitMode.FIT_HEIGHT -> sy
+            FitMode.ORIGINAL -> 1f
+        }
+        fitMatrix.reset()
+        fitMatrix.postScale(s, s)
+        // 居中对齐「当前段」：
+        // - 纵向：整图高 bmp.height*s，当前段顶边在 -sliceIndex*segH*s
+        // - 横向：整图宽 bmp.width*s，当前段左边在 -sliceIndex*segW*s
+        val segTop = segH * s
+        val segLeft = segW * s
+        val segs = sliceSegments
+        val drawSeg = PageSlicing.drawSegment(autoWide, sliceIndex, wideSplitReversed, segs)
+        val dx = (width - segLeft) / 2f - (if (autoWide) drawSeg * segLeft else 0f)
+        val dy = (height - segTop) / 2f - (if (autoWide) 0f else sliceIndex * segTop)
+        fitMatrix.postTranslate(dx, dy)
+        matrix.set(fitMatrix)
+        minScale = min(s, min(sx, sy)).coerceAtLeast(0.05f)
+        // 记下「当前段在屏幕上的矩形」，onDraw 里据此裁剪
+        // （不裁的话，缩放比例由另一边决定时相邻段会渗进画面——宽页拆分尤其明显）
+        clipW = segLeft
+        clipH = segTop
+        clipX = if (autoWide) (width - segLeft) / 2f else 0f
+        clipY = if (autoWide) 0f else (height - segTop) / 2f
+        invalidate()
+    }
+
+    /** 当前页总段数（>1 时有效），供宿主判断是否要保留自己的翻页逻辑 */
+    val sliceSegments: Int
+        get() = PageSlicing.segments(autoWide, sliceCount)
+
+    /** 恢复此前停留的段位（视图被回收重绑时用），不触发回调 */
+    fun restoreSlice(index: Int) {
+        val clamped = index.coerceIn(0, (sliceSegments - 1).coerceAtLeast(0))
+        sliceIndex = clamped
+        resetToFit()
+    }
+
+    /** 切到下一段；返回 true 表示还在本页内（宿主不要翻页） */
+    fun nextSlice(): Boolean {
+        if (sliceSegments <= 1) return false
+        if (sliceIndex < sliceSegments - 1) {
+            sliceIndex++; resetToFit(); onSliceChanged?.invoke(sliceIndex); return true
+        }
+        return false
+    }
+
+    /** 切到上一段；返回 true 表示还在本页内 */
+    fun prevSlice(): Boolean {
+        if (sliceSegments <= 1) return false
+        if (sliceIndex > 0) {
+            sliceIndex--; resetToFit(); onSliceChanged?.invoke(sliceIndex); return true
+        }
+        return false
+    }
+
+    private fun zoomTo(scale: Float, fx: Float, fy: Float) {
+        val cur = currentScale()
+        var target = scale
+        if (cur * target > maxScale) target = maxScale / cur
+        if (target.isFinite() && target > 0f) {
+            matrix.postScale(target, target, fx, fy)
+            clamp()
+            invalidate()
+        }
+    }
+
+    private fun currentScale(): Float = FloatArray(9).also { matrix.getValues(it) }[Matrix.MSCALE_X]
+
+    /** 限制平移：放大后图片不能被拖出屏幕外（留 25% 余量） */
+    private fun clamp() {
+        val bmp = bitmap ?: return
+        tmpRect.set(0f, 0f, bmp.width.toFloat(), bmp.height.toFloat())
+        matrix.mapRect(tmpRect)
+        var dx = 0f
+        var dy = 0f
+        val slackX = width * 0.25f
+        val slackY = height * 0.25f
+        if (tmpRect.width() <= width) {
+            dx = (width - tmpRect.width()) / 2f - tmpRect.left
+        } else {
+            if (tmpRect.left > slackX) dx = slackX - tmpRect.left
+            if (tmpRect.right < width - slackX) dx = (width - slackX) - tmpRect.right
+        }
+        if (tmpRect.height() <= height) {
+            dy = (height - tmpRect.height()) / 2f - tmpRect.top
+        } else {
+            if (tmpRect.top > slackY) dy = slackY - tmpRect.top
+            if (tmpRect.bottom < height - slackY) dy = (height - slackY) - tmpRect.bottom
+        }
+        if (abs(dx) > 0.5f || abs(dy) > 0.5f) matrix.postTranslate(dx, dy)
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        val bmp = bitmap ?: return
+        // 切段时只画当前段：否则缩放由另一边（宽/高）决定时，相邻段会露出来
+        if (sliceSegments > 1 && clipW > 0f && clipH > 0f) {
+            canvas.save()
+            canvas.clipRect(clipX, clipY, clipX + clipW, clipY + clipH)
+            canvas.drawBitmap(bmp, matrix, paint)
+            canvas.restore()
+        } else {
+            canvas.drawBitmap(bmp, matrix, paint)
+        }
+    }
+
+    private companion object {
+        /** 宽高比阈值等判定逻辑集中在 [PageSlicing]，这里只留绘制所需常量。 */
+        const val WIDE_SEGMENTS = PageSlicing.WIDE_SEGMENTS
+    }
+}

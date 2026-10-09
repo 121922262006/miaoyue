@@ -1,0 +1,126 @@
+package com.dsh.comic
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * 跨设备进度同步的纯逻辑（P2-⑯）。
+ *
+ * 合并策略是这类功能唯一容易出错的地方：用「最后阅读时间」而不是「页码大小」
+ * （否则在一台手机上往回翻两页，反而会被另一台手机的旧进度盖掉）。
+ */
+class ProgressSyncTest {
+
+    private fun p(key: String, page: Int, at: Long, total: Int = 0, title: String = "") =
+        ProgressSync.BookProgress(key, title, page, total, at)
+
+    // ---------------- 快照编解码 ----------------
+
+    @Test
+    fun snapshotRoundTrip() {
+        val s = ProgressSync.Snapshot(
+            deviceId = "dev-1", deviceName = "华为",
+            books = listOf(p("a", 12, 1000L, 167, "漫画A"), p("b", 0, 900L))
+        )
+        val back = ProgressSync.decode(ProgressSync.encode(s))
+        assertEquals(s, back)
+    }
+
+    @Test
+    fun decodeRejectsForeignOrBrokenPayloads() {
+        assertNull(ProgressSync.decode(null))
+        assertNull(ProgressSync.decode(""))
+        assertNull(ProgressSync.decode("{不是 JSON"))
+        assertNull("没有 version 不认", ProgressSync.decode("""{"deviceId":"x","books":[]}"""))
+        assertNull("未来版本不认，避免误读", ProgressSync.decode("""{"version":99,"deviceId":"x"}"""))
+        assertNull("缺 deviceId 不认", ProgressSync.decode("""{"version":1,"books":[]}"""))
+    }
+
+    @Test
+    fun decodeSkipsEntriesWithoutKey() {
+        val s = ProgressSync.decode("""{"version":1,"deviceId":"d","books":[{"page":3},{"key":"k","page":5}]}""")
+        assertEquals(1, s!!.books.size)
+        assertEquals("k", s.books[0].key)
+    }
+
+    // ---------------- 合并 ----------------
+
+    @Test
+    fun remoteWinsWhenItIsNewer() {
+        val local = listOf(p("a", 5, 1000L))
+        val remote = ProgressSync.Snapshot("dev-2", "小米", listOf(p("a", 30, 2000L)))
+        val r = ProgressSync.merge(local, listOf(remote))
+        assertEquals(1, r.remoteWon)
+        assertEquals(30, r.books.first().page)
+    }
+
+    @Test
+    fun localKeptWhenItIsNewer() {
+        val local = listOf(p("a", 40, 5000L))
+        val remote = ProgressSync.Snapshot("dev-2", "小米", listOf(p("a", 30, 2000L)))
+        val r = ProgressSync.merge(local, listOf(remote))
+        assertEquals(1, r.localKept)
+        assertEquals("本地更新，页码不该被改回去", 40, r.books.first().page)
+    }
+
+    @Test
+    fun readingBackwardsIsRespected() {
+        // 关键场景：在 A 机上往回翻了 2 页（页码变小但时间更新），不能被 B 机的旧进度覆盖
+        val local = listOf(p("a", 3, 9000L))
+        val remote = ProgressSync.Snapshot("dev-2", "小米", listOf(p("a", 120, 1000L)))
+        val r = ProgressSync.merge(local, listOf(remote))
+        assertEquals(3, r.books.first().page)
+        assertEquals(1, r.localKept)
+    }
+
+    @Test
+    fun remoteOnlyBooksAreAdopted() {
+        // 这台手机上没读过的书，另一台读过 → 采纳，这样书架能显示"继续阅读"
+        val r = ProgressSync.merge(emptyList(), listOf(ProgressSync.Snapshot("d2", "B", listOf(p("new", 8, 1000L)))))
+        assertEquals(1, r.remoteOnly)
+        assertEquals("new", r.books.first().key)
+    }
+
+    @Test
+    fun mergesMultipleDevicesTakingTheLatestEach() {
+        val local = listOf(p("a", 1, 100L), p("b", 2, 100L))
+        val d2 = ProgressSync.Snapshot("d2", "B", listOf(p("a", 10, 300L)))
+        val d3 = ProgressSync.Snapshot("d3", "C", listOf(p("a", 9, 200L), p("c", 7, 400L)))
+        val r = ProgressSync.merge(local, listOf(d2, d3))
+        val byKey = r.books.associateBy { it.key }
+        assertEquals("三台设备取最新那条", 10, byKey["a"]!!.page)
+        assertEquals(2, byKey["b"]!!.page)
+        assertEquals(7, byKey["c"]!!.page)
+        assertEquals(1, r.remoteWon)   // a 被 d2 改写
+        assertEquals(1, r.remoteOnly)  // c 新增
+        assertEquals(1, r.localKept)   // b 保持
+    }
+
+    @Test
+    fun equalTimestampsKeepLocal() {
+        val local = listOf(p("a", 5, 777L))
+        val remote = ProgressSync.Snapshot("d2", "B", listOf(p("a", 99, 777L)))
+        val r = ProgressSync.merge(local, listOf(remote))
+        assertEquals("时间戳相同不该抖动", 5, r.books.first().page)
+        assertEquals(1, r.localKept)
+    }
+
+    @Test
+    fun titleAndTotalAreFilledFromTheOtherSide() {
+        // 本地只有 key（老数据没标题），远端有标题 → 合并后标题要补上
+        val local = listOf(ProgressSync.BookProgress("a", "", 5, 0, 100L))
+        val remote = ProgressSync.Snapshot("d2", "B", listOf(p("a", 6, 200L, total = 167, title = "漫画A")))
+        val r = ProgressSync.merge(local, listOf(remote))
+        assertEquals("漫画A", r.books.first().title)
+        assertEquals(167, r.books.first().total)
+    }
+
+    @Test
+    fun emptyInputsAreSafe() {
+        val r = ProgressSync.merge(emptyList(), emptyList())
+        assertTrue(r.books.isEmpty())
+        assertEquals(0, r.remoteWon)
+    }
+}

@@ -1,0 +1,236 @@
+package com.dsh.comic
+
+import android.content.Context
+import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.View
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.TextView
+import androidx.appcompat.widget.SwitchCompat
+import androidx.core.content.ContextCompat
+
+/**
+ * 皮皮猫风格的列表构件：白底行 + 左侧图标 + 标题 + 右侧（值 / 开关 / 箭头），
+ * 组与组之间用浅灰间隔条分开。
+ *
+ * ⚠️ 颜色一律从资源取（`values/colors.xml` + `values-night/colors.xml`），
+ *    否则暗黑模式下文字会看不见。
+ */
+object UiKit {
+
+    fun cTitle(ctx: Context) = ContextCompat.getColor(ctx, R.color.text_title)
+    fun cValue(ctx: Context) = ContextCompat.getColor(ctx, R.color.text_value)
+    fun cPage(ctx: Context) = ContextCompat.getColor(ctx, R.color.bg_page)
+    fun cRow(ctx: Context) = ContextCompat.getColor(ctx, R.color.bg_row)
+    fun cIcon(ctx: Context) = ContextCompat.getColor(ctx, R.color.icon_tint)
+
+    fun dp(ctx: Context, v: Int): Int =
+        TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), ctx.resources.displayMetrics).toInt()
+
+    /** 组之间的浅灰间隔 */
+    fun gap(ctx: Context, heightDp: Int = 10): View = View(ctx).apply {
+        layoutParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, dp(ctx, heightDp)
+        )
+        setBackgroundColor(cPage(ctx))
+    }
+
+    /** 组标题（小灰字） */
+    fun groupTitle(ctx: Context, text: String): View = TextView(ctx).apply {
+        this.text = text
+        setTextColor(cValue(ctx))
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+        setPadding(dp(ctx, 18), dp(ctx, 14), dp(ctx, 18), dp(ctx, 6))
+        layoutParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        )
+    }
+
+    private fun baseRow(ctx: Context): LinearLayout = LinearLayout(ctx).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(dp(ctx, 18), 0, dp(ctx, 14), 0)
+        layoutParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, dp(ctx, 56)
+        )
+        isClickable = true
+        val tv = TypedValue()
+        ctx.theme.resolveAttribute(android.R.attr.selectableItemBackground, tv, true)
+        background = ContextCompat.getDrawable(ctx, tv.resourceId) ?: ColorDrawable(cRow(ctx))
+    }
+
+    private fun icon(ctx: Context, res: Int): ImageView = ImageView(ctx).apply {
+        setImageResource(res)
+        setColorFilter(cIcon(ctx))
+        layoutParams = LinearLayout.LayoutParams(dp(ctx, 22), dp(ctx, 22))
+    }
+
+    private fun title(ctx: Context, text: String): TextView = TextView(ctx).apply {
+        this.text = text
+        setTextColor(cTitle(ctx))
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+        layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            .apply { marginStart = dp(ctx, 16) }
+    }
+
+    private fun value(ctx: Context, text: String): TextView = TextView(ctx).apply {
+        this.text = text
+        setTextColor(cValue(ctx))
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+    }
+
+    private fun chevron(ctx: Context): ImageView = ImageView(ctx).apply {
+        setImageResource(R.drawable.ic_chevron)
+        setColorFilter(cValue(ctx))
+        layoutParams = LinearLayout.LayoutParams(dp(ctx, 18), dp(ctx, 18)).apply { marginStart = dp(ctx, 6) }
+    }
+
+    /** 带开关的行；点击整行或开关都能切换 */
+    fun rowSwitch(ctx: Context, iconRes: Int, text: String, checked: Boolean, onChange: (Boolean) -> Unit): View {
+        val row = baseRow(ctx)
+        row.addView(icon(ctx, iconRes))
+        row.addView(title(ctx, text))
+        val sw = SwitchCompat(ctx).apply {
+            isChecked = checked
+            setOnCheckedChangeListener { _, v -> onChange(v) }
+        }
+        row.addView(sw)
+        row.setOnClickListener { sw.isChecked = !sw.isChecked }
+        return row
+    }
+
+    /** 右侧显示当前值，可点击 */
+    fun rowValue(ctx: Context, iconRes: Int, text: String, value: String, onClick: () -> Unit): View {
+        val row = baseRow(ctx)
+        row.addView(icon(ctx, iconRes))
+        row.addView(title(ctx, text))
+        row.addView(value(ctx, value))
+        row.setOnClickListener { onClick() }
+        return row
+    }
+
+    /** 右侧带箭头，进入子页 */
+    fun rowChevron(ctx: Context, iconRes: Int, text: String, value: String? = null, onClick: () -> Unit): View {
+        val row = baseRow(ctx)
+        row.addView(icon(ctx, iconRes))
+        row.addView(title(ctx, text))
+        if (!value.isNullOrEmpty()) row.addView(value(ctx, value))
+        row.addView(chevron(ctx))
+        row.setOnClickListener { onClick() }
+        return row
+    }
+
+    /** 纯动作行（无箭头无开关） */
+    fun rowAction(ctx: Context, iconRes: Int, text: String, value: String? = null, onClick: () -> Unit): View {
+        val row = baseRow(ctx)
+        row.addView(icon(ctx, iconRes))
+        row.addView(title(ctx, text))
+        if (!value.isNullOrEmpty()) row.addView(value(ctx, value))
+        row.setOnClickListener { onClick() }
+        return row
+    }
+
+    /** 信息卡（发现页的来源卡片） */
+    fun card(ctx: Context): LinearLayout = LinearLayout(ctx).apply {
+        orientation = LinearLayout.VERTICAL
+        setBackgroundColor(cRow(ctx))
+        layoutParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply {
+            leftMargin = dp(ctx, 12); rightMargin = dp(ctx, 12)
+            topMargin = dp(ctx, 8); bottomMargin = dp(ctx, 8)
+        }
+        setPadding(dp(ctx, 16), dp(ctx, 14), dp(ctx, 16), dp(ctx, 14))
+    }
+
+    fun text(ctx: Context, s: String, sizeSp: Float, color: Int, bold: Boolean = false): TextView =
+        TextView(ctx).apply {
+            text = s
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, sizeSp)
+            setTextColor(color)
+            if (bold) setTypeface(typeface, Typeface.BOLD)
+        }
+
+    /**
+     * 空状态 / 错误状态卡片：大圆形图标 + 标题 + 说明 + 可选主按钮。
+     * 用在「还没有内容」「加载失败」这类地方，比空荡荡一片更能告诉用户下一步做什么。
+     */
+    fun stateCard(
+        ctx: Context,
+        iconRes: Int,
+        title: String,
+        desc: String,
+        actionText: String? = null,
+        actionIcon: Int = 0,
+        onAction: (() -> Unit)? = null
+    ): View {
+        val wrap = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(ctx, 30), dp(ctx, 44), dp(ctx, 30), dp(ctx, 44))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
+
+        val circle = FrameLayout(ctx).apply {
+            background = android.graphics.drawable.GradientDrawable().apply {
+                shape = android.graphics.drawable.GradientDrawable.OVAL
+                setColor(ContextCompat.getColor(ctx, R.color.accent_soft))
+            }
+            layoutParams = LinearLayout.LayoutParams(dp(ctx, 76), dp(ctx, 76))
+        }
+        circle.addView(ImageView(ctx).apply {
+            setImageResource(iconRes)
+            setColorFilter(ContextCompat.getColor(ctx, R.color.accent))
+            layoutParams = FrameLayout.LayoutParams(dp(ctx, 34), dp(ctx, 34))
+                .apply { gravity = Gravity.CENTER }
+        })
+        wrap.addView(circle)
+
+        wrap.addView(text(ctx, title, 17f, cTitle(ctx), true).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, dp(ctx, 18), 0, 0)
+        })
+        wrap.addView(text(ctx, desc, 13f, cValue(ctx)).apply {
+            gravity = Gravity.CENTER
+            setLineSpacing(dp(ctx, 5).toFloat(), 1f)
+            setPadding(dp(ctx, 8), dp(ctx, 9), dp(ctx, 8), 0)
+        })
+
+        if (!actionText.isNullOrEmpty() && onAction != null) {
+            val btn = com.google.android.material.button.MaterialButton(ctx).apply {
+                text = actionText
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                minWidth = 0
+                minimumWidth = 0
+                setPadding(dp(ctx, 26), 0, dp(ctx, 26), 0)
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, dp(ctx, 46)
+                ).apply { topMargin = dp(ctx, 24) }
+                if (actionIcon != 0) {
+                    setIconResource(actionIcon)
+                    iconTint = android.content.res.ColorStateList.valueOf(
+                        ContextCompat.getColor(ctx, R.color.on_accent)
+                    )
+                    iconGravity = com.google.android.material.button.MaterialButton.ICON_GRAVITY_TEXT_START
+                    iconPadding = dp(ctx, 8)
+                }
+                setOnClickListener { onAction() }
+            }
+            Feedback.pressEffect(btn)
+            wrap.addView(btn)
+        }
+        return wrap
+    }
+
+    /** 给任意可点控件加「按下缩小」反馈 */
+    fun pressable(v: View): View {
+        Feedback.pressEffect(v)
+        return v
+    }
+}

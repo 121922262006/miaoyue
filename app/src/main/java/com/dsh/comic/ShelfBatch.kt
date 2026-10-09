@@ -1,0 +1,309 @@
+package com.dsh.comic
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.net.Uri
+import android.view.View
+import android.widget.TextView
+import androidx.lifecycle.LifecycleCoroutineScope
+import com.google.android.material.button.MaterialButton
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/**
+ * 书架「多选 / 批量操作」子系统（2026-10-09 从 LibraryActivity 拆出）。
+ *
+ * 来源（RSS 订阅）与漫画**共用同一条操作条**：进入哪种模式决定按钮标签与动作。
+ * 这里只放批量的**状态与逻辑**，UI 控件由 Activity 注入，需要回读书架的
+ * 部分（可见列表、合并、刷新）走 [Host] 回调，避免反向依赖整个 Activity。
+ */
+class ShelfBatch(
+    private val ctx: Activity,
+    private val scope: LifecycleCoroutineScope,
+    private val host: Host
+) {
+
+    /** 由宿主（LibraryActivity）提供书架侧的只读数据与刷新动作 */
+    interface Host {
+        /** 当前书架筛选后可见的列表（全选用） */
+        fun visibleComics(): List<Comic>
+        /** 当前「发现」页可见来源的 url（来源模式全选用） */
+        fun discoverUrls(): List<String>
+        /** 以新的扫描结果重建书架（缓存/换源后要用） */
+        fun mergeLibrary()
+        fun applyFilter()
+        fun rebuildDiscover()
+        fun currentTab(): Int
+        fun tabDiscover(): Int
+        /** 把选中的书归入合集（漫画模式第 4 个按钮） */
+        fun assignCollection(keys: Collection<String>)
+        /** 刮削元数据（漫画模式第 5 个按钮） */
+        fun scrapeComics(keys: Collection<String>)
+        fun toastOk(msg: String)
+        fun toastErr(msg: String)
+        fun warn(msg: String)
+        fun info(msg: String)
+        fun startSwapPick()
+    }
+
+    // ---- 状态 ----
+    var mode = MODE_NONE
+        private set
+
+    val selectMode: Boolean get() = mode != MODE_NONE
+    val selected = HashSet<String>()          // 来源 url
+    val selectedComics = HashSet<String>()    // Comic.key
+
+    // ---- 注入的控件 ----
+    lateinit var bar: View
+        private set
+    lateinit var countText: TextView
+        private set
+    private lateinit var btnA: MaterialButton
+    private lateinit var btnB: MaterialButton
+    private lateinit var btnC: MaterialButton
+    private lateinit var btnD: MaterialButton
+    private lateinit var btnE: MaterialButton
+
+    /** Activity 在 onCreate 里调一次，绑定操作条的 5 个按钮 */
+    fun bindBar(
+        bar: View, count: TextView, all: MaterialButton,
+        a: MaterialButton, b: MaterialButton, c: MaterialButton, d: MaterialButton,
+        e: MaterialButton, cancel: MaterialButton
+    ) {
+        this.bar = bar
+        this.countText = count
+        all.setOnClickListener { selectAllVisible() }
+        cancel.setOnClickListener { exit() }
+        btnA = a; btnB = b; btnC = c; btnD = d; btnE = e
+    }
+
+    // ================= 进入 / 退出 =================
+
+    fun enterSource(url: String? = null) {
+        mode = MODE_SOURCE
+        if (url != null) selected.add(url)
+        refreshUi()
+    }
+
+    fun enterComic(key: String? = null) {
+        mode = MODE_COMIC
+        if (key != null) selectedComics.add(key)
+        refreshUi()
+    }
+
+    fun exit() {
+        mode = MODE_NONE
+        selected.clear()
+        selectedComics.clear()
+        refreshUi()
+    }
+
+    fun toggleSource(url: String) {
+        if (!selected.remove(url)) selected.add(url)
+        refreshUi()
+    }
+
+    fun toggleComic(key: String) {
+        if (!selectedComics.remove(key)) selectedComics.add(key)
+        refreshUi()
+    }
+
+    private fun refreshUi() {
+        bar.visibility = if (selectMode) View.VISIBLE else View.GONE
+        val n = if (mode == MODE_COMIC) selectedComics.size else selected.size
+        countText.text = "已选 $n"
+        configureBar()
+        if (mode == MODE_COMIC) host.applyFilter()
+        else if (host.currentTab() == host.tabDiscover()) host.rebuildDiscover()
+    }
+
+    /** 同一条操作条，按当前模式换标签和动作 */
+    private fun configureBar() {
+        val comic = mode == MODE_COMIC
+        // 漫画模式补第 4 个「合集」：合集天然是批量操作（多选 → 归组）
+        val labels = if (comic) arrayOf("缓存", "删缓存", "换源", "合集", "刮削")
+        else arrayOf("启用", "禁用", "锁定", "删除")
+        val btns = listOf(btnA, btnB, btnC, btnD, btnE)
+        for (i in btns.indices) {
+            val has = i < labels.size
+            btns[i].visibility = if (has) View.VISIBLE else View.GONE
+            if (has) btns[i].text = labels[i]
+        }
+        if (comic) {
+            btnA.setOnClickListener { batchCacheComics(true) }
+            btnB.setOnClickListener { batchCacheComics(false) }
+            btnC.setOnClickListener { batchSwapSource() }
+            btnD.setOnClickListener { host.assignCollection(selectedComics.toList()) }
+            btnE.setOnClickListener { host.scrapeComics(selectedComics.toList()) }
+        } else {
+            btnA.setOnClickListener { batchSetEnabled(true) }
+            btnB.setOnClickListener { batchSetEnabled(false) }
+            btnC.setOnClickListener { batchToggleLock() }
+            btnD.setOnClickListener { batchDelete() }
+        }
+    }
+
+    fun selectAllVisible() {
+        if (mode == MODE_COMIC) selectedComics.addAll(host.visibleComics().map { it.key })
+        else selected.addAll(host.discoverUrls())
+        refreshUi()
+    }
+
+    // ---------- 来源模式 ----------
+
+    private fun batchSetEnabled(on: Boolean) {
+        if (selected.isEmpty()) { host.warn("还没选中任何来源"); return }
+        val n = Prefs.setEnabled(ctx, selected.toList(), on)
+        host.toastOk(if (on) "已批量启用 $n 个" else "已批量禁用 $n 个")
+        exit()
+    }
+
+    private fun batchToggleLock() {
+        if (selected.isEmpty()) { host.warn("还没选中任何来源"); return }
+        val list = Prefs.sources(ctx)
+        val lockedNow = selected.count { u -> list.firstOrNull { it.url == u }?.locked == true }
+        val target = lockedNow != selected.size      // 没全锁 -> 全锁；全锁 -> 解锁
+        val n = Prefs.setLock(ctx, selected.toList(), target)
+        host.toastOk(if (target) "已锁定 $n 个来源（批量删除会跳过）" else "已解锁 $n 个来源")
+        exit()
+    }
+
+    private fun batchDelete() {
+        if (selected.isEmpty()) { host.warn("还没选中任何来源"); return }
+        val locked = Prefs.lockedAmong(ctx, selected)
+        val deletable = selected.size - locked
+        if (deletable == 0) {
+            host.warn("选中的 ${selected.size} 个来源都被锁定了，先解锁再删")
+            return
+        }
+        val msg = buildString {
+            append("确定删除选中的 $deletable 个来源吗？")
+            if (locked > 0) append("\n\n有 $locked 个已锁定，会自动跳过。")
+            append("\n内置源之后可用「恢复内置」找回。")
+        }
+        AlertDialog.Builder(ctx)
+            .setTitle("批量删除")
+            .setMessage(msg)
+            .setPositiveButton("删除") { _, _ ->
+                val n = Prefs.deleteSources(ctx, selected.toList())
+                host.toastOk("已删除 $n 个来源" + if (locked > 0) "，跳过 $locked 个锁定的" else "")
+                exit()
+            }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
+    // ---------- 漫画模式 ----------
+
+    private fun chosenComics(): List<Comic> = host.visibleComics().filter { it.key in selectedComics }
+
+    private fun batchCacheComics(on: Boolean) {
+        val chosen = chosenComics()
+        if (chosen.isEmpty()) { host.warn("还没选中任何漫画"); return }
+        if (!on) {
+            val n = chosen.count { ComicCache.entryFor(ctx, it) != null }
+            if (n == 0) { host.warn("选中的漫画都还没有离线副本"); return }
+            AlertDialog.Builder(ctx)
+                .setTitle("删除离线副本")
+                .setMessage("确定删除这 $n 本的离线副本吗？\n原文件夹里的漫画不受影响。")
+                .setPositiveButton("删除") { _, _ ->
+                    var done = 0
+                    chosen.forEach { c ->
+                        ComicCache.entryFor(ctx, c)?.let { ComicCache.remove(ctx, it.id); done++ }
+                    }
+                    host.toastOk("已删除 $done 个离线副本")
+                    host.mergeLibrary(); host.applyFilter(); exit()
+                }
+                .setNegativeButton("取消", null)
+                .show()
+            return
+        }
+
+        val loader = Feedback.loading(ctx, "正在缓存 0/${chosen.size}…")
+        scope.launch {
+            var ok = 0
+            val failed = ArrayList<String>()
+            for ((i, c) in chosen.withIndex()) {
+                loader.setText("正在缓存 ${i + 1}/${chosen.size}：${c.title}")
+                val e = withContext(Dispatchers.IO) {
+                    runCatching { ComicCache.import(ctx, c) }.getOrNull()
+                }
+                if (e == null) failed.add(c.title) else ok++
+            }
+            loader.dismiss()
+            when {
+                ok > 0 && failed.isEmpty() -> host.toastOk("已缓存 $ok 本，离线可读")
+                ok > 0 -> host.warn("已缓存 $ok 本，${failed.size} 本失败（文件可能已不可读）")
+                else -> host.toastErr("缓存失败：文件可能已不可读或来源已断开")
+            }
+            host.mergeLibrary(); host.applyFilter(); exit()
+        }
+    }
+
+    /**
+     * 「换源」：漫画换了位置后，documentId 会变、进度就对不上了。
+     * 这里让用户指定新位置，按**标题（文件名）**找同名漫画，
+     * 把阅读进度双向合并过去，并把离线副本的关联也迁到新地址。
+     */
+    private fun batchSwapSource() {
+        if (selectedComics.isEmpty()) { host.warn("还没选中任何漫画"); return }
+        host.info("选一个放着同名漫画的文件夹")
+        host.startSwapPick()
+    }
+
+    /**
+     * 用户已选好新位置，执行换源。
+     * @param onAfter 全部完成后回调（宿主用来问「要不要切换书架目录」）
+     */
+    fun doSwapSource(tree: Uri, onAfter: () -> Unit) {
+        val chosen = chosenComics()
+        if (chosen.isEmpty()) { host.warn("还没选中任何漫画"); return }
+        val loader = Feedback.loading(ctx, "正在新位置里找同名漫画…")
+        scope.launch {
+            val res = withContext(Dispatchers.IO) {
+                val index = HashMap<String, Comic>()
+                runCatching { LibraryScanner.scan(ctx, tree) }
+                    .getOrDefault(emptyList())
+                    .forEach { index.putIfAbsent(it.title.trim().lowercase(), it) }
+                var moved = 0
+                val missing = ArrayList<String>()
+                for (c in chosen) {
+                    val n = index[c.title.trim().lowercase()]
+                    if (n == null) { missing.add(c.title); continue }
+                    if (n.uri == c.uri) continue
+                    if (Prefs.mergeProgress(ctx, c.key, n.key)) moved++
+                    ComicCache.relink(ctx, c.uri.toString(), n.uri.toString())
+                }
+                Pair(moved, missing)
+            }
+            loader.dismiss()
+            val (moved, missing) = res
+            when {
+                moved > 0 && missing.isEmpty() -> host.toastOk("换源完成：$moved 本进度已接过来")
+                moved > 0 -> host.warn("换源完成：$moved 本；${missing.size} 本在新位置没找到同名文件")
+                missing.isNotEmpty() && missing.size == chosen.size ->
+                    host.toastErr("新位置里没找到这 ${missing.size} 本的对应文件")
+                else -> host.info("这些漫画本来就指向这个位置，不用换")
+            }
+            if (missing.isNotEmpty() && missing.size < chosen.size) {
+                AlertDialog.Builder(ctx)
+                    .setTitle("这些没找到同名文件")
+                    .setMessage(missing.take(20).joinToString("\n"))
+                    .setPositiveButton("知道了", null)
+                    .show()
+            }
+            host.mergeLibrary()
+            host.applyFilter()
+            exit()
+            onAfter()
+        }
+    }
+
+    companion object {
+        const val MODE_NONE = 0
+        const val MODE_SOURCE = 1
+        const val MODE_COMIC = 2
+    }
+}

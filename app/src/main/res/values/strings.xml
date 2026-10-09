@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">喵阅</string>
+    <string name="pick_folder">选择漫画文件夹</string>
+    <string name="empty_hint">还没有漫画\n点下面的按钮选一个文件夹（里面放 .cbz / .zip / .cbr / .pdf 或图片文件夹）</string>
+    <string name="rescan">重新扫描</string>
+    <string name="continue_reading">继续阅读</string>
+</resources>

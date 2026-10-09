@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- ===== 基础面 ===== -->
+    <color name="bg_page">#FFFAF7F3</color>          <!-- 暖米白，比纯白柔和 -->
+    <color name="bg_row">#FFFFFFFF</color>
+    <color name="bg_nav">#FFFFFFFF</color>
+    <color name="bg_card">#FFFFFFFF</color>
+    <color name="bg_header">#FF241E1C</color>        <!-- 暖炭黑，不用纯黑 -->
+    <color name="bg_header_end">#FF3A2C27</color>    <!-- 头图渐变终点 -->
+    <color name="bg_cover_ph">#FFF0EAE4</color>
+
+    <!-- ===== 文字 ===== -->
+    <color name="text_title">#FF2B2B2B</color>
+    <color name="text_value">#FF9C9490</color>
+    <color name="text_header">#FFFFFFFF</color>
+    <color name="text_on_header_sub">#FFC9BFB9</color>
+    <color name="icon_tint">#FF7A706B</color>
+
+    <!-- ===== 主题色：珊瑚橘（轻快、活泼、不刺眼） ===== -->
+    <color name="accent">#FFFF7A59</color>
+    <color name="accent_deep">#FFE85C3A</color>
+    <color name="accent_soft">#FFFFE8E0</color>
+    <color name="on_accent">#FFFFFFFF</color>
+
+    <!-- ===== 语义色（反馈用） ===== -->
+    <color name="ok">#FF3DBE7B</color>
+    <color name="warn">#FFF0A93B</color>
+    <color name="err">#FFEF5B4C</color>
+    <color name="info">#FF4A9DF0</color>
+
+    <!-- ===== 分隔 / 描边 ===== -->
+    <color name="divider">#FFEDE7E1</color>
+    <color name="hairline">#FFE2DAD3</color>
+</resources>

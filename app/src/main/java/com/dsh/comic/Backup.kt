@@ -1,0 +1,237 @@
+package com.dsh.comic
+
+import android.content.Context
+import com.dsh.comic.source.ComicSource
+import com.dsh.comic.source.Json
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * 整库备份 / 恢复（本地优先的刚需）。
+ *
+ * 备份内容（一个 JSON 文件，不含漫画本体）：
+ * - **阅读进度**（`last_page_*` / `opened_at_*`）与全部阅读偏好 —— 直接搬 SharedPreferences；
+ * - **书源**（用户自己导入的，含健康分与锁定状态）；
+ * - **源订阅表**（仓库 → 已应用版本，恢复后「检查更新」能接着用）；
+ * - **离线副本索引**（只恢复「文件还在」的那些，避免恢复出一堆打不开的书）。
+ *
+ * 为什么不做云同步：定位是「本地优先、进度属于你自己」——导出成文件，
+ * 用户想放 NAS/网盘/另一台手机都行，App 不碰服务器。
+ */
+object Backup {
+
+    const val VERSION = 1
+    private const val PREFS = "comic_reader"
+
+    /** 生成备份 JSON。 */
+    fun exportJson(ctx: Context): String {
+        val sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val prefs = JSONObject()
+        for ((k, v) in sp.all) {
+            runCatching { prefs.put(k, encodeValue(v)) }
+        }
+
+        val sources = JSONArray()
+        SourceStore.list(ctx).forEach { sources.put(JSONObject(it.toJson() as Map<*, *>)) }
+
+        val subs = JSONObject()
+        SourceSubs.all(ctx).forEach { (repo, ver) -> subs.put(repo, ver) }
+
+        val index = JSONArray()
+        ComicCache.list(ctx).forEach { e ->
+            index.put(
+                JSONObject().apply {
+                    put("id", e.id); put("title", e.title); put("kind", e.kind)
+                    put("pageCount", e.pageCount); put("bytes", e.bytes)
+                    put("isDir", e.isDir); put("addedAt", e.addedAt); put("originUri", e.originUri)
+                }
+            )
+        }
+
+        return JSONObject().apply {
+            put("version", VERSION)
+            put("exportedAt", System.currentTimeMillis())
+            put("sources", sources)
+            put("subs", subs)
+            put("comicIndex", index)
+            put("prefs", prefs)
+        }.toString()
+    }
+
+    data class Result(
+        val sources: Int,
+        val subs: Int,
+        val index: Int,
+        val prefs: Int,
+        val note: String = "",
+    )
+
+    /**
+     * 恢复：书源与偏好**直接覆盖**，离线副本索引按 `id` 合并且只保留文件仍在的条目。
+     *
+     * @return 各项恢复条数；失败抛异常交给调用方提示。
+     */
+    fun importJson(ctx: Context, text: String): Result {
+        val root = JSONObject(text)
+        val version = root.optInt("version", 0)
+        if (version <= 0 || version > VERSION) {
+            throw IllegalArgumentException("备份版本不兼容（v$version）")
+        }
+
+        // 1) 书源
+        var nSources = 0
+        root.optJSONArray("sources")?.let { arr ->
+            val list = ArrayList<ComicSource>()
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                runCatching { sourceFrom(o) }.getOrNull()?.let { list.add(it) }
+            }
+            if (list.isNotEmpty()) {
+                // 覆盖语义：先清空再写入（备份就是完整快照）
+                SourceStore.save(ctx, list)
+                nSources = list.size
+            }
+        }
+
+        // 2) 订阅表
+        var nSubs = 0
+        root.optJSONObject("subs")?.let { o ->
+            o.keys().forEach { repo ->
+                SourceSubs.set(ctx, repo, o.optLong(repo, 0L))
+                nSubs++
+            }
+        }
+
+        // 3) 离线副本索引（只保留文件还在的）
+        var nIndex = 0
+        root.optJSONArray("comicIndex")?.let { arr ->
+            val existing = ComicCache.list(ctx).associateBy { it.id }.toMutableMap()
+            val dir = ComicCache.dir(ctx)
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val id = o.optString("id")
+                if (id.isEmpty()) continue
+                val isDir = o.optBoolean("isDir", false)
+                val kind = o.optString("kind")
+                val f = if (isDir) {
+                    java.io.File(dir, id)
+                } else {
+                    ComicCache.localFile(
+                        ctx,
+                        ComicCache.Entry(id, "", kind, 0, 0L, false, 0L, "")
+                    )
+                }
+                if (!f.exists()) continue
+                existing[id] = ComicCache.Entry(
+                    id = id,
+                    title = o.optString("title"),
+                    kind = kind,
+                    pageCount = o.optInt("pageCount"),
+                    bytes = o.optLong("bytes"),
+                    isDir = isDir,
+                    addedAt = o.optLong("addedAt"),
+                    originUri = o.optString("originUri"),
+                )
+                nIndex++
+            }
+            if (nIndex > 0) ComicCache.replaceIndex(ctx, existing.values.toList())
+        }
+
+        // 4) 偏好（进度、阅读设置、RSS 源都在这里）
+        var nPrefs = 0
+        root.optJSONObject("prefs")?.let { o ->
+            val sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            val edit = sp.edit()
+            o.keys().forEach { k ->
+                when (val v = decodeValue(o.opt(k))) {
+                    is String -> edit.putString(k, v)
+                    is Boolean -> edit.putBoolean(k, v)
+                    is Int -> edit.putInt(k, v)
+                    is Long -> edit.putLong(k, v)
+                    is Float -> edit.putFloat(k, v)
+                    is Set<*> -> edit.putStringSet(k, v.map { it.toString() }.toSet())
+                    null -> edit.remove(k)
+                    // 无标记的旧备份里的数字（可能是 Int/Long/Double 任一实现）：
+                    // 统一按「整数值 → Int，其余 → Float」兜底，绝不因为类型不认识就丢键
+                    is Number -> {
+                        val d = v.toDouble()
+                        if (d == Math.floor(d) && !d.isInfinite()) edit.putInt(k, d.toInt())
+                        else edit.putFloat(k, d.toFloat())
+                    }
+                }
+                nPrefs++
+            }
+            edit.apply()
+        }
+
+        return Result(nSources, nSubs, nIndex, nPrefs)
+    }
+
+    // ---------- SharedPreferences 值的 JSON 化 ----------
+
+    private fun encodeValue(v: Any?): Any = BackupValues.encode(v)
+
+    private fun decodeValue(v: Any?): Any? = BackupValues.decode(v)
+
+    /**
+     * 备份里的一个源对象 → [ComicSource]。
+     *
+     * ⚠ 不能直接 `JSONObject.opt(k)` 拼 Map：嵌套的 `rules` 会是 **JSONObject**，
+     * 而 `ComicSource.fromJson` 只认 `Map`，结果**规则全被静默丢掉**
+     * （恢复后源还在、但一个都搜不出东西——实测踩到，sources.json 从 5.2 MB 缩成 114 KB）。
+     * 统一走我们自己的 `Json.decode`，嵌套结构才会还原成 Map/List。
+     */
+    internal fun sourceFrom(o: JSONObject): ComicSource? {
+        val m = Json.decode(o.toString()) as? Map<String, Any?> ?: return null
+        val flat = m.containsKey("ruleSearchList") || m.containsKey("ruleFindList") ||
+            m.containsKey("ruleId") || m.containsKey("bookSourceName")
+        return if (flat) ComicSource.fromPpcatFlat(m) else ComicSource.fromJson(m)
+    }
+}
+
+/**
+ * SharedPreferences 值的 JSON 编解码（抽出来单独放，好写单测）。
+ *
+ * 为什么**必须带类型标记**：
+ * 1. `all` 里有 **StringSet**（订阅已读标记），`org.json` 不认识 Set；
+ * 2. `SharedPreferences` 把 Int / Long / Float 分开存，**读错类型会抛 ClassCastException**；
+ * 3. JSON 解析器对「数字」的还原不统一——实测 `org.json:json:20240303` 把小数解析成
+ *    **`java.math.BigDecimal`**（不是 Double），Android 自带实现则是 Double。
+ *    靠「猜类型」一定会丢值，所以干脆写成 `{"__t":"i| l|f|s","v":…}`。
+ */
+object BackupValues {
+
+    fun encode(v: Any?): Any = when (v) {
+        is String -> v
+        is Boolean -> v
+        is Int -> tag("i", v)
+        is Long -> tag("l", v)
+        is Float -> tag("f", v.toDouble())
+        is Double -> tag("f", v)
+        is Set<*> -> tag("s", JSONArray(v.map { it?.toString() ?: "" }))
+        null -> JSONObject.NULL
+        else -> v.toString()
+    }
+
+    private fun tag(t: String, v: Any): JSONObject = JSONObject().apply {
+        put("__t", t)
+        put("v", v)
+    }
+
+    /** 还原成可直接喂给 `SharedPreferences.Editor` 的类型；null = 无法识别（调用方应 remove）。 */
+    fun decode(v: Any?): Any? = when (v) {
+        is JSONObject -> when (v.optString("__t")) {
+            "i" -> v.optInt("v")
+            "l" -> v.optLong("v")
+            "f" -> v.optDouble("v", 0.0).toFloat()
+            "s" -> {
+                val arr = v.optJSONArray("v") ?: JSONArray()
+                (0 until arr.length()).map { arr.optString(it) }.toSet()
+            }
+            else -> null
+        }
+        // 兼容「无标记」的旧/手改备份：标量原样用，数字交给调用方按需处理
+        is String, is Boolean, is Number -> v
+        else -> null
+    }
+}
