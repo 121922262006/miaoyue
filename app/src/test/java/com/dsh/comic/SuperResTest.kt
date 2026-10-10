@@ -268,6 +268,68 @@ class SuperResTest {
         assertTrue(b >= a)
     }
 
+    // ---------- gpuTextureBudget（决定 M/S 选档）----------
+
+    @Test
+    fun gpuTextureBudget_isBounded() {
+        // 小内存机不能拿到大预算（显存爆掉是整进程一起崩），大内存机也别贪
+        assertTrue(SuperRes.gpuTextureBudget(1L) >= 24L * 1024 * 1024)
+        assertTrue(SuperRes.gpuTextureBudget(Long.MAX_VALUE) <= 96L * 1024 * 1024)
+    }
+
+    @Test
+    fun gpuTextureBudget_monotonicInHeap() {
+        val small = SuperRes.gpuTextureBudget(256L * 1024 * 1024)
+        val big = SuperRes.gpuTextureBudget(512L * 1024 * 1024)
+        assertTrue("堆越大预算不该变小：$small vs $big", big >= small)
+    }
+
+    @Test
+    fun gpuTextureBudget_fitsSDenseButMaybeNotM() {
+        // 64 MB 预算下：S 档（≈28 B/px）能跑 2 M 像素的页，M 档（≈68 B/px）跑不动
+        val budget = SuperRes.gpuTextureBudget(512L * 1024 * 1024)
+        assertTrue("预算应在 64 MB 量级：$budget", budget >= 48L * 1024 * 1024)
+        assertTrue("2M 像素的 S 档应装得下", 2_000_000L * 28 <= budget)
+    }
+
+    // ---------- gpuWantsAnotherRound（真机验证时抓到的浪费）----------
+
+    @Test
+    fun gpuRound_stopsOnceTargetIsReached() {
+        assertFalse(SuperRes.gpuWantsAnotherRound(2f, 2f, 100, 100, 8_000_000))
+        assertFalse(SuperRes.gpuWantsAnotherRound(4f, 2.29f, 100, 100, 8_000_000))
+    }
+
+    @Test
+    fun gpuRound_continuesWhenBelowTargetAndItFits() {
+        assertTrue(SuperRes.gpuWantsAnotherRound(1f, 3.2f, 400, 600, 8_000_000))
+    }
+
+    @Test
+    fun gpuRound_stopsBeforeExceedingThePixelCap() {
+        // 下一轮输出 = 4 × w × h
+        assertTrue("正好卡在上限应允许", SuperRes.gpuWantsAnotherRound(1f, 3.2f, 1000, 1000, 4_000_000))
+        assertFalse("差一个像素也不该跑", SuperRes.gpuWantsAnotherRound(1f, 3.2f, 1000, 1000, 3_999_999))
+    }
+
+    @Test
+    fun gpuRound_keepsUsableResultOnTallStripPage() {
+        // ★ 回归：560×2000 的条漫页（gain 2.29，像素上限 800 万）。
+        //   第一轮 2×（448 万像素）该跑；第二轮 4× 会到 1790 万 → 必须在跑之前就收手，
+        //   把已经算好的 2× 结果留着（旧写法是跑完才发现超限 → 把两轮一起丢掉、回落 CPU）。
+        //   注意第二轮传的是**当前的 2× 位图尺寸**（1120×4000），不是源尺寸。
+        val cap = 8_000_000
+        assertTrue("第一轮该跑", SuperRes.gpuWantsAnotherRound(1f, 2.2857f, 560, 2000, cap))
+        assertFalse("第二轮要在跑之前拦住", SuperRes.gpuWantsAnotherRound(2f, 2.2857f, 1120, 4000, cap))
+    }
+
+    @Test
+    fun gpuRound_degenerateInputs_doNotRun() {
+        assertFalse(SuperRes.gpuWantsAnotherRound(1f, 3.2f, 0, 100, 8_000_000))
+        assertFalse(SuperRes.gpuWantsAnotherRound(1f, 3.2f, 100, -1, 8_000_000))
+        assertFalse(SuperRes.gpuWantsAnotherRound(1f, 3.2f, 100, 100, 0))
+    }
+
     // ---------- ★ SuperResGate：提交门状态机（回归测试）----------
 
     @Test

@@ -26,9 +26,9 @@ class App : Application() {
                 OnlineUpdateWorker.reschedule(this)
             }
         }
-        // GPU 超分：后台预热一次 EGL + 编译 Anime4K 着色器。
-        // 不预热的话，用户第一次翻到低清页时才初始化，那一下会白等几十毫秒；
-        // 预热是**异步**的，不阻塞启动。
+        // GPU 超分：后台预热一次 EGL 离屏上下文。
+        // 不预热的话，用户第一次翻到低清页时才建上下文（着色器要到真正用到那一档时才编译），
+        // 那一下会白等几十毫秒；预热是**异步**的，不阻塞启动。
         runCatching { Anime4kGl.warmUp() }
     }
 

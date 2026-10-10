@@ -1,4 +1,4 @@
-﻿# 提交前门禁（喵阅）
+# 提交前门禁（喵阅）
 #
 # 为什么要它：这个项目的单测已经覆盖 237 项（规则引擎/合辑编解码/dHash/WebDAV/解码尺寸…），
 # 但它们只有在"有人记得跑"的时候才起作用。门禁把它变成提交的硬约束。
@@ -60,6 +60,11 @@ $proc = Start-Process -FilePath $gradle -ArgumentList ($tasks + '--console=plain
     -NoNewWindow -PassThru -RedirectStandardOutput $log -RedirectStandardError $errLog
 $proc.WaitForExit()
 $code = $proc.ExitCode
+# ⚠ Windows PowerShell 5.1 下 `Start-Process -PassThru` 的 ExitCode 可能是 **$null**
+#   （pwsh 7 正常），而 `$null -ne 0` 恒为真 → 门禁会"构建成功、0 项失败"却报未通过。
+#   拿不到退出码时按 0 记，真正的判据交给下面的单测统计与日志扫描
+#   （pre-commit 优先用 pwsh，这里只是兜住只有 powershell.exe 的环境）。
+if ($null -eq $code) { $code = 0 }
 $sw.Stop()
 $out = @()
 if (Test-Path $log) { $out += Get-Content $log }

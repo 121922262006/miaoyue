@@ -19,6 +19,13 @@ class Anime4kShaderTest {
 
     private fun passes() = Anime4kShader.parse(realShader())
 
+    /** M 档（更清晰的那一档，2026-10-10 加入）：稠密层一次读 7 张中间纹理。 */
+    private fun realShaderM(): String =
+        javaClass.classLoader!!.getResourceAsStream("anime4k/a4k_up_m.glsl")!!
+            .bufferedReader().use { it.readText() }
+
+    private fun passesM() = Anime4kShader.parse(realShaderM())
+
     // ---------- 对真实文件的解析 ----------
 
     @Test
@@ -62,6 +69,94 @@ class Anime4kShaderTest {
         }
         // 第 1 层只有 go_0（输入是原图，不做 CReLU）
         assertFalse(passes()[0].glsl.contains("#define go_1"))
+    }
+
+    // ---------- 对真实文件（M 档）的解析 ----------
+
+    @Test
+    fun realShaderM_yieldsNinePasses() {
+        // 7 层卷积（3x3x3 + 6 × 3x3x8） + 1 层稠密 1x1 + 1 次 Depth-to-Space
+        assertEquals(9, passesM().size)
+    }
+
+    @Test
+    fun realShaderM_onlyLastPassUpscales() {
+        val p = passesM()
+        assertEquals("前 8 个 pass 应保持分辨率", List(8) { 1f }, p.dropLast(1).map { it.scale })
+        assertEquals("最后一个 pass 应 2x 上采样", 2f, p.last().scale)
+    }
+
+    @Test
+    fun realShaderM_saveNamesChainTheNetwork() {
+        // //!SAVE 就是 mpv 用来连线的名字；规划器（Anime4kPlan）完全依赖它
+        assertEquals(
+            listOf(
+                "conv2d_tf", "conv2d_1_tf", "conv2d_2_tf", "conv2d_3_tf", "conv2d_4_tf",
+                "conv2d_5_tf", "conv2d_6_tf", "conv2d_last_tf", "MAIN"
+            ),
+            passesM().map { it.save }
+        )
+    }
+
+    @Test
+    fun realShaderM_denseLayerBindsSevenTextures() {
+        // ★ 接 M 档的核心难点：这一层同时读 7 张中间纹理（ping-pong 那套"上一张"的假设在这里失效）
+        val dense = passesM()[7]
+        assertTrue("应是稠密层：${dense.name}", dense.name.contains("Conv-4x1x1x56"))
+        assertEquals(
+            listOf(
+                "conv2d_tf", "conv2d_1_tf", "conv2d_2_tf", "conv2d_3_tf",
+                "conv2d_4_tf", "conv2d_5_tf", "conv2d_6_tf"
+            ),
+            dense.binds
+        )
+    }
+
+    @Test
+    fun realShaderM_widthRefPointsAtTheBaseTexture() {
+        val p = passesM()
+        assertEquals("MAIN", p[0].widthRef)
+        assertEquals("conv2d_tf", p[1].widthRef)
+        assertEquals("conv2d_tf", p[7].widthRef)
+        assertEquals("conv2d_last_tf", p[8].widthRef)
+    }
+
+    @Test
+    fun realShaderM_denseLayerKeepsBareMacros() {
+        // ★ 回归：稠密层的宏是 `#define g_0 (…)`（**没有参数列表**），
+        //   早期只认 `go_N(x, y)` 形态的正则会把它们整块丢掉 → 生成的 GLSL 引用未定义宏 → 编译失败。
+        val dense = passesM()[7]
+        assertEquals("稠密层应有 14 个 g_N 宏", 14, Regex("^#define g_\\d+ ", RegexOption.MULTILINE).findAll(dense.glsl).count())
+        assertTrue(dense.glsl.contains("#define g_0 "))
+        assertTrue(dense.glsl.contains("#define g_13 "))
+        // 卷积层的 go_N 形态同样要保留
+        assertTrue(passesM()[1].glsl.contains("#define go_0(x_off, y_off)"))
+    }
+
+    @Test
+    fun realShaderM_oneXPassStillGetsTexAndPosHelpers() {
+        // ★ 回归：辅助函数不能按"是不是 2× pass"来给 —— 稠密层是 1× 却在用 <bind>_tex(<bind>_pos)
+        val dense = passesM()[7]
+        assertTrue("1× pass 也要有 _tex", dense.glsl.contains("vec4 conv2d_tf_tex(vec2 p)"))
+        assertTrue("1× pass 也要有 _pos", dense.glsl.contains("#define conv2d_tf_pos"))
+        assertTrue("每个 bind 都要有自己的 _pos", dense.glsl.contains("#define conv2d_6_tf_pos"))
+        // Depth-to-Space 用到的 _pt / _size / _tex 同样要在
+        assertTrue(passesM()[8].glsl.contains("#define conv2d_last_tf_pt"))
+        assertTrue(passesM()[8].glsl.contains("#define conv2d_last_tf_size"))
+        assertTrue(passesM()[8].glsl.contains("vec4 MAIN_tex(vec2 p)"))
+    }
+
+    @Test
+    fun realShaderM_generatedGlslIsClean() {
+        for (p in passesM()) {
+            assertTrue("${p.name} 应以 #version 300 es 开头", p.glsl.startsWith("#version 300 es"))
+            assertFalse("${p.name} 残留了 mpv 指令", p.glsl.contains("//!"))
+            assertFalse("${p.name} 残留了 \\r", p.glsl.contains('\r'))
+            assertTrue("${p.name} 应有 main()", p.glsl.contains("void main() { fragColor = hook(); }"))
+            // 生成的源码里不该出现"没带 #define 前缀"的宏调用形态
+            val bare = Regex("^\\s*g_\\d+\\s", RegexOption.MULTILINE).find(p.glsl)
+            assertTrue("${p.name} 里出现了没有 #define 前缀的宏：${bare?.value}", bare == null)
+        }
     }
 
     // ---------- 生成的 GLSL 是否像样 ----------

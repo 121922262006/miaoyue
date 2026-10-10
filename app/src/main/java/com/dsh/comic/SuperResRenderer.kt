@@ -99,6 +99,13 @@ object SuperResRenderer {
      *
      * 为什么可以"多跑几轮"：CNN 是 2× 的，目标倍率 3.2 时跑两轮得到 4×，
      * 交给绘制矩阵按 `1/4` 补偿即可 —— 视觉上仍是 3.2×，不需要额外做一次精确缩放。
+     *
+     * ★ 收手时机（2026-10-10 设备验证时改）：**先算这一轮会不会超像素上限，超了就地收手**，
+     * 用已经算好的那一张。原来的写法是"跑完再检查、超了就整个放弃 → 回落 CPU"，
+     * 实测（560×2000 的条漫页，gain 2.29）后果很蠢：第一轮 2× 明明已经算好了（S 档、峰值 30 MB），
+     * 第二轮 4× 会到 1790 万像素超上限 → 把两轮结果**一起丢掉**，改走 CPU 锐化。
+     * 用户看到的是"开了 AI 超分却明显不如预期"，日志还会说"GPU 超分不可用"（误导）。
+     * 现在：2× 的结果留着（绘制时再放大 1.14×，几乎无损），只有"第一轮就超上限"才回落。
      */
     private fun enhanceGpu(
         ctx: android.content.Context,
@@ -110,16 +117,11 @@ object SuperResRenderer {
         val target = minOf(gain, SuperRes.MAX_UPSCALE)
         var cur: Bitmap = src
         var scale = 1f
-        while (scale < target) {
+        while (SuperRes.gpuWantsAnotherRound(scale, target, cur.width, cur.height, cap)) {
             val next = Anime4kUpscaler.upscale2x(ctx, cur) ?: return null
             if (cur !== src) cur.recycle()
             cur = next
             scale *= 2f
-            // 输出像素上限：超了就放弃（宁可回落，也不要 OOM）
-            if (cur.width.toLong() * cur.height.toLong() > cap) {
-                cur.recycle()
-                return null
-            }
         }
         return if (cur === src) null else {
             android.util.Log.i(

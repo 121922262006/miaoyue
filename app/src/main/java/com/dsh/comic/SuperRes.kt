@@ -38,12 +38,16 @@ object SuperRes {
     const val LEVEL_ENHANCE = 2
 
     /**
-     * 档位：**AI 超分（GPU）** —— 跑 Anime4K 的动漫专用 CNN（18 KB 着色器）。
+     * 档位：**AI 超分（GPU）** —— 跑 Anime4K 的动漫专用 CNN（18 KB / 37 KB 着色器）。
      *
      * 与前三档的本质区别：前三档都是**锐化**（只拉强已有边缘对比），
      * 这一档是**真的重建**（CNN 会"猜"出丢失的细节）。
      * 实测同一张漫画线稿 2× 放大：本档 26.57 dB，比双线性高 4.3 dB，
      * 也反超 8 MB 的通用 transformer（24.96 dB）—— 详见 `docs/research/07-*.md`。
+     *
+     * **档内还有两档 CNN**（2026-10-10 加入 M 档，见 [Anime4kUpscaler]）：
+     * `M` 27.84 dB（更清晰，但稠密层要同时吃 7 张中间纹理）与 `S` 26.57 dB（省显存）。
+     * 按 [gpuTextureBudget] 自动选：装得下就 M，装不下退 S。用户不必、也无法选错。
      *
      * 代价：需要 GPU（GLES 3.0 + 可渲染的 RGBA16F）；不可用时自动回落到 [LEVEL_ENHANCE]。
      */
@@ -192,6 +196,47 @@ object SuperRes {
     fun maxPixels(heapMaxBytes: Long): Int {
         val budget = DecodeSizing.budget(heapMaxBytes)
         return (budget / 8).coerceIn(1_000_000, 8_000_000)
+    }
+
+    /**
+     * GPU 超分的**中间纹理预算**（字节）—— 用来决定这一页用 M 档还是 S 档（见 [Anime4kPlan.pick]）。
+     *
+     * ## 为什么是"堆上限 ÷ 8"而不是直接测显存
+     * Android 上没有可移植的"我还能再要多少显存"接口：纹理是 GPU/ION 内存，
+     * 与 Java 堆不是一回事（堆里全是空的，照样能把驱动 OOM 掉）。
+     * 可用的只有机型档位（堆上限 192 / 256 / 512 MB…），所以拿它当**代理**，
+     * 再夹到 24~96 MB —— 小内存机保守，大内存机也别贪。
+     *
+     * ## 为什么宁可保守（装不下就退 S）
+     * M 对 S 只值 **+1.27 dB**，肉眼几乎看不出来；而显存爆掉是**整个阅读器一起崩**。
+     * 收益小、代价大 → 阈值往安全一侧取。
+     *
+     * 参考量级（**峰值**字节 ≈ 每源像素，实测由 [Anime4kPlan] 算出来）：S 档 ≈ 28 B/px
+     * （原图 + 一张 float 中间层 + 2× 的 RGBA8 输出），M 档 ≈ 68 B/px（稠密层要 7 张 float 同时活着）。
+     * 于是 64 MB 预算下：S 能跑到 ~2.3 M 像素的源页，M 只跑到 ~0.94 M 像素 —— 这正是想要的分工。
+     */
+    fun gpuTextureBudget(heapMaxBytes: Long): Long {
+        val b = heapMaxBytes / 8
+        return b.coerceIn(24L * 1024 * 1024, 96L * 1024 * 1024)
+    }
+
+    /**
+     * GPU 路径还要不要再跑一轮 2×？（纯逻辑，可单测 —— 见 [SuperResRenderer.enhanceGpu]）
+     *
+     * 两条都要满足才继续：
+     * 1. **还没到目标倍率**（[MAX_UPSCALE] 封顶）：`scale < target`；
+     * 2. **这一轮跑完不会超像素上限**：输出会变成 `4 × w × h`，不能超 [maxPixels]。
+     *
+     * ★ 条件 2 是"**先算再跑**"而不是"跑完再检查"。原来的写法跑完才发现超限，就把
+     * 已经算好的前几轮结果**一起丢掉**、回落到 CPU —— 实测在一张 560×2000 的条漫页上
+     * 白白扔掉了一个可用的 S 档 2× 结果（详见 [SuperResRenderer.enhanceGpu] 的注释）。
+     */
+    fun gpuWantsAnotherRound(
+        scale: Float, target: Float, w: Int, h: Int, maxPixels: Int,
+    ): Boolean {
+        if (w <= 0 || h <= 0 || maxPixels <= 0) return false
+        if (!(scale < target)) return false
+        return w.toLong() * h.toLong() * 4 <= maxPixels
     }
 
     /**

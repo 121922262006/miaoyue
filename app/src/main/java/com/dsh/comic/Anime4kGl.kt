@@ -23,6 +23,12 @@ import java.util.concurrent.TimeUnit
  * - `RuntimeShader`（AGSL）：代码最少，但 **API 33+**；本项目的测试机是 API 32，覆盖率也不足。
  * - **离屏 EGL**（本实现）：API 21+，不碰 UI 层，**无 native 依赖**，跑完把结果读回成 Bitmap 即可。
  *
+ * ## 纹理是"按名字"管理的，不是 ping-pong
+ * mpv 的网络用 `//!SAVE` / `//!BIND` 的名字连线：S 档是直线（ping-pong 够用），
+ * 但 **M 档的稠密层一次读 7 张中间纹理** —— 靠"上一张是谁"的假设绑纹理必然绑错。
+ * 所以这里维护 `名字 → 纹理` 表，按 [Anime4kPlan.Plan] 逐步执行，并在引用计数归零时释放：
+ * M 档峰值要同时活着 7 张 float 纹理，不释放会白占几十 MB。
+ *
  * ## 为什么中间结果必须用浮点纹理
  * 卷积层的输出是**有符号**的（下一层的 CReLU 要 `relu(x)` 与 `relu(-x)`）。
  * 存成 RGBA8 会把负数截成 0，CReLU 直接失效。所以中间纹理用 `GL_RGBA16F`；
@@ -31,7 +37,7 @@ import java.util.concurrent.TimeUnit
  * ## 线程模型
  * EGL 上下文**绑定线程**，所以这里自带一条 `HandlerThread`：
  * 上下文、着色器程序都只在这条线程上创建与使用，且**常驻复用** ——
- * 每页重建上下文 + 重新编译 18 KB 的着色器要几十到几百毫秒，代价太高。
+ * 每页重建上下文 + 重新编译几十 KB 的着色器要几十到几百毫秒，代价太高。
  * 外部调用 [upscale2x] 会阻塞等待结果（调用方本来就在后台线程）。
  *
  * ## 失败即回落
@@ -41,7 +47,7 @@ object Anime4kGl {
 
     private const val TAG = "Anime4kGl"
 
-    /** 单次等待上限。GPU 正常时是几十毫秒，超时说明驱动卡住了。 */
+    /** 单次等待上限。GPU 正常时是几十毫秒（M 档慢一档），超时说明驱动卡住了。 */
     private const val TIMEOUT_MS = 8_000L
 
     /**
@@ -59,8 +65,23 @@ object Anime4kGl {
     private var surface: EGLSurface = EGL14.EGL_NO_SURFACE
     private var vao = 0
     private var vbo = 0
-    private var programs: List<Int> = emptyList()
-    private var sourceHash = 0
+    private var fbo = 0
+
+    /**
+     * 已编译的着色器程序：**按档位缓存**（S 档一套、M 档一套）。
+     * 换档时把旧的那套删掉 —— 编译 38 KB 的着色器要几百毫秒，但也没必要长期留着两套。
+     */
+    private val programCache = HashMap<Int, List<Int>>()
+
+    /** uniform 位置缓存：program → (名字 → location)。每帧都查一遍纯属浪费。 */
+    private val locations = HashMap<Int, HashMap<String, Int>>()
+
+    /**
+     * 编译**失败过**的着色器（内容哈希）。
+     * 失败一次就别再试了：每页每轮都重新编译一遍 38 KB 的着色器，既慢又刷日志
+     * （M 档在某台设备上编不过时，一页要白编译好几次）。
+     */
+    private val failedPrograms = HashSet<Int>()
 
     /** 探测状态：0 = 还没探过，1 = 可用，2 = 不可用。用 volatile 让 UI 线程能安全地"只看一眼"。 */
     @Volatile
@@ -103,18 +124,17 @@ object Anime4kGl {
     }
 
     /**
-     * 把 [src] 按 Anime4K 放大 **2 倍**。
+     * 按 [plan] 把 [src] 放大 **2 倍**。
      *
-     * @param passes [Anime4kShader.parse] 的结果
      * @return 放大后的位图；**任何失败都返回 null**（调用方必须回落到 CPU 路径）
      */
-    fun upscale2x(src: Bitmap, passes: List<Anime4kShader.Pass>): Bitmap? {
+    fun upscale2x(src: Bitmap, plan: Anime4kPlan.Plan): Bitmap? {
         if (src.isRecycled || src.width < 4 || src.height < 4) return null
-        if (passes.isEmpty()) return null
+        if (plan.steps.isEmpty()) return null
         var out: Bitmap? = null
         val ok = runOnGl {
             out = try {
-                render(src, passes)
+                render(src, plan)
             } catch (t: Throwable) {
                 android.util.Log.w(TAG, "GPU 超分失败，回落 CPU：${t.message}")
                 null
@@ -207,117 +227,138 @@ object Anime4kGl {
         GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, vbo)
         GLES30.glEnableVertexAttribArray(0)
         GLES30.glVertexAttribPointer(0, 2, GLES30.GL_FLOAT, false, 0, 0)
+
+        val fbos = IntArray(1)
+        GLES30.glGenFramebuffers(1, fbos, 0)
+        fbo = fbos[0]
         return true
     }
 
     // ------------------------------------------------------------------
-    // 渲染
+    // 渲染：照着 Anime4kPlan 的步骤走
     // ------------------------------------------------------------------
 
-    private fun render(src: Bitmap, passes: List<Anime4kShader.Pass>): Bitmap? {
+    private fun render(src: Bitmap, plan: Anime4kPlan.Plan): Bitmap? {
         if (!ensureInit()) return null
-        if (!compilePrograms(passes)) return null
-
-        val w = src.width
-        val h = src.height
-        val ow = w * 2
-        val oh = h * 2
-
-        // 纹理：tex0 = 原图；A/B = 中间层（WxH）；out = 输出（2W x 2H）
-        val tex = IntArray(4)
-        GLES30.glGenTextures(4, tex, 0)
-        val fbo = IntArray(4)
-        GLES30.glGenFramebuffers(4, fbo, 0)
+        val progs = programsFor(plan.steps.map { it.pass }) ?: return null
 
         val rgba = if (src.config == Bitmap.Config.ARGB_8888) src
         else src.copy(Bitmap.Config.ARGB_8888, false) ?: return null
+
+        // 名字 → 纹理；以及这次建出来的所有纹理（finally 里兜底清理）
+        val live = HashMap<String, Int>()
+        val created = ArrayList<Int>(plan.passCount + 2)
+
         try {
-            // 原图：普通 RGBA8 就够
-            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, tex[0])
+            // ---- 原图：RGBA8 就够（它只被当输入读，也会被 LINEAR 采样成残差底图）----
+            val srcTex = genTexture()
+            created.add(srcTex)
+            live[Anime4kPlan.SOURCE] = srcTex
+            GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, srcTex)
             setTexParams()
             GLUtils.texImage2D(GLES30.GL_TEXTURE_2D, 0, rgba, 0)
-            if (attach(fbo[0], tex[0], w, h) == null) return null
-
-            // 中间层必须浮点：卷积输出有负数，RGBA8 会把 CReLU 废掉
-            for (i in 1..2) {
-                GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, tex[i])
-                setTexParams()
-                GLES30.glTexImage2D(
-                    GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA16F, w, h, 0,
-                    GLES30.GL_RGBA, GLES30.GL_HALF_FLOAT, null
-                )
-                if (attach(fbo[i], tex[i], w, h) == null) {
-                    android.util.Log.i(TAG, "设备不支持 RGBA16F 渲染目标，放弃 GPU 路径")
-                    return null
-                }
-            }
-            // 输出
-            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, tex[3])
-            setTexParams()
-            GLES30.glTexImage2D(
-                GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA8, ow, oh, 0,
-                GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, null
-            )
-            if (attach(fbo[3], tex[3], ow, oh) == null) return null
 
             GLES30.glDisable(GLES30.GL_BLEND)
             GLES30.glDisable(GLES30.GL_DEPTH_TEST)
-            GLES30.glViewport(0, 0, ow, oh)
-            GLES30.glClearColor(0f, 0f, 0f, 0f)
-            GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
             GLES30.glBindVertexArray(vao)
 
-            // 中间层 ping-pong：A → B → A → B
-            val pingPong = intArrayOf(1, 2, 1, 2)
-            for (i in passes.indices) {
-                val p = passes[i]
-                val isLast = i == passes.lastIndex
-                val target = if (isLast) 3 else pingPong[i]
-                GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, fbo[target])
-                GLES30.glViewport(0, 0, if (isLast) ow else w, if (isLast) oh else h)
+            var out: Bitmap? = null
+            for ((i, step) in plan.steps.withIndex()) {
+                val isLast = i == plan.steps.lastIndex
+                val target = genTexture()
+                created.add(target)
 
-                GLES30.glUseProgram(programs[i])
-                // 输入纹理按 binds 顺序绑定：
-                //  - 卷积层只有 1 个 bind，就是上一层的输出（ping-pong）
-                //  - 最后一个 pass（Depth-to-Space）有 2 个 bind：原图（残差）与最后一层卷积输出
-                for (b in p.binds.indices) {
-                    val unit = if (p.binds[b] == "MAIN") tex[0] else tex[pingPong[i - 1]]
-                    GLES30.glActiveTexture(GLES30.GL_TEXTURE0 + b)
-                    GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, unit)
-                    GLES30.glUniform1i(GLES30.glGetUniformLocation(programs[i], "uTex$b"), b)
-                    // 所有输入纹理都是 W×H（输出才可能 2W×2H）
+                // 目标纹理：中间层必须浮点（见类注释），最后一步落到 RGBA8 供回读
+                GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, target)
+                setTexParams()
+                GLES30.glTexImage2D(
+                    GLES30.GL_TEXTURE_2D, 0,
+                    if (step.floatOut) GLES30.GL_RGBA16F else GLES30.GL_RGBA8,
+                    step.outW, step.outH, 0,
+                    GLES30.GL_RGBA,
+                    if (step.floatOut) GLES30.GL_HALF_FLOAT else GLES30.GL_UNSIGNED_BYTE,
+                    null
+                )
+                if (attach(fbo, target) == null) {
+                    android.util.Log.i(TAG, "设备不支持 RGBA16F 渲染目标，放弃 GPU 路径")
+                    return null
+                }
+
+                GLES30.glViewport(0, 0, step.outW, step.outH)
+                GLES30.glUseProgram(progs[step.program])
+
+                // 输入按 //!BIND 的顺序绑到 texture unit 0..n —— 这里查的是**名字**，
+                // 所以 M 档稠密层的 7 个输入各绑各的纹理（这正是 ping-pong 做不到的）
+                for ((u, inp) in step.inputs.withIndex()) {
+                    val id = live[inp.name]
+                    if (id == null) {
+                        android.util.Log.w(TAG, "找不到输入纹理 ${inp.name}，放弃 GPU 路径")
+                        return null
+                    }
+                    GLES30.glActiveTexture(GLES30.GL_TEXTURE0 + u)
+                    GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, id)
+                    GLES30.glUniform1i(location(progs[step.program], "uTex$u"), u)
+                    // 每个输入用它**自己的**尺寸（同名纹理尺寸一致，但层级可能不同）
                     GLES30.glUniform2f(
-                        GLES30.glGetUniformLocation(programs[i], "uSize$b"),
-                        w.toFloat(), h.toFloat()
+                        location(progs[step.program], "uSize$u"),
+                        inp.w.toFloat(), inp.h.toFloat()
                     )
                 }
                 GLES30.glUniform2f(
-                    GLES30.glGetUniformLocation(programs[i], "uOutSize"),
-                    (if (isLast) ow else w).toFloat(), (if (isLast) oh else h).toFloat()
+                    location(progs[step.program], "uOutSize"),
+                    step.outW.toFloat(), step.outH.toFloat()
                 )
                 GLES30.glDrawArrays(GLES30.GL_TRIANGLE_STRIP, 0, 4)
-            }
 
-            // 回读
-            val bytes = ByteBuffer.allocateDirect(ow * oh * 4).order(ByteOrder.nativeOrder())
-            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, fbo[3])
-            GLES30.glPixelStorei(GLES30.GL_PACK_ALIGNMENT, 1)
-            GLES30.glReadPixels(0, 0, ow, oh, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, bytes)
-            val err = GLES30.glGetError()
-            if (err != GLES30.GL_NO_ERROR) {
-                android.util.Log.w(TAG, "glReadPixels 失败 err=$err")
-                return null
+                // 最后一步：回读（趁 FBO 还挂在它上面）
+                if (isLast) {
+                    out = readBack(step.outW, step.outH)
+                    if (out == null) return null
+                }
+
+                // 引用计数归零的输入：现在释放
+                // （`//!SAVE MAIN` 的 final pass 会把原图那条记录顶掉，所以先删旧、再登记新的）
+                for (name in step.release) {
+                    val id = live.remove(name) ?: continue
+                    if (id == target) continue
+                    GLES30.glDeleteTextures(1, intArrayOf(id), 0)
+                    created.remove(id)
+                }
+                live[step.outName] = target
             }
-            bytes.rewind()
-            val out = Bitmap.createBitmap(ow, oh, Bitmap.Config.ARGB_8888)
-            out.copyPixelsFromBuffer(bytes)
             return out
         } finally {
             GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
-            GLES30.glDeleteFramebuffers(4, fbo, 0)
-            GLES30.glDeleteTextures(4, tex, 0)
+            GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+            if (created.isNotEmpty()) {
+                val ids = created.toIntArray()
+                GLES30.glDeleteTextures(ids.size, ids, 0)
+            }
             if (rgba !== src) rgba.recycle()
         }
+    }
+
+    /** 从当前 FBO 回读成 Bitmap；失败返回 null。 */
+    private fun readBack(w: Int, h: Int): Bitmap? {
+        val bytes = ByteBuffer.allocateDirect(w * h * 4).order(ByteOrder.nativeOrder())
+        GLES30.glPixelStorei(GLES30.GL_PACK_ALIGNMENT, 1)
+        GLES30.glReadPixels(0, 0, w, h, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, bytes)
+        val err = GLES30.glGetError()
+        if (err != GLES30.GL_NO_ERROR) {
+            android.util.Log.w(TAG, "glReadPixels 失败 err=$err")
+            return null
+        }
+        bytes.rewind()
+        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        out.copyPixelsFromBuffer(bytes)
+        return out
+    }
+
+    private fun genTexture(): Int {
+        val ids = IntArray(1)
+        GLES30.glGenTextures(1, ids, 0)
+        return ids[0]
     }
 
     private fun setTexParams() {
@@ -327,8 +368,8 @@ object Anime4kGl {
         GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
     }
 
-    /** 建 FBO 并检查完整性；不完整返回 null（调用方据此放弃 GPU 路径）。 */
-    private fun attach(fbo: Int, tex: Int, w: Int, h: Int): Int? {
+    /** 把 [tex] 挂到 FBO 上并检查完整性；不完整返回 null（调用方据此放弃 GPU 路径）。 */
+    private fun attach(fbo: Int, tex: Int): Int? {
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, fbo)
         GLES30.glFramebufferTexture2D(
             GLES30.GL_FRAMEBUFFER, GLES30.GL_COLOR_ATTACHMENT0, GLES30.GL_TEXTURE_2D, tex, 0
@@ -341,18 +382,43 @@ object Anime4kGl {
     // 着色器
     // ------------------------------------------------------------------
 
-    private fun compilePrograms(passes: List<Anime4kShader.Pass>): Boolean {
-        val hash = passes.joinToString("|") { it.name + it.glsl.length }.hashCode()
-        if (hash == sourceHash && programs.size == passes.size && programs.all { it != 0 }) return true
-        for (p in programs) if (p != 0) GLES30.glDeleteProgram(p)
-        programs = passes.map { compileProgram(it.glsl) }
-        if (programs.any { it == 0 }) {
-            android.util.Log.w(TAG, "着色器编译失败，放弃 GPU 路径")
-            programs = emptyList()
-            return false
+    /**
+     * 取（必要时编译）这一档的着色器程序。
+     *
+     * 每档一套、按内容哈希缓存：换档（S ↔ M）时把上一套删掉 —— 留着两套既占显存也占程序对象，
+     * 而用户一次只可能用一个档。
+     */
+    private fun programsFor(passes: List<Anime4kShader.Pass>): List<Int>? {
+        val key = passes.joinToString("|") { "${it.name}:${it.glsl.length}" }.hashCode()
+        programCache[key]?.let { return it }
+        if (key in failedPrograms) return null      // 编不过的别每页重试（见 [failedPrograms]）
+
+        for (progs in programCache.values) for (p in progs) {
+            if (p != 0) {
+                GLES30.glDeleteProgram(p)
+                locations.remove(p)
+            }
         }
-        sourceHash = hash
-        return true
+        programCache.clear()
+
+        val list = passes.map { compileProgram(it.glsl) }
+        if (list.any { it == 0 }) {
+            for (p in list) if (p != 0) GLES30.glDeleteProgram(p)
+            failedPrograms.add(key)
+            android.util.Log.w(TAG, "着色器编译失败，放弃 GPU 路径")
+            return null
+        }
+        programCache[key] = list
+        return list
+    }
+
+    /** uniform 位置（带缓存；不存在返回 -1，glUniform* 对 -1 是安全的空操作）。 */
+    private fun location(program: Int, name: String): Int {
+        val map = locations.getOrPut(program) { HashMap() }
+        map[name]?.let { return it }
+        val loc = GLES30.glGetUniformLocation(program, name)
+        map[name] = loc
+        return loc
     }
 
     private fun compileProgram(fragmentSrc: String): Int {
