@@ -138,10 +138,38 @@ def clear_log():
 
 
 def logs(tags=('SuperRes:*', 'Anime4k:*')):
-    args = ['shell', 'logcat', '-d']
+    """抓日志（带时间戳，后面要算每一轮的耗时）。"""
+    args = ['shell', 'logcat', '-d', '-v', 'time']
     for t in tags:
         args += ['-s', t]
     return sh(*args)
+
+
+_TS = re.compile(r'(\d{2}):(\d{2}):(\d{2})\.(\d{3})')
+
+
+def _ms(line):
+    m = _TS.search(line or '')
+    if not m:
+        return None
+    h, mi, s, ms = (int(x) for x in m.groups())
+    return ((h * 60 + mi) * 60 + s) * 1000 + ms
+
+
+def timings(keep):
+    """从日志里算每一轮"档位 → GPU 超分"的耗时（多机对比时最关心这个）。"""
+    out = []
+    start = None
+    for line in keep:
+        t = _ms(line)
+        if t is None:
+            continue
+        if '档位' in line:
+            start = t
+        elif 'GPU 超分' in line and start is not None:
+            out.append(t - start)
+            start = None
+    return out
 
 
 def generate_comics(folder):
@@ -351,6 +379,10 @@ def main():
         print('  截图:', png, '(%d B)' % n)
         for l in keep[-8:]:
             print('   ', l.split(':', 3)[-1].strip() if ':' in l else l)
+        ms = timings(keep)
+        if ms:
+            print('  耗时：' + ' / '.join('%d ms' % v for v in ms) +
+                  '（同页多次是"重绘重算"）')
         return keep, png
 
     keep_small, png_small = run_case(uri_small, 'M_small', 3)
