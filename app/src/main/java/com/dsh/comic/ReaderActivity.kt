@@ -644,17 +644,73 @@ class ReaderActivity : AppCompatActivity() {
     private fun onPageLongPress() {
         val total = session?.pageCount ?: 0
         if (total <= 0) return
-        val labels = arrayOf("保存这一页", "跳到第 N 页（共 $total 页）")
+        val labels = arrayOf("保存这一页", "跳到第 N 页（共 $total 页）", "检查重复页")
         androidx.appcompat.app.AlertDialog.Builder(this)
             .setTitle("第 ${current + 1} / $total 页")
             .setItems(labels) { _, which ->
                 when (which) {
                     0 -> saveCurrentPage()
                     1 -> askJumpToPage(total)
+                    2 -> checkDuplicatePages()
                 }
             }
             .setNegativeButton("取消", null)
             .show()
+    }
+
+    /**
+     * 检查本书的重复页（页级去重，P1-⑬ 的补完）。
+     *
+     * 为什么**手动触发**而不是打开书就自动跑：这要逐页解码算指纹，
+     * 一本 40 页的漫画约 1~3 秒、上百页的书更久；而绝大多数书并没有重复页，
+     * 不该让每次翻书都付这个代价。
+     *
+     * 也**刻意不做"自动跳过重复页"**：页号被进度/书签/预加载/双页配对依赖
+     * （见 HANDOFF「宽页拆分为什么复用切段而不加虚拟页」），在阅读链路上偷跳页
+     * 会让页码与用户认知错位。这里只报告，处理与否交给用户。
+     */
+    private fun checkDuplicatePages() {
+        val s = session ?: return
+        val n = s.pageCount
+        if (n < 2) {
+            Feedback.info(this, "只有 1 页，不用检查", 26)
+            return
+        }
+        val loader = Feedback.loading(this, "正在检查重复页… 0/$n")
+        lifecycleScope.launch {
+            val groups = withContext(Dispatchers.IO) {
+                runCatching {
+                    val hashes = PageHasher.hashes(s) { done, total ->
+                        // 回调在 IO 线程；节流到每 4 页刷一次，别把主线程消息队列塞满
+                        if (done % 4 == 0 || done == total) {
+                            runOnUiThread { loader.setText("正在检查重复页… $done/$total") }
+                        }
+                    }
+                    PageDedup.findDuplicates(hashes)
+                }.getOrNull()
+            }
+            loader.dismiss()
+            if (groups == null) {
+                Feedback.err(this@ReaderActivity, "检查失败（可能有页面读不出来）", 26)
+                return@launch
+            }
+            if (groups.isEmpty()) {
+                Feedback.ok(this@ReaderActivity, "没有发现重复页", 26)
+                return@launch
+            }
+            showDuplicateReport(groups)
+        }
+    }
+
+    /** 重复页报告：点任意一行跳到该组的"保留页"，方便用户自己核对。 */
+    private fun showDuplicateReport(groups: List<PageDedup.Group>) {
+        val items = groups.map { PageDedup.describe(it) }.toTypedArray()
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle(PageDedup.title(groups))
+            .setItems(items) { _, which -> gotoPage(groups[which].keep) }
+            .setNegativeButton("关闭", null)
+            .show()
+        Feedback.info(this, PageDedup.summary(groups), 26)
     }
 
     /** 保存当前页到相册（或应用目录） */
