@@ -7,15 +7,18 @@
 
 它做这些事：
 1. 打印设备画像（型号 / API / GPU / 堆上限 / 预算）；
-2. 装 APK + 补权限 + 推两张测试漫画（400×600 = M 档装得下；560×2000 = M 档装不下）；
+2. 装 APK + 补权限 + 生成两张测试漫画并放进 **App 私有目录**（400×600 = M 档装得下；
+   560×2000 = M 档装不下，应自动退 S。放私有目录是为了不依赖存储权限）；
 3. 注入偏好（GPU 档 + 适宽），**注入不生效时自动改用 UI 点击**（华为实测注入会被忽略）；
-4. 用 intent 直接打开漫画（不依赖书架顺序），抓日志；
-5. （可选 `--baseline`）关掉超分再跑一次，两张截图算边缘能量与灰度相关。
+4. 用 intent 直接打开漫画（不依赖书架顺序），抓日志判档位、截图；
+5. （可选 `--baseline`）关掉超分再跑一次，两张截图算边缘能量与灰度相关；
+6. （可选 `--check-warmup`）换档重启，用 `anime4k-gl` 线程名验证"没选 GPU 档就不建 EGL 上下文"；
+7. 跑完**把真机上的偏好还原**（真机是用户自己在用的）。
 
 用法：
   python tools/verify_superres.py --serial 127.0.0.1:16384
   python tools/verify_superres.py --serial <真机序列号> --apk app/build/outputs/apk/debug/app-debug.apk
-  python tools/verify_superres.py --serial <真机序列号> --skip-install --baseline
+  python tools/verify_superres.py --serial <真机序列号> --skip-install --baseline --check-warmup
 
 退出码：0 = 跑完（结论看输出）；1 = 中途出错。
 """
@@ -230,6 +233,35 @@ def open_comic(uri):
     return reader_open()
 
 
+def warmup_thread_present():
+    """App 进程里有没有 `anime4k-gl` 这条 GL 线程（= 预热/探测是否发生过）。"""
+    pid = sh('shell', 'pidof', PKG).strip()
+    return bool(pid) and 'anime4k-gl' in sh('shell', 'ps', '-T', '-p', pid)
+
+
+def check_warmup(saved_level):
+    """验证「不选 GPU 档就不建 EGL 上下文」。
+
+    为什么值得单独验：这一条是给**只当阅读器用的低端机**（4GB/Android 9 那类）省成本的 ——
+    它们永远用不到 GPU 超分，凭什么启动时白建一个 EGL 上下文。
+    靠线程名判断：`Anime4kGl` 这个 object 一被初始化就会起 `anime4k-gl` 线程。
+    """
+    print('=== 预热门控（换档看 anime4k-gl 线程）===')
+    ok = True
+    for level, expect in ((0, False), (3, True)):
+        set_pref('reader_super_res', str(level))
+        sh('shell', 'am', 'force-stop', PKG)
+        time.sleep(1)
+        sh('shell', 'am', 'start', '-n', PKG + '/.LibraryActivity')
+        time.sleep(4)
+        got = warmup_thread_present()
+        ok = ok and (got == expect)
+        print('  档位=%s → GL 线程 %s（期望 %s）%s'
+              % (level, got, expect, '' if got == expect else '   ✗ 不符合预期'))
+    set_pref('reader_super_res', str(saved_level if saved_level is not None else 0))
+    return ok
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--serial', required=True)
@@ -237,6 +269,8 @@ def main():
                                                   '..', 'app', 'build', 'outputs', 'apk', 'debug', 'app-debug.apk'))
     ap.add_argument('--skip-install', action='store_true')
     ap.add_argument('--baseline', action='store_true', help='关掉超分再跑一次并对比截图')
+    ap.add_argument('--check-warmup', action='store_true',
+                    help='额外验证「不选 GPU 档就不建 EGL 上下文」（低端机省成本那条）')
     ap.add_argument('--out', default=OUTDIR)
     args = ap.parse_args()
     global SERIAL, OUT
@@ -282,6 +316,8 @@ def main():
     ok_level = set_pref('reader_super_res', '3')
     ok_fit = set_pref('fit_mode', '1')
     print('  reader_super_res=3 ->', ok_level, ' fit_mode=1 ->', ok_fit)
+    if args.check_warmup:
+        check_warmup(saved.get('reader_super_res'))
 
     def run_case(uri, title, level_pref):
         print('=== %s ===' % title)
