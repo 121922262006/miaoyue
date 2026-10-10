@@ -123,9 +123,24 @@ object Anime4kPlan {
     }
 
     /**
+     * 这一档**实际要占多少显存**：
+     * - 整页装得下 → 整页峰值；
+     * - 整页装不下、但分块后每块装得下 → **分块后的峰值**（只看一条的高度）；
+     * - 连分块也救不了 → [Long.MAX_VALUE]（等于"这档用不了"）。
+     *
+     * ★ 选档必须用这个、不能用整页峰值：否则大页面里 M 档**永远不会被考虑**
+     * （整页峰值必然超预算），而分块本来就是为了让它能跑 —— 这正是加分块的目的。
+     */
+    fun effectivePeak(whole: Plan, tiling: Tiling?, budgetBytes: Long): Long = when {
+        whole.peakBytes <= budgetBytes -> whole.peakBytes
+        tiling != null && tiling.bandPeakBytes <= budgetBytes -> tiling.bandPeakBytes
+        else -> Long.MAX_VALUE
+    }
+
+    /**
      * 在候选档里挑**从哪一档开始试**。
      *
-     * 规则：**优先最清晰且峰值显存装得下的那个**；一个都装不下，就用最后一个（最省的那个）。
+     * 规则：**优先最清晰且装得下的那个**；一个都装不下，就用最后一个（最省的那个）。
      *
      * 为什么"装不下也照样跑最后一个"：S 档是**今天的既有行为**（加预算守门之前它就跑着），
      * 新加的 M 档只是"装得下就更好"，不该因为它装不下而把原本能用的 GPU 路径整个关掉。
@@ -133,15 +148,80 @@ object Anime4kPlan {
      * 注意返回的是**下标**而不是"就它了"：调用方还要从这一档开始**逐个往下试**
      * （M 档可能因为显存/驱动在运行时失败，那时应该降级到 S，而不是直接掉到 CPU 路径）。
      *
-     * @param candidates 按清晰度**从高到低**排的 (档名, 规划) 列表，如 [("M", …), ("S", …)]
+     * @param candidates 按清晰度**从高到低**排的 (档名, 有效峰值) 列表 —— 峰值请用 [effectivePeak] 算
      * @return 起始下标；候选为空返回 null
      */
-    fun pick(candidates: List<Pair<String, Plan>>, budgetBytes: Long): Int? {
+    fun pick(candidates: List<Pair<String, Long>>, budgetBytes: Long): Int? {
         if (candidates.isEmpty()) return null
-        val i = candidates.indexOfFirst { it.second.peakBytes <= budgetBytes }
+        val i = candidates.indexOfFirst { it.second <= budgetBytes }
         return if (i >= 0) i else candidates.lastIndex
     }
 
     /** 人类可读的显存账（日志用）。 */
     fun mb(bytes: Long): String = String.format("%.1f MB", bytes / 1048576.0)
+
+    // ------------------------------------------------------------------
+    // 分块（大页面用）：整页装不下显存时，把源图按横条切开跑
+    // ------------------------------------------------------------------
+
+    /**
+     * 横向重叠（halo，单位：**源像素**）。
+     *
+     * 为什么是 8：M 档的链是 7 层 3×3 卷积（每层向外扩 1 像素）→ 感受野半径 7，
+     * 再留 1 像素余量。只要每块都多带 [HALO] 像素的邻域，**块内部的结果与整页渲染逐像素一致**
+     * （halo 区会因为 CLAMP_TO_EDGE 而不准，但那一圈我们不要）。
+     */
+    const val HALO = 8
+
+    /** 一条横条：渲染源图的 [texY0, texY1)，但只有 [y0, y1) 是有效输出（其余是 halo）。 */
+    data class Band(val y0: Int, val y1: Int, val texY0: Int, val texY1: Int) {
+        val texH: Int get() = texY1 - texY0
+    }
+
+    data class Tiling(
+        val bands: List<Band>,
+        /** 单块渲染时的峰值显存（应当 ≤ 预算） */
+        val bandPeakBytes: Long,
+        val halo: Int = HALO,
+    )
+
+    /**
+     * 整页显存装不下时，规划"切几条"。
+     *
+     * @return **null** 表示"不用分块"（整页就装得下）或"分块也救不了"（页太宽 / 预算太小）
+     */
+    fun tiling(passes: List<Anime4kShader.Pass>, srcW: Int, srcH: Int, budgetBytes: Long): Tiling? {
+        if (passes.isEmpty() || srcW <= 0 || srcH <= 0) return null
+        val whole = plan(passes, srcW, srcH) ?: return null
+        if (whole.peakBytes <= budgetBytes) return null          // 整页就够，不用切
+        if (srcH <= 1) return null
+
+        // 二分"每条最高多少像素"（peak 随高度单调不减）
+        var lo = 1
+        var hi = srcH
+        var best = 0
+        while (lo <= hi) {
+            val mid = (lo + hi) / 2
+            val texH = (mid + 2 * HALO).coerceAtMost(srcH)
+            val p = plan(passes, srcW, texH) ?: return null
+            if (p.peakBytes <= budgetBytes) {
+                best = mid
+                lo = mid + 1
+            } else {
+                hi = mid - 1
+            }
+        }
+        if (best <= 0) return null                               // 连一条最小高度的块都放不下
+
+        val bands = ArrayList<Band>(srcH / best + 1)
+        var y = 0
+        while (y < srcH) {
+            val y1 = (y + best).coerceAtMost(srcH)
+            bands.add(Band(y, y1, (y - HALO).coerceAtLeast(0), (y1 + HALO).coerceAtMost(srcH)))
+            y = y1
+        }
+        val worstH = bands.maxOf { it.texH }
+        val peak = plan(passes, srcW, worstH)?.peakBytes ?: return null
+        return Tiling(bands, peak)
+    }
 }

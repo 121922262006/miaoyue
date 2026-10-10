@@ -367,16 +367,21 @@ def main():
 
     def verdict(keep):
         txt = '\n'.join(keep)
-        tier = re.search(r'档位 ([MS])：', txt)
+        tier = re.search(r'档位 ([MS])', txt)
+        tiled = '分块' in txt
         fb = '回落 CPU' in txt or 'GPU 超分不可用' in txt
-        got = tier.group(1) if tier else ('CPU' if fb else '未触发')
+        if tier:
+            got = tier.group(1) + ('（分块）' if tiled else '（整页）')
+        else:
+            got = 'CPU（回落）' if fb else '未触发'
         return got, fb
 
     print('=== 结论 ===')
     t1, fb1 = verdict(keep_small)
     t2, fb2 = verdict(keep_strip)
-    print('  400×600 页  → 档位 %s%s（期望 M）' % (t1, '（回落 CPU）' if fb1 else ''))
-    print('  560×2000 页 → 档位 %s%s（期望 S，因为 M 峰值超预算）' % (t2, '（回落 CPU）' if fb2 else ''))
+    # 期望值随预算变化：整页装得下 → 整页；装不下但分块装得下 → 分块；都装不下 → 下一档
+    print('  400×600 页  → %s' % t1)
+    print('  560×2000 页 → %s' % t2)
     print('  产物目录:', args.out)
 
     # 还原真机原有设置（旧值可能本来就是"关"，那就还原成关）

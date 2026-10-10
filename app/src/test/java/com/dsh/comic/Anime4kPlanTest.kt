@@ -118,37 +118,155 @@ class Anime4kPlanTest {
         assertEquals(4352L, p.peakBytes)
     }
 
-    // ---------- 选档（返回的是"从哪一档开始试"的下标）----------
+    // ---------- 选档（入参是**有效峰值**：整页装不下时用分块后的峰值）----------
 
     @Test
     fun pick_startsFromTheFirstCandidateWhenItFits() {
-        val pm = Anime4kPlan.plan(m(), 64, 64)!!
-        val ps = Anime4kPlan.plan(s(), 64, 64)!!
-        val cands = listOf("M" to pm, "S" to ps)
-        assertEquals(0, Anime4kPlan.pick(cands, Long.MAX_VALUE))
+        assertEquals(0, Anime4kPlan.pick(listOf("M" to 1000L, "S" to 500L), Long.MAX_VALUE))
     }
 
     @Test
     fun pick_startsFromSmallerTierWhenBudgetIsTight() {
-        val pm = Anime4kPlan.plan(m(), 64, 64)!!
-        val ps = Anime4kPlan.plan(s(), 64, 64)!!
-        val cands = listOf("M" to pm, "S" to ps)
-        // 预算刚好卡在 M 与 S 之间
-        val budget = (pm.peakBytes + ps.peakBytes) / 2
-        assertEquals(1, Anime4kPlan.pick(cands, budget))
+        assertEquals(1, Anime4kPlan.pick(listOf("M" to 1000L, "S" to 500L), 700L))
     }
 
     @Test
     fun pick_keepsRunningTheCheapestTierEvenWithoutBudget() {
         // 加 M 档之前 S 档就一直这么跑着；预算再紧也不该把它关掉（否则是"上了新档反而变差"）
-        val pm = Anime4kPlan.plan(m(), 64, 64)!!
-        val ps = Anime4kPlan.plan(s(), 64, 64)!!
-        assertEquals(1, Anime4kPlan.pick(listOf("M" to pm, "S" to ps), 0L))
+        assertEquals(1, Anime4kPlan.pick(listOf("M" to 1000L, "S" to 500L), 0L))
     }
 
     @Test
     fun pick_emptyCandidates_isNull() {
         assertNull(Anime4kPlan.pick(emptyList(), 1L))
+    }
+
+    // ---------- effectivePeak（选档看的是"分块后"，不是整页）----------
+
+    @Test
+    fun effectivePeak_usesWholePageWhenItFits() {
+        val whole = Anime4kPlan.plan(m(), 64, 64)!!
+        val cap = whole.peakBytes * 2
+        assertEquals(whole.peakBytes, Anime4kPlan.effectivePeak(whole, null, cap))
+    }
+
+    @Test
+    fun effectivePeak_fallsBackToBandPeakWhenWholePageDoesNotFit() {
+        // ★ 回归：大页面里 M 档整页峰值必然超预算，但**分块后**装得下 ——
+        //   选档必须认这个，否则分块就白做了（M 永远不会被考虑）
+        val w = 64
+        val h = 2048
+        val whole = Anime4kPlan.plan(m(), w, h)!!
+        val cap = Anime4kPlan.plan(m(), w, 256)!!.peakBytes
+        val tiling = Anime4kPlan.tiling(m(), w, h, cap)!!
+        assertTrue("整页确实装不下", whole.peakBytes > cap)
+        assertEquals(tiling.bandPeakBytes, Anime4kPlan.effectivePeak(whole, tiling, cap))
+    }
+
+    @Test
+    fun effectivePeak_isMaxWhenNeitherFits() {
+        val whole = Anime4kPlan.plan(m(), 64, 64)!!
+        assertEquals(Long.MAX_VALUE, Anime4kPlan.effectivePeak(whole, null, 1L))
+    }
+
+    @Test
+    fun effectivePeak_letsTailPageStillPickTheBetterTier() {
+        // 端到端形状：大页面 + 分块 → 起始档仍是 M（而不是退到 S）
+        val w = 64
+        val h = 2048
+        val cap = Anime4kPlan.plan(m(), w, 256)!!.peakBytes
+        val wholeM = Anime4kPlan.plan(m(), w, h)!!
+        val tilingM = Anime4kPlan.tiling(m(), w, h, cap)!!
+        val wholeS = Anime4kPlan.plan(s(), w, h)!!
+        val tilingS = Anime4kPlan.tiling(s(), w, h, cap)
+        val peaks = listOf(
+            "M" to Anime4kPlan.effectivePeak(wholeM, tilingM, cap),
+            "S" to Anime4kPlan.effectivePeak(wholeS, tilingS, cap),
+        )
+        assertEquals("分块后 M 装得下就该从 M 开始", 0, Anime4kPlan.pick(peaks, cap))
+    }
+
+    // ---------- 分块（大页面）----------
+
+    @Test
+    fun tiling_isNotNeededWhenWholePageFits() {
+        // 整页就装得下 → 返回 null（调用方照旧整页渲染）
+        val whole = Anime4kPlan.plan(s(), 64, 64)!!
+        assertNull(Anime4kPlan.tiling(s(), 64, 64, whole.peakBytes))
+        assertNull(Anime4kPlan.tiling(s(), 64, 64, whole.peakBytes * 4))
+    }
+
+    @Test
+    fun tiling_splitsTallPageIntoBandsWithinBudget() {
+        // 64×2048 的条漫页：整页装不下，按"一条 256 行"的预算切
+        val w = 64
+        val h = 2048
+        val cap = Anime4kPlan.plan(m(), w, 256)!!.peakBytes
+        val t = Anime4kPlan.tiling(m(), w, h, cap)!!
+        assertTrue("应该切成多条：${t.bands.size}", t.bands.size > 1)
+        assertTrue("每条峰值（${t.bandPeakBytes}）应在上限（$cap）内", t.bandPeakBytes <= cap)
+    }
+
+    @Test
+    fun tiling_bandsCoverEveryRowExactlyOnce() {
+        val w = 64
+        val h = 1000
+        val cap = Anime4kPlan.plan(m(), w, 200)!!.peakBytes
+        val t = Anime4kPlan.tiling(m(), w, h, cap)!!
+        assertEquals("第一条要从 0 开始", 0, t.bands.first().y0)
+        assertEquals("最后一条要盖到末尾", h, t.bands.last().y1)
+        for (i in 0 until t.bands.size - 1) {
+            assertEquals("第 $i 条与下一条之间不能有缝/重叠", t.bands[i].y1, t.bands[i + 1].y0)
+            assertTrue("每条至少要有一行有效输出", t.bands[i].y1 > t.bands[i].y0)
+        }
+    }
+
+    @Test
+    fun tiling_haloIsClampedAtImageEdges() {
+        val w = 64
+        val h = 900
+        val cap = Anime4kPlan.plan(m(), w, 200)!!.peakBytes
+        val t = Anime4kPlan.tiling(m(), w, h, cap)!!
+        assertEquals("第一条的纹理要从 0 开始（上边没有 halo）", 0, t.bands.first().texY0)
+        assertEquals("最后一条的纹理要到末尾（下边没有 halo）", h, t.bands.last().texY1)
+        for (b in t.bands) {
+            assertTrue("纹理区间要包住有效区间", b.texY0 <= b.y0 && b.texY1 >= b.y1)
+            assertTrue("halo 不该超过 ${Anime4kPlan.HALO}", b.y0 - b.texY0 <= Anime4kPlan.HALO)
+            assertTrue("halo 不该超过 ${Anime4kPlan.HALO}", b.texY1 - b.y1 <= Anime4kPlan.HALO)
+        }
+    }
+
+    @Test
+    fun tiling_haloCoversReceptiveField() {
+        // M 档是 7 层 3×3 卷积 → 感受野半径 7；halo 必须 ≥ 它，否则块边界会出现接缝
+        assertTrue("halo 要盖住感受野：${Anime4kPlan.HALO}", Anime4kPlan.HALO >= 7)
+    }
+
+    @Test
+    fun tiling_differsFromWholePageByBandsOnly() {
+        // 分块规划的峰值应当明显低于整页（否则分块没意义）
+        val w = 64
+        val h = 2048
+        val whole = Anime4kPlan.plan(m(), w, h)!!
+        val cap = Anime4kPlan.plan(m(), w, 256)!!.peakBytes
+        val t = Anime4kPlan.tiling(m(), w, h, cap)!!
+        assertTrue("分块峰值 ${t.bandPeakBytes} 应远低于整页 ${whole.peakBytes}", t.bandPeakBytes < whole.peakBytes / 2)
+    }
+
+    @Test
+    fun tiling_returnsNullWhenEvenTheSmallestBandDoesNotFit() {
+        // 页太宽：哪怕只切 1 行，峰值也超预算 → 分块救不了（调用方回落）
+        val w = 4096
+        val h = 4096
+        assertNull(Anime4kPlan.tiling(m(), w, h, 1024L))
+    }
+
+    @Test
+    fun tiling_degenerateInputs_returnNull() {
+        val cap = Anime4kPlan.plan(s(), 64, 64)!!.peakBytes
+        assertNull(Anime4kPlan.tiling(emptyList(), 64, 64, cap))
+        assertNull(Anime4kPlan.tiling(s(), 0, 64, cap))
+        assertNull(Anime4kPlan.tiling(s(), 64, 0, cap))
     }
 
     // ---------- 健壮性 ----------

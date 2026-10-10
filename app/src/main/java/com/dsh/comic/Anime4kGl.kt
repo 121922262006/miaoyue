@@ -1,6 +1,9 @@
 package com.dsh.comic
 
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Rect
 import android.opengl.EGL14
 import android.opengl.EGLConfig
 import android.opengl.EGLContext
@@ -336,6 +339,60 @@ object Anime4kGl {
                 GLES30.glDeleteTextures(ids.size, ids, 0)
             }
             if (rgba !== src) rgba.recycle()
+        }
+    }
+
+    /**
+     * **分块**跑 2×：整页的中间纹理装不下显存时，按 [tiling] 把源图切成横条，
+     * 每条多带 [Anime4kPlan.HALO] 像素的邻域跑一遍完整网络，只取**内部**拼进输出。
+     *
+     * 为什么结果与整页渲染**逐像素一致**：HALO = 8 ≥ 感受野半径 7（7 层 3×3 卷积），
+     * 块内部每个像素看到的输入与整页时完全一样；halo 那一圈会因 CLAMP_TO_EDGE 而不准，我们不要它。
+     *
+     * @return 失败返回 null（调用方回落）；与 [upscale2x] 共用同一套已编译程序与 GL 线程
+     */
+    fun upscale2xTiled(
+        src: Bitmap,
+        passes: List<Anime4kShader.Pass>,
+        tiling: Anime4kPlan.Tiling,
+    ): Bitmap? {
+        if (src.isRecycled || tiling.bands.isEmpty()) return null
+        val outW = src.width * 2
+        val outH = src.height * 2
+        val out = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+        // 1:1 搬运，关掉滤波/抗锯齿（端口一开就可能被"平滑"出接缝）
+        val paint = Paint().apply {
+            isFilterBitmap = false
+            isAntiAlias = false
+            isDither = false
+        }
+        try {
+            for (band in tiling.bands) {
+                val crop = Bitmap.createBitmap(src, 0, band.texY0, src.width, band.texH)
+                val plan = Anime4kPlan.plan(passes, src.width, band.texH)
+                if (plan == null) {
+                    if (crop !== src) crop.recycle()
+                    out.recycle()
+                    return null
+                }
+                val part = upscale2x(crop, plan)
+                if (crop !== src) crop.recycle()
+                if (part == null) {
+                    out.recycle()
+                    return null
+                }
+                // part 是 2W × 2*texH；其中对应源 [y0, y1) 的那段是 [2*(y0-texY0), 2*(y1-texY0))
+                val srcRect = Rect(0, 2 * (band.y0 - band.texY0), outW, 2 * (band.y1 - band.texY0))
+                val dstRect = Rect(0, 2 * band.y0, outW, 2 * band.y1)
+                canvas.drawBitmap(part, srcRect, dstRect, paint)
+                part.recycle()
+            }
+            return out
+        } catch (t: Throwable) {
+            android.util.Log.w(TAG, "分块渲染失败：${t.message}")
+            out.recycle()
+            return null
         }
     }
 

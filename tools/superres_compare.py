@@ -35,8 +35,32 @@ def page_box(w, h):
     return (0, int(h * 0.08), w, int(h * 0.85))
 
 
+def pixel_diff(a_path, b_path):
+    """逐像素对比两张截图（验证"分块渲染 = 整页渲染"用）。
+
+    有接缝时会在**固定间隔的行**上出现明显差异；逐像素一致则说明分块的 halo 够用。
+    """
+    a = np.asarray(Image.open(a_path).convert('RGB'), dtype=np.int16)
+    b = np.asarray(Image.open(b_path).convert('RGB'), dtype=np.int16)
+    if a.shape != b.shape:
+        print('尺寸不同：%s vs %s' % (a.shape, b.shape))
+        return
+    d = np.abs(a - b).max(axis=2)                      # 每像素取通道差的最大值
+    print('逐像素差：均值 %.4f  最大 %d  完全相同的像素 %.2f%%'
+          % (d.mean(), d.max(), (d == 0).mean() * 100))
+    rows = d.mean(axis=1)
+    worst = np.argsort(rows)[::-1][:6]
+    print('差异最大的行：' + ', '.join('y=%d(%.2f)' % (int(y), rows[y]) for y in sorted(worst)))
+    cols = d.mean(axis=0)
+    print('差异最大的列：' + ', '.join('x=%d(%.2f)' % (int(x), cols[x])
+                                  for x in sorted(np.argsort(cols)[::-1][:3])))
+
+
 def main():
     on, off, out = sys.argv[1], sys.argv[2], sys.argv[3]
+    if len(sys.argv) > 4 and sys.argv[4] == 'pixel':
+        pixel_diff(on, off)
+        return
     W, H = Image.open(on).size
     box = page_box(W, H)
     a = gray(on, box)

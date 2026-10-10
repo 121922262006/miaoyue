@@ -69,41 +69,86 @@ object Anime4kUpscaler {
     /** 显存预算（字节）。见 [SuperRes.gpuTextureBudget]。 */
     private fun budget(): Long = SuperRes.gpuTextureBudget(Runtime.getRuntime().maxMemory())
 
+    /** 一档的三种可能：整页能跑 / 整页跑不动但能分块跑 / 都跑不动。 */
+    private class TierPlan(
+        val name: String,
+        val passes: List<Anime4kShader.Pass>,
+        val whole: Anime4kPlan.Plan,
+        val tiling: Anime4kPlan.Tiling?,
+    )
+
     /**
      * 2× 放大。**失败返回 null**（调用方回落 CPU 路径）。
      *
-     * 选档 → 从该档**逐个往下试**：M 档可能因为显存/驱动在运行时失败，
-     * 那时要退到 S，而不是直接掉到 CPU —— "多了 M 档反而比之前差"是不能接受的。
+     * 两件事一起决定：
+     * - **选档**：装得下就用更清晰的 M；装不下退 S；都装不下也照样跑最省的那档
+     *   （那是加 M 档之前的既有行为，不能因为多了新档反而变差）。
+     * - **分块**：整页的中间纹理装不下显存时（大页面），改成横条渲染 —— 每条多带 8 像素邻域，
+     *   块内部结果与整页**逐像素一致**，而峰值显存只看**一条**的高度。
+     *
+     * 逐档往下试：某档可能在运行时失败（显存/驱动），那就退下一档，而不是直接掉到 CPU。
      */
     fun upscale2x(ctx: Context, src: Bitmap): Bitmap? {
-        val candidates = ArrayList<Pair<String, Anime4kPlan.Plan>>(TIERS.size)
-        for ((name, asset) in TIERS) {
-            val p = Anime4kPlan.plan(passes(ctx, asset), src.width, src.height) ?: continue
-            candidates.add(name to p)
-        }
-        if (candidates.isEmpty()) return null
-
         val cap = budget()
-        val start = Anime4kPlan.pick(candidates, cap) ?: return null
-        val top = candidates.first()
-        for (i in start until candidates.size) {
-            val (tier, plan) = candidates[i]
+        val tiers = ArrayList<TierPlan>(TIERS.size)
+        for ((name, asset) in TIERS) {
+            val p = passes(ctx, asset)
+            val whole = Anime4kPlan.plan(p, src.width, src.height) ?: continue
+            // 整页装得下就不用算分块（省一次规划）
+            val tiling = if (whole.peakBytes <= cap) null
+            else Anime4kPlan.tiling(p, src.width, src.height, cap)
+            tiers.add(TierPlan(name, p, whole, tiling))
+        }
+        if (tiers.isEmpty()) return null
+
+        val start = Anime4kPlan.pick(
+            tiers.map { it.name to Anime4kPlan.effectivePeak(it.whole, it.tiling, cap) }, cap
+        ) ?: return null
+        val top = tiers.first()
+        for (i in start until tiers.size) {
+            val t = tiers[i]
             // 把"为什么不是首档"写清楚，否则看着像"接错了档"。
             // ⚠ 两种原因要分开说：**预算不够（一开始就跳过）** 与 **上一档跑挂了（运行期降级）** ——
             //   曾经两种情况都写成"超出预算"，于是 M 明明装得下却临时失败时，日志会冤枉预算（误导排查）。
             val note = when {
-                top.first == tier -> ""
-                i == start -> "（${top.first} 档峰值 ${Anime4kPlan.mb(top.second.peakBytes)} 超出预算 ${Anime4kPlan.mb(cap)}）"
-                else -> "（${candidates[i - 1].first} 档执行失败后降级）"
+                top.name == t.name -> ""
+                i == start -> {
+                    val peak = Anime4kPlan.effectivePeak(top.whole, top.tiling, cap)
+                    val how = if (top.tiling != null) "分块后峰值" else "峰值"
+                    val shown = if (peak == Long.MAX_VALUE) "怎么分块都装不下" else "$how ${Anime4kPlan.mb(peak)}"
+                    "（${top.name} 档$shown，超出预算 ${Anime4kPlan.mb(cap)}）"
+                }
+                else -> "（${tiers[i - 1].name} 档执行失败后降级）"
             }
-            android.util.Log.i(
-                "Anime4k",
-                "档位 $tier：${src.width}x${src.height} → ${plan.outW}x${plan.outH}，" +
-                    "${plan.passCount} 个 pass，峰值显存 ${Anime4kPlan.mb(plan.peakBytes)}$note"
-            )
-            val out = Anime4kGl.upscale2x(src, plan)
-            if (out != null) return out
-            android.util.Log.w("Anime4k", "档位 $tier 执行失败，降级重试")
+            val size = "${src.width}x${src.height} → ${t.whole.outW}x${t.whole.outH}"
+
+            if (t.whole.peakBytes <= cap) {
+                android.util.Log.i(
+                    "Anime4k",
+                    "档位 ${t.name}：$size，${t.whole.passCount} 个 pass，峰值显存 ${Anime4kPlan.mb(t.whole.peakBytes)}$note"
+                )
+                val out = Anime4kGl.upscale2x(src, t.whole)
+                if (out != null) return out
+            } else if (t.tiling != null) {
+                android.util.Log.i(
+                    "Anime4k",
+                    "档位 ${t.name}（分块 ${t.tiling.bands.size} 块，每块带 ${t.tiling.halo} 像素重叠）：$size，" +
+                        "整页峰值 ${Anime4kPlan.mb(t.whole.peakBytes)} 超出预算 ${Anime4kPlan.mb(cap)}，" +
+                        "分块后峰值 ${Anime4kPlan.mb(t.tiling.bandPeakBytes)}$note"
+                )
+                val out = Anime4kGl.upscale2xTiled(src, t.passes, t.tiling)
+                if (out != null) return out
+            } else if (i == tiers.lastIndex) {
+                // 连分块都放不下（页太宽/预算太小）：仍按整页试一次 —— 既有行为，不能因为加了分块反而变差
+                android.util.Log.i(
+                    "Anime4k",
+                    "档位 ${t.name}：$size，${t.whole.passCount} 个 pass，峰值显存 ${Anime4kPlan.mb(t.whole.peakBytes)}" +
+                        "（超预算 ${Anime4kPlan.mb(cap)} 且无法再分块，仍按整页跑）$note"
+                )
+                val out = Anime4kGl.upscale2x(src, t.whole)
+                if (out != null) return out
+            }
+            android.util.Log.w("Anime4k", "档位 ${t.name} 执行失败，降级重试")
         }
         return null
     }
