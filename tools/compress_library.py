@@ -119,10 +119,21 @@ def read_pages(path: str):
 
 
 def encode_page(data: bytes, fmt: str, quality: int, max_width: int):
-    """把一页重编码；返回 (新字节, 宽, 高)。fmt=copy 时原样返回。"""
+    """把一页重编码；返回 (新字节, 宽, 高, 说明)。
+
+    ★ 三条"别毁数据/别无意义"的规矩：
+    1. **动图（多帧 GIF/WebP）原样保留** —— 只取第一帧会把其余帧**静默丢掉**。
+       实测踩过：某本 89 页是 360×480 的多帧 GIF，每页 4.8 MB，转码后"省 99.5%"，
+       其实是把动画帧全删了。
+    2. **转完更大就用原来的**（已经压得很狠的页再编码只会更长）。
+    3. 关掉 alpha/调色板时统一走 RGB（顺带丢掉 EXIF）。
+    """
     if fmt == 'copy':
-        return data, 0, 0
+        return data, 0, 0, 'copy'
     with Image.open(io.BytesIO(data)) as im:
+        frames = getattr(im, 'n_frames', 1)
+        if frames > 1:
+            return data, im.size[0], im.size[1], 'animated-keep'
         im.load()
         w, h = im.size
         if max_width and w > max_width:
@@ -130,7 +141,7 @@ def encode_page(data: bytes, fmt: str, quality: int, max_width: int):
             im = im.resize((max_width, nh), Image.LANCZOS)
             w, h = im.size
         if im.mode not in ('RGB', 'L'):
-            im = im.convert('RGB')       # 去掉 alpha/调色板（顺带丢掉 EXIF）
+            im = im.convert('RGB')
         buf = io.BytesIO()
         if fmt == 'webp':
             im.save(buf, 'WEBP', quality=quality, method=4)
@@ -140,7 +151,10 @@ def encode_page(data: bytes, fmt: str, quality: int, max_width: int):
             im.save(buf, 'PNG', optimize=True)
         else:
             raise ValueError('未知格式 ' + fmt)
-        return buf.getvalue(), w, h
+        out = buf.getvalue()
+        if len(out) >= len(data):
+            return data, w, h, 'kept-original'      # 转完更大 → 退回原字节
+        return out, w, h, 'encoded'
 
 
 def psnr_of(a: bytes, b: bytes):
@@ -163,7 +177,8 @@ def process_book(job):
     out_path = os.path.join(out_dir, title + '.cbz')
     t0 = time.time()
     res = {'title': title, 'src': src, 'out': out_path, 'ok': False, 'pages': 0,
-           'src_bytes': 0, 'out_bytes': 0, 'psnr': [], 'error': None, 'skipped': False}
+           'src_bytes': 0, 'out_bytes': 0, 'skipped': False, 'skippedPages': 0,
+           'psnr': [], 'error': None}
     try:
         if os.path.exists(out_path) and not force:
             res['ok'] = True
@@ -180,13 +195,15 @@ def process_book(job):
         os.makedirs(out_dir, exist_ok=True)
         with zipfile.ZipFile(tmp, 'w', zipfile.ZIP_STORED) as z:
             for i, (name, data) in enumerate(pages, 1):
-                new, w, h = encode_page(data, fmt, quality, max_width)
-                ext = 'webp' if fmt == 'webp' else ('jpg' if fmt == 'jpeg' else
-                                                    ('png' if fmt == 'png' else
-                                                     os.path.splitext(name)[1].lstrip('.').lower() or 'jpg'))
+                new, w, h, how = encode_page(data, fmt, quality, max_width)
+                if how in ('animated-keep', 'kept-original'):
+                    res['skippedPages'] += 1
+                    ext = os.path.splitext(name)[1].lstrip('.').lower() or 'gif'
+                else:
+                    ext = {'webp': 'webp', 'jpeg': 'jpg', 'png': 'png'}.get(fmt, 'jpg')
                 z.writestr('%05d.%s' % (i, ext), new)
                 res['out_bytes'] += len(new)
-                if psnr_n and i <= psnr_n and fmt != 'copy':
+                if psnr_n and i <= psnr_n and how == 'encoded':
                     v = psnr_of(data, new)
                     if v is not None:
                         res['psnr'].append(round(v, 2))
@@ -283,9 +300,10 @@ def main():
             extra = '' if r['ok'] else ('  ' + str(r['error']))
             if not r['skipped']:
                 ratio = (1 - r['out_bytes'] / max(1, r['src_bytes'])) * 100
-                print('[%4d/%d] %s %-40s %s → %s (%+.1f%%)%s'
+                skip_note = ('  跳过 %d 页（动图/转完更大）' % r['skippedPages']) if r['skippedPages'] else ''
+                print('[%4d/%d] %s %-40s %s → %s (%+.1f%%)%s%s'
                       % (i, len(jobs), flag, r['title'][:40], human(r['src_bytes']),
-                         human(r['out_bytes']), -ratio, extra))
+                         human(r['out_bytes']), -ratio, extra, skip_note))
             else:
                 print('[%4d/%d] 跳过（已有产物） %s' % (i, len(jobs), r['title'][:40]))
 
@@ -298,6 +316,9 @@ def main():
           % (len(ok), len(bad), len(results) - len(ok) - len(bad), time.time() - t0))
     if before:
         print('  源 %s → 产物 %s，**省 %.1f%%**' % (human(before), human(after), (1 - after / before) * 100))
+    skip_pages = sum(r['skippedPages'] for r in results)
+    if skip_pages:
+        print('  跳过 %d 页（动图原样保留 / 转完更大就退回原字节）' % skip_pages)
     psnrs = [v for r in ok for v in r['psnr']]
     if psnrs:
         print('  抽样 PSNR：最低 %.2f / 平均 %.2f dB（>40 基本看不出差别）'

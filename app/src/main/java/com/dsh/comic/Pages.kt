@@ -638,6 +638,59 @@ object Pages {
                 a.flash("已清空漫画离线副本，释放 ${fmt(freed)}")
             }
         })
+        // ---------- 压缩离线副本（转 WebP，省空间）----------
+        //  为什么放在手机上做：弱机（4GB/Android 9）不支持 USB 调试，电脑压好也推不进去；
+        //  而这些页本来就在手机上。判据与安全约定见 ComicCompress / ComicCompressor。
+        run {
+            val compressing = ComicCompressor.isRunning()
+            val scan = if (compressing) null else runCatching { ComicCompressor.scan(a) }.getOrNull()
+            box.addView(
+                UiKit.rowAction(a, R.drawable.ic_cache,
+                    if (compressing) "压缩离线副本（进行中）" else "压缩离线副本（转 WebP）",
+                    when {
+                        compressing -> "点一下停止（已压的保留，下次继续）"
+                        scan == null -> "点一下开始"
+                        else -> scan.text()
+                    }) {
+                    if (ComicCompressor.isRunning()) {
+                        ComicCompressor.cancel()
+                        a.flash("正在停止…（当前这页压完就停，已压的保留）")
+                        return@rowAction
+                    }
+                    val s = scan ?: return@rowAction
+                    if (s.compressiblePages == 0) {
+                        Feedback.info(a, s.text(), 24)
+                        return@rowAction
+                    }
+                    confirmClear(
+                        a, "压缩离线副本？",
+                        "将把 ${s.compressiblePages} 页重编码为 WebP（质量 ${ComicCompress.QUALITY}），" +
+                            "预计省 ${fmt(s.estimatedSaving)}。\n\n" +
+                            "· 只动**喵阅自己的离线副本**，皮皮喵的原始下载、原漫画文件都不受影响；\n" +
+                            "· 动图（GIF）与已压过的页会跳过；转完更大的页保留原样；\n" +
+                            "· 用的是原子替换，中途没电/退出也不会留下坏页；\n" +
+                            "· 压完可以继续用 App，随时能停，下次接着压。",
+                        "开始压缩"
+                    ) {
+                        val loading = Feedback.loading(a, "准备中…")
+                        QueueScope.app.launch {
+                            val rep = ComicCompressor.run(a) { done, total, saved ->
+                                a.runOnUiThread {
+                                    runCatching {
+                                        loading.setText("压缩中 $done / $total\n已省 ${fmt(saved)}")
+                                    }
+                                }
+                            }
+                            a.runOnUiThread {
+                                runCatching { loading.dismiss() }
+                                buildCache(a, box)
+                                a.refreshShelf()
+                                Feedback.ok(a, rep.text(), 24)
+                            }
+                        }
+                    }
+                })
+        }
         // ---------- 离线缓存上限 ----------
         val limitMb = Prefs.cacheLimitMb(a)
         val usedBytes = ComicCache.bytes(a)

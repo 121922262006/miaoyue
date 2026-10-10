@@ -93,6 +93,19 @@ object ComicCache {
     }
 
     /**
+     * 更新某条的**体积**（离线副本压缩之后要用）。
+     *
+     * 为什么必须更新：缓存页显示的"已下载到本地 N 本 · X"是索引里 `bytes` 求和，
+     * 页面被压小之后不改索引，用户会看到"明明压了、占用却没变"，以为功能没生效。
+     */
+    @Synchronized
+    fun updateBytes(ctx: Context, id: String, bytes: Long) {
+        val cur = list(ctx)
+        if (cur.none { it.id == id }) return
+        saveIndex(ctx, cur.map { if (it.id == id) it.copy(bytes = bytes) else it })
+    }
+
+    /**
      * 整体替换索引（备份恢复用）。
      *
      * 与逐条 register* 的区别：这里是「快照覆盖」语义，调用方负责过滤掉文件已不存在的条目。
