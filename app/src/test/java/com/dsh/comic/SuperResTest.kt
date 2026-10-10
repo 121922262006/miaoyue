@@ -21,13 +21,14 @@ class SuperResTest {
         assertEquals(0, SuperRes.LEVEL_OFF)
         assertEquals(1, SuperRes.LEVEL_SHARPEN)
         assertEquals(2, SuperRes.LEVEL_ENHANCE)
+        assertEquals(3, SuperRes.LEVEL_GPU)
     }
 
     @Test
     fun labels_matchLevelsCount() {
         // 设置面板用 LABELS[档位] 显示当前值，数量必须对得上，否则越界闪退
         assertEquals(SuperRes.LEVELS.size, SuperRes.LABELS.size)
-        assertEquals(3, SuperRes.LABELS.size)
+        assertEquals(4, SuperRes.LABELS.size)
     }
 
     @Test
@@ -35,9 +36,51 @@ class SuperResTest {
         assertEquals("关", SuperRes.labelOf(SuperRes.LEVEL_OFF))
         assertEquals("锐化（省电）", SuperRes.labelOf(SuperRes.LEVEL_SHARPEN))
         assertEquals("增强（更清晰）", SuperRes.labelOf(SuperRes.LEVEL_ENHANCE))
+        assertEquals("AI 超分（GPU·最清晰）", SuperRes.labelOf(SuperRes.LEVEL_GPU))
         // 越界（老数据/脏数据）不能让设置页崩
         assertEquals("关", SuperRes.labelOf(-1))
         assertEquals("关", SuperRes.labelOf(99))
+    }
+
+    // ---------- GPU（AI 超分）档 ----------
+
+    @Test
+    fun isGpuLevel_onlyForGpuTier() {
+        assertTrue(SuperRes.isGpuLevel(SuperRes.LEVEL_GPU))
+        assertFalse(SuperRes.isGpuLevel(SuperRes.LEVEL_ENHANCE))
+        assertFalse(SuperRes.isGpuLevel(SuperRes.LEVEL_OFF))
+    }
+
+    @Test
+    fun gpuTier_needsHigherGainThanCpuTiers() {
+        // Anime4K 是固定 2x 放大器：倍率 1.0 时跑一趟纯属浪费
+        assertTrue(
+            "GPU 档的最小倍率应高于 CPU 档",
+            SuperRes.minGainFor(SuperRes.LEVEL_GPU) > SuperRes.minGainFor(SuperRes.LEVEL_ENHANCE)
+        )
+        assertEquals(1.5f, SuperRes.minGainFor(SuperRes.LEVEL_GPU), 0.001f)
+    }
+
+    @Test
+    fun gpuTier_notTriggeredAtGainOne() {
+        // 这是 GPU 档与 CPU 档的关键差别：gain=1.0 时 CPU 档会跑，GPU 档不该跑
+        assertTrue(SuperRes.shouldApplyForScale(1f, SuperRes.LEVEL_ENHANCE))
+        assertFalse(SuperRes.shouldApplyForScale(1f, SuperRes.LEVEL_GPU))
+    }
+
+    @Test
+    fun gpuTier_triggeredWhenReallyUpscaling() {
+        assertTrue(SuperRes.shouldApplyForScale(1.6f, SuperRes.LEVEL_GPU))
+        assertTrue(SuperRes.shouldApplyForScale(3.2f, SuperRes.LEVEL_GPU))
+    }
+
+    @Test
+    fun gpuTier_hasNoCpuSharpenParams() {
+        // GPU 档的放大交给 CNN，不该再叠一层 CPU 锐化
+        assertEquals(0f, SuperRes.sharpenStrength(SuperRes.LEVEL_GPU), 0.0001f)
+        assertEquals(0, SuperRes.sampleRadius(SuperRes.LEVEL_GPU))
+        assertEquals(0, SuperRes.haloSlack(SuperRes.LEVEL_GPU))
+        assertFalse(SuperRes.edgeAdaptive(SuperRes.LEVEL_GPU))
     }
 
     @Test

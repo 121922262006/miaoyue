@@ -37,15 +37,41 @@ object SuperRes {
     /** 档位：增强（GPU 边缘自适应放大，Anime4K 风格；开销中等）。 */
     const val LEVEL_ENHANCE = 2
 
+    /**
+     * 档位：**AI 超分（GPU）** —— 跑 Anime4K 的动漫专用 CNN（18 KB 着色器）。
+     *
+     * 与前三档的本质区别：前三档都是**锐化**（只拉强已有边缘对比），
+     * 这一档是**真的重建**（CNN 会"猜"出丢失的细节）。
+     * 实测同一张漫画线稿 2× 放大：本档 26.57 dB，比双线性高 4.3 dB，
+     * 也反超 8 MB 的通用 transformer（24.96 dB）—— 详见 `docs/research/07-*.md`。
+     *
+     * 代价：需要 GPU（GLES 3.0 + 可渲染的 RGBA16F）；不可用时自动回落到 [LEVEL_ENHANCE]。
+     */
+    const val LEVEL_GPU = 3
+
     /** 设置面板与 Prefs 共用的档位数与默认值。 */
-    val LEVELS = intArrayOf(LEVEL_OFF, LEVEL_SHARPEN, LEVEL_ENHANCE)
+    val LEVELS = intArrayOf(LEVEL_OFF, LEVEL_SHARPEN, LEVEL_ENHANCE, LEVEL_GPU)
     const val DEFAULT_LEVEL = LEVEL_OFF
 
     /** 文案（设置面板选项行）。顺序与 [LEVELS] 一一对应。 */
-    val LABELS = arrayOf("关", "锐化（省电）", "增强（更清晰）")
+    val LABELS = arrayOf("关", "锐化（省电）", "增强（更清晰）", "AI 超分（GPU·最清晰）")
 
     /** 档位 → 文案；越界回落到「关」。 */
     fun labelOf(level: Int): String = LABELS.getOrElse(level) { LABELS[LEVEL_OFF] }
+
+    /** 是不是走 GPU 的 AI 超分档。 */
+    fun isGpuLevel(level: Int): Boolean = level == LEVEL_GPU
+
+    /**
+     * 各档触发超分所需的**最小显示倍率**。
+     *
+     * [LEVEL_GPU] 用 1.5 而不是 0.95：Anime4K 的 CNN 是**固定 2× 放大器**，
+     * 倍率只有 1.1 时跑一趟纯属浪费（还会为了 2× 的结果多做一次无谓的显存与带宽开销）。
+     */
+    fun minGainFor(level: Int): Float = if (level == LEVEL_GPU) GPU_MIN_GAIN else MIN_GAIN
+
+    /** GPU 档的最小触发倍率。 */
+    const val GPU_MIN_GAIN = 1.5f
 
     /**
      * 锐化强度（0f = 不锐化）。值越大边缘越"硬"，但也越容易起白边（halo）。
@@ -135,7 +161,7 @@ object SuperRes {
     fun shouldApplyForScale(gain: Float, level: Int): Boolean {
         if (level == LEVEL_OFF) return false
         if (!gain.isFinite() || gain <= 0f) return false
-        return gain >= MIN_GAIN
+        return gain >= minGainFor(level)
     }
 
     /**

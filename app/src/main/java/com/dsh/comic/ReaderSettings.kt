@@ -165,7 +165,7 @@ object ReaderSettings {
             notify()
         })
         // 画质增强（超分）：修「放大发虚」。只在画面被放得比原图还大时才真正跑（见 SuperRes）
-        box.addView(rowChoice(ctx, "画质增强（超分）", SuperRes.labelOf(Prefs.superResLevel(ctx)), SuperRes.LABELS) { idx ->
+        box.addView(rowChoice(ctx, "画质增强（超分）", superResLabel(ctx), SuperRes.LABELS) { idx ->
             Prefs.setSuperResLevel(ctx, SuperRes.LEVELS[idx])
             notify()
         })
@@ -277,6 +277,21 @@ object ReaderSettings {
 
     private val RES = arrayOf("省流量", "默认", "高清", "原图")
     fun resLabel(ctx: Activity) = RES.getOrElse(Prefs.resolution(ctx)) { "默认" }
+
+    /**
+     * 超分档位的当前值文案。
+     *
+     * 选了 GPU 档但本机不支持时要说清楚 —— 否则用户会以为"开了没效果"。
+     * 用**非阻塞**的 [Anime4kGl.isSupportedCached]：UI 线程不能去等 GL 初始化。
+     * 返回 null（还没探测过）时按"可用"显示，别误导。
+     */
+    fun superResLabel(ctx: Activity): String {
+        val lv = Prefs.superResLevel(ctx)
+        val base = SuperRes.labelOf(lv)
+        return if (SuperRes.isGpuLevel(lv) && Anime4kGl.isSupportedCached() == false) {
+            "$base（本机不可用，自动用增强）"
+        } else base
+    }
 
     fun preloadLabel(ctx: Activity): String {
         val p = Prefs.preloadPages(ctx)

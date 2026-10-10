@@ -60,14 +60,18 @@ object SuperResRenderer {
     data class Enhanced(val bitmap: Bitmap, val scale: Float)
 
     /**
-     * 同步增强一张位图：先按 [gain] 重采样到显示分辨率，再锐化。
+     * 同步增强一张位图。
+     *
+     * - [SuperRes.LEVEL_GPU]：走 GPU 的 Anime4K CNN（**真的重建细节**）；
+     *   设备不支持 / 任何一步失败 → **自动回落到 CPU 的增强档**，绝不让画面变差或空白。
+     * - 其余档位：先按 [gain] 重采样到显示分辨率，再锐化（CPU）。
      *
      * 档位为关 / 尺寸过小 / 超过 [maxPixels] 时**原样返回入参**（`scale = 1f`）。
      *
-     * ⚠ 调用方需自行保证在后台线程执行（CPU 密集）。
+     * ⚠ 调用方需自行保证在后台线程执行（CPU 密集 + GPU 同步等待）。
      * ⚠ 返回值可能与入参是**同一个对象**（未做处理时），调用方据此判断要不要 recycle 原图。
      */
-    fun enhance(src: Bitmap, level: Int, gain: Float): Enhanced {
+    fun enhance(ctx: android.content.Context, src: Bitmap, level: Int, gain: Float): Enhanced {
         if (level == SuperRes.LEVEL_OFF) return Enhanced(src, 1f)
         val sw = src.width
         val sh = src.height
@@ -80,28 +84,71 @@ object SuperResRenderer {
             return Enhanced(src, 1f)
         }
 
-        return try {
-            val k = SuperRes.upscaleFor(sw, sh, gain, cap)
-            val dw = (sw * k).toInt().coerceAtLeast(1)
-            val dh = (sh * k).toInt().coerceAtLeast(1)
+        // GPU 档：先试 AI 超分，失败就落到 CPU 的增强档（而不是直接放弃）
+        if (SuperRes.isGpuLevel(level)) {
+            val gpu = runCatching { enhanceGpu(ctx, src, gain, cap) }.getOrNull()
+            if (gpu != null) return gpu
+            android.util.Log.i("SuperRes", "GPU 超分不可用，回落 CPU 增强档")
+            return enhanceCpu(src, SuperRes.LEVEL_ENHANCE, gain, cap)
+        }
+        return enhanceCpu(src, level, gain, cap)
+    }
 
-            // 就地锐化：只需要「一个像素数组 + 一张结果位图」，
-            // 不像第一版那样还要多一份输出数组（见 SuperResFilter 类注释的内存账）。
-            var px = IntArray(sw * sh)
-            src.getPixels(px, 0, sw, 0, 0, sw, sh)
+    /**
+     * GPU 路径：反复跑 Anime4K（固定 2×）直到覆盖所需倍率。
+     *
+     * 为什么可以"多跑几轮"：CNN 是 2× 的，目标倍率 3.2 时跑两轮得到 4×，
+     * 交给绘制矩阵按 `1/4` 补偿即可 —— 视觉上仍是 3.2×，不需要额外做一次精确缩放。
+     */
+    private fun enhanceGpu(
+        ctx: android.content.Context,
+        src: Bitmap,
+        gain: Float,
+        cap: Int,
+    ): Enhanced? {
+        if (!Anime4kUpscaler.isAvailable(ctx)) return null
+        val target = minOf(gain, SuperRes.MAX_UPSCALE)
+        var cur: Bitmap = src
+        var scale = 1f
+        while (scale < target) {
+            val next = Anime4kUpscaler.upscale2x(ctx, cur) ?: return null
+            if (cur !== src) cur.recycle()
+            cur = next
+            scale *= 2f
+            // 输出像素上限：超了就放弃（宁可回落，也不要 OOM）
+            if (cur.width.toLong() * cur.height.toLong() > cap) {
+                cur.recycle()
+                return null
+            }
+        }
+        return if (cur === src) null else {
+            android.util.Log.i(
+                "SuperRes",
+                "GPU 超分: ${src.width}x${src.height} -> ${cur.width}x${cur.height} (x$scale)"
+            )
+            Enhanced(cur, scale)
+        }
+    }
+
+    /** CPU 路径：先重采样到显示分辨率，再锐化。 */
+    private fun enhanceCpu(src: Bitmap, level: Int, gain: Float, cap: Int): Enhanced {
+        return try {
+            val k = SuperRes.upscaleFor(src.width, src.height, gain, cap)
+            val dw = (src.width * k).toInt().coerceAtLeast(1)
+            val dh = (src.height * k).toInt().coerceAtLeast(1)
+
+            var px = IntArray(src.width * src.height)
+            src.getPixels(px, 0, src.width, 0, 0, src.width, src.height)
 
             if (k > 1f) {
-                // 重采样出更大的数组；原数组立刻失去引用，交给 GC
-                px = Resample.resize(px, sw, sh, dw, dh)
+                px = Resample.resize(px, src.width, src.height, dw, dh)
             }
 
             if (!SuperResFilter.enhanceInPlace(px, dw, dh, level)) {
-                // 档位等价于关：算法没动。但若已经重采样过，放大后的图本身也更清晰，直接用
                 return if (k > 1f) Enhanced(toBitmap(px, dw, dh), k) else Enhanced(src, 1f)
             }
             Enhanced(toBitmap(px, dw, dh), k)
         } catch (t: Throwable) {
-            // 增强失败绝不能影响"能不能看"：退回原图
             android.util.Log.w("SuperRes", "增强失败，退回原图: ${t.message}")
             Enhanced(src, 1f)
         }

@@ -216,7 +216,11 @@ class ZoomImageView @JvmOverloads constructor(
             "提交增强: ${src.width}x${src.height} level=$lvl gain=$gain"
         )
         SuperResRenderer.submit {
-            val result = runCatching { SuperResRenderer.enhance(src, lvl, gain) }.getOrNull()
+            // 用 applicationContext：增强是异步的，别把 Activity 带进后台线程
+            val appCtx = context.applicationContext
+            val result = runCatching {
+                SuperResRenderer.enhance(appCtx, src, lvl, gain)
+            }.getOrNull()
             post {
                 val sameLevel = superResLevel == lvl
                 // 只有"档位没变"才记「已尝试」；变了的话新档位还得重新试
