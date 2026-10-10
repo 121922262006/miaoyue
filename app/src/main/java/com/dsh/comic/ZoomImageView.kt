@@ -104,6 +104,9 @@ class ZoomImageView @JvmOverloads constructor(
 
     private val matrix = Matrix()
     private val fitMatrix = Matrix()
+
+    /** 绘制增强图时用的临时矩阵（复用，避免每帧 new）。见 [onDraw]。 */
+    private val tmpMatrix = Matrix()
     private val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
 
     /**
@@ -136,8 +139,19 @@ class ZoomImageView @JvmOverloads constructor(
             invalidate()
         }
 
-    /** 已算好的增强图（与 [bitmap] 同尺寸，仅内容更锐）。null = 还没算或不需要。 */
+    /**
+     * 已算好的增强图。null = 还没算或不需要。
+     *
+     * ⚠ 它**不一定与 [bitmap] 同尺寸**：增强是「先放大到显示分辨率、再锐化」，
+     * 所以放大倍率 >1 时这张图更大。绘制时要用 [enhanceScale] 补偿矩阵（见 [onDraw]）。
+     */
     private var enhanced: Bitmap? = null
+
+    /**
+     * [enhanced] 是按几倍放大算出来的（1f = 与源图同尺寸）。
+     * 用来把绘制矩阵反向缩放，保证"换了张更大的图"不会让画面尺寸跳动。
+     */
+    private var enhanceScale = 1f
 
     /**
      * 「现在该不该提交一次后台增强」的状态机。
@@ -158,6 +172,7 @@ class ZoomImageView @JvmOverloads constructor(
     private fun invalidateEnhanced() {
         val e = enhanced
         enhanced = null
+        enhanceScale = 1f
         enhanceGate.reset()
         if (e != null && e !== bitmap && !e.isRecycled) e.recycle()
     }
@@ -172,30 +187,47 @@ class ZoomImageView @JvmOverloads constructor(
      *
      * 判定用 [SuperRes.shouldApplyForScale]（纯函数、有单测）：喂进去的是**当前绘制倍率**，
      * 而不是"控件尺寸 ÷ 位图尺寸"——后者在宽页拆分/纵切下并不等于真实放大倍率。
+     *
+     * 另外还要判断"已有的增强图对这个倍率还合不合适"：增强是按**当时的倍率**算的，
+     * 用户从 1× 捏到 3× 后，那张按 1× 锐化的图频率就不对了，得重算。
      */
     private fun ensureEnhanced() {
         val src = bitmap ?: return
         if (src.isRecycled) return
-        if (!enhanceGate.canSubmit(superResLevel, curScale, enhanced != null)) return
+
+        val ratio = if (enhanceScale > 0f) curScale / enhanceScale else 1f
+        val resultStillFits = enhanced != null &&
+            ratio <= REEHNANCE_RATIO && ratio >= 1f / REEHNANCE_RATIO
+
+        if (enhanced != null && !resultStillFits) {
+            // 倍率变化太大：允许重算。**不丢弃**当前增强图 —— 继续显示，等新结果到了再换，
+            // 否则用户会看到画面先变糊再变清。
+            // 手势进行中不重算（捏合时倍率每帧都变，否则会把执行器队列刷满）。
+            if (!scaleDetector.isInProgress) enhanceGate.allowRetry()
+        }
+
+        if (!enhanceGate.canSubmit(superResLevel, curScale, resultStillFits)) return
 
         enhanceGate.markSubmitted()
         val lvl = superResLevel
+        val gain = curScale
         android.util.Log.i(
             "SuperRes",
-            "提交增强: ${src.width}x${src.height} level=$lvl scale=$curScale"
+            "提交增强: ${src.width}x${src.height} level=$lvl gain=$gain"
         )
         SuperResRenderer.submit {
-            val result = runCatching { SuperResRenderer.enhance(src, lvl) }.getOrNull()
+            val result = runCatching { SuperResRenderer.enhance(src, lvl, gain) }.getOrNull()
             post {
                 val sameLevel = superResLevel == lvl
                 // 只有"档位没变"才记「已尝试」；变了的话新档位还得重新试
                 enhanceGate.markFinished(sameLevel)
-                val r = result
+                val r = result?.bitmap
                 // 结果期间可能已换页 / 改档 / 被回收 —— 只在"还是同一张源图 + 档位没变"时采用
                 if (sameLevel && r != null && r !== src && bitmap === src && !src.isRecycled) {
                     val old = enhanced
                     if (old != null && old !== bitmap && !old.isRecycled) old.recycle()
                     enhanced = r
+                    enhanceScale = result.scale
                     invalidate()
                 } else {
                     // 没采用就回收，别漏内存
@@ -237,6 +269,17 @@ class ZoomImageView @JvmOverloads constructor(
                     invalidate()
                 }
                 return true
+            }
+
+            /**
+             * 捏合结束：主动重绘一帧。
+             *
+             * 因为「倍率变化后要不要按新倍率重算增强」的判定放在 [ensureEnhanced]（由 onDraw 驱动），
+             * 而手势进行中我们刻意不重算。手势结束后如果没人触发重绘，这个判定就不会发生 ——
+             * 用户会停在"按旧倍率锐化"的画面上。
+             */
+            override fun onScaleEnd(d: ScaleGestureDetector) {
+                invalidate()
             }
         })
 
@@ -454,19 +497,43 @@ class ZoomImageView @JvmOverloads constructor(
         // 算好之前照常画原图（不卡、不闪），算好后自动换成增强版。
         ensureEnhanced()
         val draw = enhanced ?: bmp
+
+        // 增强图是「先放大再锐化」的产物，可能比源图大 k 倍。
+        // 直接用同一个矩阵画会**放大 k 倍**（画面尺寸跳变），所以要反向补偿。
+        //
+        // ★ 必须用 preScale 而不是 postScale —— 这里踩过一次，记下来：
+        //   Android 的 `postConcat(S)` 是 `M' = S · M`（**S 后作用**），
+        //   而 `preConcat(S)` 才是 `M' = M · S`（**S 先作用**）。
+        //   我们要的是「把"位图坐标"先除以 k，再走原来的矩阵」，
+        //   即 `M' = M · S(1/k)` → **preScale**。
+        //   用成 postScale 会得到 `screen = coord'/k + t/k`（t 也被除了 k），
+        //   画面整体**向上偏**一大截 —— 实测 gain=3.2 时页面被上移了约 600px，
+        //   看到的已经不是同一个区域了。这个 bug 只在"真的在放大"时才显形。
+        val m = if (draw !== bmp && enhanceScale > 1f) {
+            tmpMatrix.set(matrix)
+            tmpMatrix.preScale(1f / enhanceScale, 1f / enhanceScale)
+            tmpMatrix
+        } else matrix
+
         // 切段时只画当前段：否则缩放由另一边（宽/高）决定时，相邻段会露出来
         if (sliceSegments > 1 && clipW > 0f && clipH > 0f) {
             canvas.save()
             canvas.clipRect(clipX, clipY, clipX + clipW, clipY + clipH)
-            canvas.drawBitmap(draw, matrix, paint)
+            canvas.drawBitmap(draw, m, paint)
             canvas.restore()
         } else {
-            canvas.drawBitmap(draw, matrix, paint)
+            canvas.drawBitmap(draw, m, paint)
         }
     }
 
     private companion object {
         /** 宽高比阈值等判定逻辑集中在 [PageSlicing]，这里只留绘制所需常量。 */
         const val WIDE_SEGMENTS = PageSlicing.WIDE_SEGMENTS
+
+        /**
+         * 倍率偏离"增强时所用的倍率"超过这个比例就重算一次。
+         * 1.5 是折中：太小会在缓慢捏合时反复重算，太大则放大后锐化频率明显不对。
+         */
+        const val REEHNANCE_RATIO = 1.5f
     }
 }

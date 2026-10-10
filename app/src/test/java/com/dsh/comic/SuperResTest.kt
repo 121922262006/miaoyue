@@ -325,4 +325,79 @@ class SuperResTest {
         assertFalse(g.pending)
         assertTrue(g.canSubmit(SuperRes.LEVEL_ENHANCE, 1f, false))
     }
+
+    // ---------- allowRetry（倍率变化后重算）----------
+
+    @Test
+    fun gate_allowRetry_permitsAnotherAttempt() {
+        val g = SuperResGate()
+        g.markSubmitted()
+        g.markFinished(sameLevel = true)     // 算完了，记「已尝试」
+        assertFalse(g.canSubmit(SuperRes.LEVEL_ENHANCE, 1f, false))
+
+        g.allowRetry()                        // 用户放大到别的倍率了
+        assertTrue("允许重试后应能再提交", g.canSubmit(SuperRes.LEVEL_ENHANCE, 1f, false))
+    }
+
+    @Test
+    fun gate_allowRetry_doesNotClearPending() {
+        // ★ 关键：任务还在跑时 allowRetry 不能清 pending，
+        //   否则会在旧任务未完成时又提交一个（捏合过程中每帧都会调到这里）
+        val g = SuperResGate()
+        g.markSubmitted()
+        g.allowRetry()
+        assertTrue("任务进行中，pending 不该被清掉", g.pending)
+        assertFalse("任务进行中不该再提交", g.canSubmit(SuperRes.LEVEL_ENHANCE, 1f, false))
+    }
+
+    // ---------- upscaleFor（先放大再锐化的倍率）----------
+
+    @Test
+    fun upscaleFor_gainAtMostOne_doesNotUpscale() {
+        // 没有放大就不需要重采样（放大 1.0x 时两种顺序完全等价）
+        assertEquals(1f, SuperRes.upscaleFor(1000, 1500, 1f, 8_000_000), 0.001f)
+        assertEquals(1f, SuperRes.upscaleFor(1000, 1500, 0.5f, 8_000_000), 0.001f)
+    }
+
+    @Test
+    fun upscaleFor_tinyGain_isIgnored() {
+        // 只放大 2% 以内就别折腾了：重采样开销大于收益
+        assertEquals(1f, SuperRes.upscaleFor(1000, 1500, 1.01f, 8_000_000), 0.001f)
+    }
+
+    @Test
+    fun upscaleFor_normalGain_isHonored() {
+        val k = SuperRes.upscaleFor(1000, 1500, 1.6f, 8_000_000)
+        assertEquals(1.6f, k, 0.001f)
+    }
+
+    @Test
+    fun upscaleFor_isCappedByMemory() {
+        // 2000x3000 = 600 万像素；上限 800 万 → k ≤ sqrt(8/6) ≈ 1.15
+        val k = SuperRes.upscaleFor(2000, 3000, 4f, 8_000_000)
+        assertTrue("应被内存上限压住，实际 $k", k < 1.2f)
+        // 且放大后的像素数不能超上限
+        assertTrue(2000L * 3000 * k * k <= 8_000_000L + 1)
+    }
+
+    @Test
+    fun upscaleFor_isCappedByMaxUpscale() {
+        // 源图很小、内存也够，但倍率不该无限大
+        val k = SuperRes.upscaleFor(100, 100, 20f, 8_000_000)
+        assertEquals(SuperRes.MAX_UPSCALE, k, 0.001f)
+    }
+
+    @Test
+    fun upscaleFor_sourceAlreadyOverCap_doesNotUpscale() {
+        // 源图本身就超过上限：不该放大（1f 让上层走"就地锐化"的兜底路径）
+        assertEquals(1f, SuperRes.upscaleFor(4000, 4000, 3f, 8_000_000), 0.001f)
+    }
+
+    @Test
+    fun upscaleFor_degenerateInputs() {
+        assertEquals(1f, SuperRes.upscaleFor(0, 100, 2f, 8_000_000), 0.001f)
+        assertEquals(1f, SuperRes.upscaleFor(100, 0, 2f, 8_000_000), 0.001f)
+        assertEquals(1f, SuperRes.upscaleFor(100, 100, Float.NaN, 8_000_000), 0.001f)
+        assertEquals(1f, SuperRes.upscaleFor(100, 100, 2f, 0), 0.001f)
+    }
 }

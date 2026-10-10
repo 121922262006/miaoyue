@@ -167,6 +167,49 @@ object SuperRes {
         val budget = DecodeSizing.budget(heapMaxBytes)
         return (budget / 8).coerceIn(1_000_000, 8_000_000)
     }
+
+    /**
+     * 「先放大再锐化」允许的最大放大倍率。
+     * 再大收益递减，而内存与 CPU 是按倍率的**平方**涨的。
+     */
+    const val MAX_UPSCALE = 4f
+
+    /**
+     * 决定这次增强要把图放大到几倍。
+     *
+     * ## 为什么要放大
+     * 0.12.0 的实现是在**解码后的低清位图**上锐化，再交给 Canvas 放大 ——
+     * 锐化出来的高频又被放大过程抹掉一截。实测（见 `docs/research/06-超分能力评估.md`）：
+     *
+     * | 放大倍率 | 先锐化→放大 | 放大→锐化 | 增益 |
+     * |---|---|---|---|
+     * | 1.00× | 22.08 | 22.08 | 0% |
+     * | 1.25× | 11.56 | 13.70 | +18.5% |
+     * | 2.00× | 7.89 | 9.94 | +26.0% |
+     * | 3.00× | 5.95 | 7.11 | +19.6% |
+     *
+     * 注意 1.00× 时两者**完全等价** —— 所以只在"真的在放大"时才有必要多花这份算力。
+     *
+     * ## 为什么不能"只把锐化半径/强度按倍率放大"来糊弄
+     * 也实测过，两条捷径都**更差**：半径按倍率放大会让 PSNR 与边缘能量一起下降；
+     * 强度按倍率放大 PSNR 从 20.50 掉到 19.04、噪声放大从 54% 涨到 85%。
+     * 所以只能老老实实重采样。
+     *
+     * @param gain 当前显示倍率（屏幕像素 / 位图像素）
+     * @param maxPixels **输出**像素上限（放大后的像素数不能超它，否则内存按平方爆炸）
+     * @return 放大倍率；1f 表示不需要放大（直接就地锐化）
+     */
+    fun upscaleFor(srcW: Int, srcH: Int, gain: Float, maxPixels: Int): Float {
+        if (srcW <= 0 || srcH <= 0 || maxPixels <= 0) return 1f
+        if (!gain.isFinite() || gain <= 1f) return 1f
+        val srcPixels = srcW.toLong() * srcH.toLong()
+        if (srcPixels <= 0L) return 1f
+        // 输出像素 = srcPixels * k² ≤ maxPixels  →  k ≤ sqrt(maxPixels / srcPixels)
+        val capByMemory = kotlin.math.sqrt(maxPixels.toDouble() / srcPixels).toFloat()
+        val k = minOf(gain, capByMemory, MAX_UPSCALE)
+        // 只放大 2% 以内就别折腾了（重采样开销大于收益）
+        return if (k <= 1.02f) 1f else k
+    }
 }
 
 /**
@@ -232,5 +275,16 @@ class SuperResGate {
     fun reset() {
         pending = false
         attempted = false
+    }
+
+    /**
+     * 允许对**同一个位图**再试一次。
+     *
+     * 用途：显示倍率变化太大时（比如用户从 1× 捏到 3×），原来那张"按 1× 锐化"的图
+     * 频率已经不对了，得按新倍率重算。但**不能**用 [reset] —— 那会连 `pending` 一起清掉，
+     * 可能在旧任务还在跑时又提交一个。
+     */
+    fun allowRetry() {
+        if (!pending) attempted = false
     }
 }
