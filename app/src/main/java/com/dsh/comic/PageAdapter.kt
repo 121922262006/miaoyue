@@ -83,6 +83,8 @@ class PageAdapter(
         iv.wideSplitReversed = rtlReading()
         // 墨水屏单色：灰度渲染（黑白电纸书上减少彩转灰的噪点观感、残影也更淡）
         iv.colorFilter = if (Prefs.einkGray(activity)) GRAY_FILTER else null
+        // 画质增强（超分）：放大到超过原图分辨率时后台锐化（见 SuperRes / ZoomImageView）
+        iv.superResLevel = Prefs.superResLevel(activity)
         // 恢复该页上次停留的段位（视图回收后不能丢）
         iv.restoreSlice(sliceIndexOf(position))
         iv.onSliceChanged = { idx -> setSliceIndexOf(position, idx) }

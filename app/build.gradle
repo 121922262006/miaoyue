@@ -11,8 +11,8 @@ android {
         applicationId "com.dsh.comic"
         minSdk 21
         targetSdk 34
-        versionCode 22
-        versionName "0.11.11"
+        versionCode 23
+        versionName "0.12.0"
         vectorDrawables { useSupportLibrary true }
     }
 

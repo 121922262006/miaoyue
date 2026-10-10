@@ -1,0 +1,227 @@
+package com.dsh.comic
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * 超分纯逻辑层单测（P2-⑱）。
+ *
+ * 这一层刻意不碰 Android 框架：档位映射、锐化参数、以及**"什么时候值得超分"**的判定
+ * 都是纯函数，能在这里钉死边界。真正画到屏幕上的 shader 由模拟器实测覆盖
+ * （见 HANDOFF「已做：画质增强」）。
+ */
+class SuperResTest {
+
+    // ---------- 档位映射 ----------
+
+    @Test
+    fun levelConstants_areStable() {
+        assertEquals(0, SuperRes.LEVEL_OFF)
+        assertEquals(1, SuperRes.LEVEL_SHARPEN)
+        assertEquals(2, SuperRes.LEVEL_ENHANCE)
+    }
+
+    @Test
+    fun labels_matchLevelsCount() {
+        // 设置面板用 LABELS[档位] 显示当前值，数量必须对得上，否则越界闪退
+        assertEquals(SuperRes.LEVELS.size, SuperRes.LABELS.size)
+        assertEquals(3, SuperRes.LABELS.size)
+    }
+
+    @Test
+    fun labelOf_outOfRange_fallsBackToOff() {
+        assertEquals("关", SuperRes.labelOf(SuperRes.LEVEL_OFF))
+        assertEquals("锐化（省电）", SuperRes.labelOf(SuperRes.LEVEL_SHARPEN))
+        assertEquals("增强（更清晰）", SuperRes.labelOf(SuperRes.LEVEL_ENHANCE))
+        // 越界（老数据/脏数据）不能让设置页崩
+        assertEquals("关", SuperRes.labelOf(-1))
+        assertEquals("关", SuperRes.labelOf(99))
+    }
+
+    @Test
+    fun defaultLevel_isOff() {
+        // 默认必须是关：超分会耗电，不能默认给所有人开
+        assertEquals(SuperRes.LEVEL_OFF, SuperRes.DEFAULT_LEVEL)
+    }
+
+    // ---------- 锐化参数 ----------
+
+    @Test
+    fun sharpenStrength_offIsZero() {
+        // 关档不能有任何锐化，否则"关"就是假的
+        assertEquals(0f, SuperRes.sharpenStrength(SuperRes.LEVEL_OFF), 0.0001f)
+    }
+
+    @Test
+    fun sharpenStrength_enhanceIsStrongerThanSharpen() {
+        val s = SuperRes.sharpenStrength(SuperRes.LEVEL_SHARPEN)
+        val e = SuperRes.sharpenStrength(SuperRes.LEVEL_ENHANCE)
+        assertTrue("锐化档强度应 > 0", s > 0f)
+        assertTrue("增强档强度应更大", e > s)
+    }
+
+    @Test
+    fun edgeAdaptive_onlyEnhance() {
+        assertFalse(SuperRes.edgeAdaptive(SuperRes.LEVEL_OFF))
+        assertFalse(SuperRes.edgeAdaptive(SuperRes.LEVEL_SHARPEN))
+        assertTrue(SuperRes.edgeAdaptive(SuperRes.LEVEL_ENHANCE))
+    }
+
+    @Test
+    fun sampleRadius_offIsZero_andEnhanceLarger() {
+        assertEquals(0, SuperRes.sampleRadius(SuperRes.LEVEL_OFF))
+        assertEquals(1, SuperRes.sampleRadius(SuperRes.LEVEL_SHARPEN))
+        assertEquals(2, SuperRes.sampleRadius(SuperRes.LEVEL_ENHANCE))
+    }
+
+    @Test
+    fun haloSlack_offIsZero_andBounded() {
+        // 关档不该有余量（本来就不处理）
+        assertEquals(0, SuperRes.haloSlack(SuperRes.LEVEL_OFF))
+        // 余量必须为正：为 0 = 夹在邻域极值内 = 硬边线条画完全无法锐化（第一版的坑）
+        assertTrue(SuperRes.haloSlack(SuperRes.LEVEL_SHARPEN) > 0)
+        assertTrue(SuperRes.haloSlack(SuperRes.LEVEL_ENHANCE) > 0)
+        // 但也不能太大，否则白边/黑边肉眼可见
+        assertTrue(SuperRes.haloSlack(SuperRes.LEVEL_SHARPEN) <= 64)
+        assertTrue(SuperRes.haloSlack(SuperRes.LEVEL_ENHANCE) <= 64)
+    }
+
+    // ---------- ★ shouldApply 边界 ----------
+
+    @Test
+    fun shouldApply_offLevel_neverApplies() {
+        // 关档：哪怕正在大幅放大也不做
+        assertFalse(SuperRes.shouldApply(100, 100, 2000, 2000, SuperRes.LEVEL_OFF))
+    }
+
+    @Test
+    fun shouldApply_zoomedIn_applies() {
+        // 800 宽的图放到 1600 宽（gain=2）→ 该做
+        assertTrue(SuperRes.shouldApply(800, 600, 1600, 1200, SuperRes.LEVEL_SHARPEN))
+    }
+
+    @Test
+    fun shouldApply_clearlyDownscaled_doesNotApply() {
+        // 4000 宽的图缩到 1000 显示（gain=0.25）→ 不做（缩小时锐化只会显脏）
+        assertFalse(SuperRes.shouldApply(4000, 3000, 1000, 750, SuperRes.LEVEL_ENHANCE))
+    }
+
+    @Test
+    fun shouldApply_atOneToOne_applies() {
+        // 正好 1:1（gain=1.0 ≥ 0.95）→ 做
+        assertTrue(SuperRes.shouldApply(1000, 1000, 1000, 1000, SuperRes.LEVEL_SHARPEN))
+    }
+
+    @Test
+    fun shouldApply_usesMinAxis() {
+        // 适宽场景：横向放大 (2000/800=2.5)，纵向缩小 (400/1200=0.33) →
+        // 取较小者 0.33 < 0.95 → 不做。避免"纵向明明在缩小却按放大处理"。
+        assertFalse(SuperRes.shouldApply(800, 1200, 2000, 400, SuperRes.LEVEL_ENHANCE))
+    }
+
+    @Test
+    fun shouldApply_justBelowThreshold_doesNotApply() {
+        // gain 略低于 0.95（940/1000）→ 不做
+        assertFalse(SuperRes.shouldApply(1000, 1000, 940, 940, SuperRes.LEVEL_SHARPEN))
+    }
+
+    @Test
+    fun shouldApply_justAtThreshold_applies() {
+        // gain = 950/1000 = 0.95，边界包含 → 做
+        assertTrue(SuperRes.shouldApply(1000, 1000, 950, 950, SuperRes.LEVEL_SHARPEN))
+    }
+
+    @Test
+    fun shouldApply_degenerateSizes_neverApplies() {
+        // 尺寸未就绪（0）时不能崩、也不能误判为"要超分"
+        assertFalse(SuperRes.shouldApply(0, 0, 100, 100, SuperRes.LEVEL_ENHANCE))
+        assertFalse(SuperRes.shouldApply(100, 100, 0, 0, SuperRes.LEVEL_ENHANCE))
+        assertFalse(SuperRes.shouldApply(-5, 100, 100, 100, SuperRes.LEVEL_ENHANCE))
+    }
+
+    @Test
+    fun shouldApply_minGainConstant_isSane() {
+        // 阈值必须在 (0,1]：>1 会漏掉 1:1 的情况，<=0 会连缩小都做
+        assertTrue(SuperRes.MIN_GAIN > 0f)
+        assertTrue(SuperRes.MIN_GAIN <= 1f)
+    }
+
+    // ---------- shouldApplyForScale（阅读器实际用的入口）----------
+
+    @Test
+    fun shouldApplyForScale_offLevel_neverApplies() {
+        assertFalse(SuperRes.shouldApplyForScale(4f, SuperRes.LEVEL_OFF))
+    }
+
+    @Test
+    fun shouldApplyForScale_zoomedIn_applies() {
+        assertTrue(SuperRes.shouldApplyForScale(2.5f, SuperRes.LEVEL_SHARPEN))
+    }
+
+    @Test
+    fun shouldApplyForScale_belowOne_doesNotApply() {
+        assertFalse(SuperRes.shouldApplyForScale(0.5f, SuperRes.LEVEL_ENHANCE))
+    }
+
+    @Test
+    fun shouldApplyForScale_exactlyMinGain_applies() {
+        assertTrue(SuperRes.shouldApplyForScale(SuperRes.MIN_GAIN, SuperRes.LEVEL_SHARPEN))
+    }
+
+    @Test
+    fun shouldApplyForScale_degenerateInput_neverApplies() {
+        // 倍率还没算出来（0 / NaN / Inf / 负数）时不能误判为"要超分"
+        assertFalse(SuperRes.shouldApplyForScale(0f, SuperRes.LEVEL_ENHANCE))
+        assertFalse(SuperRes.shouldApplyForScale(-1f, SuperRes.LEVEL_ENHANCE))
+        assertFalse(SuperRes.shouldApplyForScale(Float.NaN, SuperRes.LEVEL_ENHANCE))
+        assertFalse(SuperRes.shouldApplyForScale(Float.POSITIVE_INFINITY, SuperRes.LEVEL_ENHANCE))
+    }
+
+    @Test
+    fun shouldApply_and_shouldApplyForScale_agreeOnPlainCase() {
+        // 两轴同倍率（无切段）时，两个入口的结论必须一致
+        val viaDims = SuperRes.shouldApply(1000, 1000, 2000, 2000, SuperRes.LEVEL_SHARPEN)
+        val viaScale = SuperRes.shouldApplyForScale(2f, SuperRes.LEVEL_SHARPEN)
+        assertEquals(viaDims, viaScale)
+        assertTrue(viaDims)
+    }
+
+    // ---------- maxPixels（★ 第一版在这里踩过坑）----------
+
+    @Test
+    fun maxPixels_coversCommonScanPage() {
+        // 回归测试：2000×3000（600 万像素）是常见扫描页降采样后的实际尺寸。
+        // 第一版硬编码上限 4,000,000，导致这种页被整体跳过、功能形同虚设。
+        val bigHeap = 512L * 1024 * 1024
+        assertTrue(
+            "512MB 堆下必须能覆盖 2000x3000（600万像素）",
+            SuperRes.maxPixels(bigHeap) >= 6_000_000
+        )
+    }
+
+    @Test
+    fun maxPixels_smallHeapIsConservative() {
+        // 小内存机（128MB 堆）应给出明显更小的上限，避免 OOM
+        val small = SuperRes.maxPixels(128L * 1024 * 1024)
+        val big = SuperRes.maxPixels(1024L * 1024 * 1024)
+        assertTrue("小堆上限应更小：$small vs $big", small < big)
+        assertTrue("小堆上限也不该低到不可用", small >= 1_000_000)
+    }
+
+    @Test
+    fun maxPixels_isBounded() {
+        // 上下界都要有：既不能小到没用，也不能大到撑爆堆
+        assertTrue(SuperRes.maxPixels(1L) >= 1_000_000)
+        assertTrue(SuperRes.maxPixels(Long.MAX_VALUE) <= 8_000_000)
+    }
+
+    @Test
+    fun maxPixels_monotonicInHeap() {
+        // 堆越大，允许的像素数不该反而变小
+        val a = SuperRes.maxPixels(256L * 1024 * 1024)
+        val b = SuperRes.maxPixels(512L * 1024 * 1024)
+        assertTrue(b >= a)
+    }
+}

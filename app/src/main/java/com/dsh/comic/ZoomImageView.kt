@@ -28,6 +28,7 @@ class ZoomImageView @JvmOverloads constructor(
         set(value) {
             field = value
             autoWide = false
+            invalidateEnhanced()
             recomputeAutoWide()
             resetToFit()
         }
@@ -117,6 +118,84 @@ class ZoomImageView @JvmOverloads constructor(
         }
     private val tmpRect = RectF()
 
+    // ==================== 画质增强（超分）====================
+    //
+    // 目标：修掉「放大发虚」——低分辨率页放大后线条糊、边缘起锯齿。
+    // 做法：当**画面被放得比原图还大**（显示倍率 ≥ SuperRes.MIN_GAIN）时，
+    //       在后台把这张位图做一次 USM 锐化（见 SuperResFilter），算好缓存住，
+    //       之后一直用增强版绘制；翻回来不重算。
+    //
+    // ⚠ 为什么不做成 GPU shader：见 SuperResRenderer 的类注释（要重写 GL 渲染循环，不值当）。
+
+    /** 档位（见 [SuperRes]）。宿主从 Prefs 读；改档会丢弃已算好的增强图。 */
+    var superResLevel: Int = SuperRes.LEVEL_OFF
+        set(value) {
+            if (field == value) return
+            field = value
+            invalidateEnhanced()
+            invalidate()
+        }
+
+    /** 已算好的增强图（与 [bitmap] 同尺寸，仅内容更锐）。null = 还没算或不需要。 */
+    private var enhanced: Bitmap? = null
+
+    /** 后台是否正在算（防止 onDraw 每帧重复提交）。 */
+    private var enhancePending = false
+
+    /**
+     * 当前显示倍率（屏幕像素 / 位图像素），矩阵每次变化后同步更新。
+     * 缓存成字段是因为 [onDraw] 每帧都要读它，而 `matrix.getValues(FloatArray(9))`
+     * 每帧都要 new 一个数组（60fps 下纯属浪费）。
+     */
+    private var curScale = 1f
+
+    /** 丢弃增强图（换页 / 改档 / 被回收时）。 */
+    private fun invalidateEnhanced() {
+        val e = enhanced
+        enhanced = null
+        enhancePending = false
+        if (e != null && e !== bitmap && !e.isRecycled) e.recycle()
+    }
+
+    /**
+     * 按需触发后台增强。只在「确实在放大」且还没算过时提交一次。
+     *
+     * 判定用 [SuperRes.shouldApplyForScale]（纯函数、有单测）：喂进去的是**当前绘制倍率**，
+     * 而不是"控件尺寸 ÷ 位图尺寸"——后者在宽页拆分/纵切下并不等于真实放大倍率。
+     */
+    private fun ensureEnhanced() {
+        val src = bitmap ?: return
+        if (superResLevel == SuperRes.LEVEL_OFF) return
+        if (enhanced != null || enhancePending) return
+        if (src.isRecycled) return
+        if (!SuperRes.shouldApplyForScale(curScale, superResLevel)) return
+
+        enhancePending = true
+        val lvl = superResLevel
+        android.util.Log.i(
+            "SuperRes",
+            "提交增强: ${src.width}x${src.height} level=$lvl scale=$curScale"
+        )
+        SuperResRenderer.submit {
+            val result = runCatching { SuperResRenderer.enhance(src, lvl) }.getOrNull()
+            post {
+                enhancePending = false
+                // 结果期间可能已换页 / 改档 / 被回收 —— 只在"还是同一张源图 + 档位没变"时采用
+                if (result != null && result !== src && bitmap === src &&
+                    superResLevel == lvl && !src.isRecycled
+                ) {
+                    val old = enhanced
+                    if (old != null && old !== bitmap && !old.isRecycled) old.recycle()
+                    enhanced = result
+                    invalidate()
+                } else if (result != null && result !== src && result !== bitmap) {
+                    // 没采用就回收，别漏内存
+                    if (!result.isRecycled) result.recycle()
+                }
+            }
+        }
+    }
+
     private var minScale = 1f
     private var maxScale = 6f
 
@@ -128,11 +207,11 @@ class ZoomImageView @JvmOverloads constructor(
 
     val isZoomed: Boolean
         get() = run {
-            bitmap?.let { bmp ->
+            if (bitmap != null) {
                 val cur = FloatArray(9).also { matrix.getValues(it) }[Matrix.MSCALE_X]
                 val fit = FloatArray(9).also { fitMatrix.getValues(it) }[Matrix.MSCALE_X]
                 cur > fit * 1.02f
-            } ?: false
+            } else false
         }
 
     private val scaleDetector = ScaleGestureDetector(context,
@@ -145,6 +224,7 @@ class ZoomImageView @JvmOverloads constructor(
                 if (s.isFinite() && s > 0f) {
                     matrix.postScale(s, s, d.focusX, d.focusY)
                     clamp()
+                    curScale = currentScale()
                     invalidate()
                 }
                 return true
@@ -243,6 +323,15 @@ class ZoomImageView @JvmOverloads constructor(
         resetToFit()
     }
 
+    /**
+     * 视图离开窗口（RecyclerView 回收 / 页面销毁）时，把已算好的增强图还掉。
+     * 增强图是**独立于原图**的一份位图，不还就是纯泄漏。
+     */
+    override fun onDetachedFromWindow() {
+        invalidateEnhanced()
+        super.onDetachedFromWindow()
+    }
+
     fun resetToFit() {
         val bmp = bitmap ?: return
         if (width == 0 || height == 0) return
@@ -271,6 +360,7 @@ class ZoomImageView @JvmOverloads constructor(
         val dy = (height - segTop) / 2f - (if (autoWide) 0f else sliceIndex * segTop)
         fitMatrix.postTranslate(dx, dy)
         matrix.set(fitMatrix)
+        curScale = s
         minScale = min(s, min(sx, sy)).coerceAtLeast(0.05f)
         // 记下「当前段在屏幕上的矩形」，onDraw 里据此裁剪
         // （不裁的话，缩放比例由另一边决定时相邻段会渗进画面——宽页拆分尤其明显）
@@ -317,6 +407,7 @@ class ZoomImageView @JvmOverloads constructor(
         if (target.isFinite() && target > 0f) {
             matrix.postScale(target, target, fx, fy)
             clamp()
+            curScale = currentScale()
             invalidate()
         }
     }
@@ -350,14 +441,18 @@ class ZoomImageView @JvmOverloads constructor(
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val bmp = bitmap ?: return
+        // 画质增强：一旦「放大到超过原图分辨率」就按需在后台算一次增强图。
+        // 算好之前照常画原图（不卡、不闪），算好后自动换成增强版。
+        ensureEnhanced()
+        val draw = enhanced ?: bmp
         // 切段时只画当前段：否则缩放由另一边（宽/高）决定时，相邻段会露出来
         if (sliceSegments > 1 && clipW > 0f && clipH > 0f) {
             canvas.save()
             canvas.clipRect(clipX, clipY, clipX + clipW, clipY + clipH)
-            canvas.drawBitmap(bmp, matrix, paint)
+            canvas.drawBitmap(draw, matrix, paint)
             canvas.restore()
         } else {
-            canvas.drawBitmap(bmp, matrix, paint)
+            canvas.drawBitmap(draw, matrix, paint)
         }
     }
 

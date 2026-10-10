@@ -164,6 +164,11 @@ object ReaderSettings {
             Prefs.setResolution(ctx, idx)
             notify()
         })
+        // 画质增强（超分）：修「放大发虚」。只在画面被放得比原图还大时才真正跑（见 SuperRes）
+        box.addView(rowChoice(ctx, "画质增强（超分）", SuperRes.labelOf(Prefs.superResLevel(ctx)), SuperRes.LABELS) { idx ->
+            Prefs.setSuperResLevel(ctx, SuperRes.LEVELS[idx])
+            notify()
+        })
 
         // ---------- 本书覆盖 ----------
         box.addView(sectionHeader(ctx, "作用范围"))

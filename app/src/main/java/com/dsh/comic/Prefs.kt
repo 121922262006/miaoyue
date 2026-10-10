@@ -143,6 +143,7 @@ object Prefs {
             e.putInt("bk_${key}_dirmode", sp(c).getInt(K_DIRMODE, 0))
             e.putInt("bk_${key}_slice", sp(c).getInt(K_SLICE, 0))
             e.putBoolean("bk_${key}_crop", sp(c).getBoolean(K_CROP, false))
+            e.putInt("bk_${key}_superres", sp(c).getInt(K_SUPER_RES, SuperRes.DEFAULT_LEVEL))
             e.putBoolean("bk_${key}_wide", sp(c).getBoolean(K_WIDE_SPLIT, true))
             e.putInt("bk_${key}_tapzone", sp(c).getInt(K_TAP_ZONE, TAP_ZONE_DEFAULT))
             e.putInt("bk_${key}_dim", sp(c).getInt(K_DIM, 0))
@@ -234,6 +235,15 @@ object Prefs {
     /** 自动裁边：裁掉扫描件四周的白边/黑边（默认关，避免误裁彩页）。 */
     fun cropBorders(c: Context): Boolean = getBoolSetting(c, K_CROP, "crop", false)
     fun setCropBorders(c: Context, v: Boolean) = setBoolSetting(c, K_CROP, "crop", v)
+
+    /**
+     * 画质增强（超分）档位，见 [SuperRes]。
+     * 默认关：这是**耗电**功能，不能默认给所有人开；只在"放大到超过原图分辨率"时才真正跑。
+     */
+    fun superResLevel(c: Context): Int =
+        getIntSetting(c, K_SUPER_RES, "superres", SuperRes.DEFAULT_LEVEL)
+
+    fun setSuperResLevel(c: Context, v: Int) = setIntSetting(c, K_SUPER_RES, "superres", v)
 
     // ---- 点击翻页区 ----
     const val TAP_ZONE_DEFAULT = 0
@@ -432,6 +442,7 @@ object Prefs {
     private const val K_PRELOAD = "reader_preload_pages"
     private const val OVERRIDE_ENABLED = "override_enabled"
     private const val K_CROP = "reader_crop_borders"
+    private const val K_SUPER_RES = "reader_super_res"
     private const val K_TAP_ZONE = "reader_tap_zone"
     private const val K_TAP_INV_H = "reader_tap_invert_h"
     private const val K_TAP_INV_V = "reader_tap_invert_v"
