@@ -168,3 +168,69 @@ object SuperRes {
         return (budget / 8).coerceIn(1_000_000, 8_000_000)
     }
 }
+
+/**
+ * 画质增强的「提交门」—— 纯逻辑，可 JVM 单测。
+ *
+ * ## 为什么单独抽出来
+ * 「现在该不该提交一次后台增强」是段小状态机（正在算 / 算过但没结果 / 换页改档要复位），
+ * 留在 `ZoomImageView` 里**没法单测**，而它恰好写漏过一次：
+ * 最初只用「正在算」一个标志位，挡不住「**算完了但没结果**」的情况 ——
+ * 位图超过像素上限被跳过时，`enhanced` 仍是 null、「正在算」也回到 false，
+ * 于是每次重绘都会**重新提交一次**任务（白白刷执行器队列与日志）。
+ * 抽出来之后这条路径有了确定性的回归测试。
+ *
+ * 用法：
+ * ```
+ * if (gate.canSubmit(level, gain, hasResult)) {
+ *     gate.markSubmitted()
+ *     ...异步算...
+ *     post { gate.markFinished(sameLevel = 档位没变) }
+ * }
+ * // 换页 / 改档时：gate.reset()
+ * ```
+ */
+class SuperResGate {
+
+    /** 后台任务正在跑。 */
+    var pending: Boolean = false
+        private set
+
+    /**
+     * 当前这一对「位图 + 档位」已经**尝试过**了（无论成功与否），不该重复提交。
+     * 只有 [reset]（换页 / 改档）才清掉。
+     */
+    var attempted: Boolean = false
+        private set
+
+    /**
+     * 现在能不能提交一次增强任务。
+     *
+     * @param hasResult 已经算好增强图了（不必再算）
+     * @param gain 当前显示倍率（见 [SuperRes.shouldApplyForScale]）
+     */
+    fun canSubmit(level: Int, gain: Float, hasResult: Boolean): Boolean =
+        !hasResult && !pending && !attempted && SuperRes.shouldApplyForScale(gain, level)
+
+    /** 已提交，进入「正在算」。 */
+    fun markSubmitted() {
+        pending = true
+    }
+
+    /**
+     * 后台任务结束（结果采用与否都算结束）。
+     *
+     * @param sameLevel 期间档位没变。**只有没变时才记「已尝试」** ——
+     *   变了说明这次结果是给旧档位算的、已作废，新档位还得重新试。
+     */
+    fun markFinished(sameLevel: Boolean) {
+        pending = false
+        if (sameLevel) attempted = true
+    }
+
+    /** 换页 / 改档 / 视图回收：复位，允许对新位图或新档位重新尝试。 */
+    fun reset() {
+        pending = false
+        attempted = false
+    }
+}

@@ -139,8 +139,13 @@ class ZoomImageView @JvmOverloads constructor(
     /** 已算好的增强图（与 [bitmap] 同尺寸，仅内容更锐）。null = 还没算或不需要。 */
     private var enhanced: Bitmap? = null
 
-    /** 后台是否正在算（防止 onDraw 每帧重复提交）。 */
-    private var enhancePending = false
+    /**
+     * 「现在该不该提交一次后台增强」的状态机。
+     * 抽成 [SuperResGate] 是为了**可单测** —— 这段逻辑写漏过一次：
+     * 只靠「正在算」挡不住「算完了但没结果」（如位图超过像素上限），
+     * 会导致每次重绘都重复提交。详见 [SuperResGate] 的注释与单测。
+     */
+    private val enhanceGate = SuperResGate()
 
     /**
      * 当前显示倍率（屏幕像素 / 位图像素），矩阵每次变化后同步更新。
@@ -153,8 +158,13 @@ class ZoomImageView @JvmOverloads constructor(
     private fun invalidateEnhanced() {
         val e = enhanced
         enhanced = null
-        enhancePending = false
+        enhanceGate.reset()
         if (e != null && e !== bitmap && !e.isRecycled) e.recycle()
+    }
+
+    /** 回收"没被采用"的增强结果（换页/改档期间算完的、或结果就是原图时的多余对象）。 */
+    private fun recycleIfUnused(b: Bitmap?, src: Bitmap) {
+        if (b != null && b !== src && b !== bitmap && !b.isRecycled) b.recycle()
     }
 
     /**
@@ -165,12 +175,10 @@ class ZoomImageView @JvmOverloads constructor(
      */
     private fun ensureEnhanced() {
         val src = bitmap ?: return
-        if (superResLevel == SuperRes.LEVEL_OFF) return
-        if (enhanced != null || enhancePending) return
         if (src.isRecycled) return
-        if (!SuperRes.shouldApplyForScale(curScale, superResLevel)) return
+        if (!enhanceGate.canSubmit(superResLevel, curScale, enhanced != null)) return
 
-        enhancePending = true
+        enhanceGate.markSubmitted()
         val lvl = superResLevel
         android.util.Log.i(
             "SuperRes",
@@ -179,18 +187,19 @@ class ZoomImageView @JvmOverloads constructor(
         SuperResRenderer.submit {
             val result = runCatching { SuperResRenderer.enhance(src, lvl) }.getOrNull()
             post {
-                enhancePending = false
+                val sameLevel = superResLevel == lvl
+                // 只有"档位没变"才记「已尝试」；变了的话新档位还得重新试
+                enhanceGate.markFinished(sameLevel)
+                val r = result
                 // 结果期间可能已换页 / 改档 / 被回收 —— 只在"还是同一张源图 + 档位没变"时采用
-                if (result != null && result !== src && bitmap === src &&
-                    superResLevel == lvl && !src.isRecycled
-                ) {
+                if (sameLevel && r != null && r !== src && bitmap === src && !src.isRecycled) {
                     val old = enhanced
                     if (old != null && old !== bitmap && !old.isRecycled) old.recycle()
-                    enhanced = result
+                    enhanced = r
                     invalidate()
-                } else if (result != null && result !== src && result !== bitmap) {
+                } else {
                     // 没采用就回收，别漏内存
-                    if (!result.isRecycled) result.recycle()
+                    recycleIfUnused(r, src)
                 }
             }
         }

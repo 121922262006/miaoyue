@@ -224,4 +224,105 @@ class SuperResTest {
         val b = SuperRes.maxPixels(512L * 1024 * 1024)
         assertTrue(b >= a)
     }
+
+    // ---------- ★ SuperResGate：提交门状态机（回归测试）----------
+
+    @Test
+    fun gate_initiallyAllowsSubmit() {
+        val g = SuperResGate()
+        assertTrue(g.canSubmit(SuperRes.LEVEL_ENHANCE, 1f, hasResult = false))
+    }
+
+    @Test
+    fun gate_offLevel_neverSubmits() {
+        val g = SuperResGate()
+        assertFalse(g.canSubmit(SuperRes.LEVEL_OFF, 4f, hasResult = false))
+    }
+
+    @Test
+    fun gate_gainTooLow_neverSubmits() {
+        val g = SuperResGate()
+        assertFalse(g.canSubmit(SuperRes.LEVEL_ENHANCE, 0.4f, hasResult = false))
+    }
+
+    @Test
+    fun gate_hasResult_neverSubmits() {
+        val g = SuperResGate()
+        assertFalse(g.canSubmit(SuperRes.LEVEL_ENHANCE, 4f, hasResult = true))
+    }
+
+    @Test
+    fun gate_whilePending_doesNotSubmitTwice() {
+        val g = SuperResGate()
+        g.markSubmitted()
+        assertFalse("正在算时不该再提交", g.canSubmit(SuperRes.LEVEL_ENHANCE, 1f, false))
+    }
+
+    /**
+     * ★ 这条是那个 bug 的回归测试。
+     *
+     * 场景：位图超过像素上限 → 后台算完但**没有结果**（返回原图）。
+     * 修复前只有「正在算」一个标志位，于是 `pending` 回到 false 后，
+     * **每次重绘都会重新提交**一次（实测在设备上看到重复的「提交增强」+「跳过增强」日志）。
+     */
+    @Test
+    fun gate_afterUnsuccessfulAttempt_doesNotSubmitAgain() {
+        val g = SuperResGate()
+        assertTrue(g.canSubmit(SuperRes.LEVEL_ENHANCE, 1f, hasResult = false))
+
+        g.markSubmitted()
+        // 后台算完：档位没变，但结果是"跳过"（enhanced 仍为 null）
+        g.markFinished(sameLevel = true)
+
+        assertFalse(
+            "算完但没结果后，重绘不该再重复提交",
+            g.canSubmit(SuperRes.LEVEL_ENHANCE, 1f, hasResult = false)
+        )
+    }
+
+    @Test
+    fun gate_afterSuccessfulAttempt_doesNotSubmitAgain() {
+        val g = SuperResGate()
+        g.markSubmitted()
+        g.markFinished(sameLevel = true)
+        // 有结果时 hasResult=true 也会挡住；两者都不该提交
+        assertFalse(g.canSubmit(SuperRes.LEVEL_ENHANCE, 1f, hasResult = true))
+        assertFalse(g.canSubmit(SuperRes.LEVEL_ENHANCE, 1f, hasResult = false))
+    }
+
+    @Test
+    fun gate_reset_allowsRetry() {
+        // 换页 / 改档会调 reset()，之后必须能重新提交
+        val g = SuperResGate()
+        g.markSubmitted()
+        g.markFinished(sameLevel = true)
+        assertFalse(g.canSubmit(SuperRes.LEVEL_ENHANCE, 1f, false))
+
+        g.reset()
+        assertTrue("reset 后应允许重新尝试", g.canSubmit(SuperRes.LEVEL_ENHANCE, 1f, false))
+    }
+
+    @Test
+    fun gate_levelChangedDuringRun_doesNotBlockNewLevel() {
+        // 档位在计算期间变了：这次结果作废（sameLevel=false），
+        // 因此**不能**记「已尝试」，否则新档位会被永久挡住
+        val g = SuperResGate()
+        g.markSubmitted()
+        g.markFinished(sameLevel = false)
+
+        assertFalse("正在算的标志要清掉", g.pending)
+        assertFalse("档位变了就不该记「已尝试」", g.attempted)
+        assertTrue("新档位应当能重新提交", g.canSubmit(SuperRes.LEVEL_SHARPEN, 1f, false))
+    }
+
+    @Test
+    fun gate_resetClearsPendingToo() {
+        // 换页时若旧任务还在跑，reset 必须把 pending 也清掉，
+        // 否则新页会因为"上一个任务还在算"而被永久挡住
+        val g = SuperResGate()
+        g.markSubmitted()
+        g.reset()
+        assertFalse(g.pending)
+        assertTrue(g.canSubmit(SuperRes.LEVEL_ENHANCE, 1f, false))
+    }
 }
