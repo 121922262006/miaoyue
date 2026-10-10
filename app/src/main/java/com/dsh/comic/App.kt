@@ -26,10 +26,16 @@ class App : Application() {
                 OnlineUpdateWorker.reschedule(this)
             }
         }
-        // GPU 超分：后台预热一次 EGL 离屏上下文。
-        // 不预热的话，用户第一次翻到低清页时才建上下文（着色器要到真正用到那一档时才编译），
-        // 那一下会白等几十毫秒；预热是**异步**的，不阻塞启动。
-        runCatching { Anime4kGl.warmUp() }
+        // GPU 超分：**只在用户真的选了 GPU 档时**才后台预热一次 EGL 离屏上下文。
+        //
+        // 早期是无条件预热。对"只当阅读器用"的低端机（例如 4GB/Android 9 那类）
+        // 这是白付的成本：建上下文 + 探测要几十毫秒，而它们多半连
+        // 「可渲染的 RGBA16F」都不支持，永远用不到这条路径。
+        // （本书级覆盖 `bk_<key>_superres` 可能比全局档位更高，那种情况第一次翻到低清页时
+        //   再付这次初始化代价，可接受 —— 预热本来就只是省那一下。）
+        runCatching {
+            if (SuperRes.isGpuLevel(Prefs.superResLevel(this))) Anime4kGl.warmUp()
+        }
     }
 
     /**

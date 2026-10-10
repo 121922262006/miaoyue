@@ -1209,10 +1209,33 @@ python tools\ui.py tapxy 540 1252    # 按坐标点击
 **注意**：底部导航**只有选中项显示文字**，所以 `tap "设置"` 找不到，要用坐标。
 `dump` 只返回有 text/content-desc 的节点。
 
+### ★ AI 超分一键复验（`tools/verify_superres.py`）—— 换机型就靠它
+
+GPU 超分最大的风险是**机型**（GLES 驱动、能不能渲染 RGBA16F、显存够不够），
+换一台机器就要重跑"装包 → 开 GPU 档 → 打开低清页 → 看日志 → 截图对比"。
+现在这是一条命令：
+
+```powershell
+python tools\verify_superres.py --serial 2HMYD22331403589 --baseline
+python tools\verify_superres.py --serial <另一台> --apk app\build\outputs\apk\debug\app-debug.apk
+```
+
+它自己做完：装包 → 补权限 → 生成并**放进 App 私有目录**两张测试漫画（400×600 该走 M、
+560×2000 该退 S，私有目录不需要存储权限，第一版卡在 `file://` 读 /sdcard 没权限）→
+注入偏好（`reader_super_res=3` + `fit_mode=1`）→ 用 intent 打开漫画 →
+抓日志判档位 → 截图 → `--baseline` 时再关掉超分跑一遍并算边缘能量/灰度相关。
+跑完**把真机上的偏好还原**（旧值可能是用户自己的设置）。
+
+四个踩过的坑（都在脚本注释里）：对话框正文会抢走按钮文字（要点 `exact`）、
+导入是"收进 → 开始阅读"两步、华为没有 `topResumedActivity`（用 `mCurrentFocus`）、
+`file://` 公共目录要权限。
+
 ### 其他测试工具
 
 | 脚本 | 用途 |
 |---|---|
+| `tools/verify_superres.py` | ★ **AI 超分一键复验**（装包/开档/抓日志/截图/开对比，跑完还原本机设置）—— 见上一节 |
+| `tools/superres_compare.py` | 两张截图的开/关对比：边缘能量（拉普拉斯均值）+ 灰度相关 + 并排放大图 |
 | `tools/minidav.py` | 起一个最小 WebDAV 服务器（`0.0.0.0:8081`，demo/demo123），验证网络来源 |
 | `tools/push_to_device.py <serial> <dest>` | 推送测试漫画（Python 传参，避免中文名被 PowerShell 弄坏） |
 | `tools/make_test_comics.py` | 生成测试素材：普通 24 页 cbz / 条马 8 页 cbz / 图片文件夹 / 12 页 PDF |
@@ -1477,8 +1500,12 @@ App 里填 `http://127.0.0.1:8081`（真机同 LAN 时用电脑的内网 IP；�
 `GPU 超分不可用，回落 CPU 增强档`，且回落结果与纯 CPU 档**逐字节一致**
 （相关 1.0000、平均绝对差 0.00）。**安全网是真的，不是"应该没问题"。**
 
-**局限（如实）**：约 400 ms/页（两轮 CNN + 回读），是"后台算一次"的量级、不是实时；
-只接了 `_S` 档；**只在模拟器（Adreno 640）验过，真机兼容性未验**。
+**局限（如实）**：约 400 ms/页（两轮 CNN + 回读），是"后台算一次"的量级、不是实时。
+
+> ↓ 0.13.1 起：接上了 **M 档**（+1.27 dB），并且**在华为 JLN-AL00 真机上验过**
+> （Adreno 610 / GLES 3.2 / Android 12）：M 档 400×600 → `1600x2400 (x4.0)`，
+> 开/关边缘能量 16.45 vs 8.42（**+95.3%**）、灰度相关 0.9868；560×2000 条漫页自动退 S
+> 但**保住 2× 结果**。一键复验：`python tools/verify_superres.py --serial <序列号> --baseline`。
 
 ---
 
