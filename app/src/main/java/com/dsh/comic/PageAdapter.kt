@@ -84,7 +84,20 @@ class PageAdapter(
      * 为 true 时先上低清预览，消掉滚动过程中的整屏黑；停稳/或已缓存全清时直接解全清。
      */
     private val scrolling: () -> Boolean = { false },
-) : RecyclerView.Adapter<PageAdapter.VH>() {
+    /**
+     * 跨章连续滚动的槽位空间（P0-9 S3）。
+     *
+     * 为 null 时**完全走旧行为**（槽位 = 页号，单章），所以翻页模式与单章书零影响。
+     * 宿主只在「连续滚动 + 单列 + 目录有多章」时才传。
+     */
+    private val window: () -> ChapterWindow? = { null },
+    /**
+     * 按章取 loader（跨章时每章一个 [PageLoader]）。返回 null 表示该章还没打开。
+     */
+    private val loaderFor: (Int) -> PageLoader? = { null },
+    /** 章标题（分隔条上显示）；只在跨章模式用。 */
+    private val chapterTitle: (Int) -> String = { "" },
+) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
 
     var pageCount: Int = 0
         set(v) { field = v; notifyDataSetChanged() }
@@ -107,12 +120,33 @@ class PageAdapter(
         if (index <= 0) slicePos.remove(position) else slicePos[position] = index
     }
 
-    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
+    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
+        if (viewType == TYPE_HEADER) {
+            val v = LayoutInflater.from(parent.context)
+                .inflate(R.layout.item_chapter_header, parent, false)
+            return HeaderVH(v)
+        }
         val v = LayoutInflater.from(parent.context).inflate(R.layout.item_page, parent, false)
         return VH(v)
     }
 
-    override fun getItemCount() = pageCount
+    /** 跨章模式是否生效：连续滚动 + 单列 + 窗口里有章。任一不满足就走旧行为。 */
+    private fun usingWindow(): Boolean {
+        if (!continuous()) return false
+        // 双页连续（columns ≥ 2）暂不跨章：配对规则会让上一章末页与下一章首页拼在一起
+        if (columns() >= 2) return false
+        val w = window() ?: return false
+        return !w.isEmpty()
+    }
+
+    override fun getItemViewType(position: Int): Int {
+        if (!usingWindow()) return TYPE_PAGE
+        val loc = window()?.locate(position) ?: return TYPE_PAGE
+        return if (loc.pageIndex == ChapterWindow.HEADER) TYPE_HEADER else TYPE_PAGE
+    }
+
+    override fun getItemCount() =
+        if (usingWindow()) (window()?.totalSlots() ?: pageCount) else pageCount
 
     /**
      * 这个**槽位**该显示哪一页。
@@ -124,10 +158,44 @@ class PageAdapter(
         if (columns() < 2) position
         else DualPair.pageAt(position, pageCount, coverAloneInDual(), dualSwap())
 
-    override fun onBindViewHolder(holder: VH, position: Int) {
+    override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
+        if (holder is HeaderVH) {
+            val w = window()
+            val loc = w?.locate(position)
+            holder.title.text = if (loc != null) chapterTitle(loc.chIndex) else ""
+            return
+        }
+        if (holder !is VH) return
+        if (usingWindow()) {
+            val w = window()!!
+            val loc = w.locate(position) ?: return
+            // 理论上 getItemViewType 已把分隔条分走；这里再兜一层，防止位置与类型短暂不一致
+            if (loc.pageIndex == ChapterWindow.HEADER) return
+            val l = loaderFor(loc.chIndex) ?: return
+            // 超分缓存 key 必须带章：两章都有第 3 页，只用页号会撞键（表现为"图串了"）
+            bindPage(holder, position, l, loc.pageIndex, "${w.keyOf(loc.chIndex) ?: loc.chIndex}#", w.pagesOf(loc.chIndex))
+        } else {
+            val l = loader() ?: return
+            bindPage(holder, position, l, shownPage(position), "", pageCount)
+        }
+    }
+
+    /**
+     * 绑定一页。
+     *
+     * @param shown 页号（**章内**页号；窗口模式下由 [ChapterWindow.locate] 给出）
+     * @param chPrefix 超分缓存 key 的章前缀（空串 = 单章旧行为，key 保持 `ns#页号`）
+     * @param chPages 该页所属章的页数（B2 预热判边界用；单章时 = [pageCount]）
+     */
+    private fun bindPage(
+        holder: VH,
+        position: Int,
+        l: PageLoader,
+        shown: Int,
+        chPrefix: String,
+        chPages: Int,
+    ) {
         val iv = holder.iv
-        val l = loader() ?: return
-        val shown = shownPage(position)
         iv.bitmap = null
         iv.fitMode = fitMode()
         // 适宽"不裁内容"：溢出时退为完整显示（见 ZoomImageView.fitWidthNoCrop）
@@ -207,7 +275,7 @@ class PageAdapter(
             iv.layoutParams = lp
         }
 
-        loadInto(holder, position, l, shown)
+        loadInto(holder, position, l, shown, chPrefix, chPages)
     }
 
     /**
@@ -216,7 +284,14 @@ class PageAdapter(
      * 原来失败只是 `bitmap = null` → 一片纯黑，用户分不清"在加载 / 坏了"。
      * 空白的背后往往是坏索引或损坏文件，重试一次常能过（比如文件刚被系统释放）。
      */
-    private fun loadInto(holder: VH, position: Int, l: PageLoader, shown: Int) {
+    private fun loadInto(
+        holder: VH,
+        position: Int,
+        l: PageLoader,
+        shown: Int,
+        chPrefix: String = "",
+        chPages: Int = -1,
+    ) {
         val iv = holder.iv
         // F1：这一轮解码会作废该 VH 上一轮未完成的解码。
         // 快速滑动时同一个 VH 会被反复重绑（甚至同一 position 重绑），旧任务要么还没排上
@@ -282,12 +357,12 @@ class PageAdapter(
             if (iv.tag != position || !holder.loadToken.isCurrent(token)) return@launch
             if (bmp == null) {
                 holder.error.visibility = View.VISIBLE
-                holder.error.setOnClickListener { loadInto(holder, position, l, shown) }
+                holder.error.setOnClickListener { loadInto(holder, position, l, shown, chPrefix, chPages) }
                 return@launch
             }
             holder.error.visibility = View.GONE
             // B1：全清到位，才把这一页的内容 key 挂上（参与超分结果缓存）
-            iv.contentKey = "$superResNamespace#$shown"
+            iv.contentKey = "$superResNamespace#$chPrefix$shown"
             iv.bitmap = bmp
             // 顺带预取**内容**的相邻页（不是槽位的）：交换后槽位±1 可能是同屏另一页，
             // 看着"下一屏"其实还没解码。跨度覆盖到下一对的开头（默认 2），
@@ -303,7 +378,7 @@ class PageAdapter(
             }
             // B2：邻页预热 —— 把「下一页」的超分结果先算好放进 B1 缓存，
             // 用户翻过去时直接命中，不会在翻页瞬间撞上一次冷的 GPU/CPU 增强（尖峰）。
-            launch { warmNextForEnhance(l, shown, iv) }
+            launch { warmNextForEnhance(l, shown, iv, chPrefix, if (chPages > 0) chPages else pageCount) }
         }
         holder.decodeJob = job
     }
@@ -317,15 +392,22 @@ class PageAdapter(
      *
      * ⚠ 作为本 VH 本轮任务的子协程：用户快速划走时随之取消，不会给"已翻过去"的页白算。
      */
-    private suspend fun warmNextForEnhance(l: PageLoader, shown: Int, iv: ZoomImageView) {
+    private suspend fun warmNextForEnhance(
+        l: PageLoader,
+        shown: Int,
+        iv: ZoomImageView,
+        chPrefix: String = "",
+        chPages: Int = 0,
+    ) {
         if (scrolling()) return
         val idx = shown + 1
-        if (idx < 0 || idx >= pageCount) return
+        val pages = if (chPages > 0) chPages else pageCount
+        if (idx < 0 || idx >= pages) return
         val level = Prefs.superResLevel(activity)
         if (level == SuperRes.LEVEL_OFF) return
         val gain = iv.currentScale
         if (!SuperRes.shouldApplyForScale(gain, level, gpuMinGain())) return
-        val ns = "$superResNamespace#$idx"
+        val ns = "$superResNamespace#$chPrefix$idx"
         // C1：这一页若已有离线预增强结果，阅读时会直接读它 —— 再预热在线结果是白算
         if (OfflineEnhanceStore.has(
                 activity, l.comicKey, level, idx, EnhanceBackends.currentId(activity)
@@ -348,8 +430,9 @@ class PageAdapter(
     }
 
 
-    override fun onViewRecycled(holder: VH) {
+    override fun onViewRecycled(holder: RecyclerView.ViewHolder) {
         super.onViewRecycled(holder)
+        if (holder !is VH) return   // 分隔条没有解码任务
         // F1：回收即作废未完成的解码（含作为子协程的预取），别让"已经翻过去"的页继续占线程。
         holder.decodeJob?.cancel()
         holder.decodeJob = null
@@ -369,7 +452,22 @@ class PageAdapter(
         val loadToken = LoadToken()
     }
 
+    /**
+     * 章节分隔条（跨章连续滚动，P0-9 S3）。
+     *
+     * 单独一个 ViewHolder 而不是复用 [VH]：`item_page` 里没有 `page` 控件，
+     * 复用会 `findViewById` 返回 null 直接崩。
+     */
+    class HeaderVH(v: View) : RecyclerView.ViewHolder(v) {
+        val title: android.widget.TextView = v.findViewById(R.id.chapter_title)
+    }
+
     private companion object {
+        /** 普通页 */
+        const val TYPE_PAGE = 0
+
+        /** 章节分隔条 */
+        const val TYPE_HEADER = 1
         /** 饱和度 0 = 灰度。只建一次，避免每页绑定都 new 一个 filter。 */
         val GRAY_FILTER = android.graphics.ColorMatrixColorFilter(
             android.graphics.ColorMatrix().apply { setSaturation(0f) }

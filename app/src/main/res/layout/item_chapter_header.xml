@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  跨章连续滚动的章节分隔条（P0-9 S3）。
+
+  ⚠ 高度必须 wrap_content：RecyclerView 的 item 若 match_parent 会占满一屏
+    （item_page.xml 就是那样，因为每页要撑满），分隔条不能跟着学。
+  ⚠ 双页连续模式下它由宿主的 spanSizeLookup 独占一行（spanSize=2），
+    否则会把上一章最后一页与下一章第一页拼在一起。
+-->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:background="#FF121212"
+    android:paddingStart="20dp"
+    android:paddingTop="14dp"
+    android:paddingEnd="20dp"
+    android:paddingBottom="14dp">
+
+    <TextView
+        android:id="@+id/chapter_title"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center"
+        android:maxLines="2"
+        android:ellipsize="end"
+        android:textColor="#FF9E9E9E"
+        android:textSize="13sp"
+        android:letterSpacing="0.02" />
+
+</LinearLayout>

@@ -69,6 +69,22 @@ class ReaderActivity : AppCompatActivity() {
     private var session: ComicSession? = null
     private var loader: PageLoader? = null
 
+    // ---- 跨章连续滚动（P0-9 S3）----
+    /**
+     * 槽位空间。**只在「连续滚动 + 单列 + 目录有多章」时非 null**，
+     * 其余情况为 null → `PageAdapter` 完全走旧行为（槽位 = 页号）。
+     */
+    private var pageWindow: ChapterWindow? = null
+
+    /** 每章一个 loader（跨章时按章取）。单章模式下只有当前章。 */
+    private val chapterLoaders = HashMap<Int, PageLoader>()
+
+    /** 每章的 session（跨章时同时活着；由 [chapterPool] 控制上限）。 */
+    private val chapterSessions = HashMap<Int, ComicSession>()
+
+    /** 会话池：容量按设备内存档位（低内存 2，普通 3）。 */
+    private var chapterPool: ChapterSessionPool? = null
+
     private var rtl = true
     private var continuous = false
     private var barsShown = false
@@ -199,6 +215,11 @@ class ReaderActivity : AppCompatActivity() {
             { if (UiKit.isLowRam(this)) 1 else 2 },
             // F2：滚动中先上低清预览（见 fastScrolling）
             { fastScrolling },
+            // P0-9 S3：跨章槽位空间。只有「连续滚动 + 单列 + 目录里有多章」时才非 null，
+            // 其余情况 adapter 完全走旧行为（槽位 = 页号）。
+            { pageWindow },
+            { ch -> chapterLoaders[ch] },
+            { ch -> chList.getOrNull(ch)?.title ?: "" },
         )
         pager.adapter = adapter
         vscroll.layoutManager = if (dualPage) GridLayoutManager(this, 2) else LinearLayoutManager(this)
@@ -219,7 +240,8 @@ class ReaderActivity : AppCompatActivity() {
         vscroll.addOnScrollListener(object : RecyclerView.OnScrollListener() {
             override fun onScrolled(rv: RecyclerView, dx: Int, dy: Int) {
                 val lm = rv.layoutManager as LinearLayoutManager
-                current = lm.findFirstVisibleItemPosition().coerceAtLeast(0)
+                // P0-9 S3：窗口模式下槽位 ≠ 页号（每章前面多一个分隔条槽位），必须反解
+                current = pageOfSlot(lm.findFirstVisibleItemPosition().coerceAtLeast(0))
                 onPositionChanged()
                 // 条漫页内进度：一页 800×6000 等于 8 屏，只记页号会让"读到一半退出"回到页首
                 savePageOffset(lm)
@@ -350,6 +372,7 @@ class ReaderActivity : AppCompatActivity() {
                 lowRam = UiKit.isLowRam(this@ReaderActivity),
             )
             adapter.pageCount = pageCount
+            syncWindow()
             seek.max = (pageCount - 1).coerceAtLeast(0)
             val resume = Prefs.lastPage(this@ReaderActivity, s.comic.key).coerceIn(0, (pageCount - 1).coerceAtLeast(0))
             val resumeOffset = Prefs.pageOffset(this@ReaderActivity, s.comic.key)
@@ -412,6 +435,25 @@ class ReaderActivity : AppCompatActivity() {
     /** 自动滚动的帧间隔（约 60fps）；实际走的距离按真实耗时算，掉帧也不会忽快忽慢 */
     private val TICK_MS = 16L
 
+    /**
+     * 页号 → 槽位（P0-9 S3）。
+     *
+     * 窗口模式下每章前面有一个分隔条槽位，所以 `槽位 = 章起始 + 1 + 页号`。
+     * 非窗口模式恒等 —— 所有滚动定位都必须走这里，直接用页号当槽位会整体差一页。
+     */
+    private fun slotOfPage(page: Int): Int {
+        val w = pageWindow ?: return page
+        val s = w.slotOf(chIndex, page)
+        return if (s >= 0) s else page
+    }
+
+    /** 槽位 → 章内页号；落在分隔条上时返回该章第 0 页（用户看到的就是这章开头）。 */
+    private fun pageOfSlot(slot: Int): Int {
+        val w = pageWindow ?: return slot
+        val loc = w.locate(slot) ?: return slot
+        return if (loc.pageIndex == ChapterWindow.HEADER) 0 else loc.pageIndex
+    }
+
     private fun goTo(pos: Int, ratio: Float = 0f) {
         current = pos.coerceIn(0, (pageCount - 1).coerceAtLeast(0))
         if (continuous) {
@@ -422,7 +464,7 @@ class ReaderActivity : AppCompatActivity() {
             val h = itemHeightOf(current)
             val off = PageProgress.offsetPxFor(ratio, h)
             (vscroll.layoutManager as? LinearLayoutManager)
-                ?.scrollToPositionWithOffset(current, off)
+                ?.scrollToPositionWithOffset(slotOfPage(current), off)
         } else {
             pager.setCurrentItem(current, false)
         }
@@ -983,7 +1025,48 @@ class ReaderActivity : AppCompatActivity() {
 
         // 状态栏：需要沉浸时由 updateBarVisibility 统一处理
         updateBarVisibility()
+        // 自动识别条漫会把 continuous 从 false 改成 true —— 窗口要跟着建起来
+        syncWindow()
         adapter.notifyDataSetChanged()
+    }
+
+    /**
+     * 建立/撤销跨章槽位空间（P0-9 S3）。
+     *
+     * 启用条件：**连续滚动 + 单列 + 目录里有多章**。
+     * 任一不满足就把 `pageWindow` 置 null，`PageAdapter` 退回"槽位 = 页号"的旧行为 ——
+     * 这是保证翻页模式与单章书零影响的关键。
+     *
+     * 本阶段只装**当前章**：跨章追加/前插是下一步（见 `docs/design/P0-9-S3施工单.md`）。
+     */
+    private fun syncWindow() {
+        val s = session ?: return
+        val enable = continuous && !dualPage && chList.size > 1 && chIndex >= 0
+        android.util.Log.i(
+            "ChapterWindow",
+            "syncWindow continuous=$continuous dual=$dualPage chList=${chList.size} " +
+                "chIndex=$chIndex pageCount=$pageCount enable=$enable hasLoader=${loader != null}"
+        )
+        if (!enable) {
+            if (pageWindow != null) {
+                pageWindow = null
+                chapterLoaders.clear()
+                chapterSessions.clear()
+                chapterPool = null
+            }
+            return
+        }
+        // 已经为当前章建好就不再重建（避免每次 applyReaderSettings 都 notifyDataSetChanged 闪一下）
+        if (pageWindow?.contains(chIndex) == true) return
+        val l = loader ?: return
+        val w = ChapterWindow()
+        w.append(ChapterWindow.Seg(chIndex, s.comic.key, pageCount))
+        pageWindow = w
+        chapterLoaders.clear()
+        chapterSessions.clear()
+        chapterLoaders[chIndex] = l
+        chapterSessions[chIndex] = s
+        chapterPool = ChapterSessionPool.forDevice(UiKit.isLowRam(this)).also { it.markOpen(chIndex) }
     }
 
     /**
