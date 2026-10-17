@@ -1325,11 +1325,16 @@ class OnlineActivity : AppCompatActivity() {
                     val stop = textButton("停止") {}
                     // 追更（P1-⑩）：详情页直接开关，比让用户去设置页找合理
                     val follow = textButton("追更") {}
+                    // 继续阅读（P0-9 S3 2.6）：跨章连续滚动后一本书的停靠点是
+                    // (章, 页)，不再是"第几页"。有书级进度才显示 —— 没有记录时
+                    // 这个按钮不该出现，用户点章节列表就是明确的"我要从这章开始"。
+                    val resume = textButton("继续读") {}
+                    bar.addView(resume)
                     bar.addView(all)
                     bar.addView(missing)
                     bar.addView(stop)
                     bar.addView(follow)
-                    ToolsVH(bar, all, missing, stop, follow)
+                    ToolsVH(bar, all, missing, stop, follow, resume)
                 }
                 5 -> {
                     // 发现页的分类入口：名称 + url + 箭头
@@ -1440,6 +1445,21 @@ class OnlineActivity : AppCompatActivity() {
                     h.missing.text = "下载未读（$missing）"
                     h.all.isEnabled = r.total > 0
                     h.missing.isEnabled = missing > 0
+                    // 继续阅读（P0-9 S3 2.6）：书级进度 Prefs.lastPos(源id|书名)
+                    // 指向哪一章就开哪一章；没记录 / 章号越界就藏起这个按钮。
+                    //
+                    // 复用会带着上一个 book 的可见性，所以**两个分支都要赋值**，
+                    // 不能只在"有记录"时 setOnClickListener。
+                    val pos = Prefs.lastPos(this@OnlineActivity, "${r.s.id}|${r.b.name}")
+                    val ch = pos?.chIndex ?: -1
+                    if (pos != null && ch in detailChapters.indices) {
+                        h.resume.visibility = View.VISIBLE
+                        h.resume.text = "继续读·${ch + 1}章"
+                        h.resume.setOnClickListener { openChapter(r.s, r.b, detailChapters[ch]) }
+                    } else {
+                        h.resume.visibility = View.GONE
+                        h.resume.setOnClickListener(null)
+                    }
                     // ★ 2026-10-11：原来判的是 `downloadJob?.isActive`，而 downloadJob 的
                     //   唯一赋值点在 downloadChaptersInline（全项目无调用点，是死代码）
                     //   ⇒ 这个按钮**永久灰着**，用户根本点不了。现在的下载都走全局队列，
@@ -1526,7 +1546,7 @@ class OnlineActivity : AppCompatActivity() {
 
     private class ToolsVH(
         v: View, val all: TextView, val missing: TextView, val stop: TextView,
-        val follow: TextView,
+        val follow: TextView, val resume: TextView,
     ) : RecyclerView.ViewHolder(v)
 
     private class InfoVH(val view: TextView) : RecyclerView.ViewHolder(view)

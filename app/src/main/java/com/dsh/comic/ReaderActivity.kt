@@ -91,6 +91,15 @@ class ReaderActivity : AppCompatActivity() {
      */
     private var currentChapter = -1
 
+    /**
+     * 上一次写书级进度的章（P0-9 S3 2.6）。
+     *
+     * 只为"要不要写盘"去重：连续滚动下 [onPositionChanged] 每帧都跑，
+     * 而同章内翻页时 `changed` 已经能兜住，这里补上"换了章但页号没变"的情况
+     * （分隔条会映射成下一章第 0 页，页号可能不变）。
+     */
+    private var lastPosChapter = -2
+
     private var rtl = true
     private var continuous = false
     private var barsShown = false
@@ -252,6 +261,9 @@ class ReaderActivity : AppCompatActivity() {
                 val slot = lm.findFirstVisibleItemPosition().coerceAtLeast(0)
                 val loc = pageWindow?.locate(slot)
                 if (loc != null) {
+                    // 边界 3：跨章不再重建 Activity，阅读时长少了"换章"这个天然结算点。
+                    // 在这里补一次 —— 章切换时上一章那段就落盘，不会与下一章混计。
+                    if (loc.chIndex != currentChapter) flushReading()
                     currentChapter = loc.chIndex
                     current = if (loc.pageIndex == ChapterWindow.HEADER) 0 else loc.pageIndex
                 } else {
@@ -460,7 +472,10 @@ class ReaderActivity : AppCompatActivity() {
      */
     private fun slotOfPage(page: Int): Int {
         val w = pageWindow ?: return page
-        val s = w.slotOf(chIndex, page)
+        // 按**视口所在章**换算：跨章后用 chIndex（最初打开那一章）找槽位，
+        // 会算出第 1 章里的位置，用户明明在第 2 章却跳回第 1 章。
+        val ch = if (currentChapter >= 0 && w.contains(currentChapter)) currentChapter else chIndex
+        val s = w.slotOf(ch, page)
         return if (s >= 0) s else page
     }
 
@@ -469,6 +484,51 @@ class ReaderActivity : AppCompatActivity() {
         val w = pageWindow ?: return slot
         val loc = w.locate(slot) ?: return slot
         return if (loc.pageIndex == ChapterWindow.HEADER) 0 else loc.pageIndex
+    }
+
+    // ================= 「视口落在哪一章」取值的公共入口 =================
+    //
+    // 跨章之后：进度、页内比例、书签、页码分母全都必须按**视口所在章**取，
+    // 不能再图省事用 session（它还指向最初打开的那一章）。
+    // 这几处分散着写很容易漏一个，所以统一收在这里，调用方只拿结果。
+
+    /** 视口所在章的 key；非窗口模式退回当前 session 的章 key。 */
+    private fun chapterKeyOf(): String? {
+        val w = pageWindow
+        if (w != null && currentChapter >= 0 && w.contains(currentChapter)) return w.keyOf(currentChapter)
+        return session?.comic?.key
+    }
+
+    /** 视口所在章的页数；拿不到时退回当前 session 的页数。 */
+    private fun chapterPagesOf(): Int {
+        val w = pageWindow
+        if (w != null && currentChapter >= 0 && w.contains(currentChapter)) return w.pagesOf(currentChapter)
+        return session?.pageCount ?: 0
+    }
+
+    /**
+     * 视口所在章的 session（窗口模式下从 [chapterSessions] 取）。
+     *
+     * 「保存这一页 / 检查重复页 / 取图」都要用它：跨章后 [session] 还指向最初
+     * 打开的那一章，直接拿它会存错页、查错章。
+     */
+    private fun chapterSessionOf(): ComicSession? {
+        val w = pageWindow
+        if (w != null && currentChapter >= 0) return chapterSessions[currentChapter]
+        return session
+    }
+
+    /**
+     * **这本书**的键（P0-9 S3 进度双写的书级那一层）。
+     *
+     * 在线书用 `源id|书名`（两者 intent 里都带了）；本地单文件用 comic key
+     * —— 那种书一个文件就是"一本书"，没有章目录（窗口模式也不启用）。
+     * 返回 null 表示连书都没打开，调用方应直接跳过写入。
+     */
+    private fun bookKeyOf(): String? {
+        val src = chSourceId
+        if (!src.isNullOrEmpty() && chBookName.isNotEmpty()) return "$src|$chBookName"
+        return session?.comic?.key
     }
 
     // ================= 跨章预取（P0-9 S3 第 2 步）=================
@@ -662,11 +722,14 @@ class ReaderActivity : AppCompatActivity() {
      * 比例变化小于 1% 就不写。
      */
     private fun savePageOffset(lm: LinearLayoutManager) {
-        val s = session ?: return
+        // 页内比例属于**视口所在那一章**：跨章后仍写进第 1 章的键，
+        // 下次打开第 1 章就会莫名落在页中间（P0-9 S3 边界：进度与比例同源）。
+        // chapterKeyOf() 内部已兜住"书还没打开"（返回 null），这里不必再判 session。
+        val offsetKey = chapterKeyOf() ?: return
         if (!continuous) {
             // 翻页模式下一页就是一屏：清掉旧的页内比例，
             // 否则用户之后切回连续滚动会莫名其妙落在页中间
-            if (Prefs.pageOffset(this, s.comic.key) != 0f) Prefs.setPageOffset(this, s.comic.key, 0f)
+            if (Prefs.pageOffset(this, offsetKey) != 0f) Prefs.setPageOffset(this, offsetKey, 0f)
             return
         }
         val pos = lm.findFirstVisibleItemPosition()
@@ -675,12 +738,12 @@ class ReaderActivity : AppCompatActivity() {
         val h = v.height
         if (!PageProgress.isMeaningful(h, resources.displayMetrics.heightPixels)) {
             // 短页：清掉旧比例，避免下次打开时按老比例偏移（那会跳过头）
-            if (Prefs.pageOffset(this, s.comic.key) != 0f) Prefs.setPageOffset(this, s.comic.key, 0f)
+            if (Prefs.pageOffset(this, offsetKey) != 0f) Prefs.setPageOffset(this, offsetKey, 0f)
             return
         }
         val ratio = PageProgress.ratioFor(v.top - vscroll.paddingTop, h)
-        if (kotlin.math.abs(ratio - Prefs.pageOffset(this, s.comic.key)) > 0.01f) {
-            Prefs.setPageOffset(this, s.comic.key, ratio)
+        if (kotlin.math.abs(ratio - Prefs.pageOffset(this, offsetKey)) > 0.01f) {
+            Prefs.setPageOffset(this, offsetKey, ratio)
         }
     }
 
@@ -783,9 +846,7 @@ class ReaderActivity : AppCompatActivity() {
         val changed = current != lastCountedPage
         lastCountedPage = current
         // 页码分母：窗口模式下要用**视口所在章**的页数，否则跨章后显示 "6/12"（其实是 6/6）
-        val displayTotal = pageWindow?.let { w ->
-            if (currentChapter >= 0 && w.contains(currentChapter)) w.pagesOf(currentChapter) else pageCount
-        } ?: pageCount
+        val displayTotal = chapterPagesOf().let { if (it > 0) it else pageCount }
         seek.progress = current
         pageInfo.text = "${current + 1} / $displayTotal"
         pageOverlay.text = "${current + 1} / $displayTotal"
@@ -795,12 +856,23 @@ class ReaderActivity : AppCompatActivity() {
         //
         // P0-9 S3：**按视口所在章**的 key 写，不能用 session.comic.key ——
         // 跨章滚到第 2 章时 session 仍指向第 1 章，写下去就是"第 1 章的进度变成第 2 章的页号"。
-        val progressKey = if (pageWindow != null && currentChapter >= 0) {
-            pageWindow?.keyOf(currentChapter)
-        } else session?.comic?.key
+        val progressKey = chapterKeyOf()
         progressKey?.let {
             Prefs.setLastPage(this, it, current)
             Prefs.setOpenedAt(this, it, System.currentTimeMillis())
+        }
+        // 书级双写（S3 2.6）：章级记的是"某一章读到哪里"，这一条记"这本书读到哪里"。
+        // 跨章后退出再进，「继续阅读」靠它直接落到对的章；没有它就只能记住页码，
+        // 用户会回到第一章的第 5 页而不是第二章的第 5 页。
+        //
+        // 只在换章/换页时写：连续滚动下这个函数每帧都会被调用，没必要每帧落盘。
+        if (pageWindow != null && currentChapter >= 0 && (changed || currentChapter != lastPosChapter)) {
+            lastPosChapter = currentChapter
+            bookKeyOf()?.let { bk ->
+                // 页内比例取该章上一次存的值（savePageOffset 已按 1% 变化节流，这里只是转发）
+                val ratio = progressKey?.let { Prefs.pageOffset(this, it) } ?: 0f
+                Prefs.setLastPos(this, bk, ReadingPos(currentChapter, current, ratio))
+            }
         }
         if (changed) {
             countPageRead()
@@ -855,7 +927,10 @@ class ReaderActivity : AppCompatActivity() {
     private fun toggleCurrentBookmark() {
         val s = session ?: return
         if (s.pageCount <= 0) return
-        val nowBookmarked = PageBookmarks.toggle(this, s.comic.key, current)
+        // 按视口所在章取键（P0-9 S3 边界 2）：跨章后用 session 的章 key，
+        // 会把第 2 章的书签加到第 1 章上去（PageBookmarks 的键就是章 key，天然分章）
+        val key = chapterKeyOf() ?: return
+        val nowBookmarked = PageBookmarks.toggle(this, key, current)
         updateBookmarkLabel()
         Feedback.ok(
             this,
@@ -867,8 +942,8 @@ class ReaderActivity : AppCompatActivity() {
     /** 按钮文案跟随当前页是否已加书签（翻页时刷新），让状态一眼可见。 */
     private fun updateBookmarkLabel() {
         if (!::btnBookmark.isInitialized) return
-        val s = session
-        val on = s != null && s.pageCount > 0 && PageBookmarks.contains(this, s.comic.key, current)
+        val key = chapterKeyOf()
+        val on = key != null && PageBookmarks.contains(this, key, current)
         btnBookmark.text = if (on) "已书签" else "书签"
     }
 
@@ -1022,13 +1097,18 @@ class ReaderActivity : AppCompatActivity() {
     /** 只在"读到末尾页"时出现；离开末尾页就把手动收起状态复位。 */
     private fun updateChapterCard() {
         val card = chapterCard ?: return
-        val atEnd = pageCount > 0 && current >= pageCount - 1
+        // 窗口模式下按**视口所在章**判断"是否到底"：跨到第 2 章后还拿第 1 章的
+        // 页数比，current 永远够不到 pageCount-1，最后一章读完反而没有提示。
+        // nav 也要跟着换成视口所在章，否则卡上写的"第 1/2 章"和用户所在章节不符。
+        val pages = if (pageWindow != null) chapterPagesOf() else pageCount
+        val navIdx = if (pageWindow != null && currentChapter >= 0) currentChapter else chIndex
+        val atEnd = pages > 0 && current >= pages - 1
         if (!atEnd) chapterCardDismissed = false
         if (!atEnd || chapterCardDismissed) {
             card.visibility = View.GONE
             return
         }
-        val nav = ChapterNav.nav(chList, chIndex)
+        val nav = ChapterNav.nav(chList, navIdx)
         // 单章本（或目录只有一章）：前后都没有，卡片没有任何可点的东西，别弹
         if (nav.prev == null && nav.next == null) {
             card.visibility = View.GONE
@@ -1346,11 +1426,13 @@ class ReaderActivity : AppCompatActivity() {
     }
 
     private fun onPageLongPress() {
-        val total = session?.pageCount ?: 0
-        val s = session ?: return
+        // 跨章后"第几页"和"这本书的页数"都得按视口所在章算（P0-9 S3 边界 2）：
+        // 用 session 的章会把别章的页数显示出来、书签也会加到别章去。
+        val total = chapterPagesOf()
         if (total <= 0) return
-        val isBookmarked = PageBookmarks.contains(this, s.comic.key, current)
-        val bookmarks = PageBookmarks.list(this, s.comic.key)
+        val key = chapterKeyOf() ?: return
+        val isBookmarked = PageBookmarks.contains(this, key, current)
+        val bookmarks = PageBookmarks.list(this, key)
         val labels = arrayOf(
             if (isBookmarked) "取消本页书签" else "加入页级书签",
             "书签列表（${bookmarks.size}）",
@@ -1363,10 +1445,10 @@ class ReaderActivity : AppCompatActivity() {
             .setItems(labels) { _, which ->
                 when (which) {
                     0 -> {
-                        val nowBookmarked = PageBookmarks.toggle(this, s.comic.key, current)
+                        val nowBookmarked = PageBookmarks.toggle(this, key, current)
                         Feedback.ok(this, if (nowBookmarked) "已收藏第 ${current + 1} 页" else "已取消第 ${current + 1} 页书签", 26)
                     }
-                    1 -> showPageBookmarks(s.comic.key, s.pageCount)
+                    1 -> showPageBookmarks(key, total)
                     2 -> saveCurrentPage()
                     3 -> askJumpToPage(total)
                     4 -> checkDuplicatePages()
@@ -1414,7 +1496,9 @@ class ReaderActivity : AppCompatActivity() {
      * 会让页码与用户认知错位。这里只报告，处理与否交给用户。
      */
     private fun checkDuplicatePages() {
-        val s = session ?: return
+        // 按视口所在章检查：跨章后拿最初那一章的 session，会把另一章查一遍
+        // （页数对不上时还会漏查），用户看到的结果和他正在读的章无关。
+        val s = chapterSessionOf() ?: return
         val n = s.pageCount
         if (n < 2) {
             Feedback.info(this, "只有 1 页，不用检查", 26)
@@ -1459,7 +1543,9 @@ class ReaderActivity : AppCompatActivity() {
 
     /** 保存当前页到相册（或应用目录） */
     private fun saveCurrentPage() {
-        val s = session ?: return
+        // 跨章后必须存**视口所在章**的那一页：用 [session]（最初打开那一章）
+        // 会把第 1 章的图存下来，而用户看到的是第 2 章 —— 存错文件，最坑的一种。
+        val s = chapterSessionOf() ?: return
         val idx = current.coerceIn(0, (s.pageCount - 1).coerceAtLeast(0))
         val title = intent.getStringExtra(EXTRA_TITLE) ?: ""
         val name = PageSave.fileName(title, idx + 1, s.pageCount)
@@ -1512,11 +1598,11 @@ class ReaderActivity : AppCompatActivity() {
 
     /** 跳到指定页（自动适配连续滚动 / 左右翻页两种模式） */
     private fun gotoPage(index: Int) {
-        val s = session ?: return
-        val i = index.coerceIn(0, (s.pageCount - 1).coerceAtLeast(0))
+        val i = index.coerceIn(0, (chapterPagesOf() - 1).coerceAtLeast(0))
         current = i
         if (continuous) {
-            vscroll.scrollToPosition(i)
+            // 窗口模式下槽位 ≠ 页号：直接拿页号当位置会整体差一页（P0-9 S3）
+            vscroll.scrollToPosition(slotOfPage(i))
         } else {
             pager.setCurrentItem(i, false)
         }
@@ -1690,9 +1776,23 @@ class ReaderActivity : AppCompatActivity() {
         window.decorView.removeCallbacks(autoHideBars)
         // 翻页即"最后阅读时间"：跨设备同步按这个时间戳比谁新，
         // 只在打开书时写的话，"在 A 机读到 50 页"会被"在 B 机刚打开"比下去（P2-⑯）
-        session?.let {
-            Prefs.setLastPage(this, it.comic.key, current)
-            Prefs.setOpenedAt(this, it.comic.key, System.currentTimeMillis())
+        //
+        // P0-9 S3：同样按**视口所在章**写。用 session.comic.key 的话，
+        // 跨章后切后台会把第 2 章的页号记到第 1 章账上（onPositionChanged 已在对的
+        // 键上写过，这里再按错键覆盖一次，等于把对的擦掉）。
+        chapterKeyOf()?.let {
+            Prefs.setLastPage(this, it, current)
+            Prefs.setOpenedAt(this, it, System.currentTimeMillis())
+        }
+        // 书级也顺手落一次：onPause 是"确定要离开"的时刻，比滚动中的节流写更该记。
+        // 要求 currentChapter >= 0：从书架直接打开的书没有章目录（chIndex=-1），
+        // 写了也读不回来（parse 拒绝负章号），不如不写，让老路径继续管事。
+        if (currentChapter >= 0) {
+            bookKeyOf()?.let { bk ->
+                val key = chapterKeyOf()
+                val ratio = key?.let { Prefs.pageOffset(this, it) } ?: 0f
+                Prefs.setLastPos(this, bk, ReadingPos(currentChapter, current, ratio))
+            }
         }
     }
 
@@ -1706,6 +1806,9 @@ class ReaderActivity : AppCompatActivity() {
             level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW
         ) {
             loader?.evictAll()
+            // 边界 5：跨章之后同时活着好几个 loader，只放当前章那个等于没放
+            // （最占内存的往往是刚预取进来的邻章）。磁盘/压缩包不受影响，重新解码即可。
+            chapterLoaders.values.forEach { runCatching { it.evictAll() } }
         }
     }
 
@@ -1719,5 +1822,17 @@ class ReaderActivity : AppCompatActivity() {
         session = null
         loader?.evictAll()
         loader = null
+        // S3 2.8：跨章开出来的 session 里，只有"当前章"那一个被 [session] 持有，
+        // 其余全在 [chapterSessions]。退出时不逐个关，文件句柄/解码器要等 GC
+        // 才释放 —— 连读几本之后很容易把内存吃穿（表现是别的书打开就崩）。
+        chapterLoaders.values.forEach { runCatching { it.evictAll() } }
+        chapterLoaders.clear()
+        chapterSessions.forEach { (_, cs) -> runCatching { cs.close() } }
+        chapterSessions.clear()
+        chapterPool?.clear()
+        chapterPool = null
+        pageWindow = null
+        prefetchJob?.cancel()
+        prefetchJob = null
     }
 }

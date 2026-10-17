@@ -8,6 +8,7 @@ object Prefs {
     private const val NAME = "comic_reader"
     private const val K_TREE = "tree_uri"
     private const val K_LAST = "last_page_"
+    private const val K_LAST_POS = "last_pos_"
     private const val K_OPEN = "opened_at_"
     private const val K_FIT = "fit_mode"
     private const val K_RTL = "rtl"
@@ -52,6 +53,22 @@ object Prefs {
 
     fun setLastPage(c: Context, key: String, page: Int) {
         sp(c).edit().putInt(K_LAST + key, page).apply()
+    }
+
+    // ---- 每本书「读到哪里」（P0-9 S3 进度双写）----
+    //
+    // 跨章连续滚动后一本书的进度是 (章, 页, 页内比例) 三元组：
+    //   - 章级 [lastPage] 的键是**章 key**，一本书下每一章各记各的；
+    //   - 这一层 [lastPos] 的键是**书 key**，只记"最后停在哪"。
+    // 「继续阅读」读后者，才能在跨章之后退出再进时直接落到对的章。
+    //
+    // 键空间不同（书 key ≠ 章 key），所以 [clearProgress] 之类的按章 key 清理
+    // 不会碰到它 —— 这是有意的：换源只搬章级进度，书级那条由新章自然覆盖。
+    fun lastPos(c: Context, bookKey: String): ReadingPos? =
+        ReadingPos.parse(sp(c).getString(K_LAST_POS + bookKey, null))
+
+    fun setLastPos(c: Context, bookKey: String, pos: ReadingPos) {
+        sp(c).edit().putString(K_LAST_POS + bookKey, pos.format()).apply()
     }
 
     /** 最近打开时间戳（用于"最近"标签与排序） */
