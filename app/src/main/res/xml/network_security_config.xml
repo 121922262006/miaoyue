@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    明文（http）流量白名单（2026-10-11）。
+
+    背景：清单里原来是 `usesCleartextTraffic="true"` —— 它对**所有**域名放行明文，
+    等于允许任何一次请求（订阅抓取、在线漫画书源、WebDAV 同步）落到 http://，
+    账号密码、Cookie、正文全部裸奔，同网段可嗅探。而喵阅的功能只需要在两类
+    场景里用明文：
+
+      1. **局域网自建服务**：NAS / alist / Nextcloud / Komga 之类，用户填的是
+         `http://192.168.x.x:5244/dav/` —— 这些地址没有公网可信证书，
+         强制 https 会把用户直接挡在门外（功能坏了，不是更安全）；
+      2. **回环地址**：本机代理 / 调试端口。
+
+    所以这里改成显式白名单：**内网段 + 回环放行明文，其余（公网域名）一律强制 HTTPS**。
+
+    ⚠ 关于 IP 段：Android 的 `domain-config` **只按「域名 / IP 字面量」匹配，
+      不支持 CIDR（`192.168.0.0/16` 这种写法无效）**，所以只能把常用网段逐个列出。
+      逐个列一定会漏（比如 192.168.5.x 就不在里面），因此**真正的兜底在代码侧**：
+      `CleartextPolicy.isPrivateIpv4` 会把任意私有 IPv4（10/8、172.16/12、
+      192.168/16、127/8、169.254/16）都判为内网。本文件列的是"最主流的几段"，
+      让绝大多数家庭/办公室网络开箱可用；罕见网段的用户会被
+      `CleartextPolicy.hint()` 提前提示，而不是收到一句"连不上"。
+
+      `CleartextPolicyTest.xmlAllowlistAgreesWithPolicy` 会读本文件逐个校验
+      与代码判定一致，两份数据不会悄悄漂移。
+-->
+<network-security-config>
+    <!-- 默认：公网一律要求 HTTPS -->
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+
+    <!-- 内网 / 回环：允许明文（用户自建的 NAS、alist、Komga、WebDAV 都在这） -->
+    <domain-config cleartextTrafficPermitted="true">
+        <!-- 回环 -->
+        <domain includeSubdomains="false">localhost</domain>
+        <domain includeSubdomains="false">127.0.0.1</domain>
+        <domain includeSubdomains="true">127.0.0.0</domain>
+        <!-- 10.0.0.0/8 里的常见网关段 -->
+        <domain includeSubdomains="true">10.0.0.0</domain>
+        <domain includeSubdomains="true">10.0.1.0</domain>
+        <!-- 172.16.0.0/12 里的常见段 -->
+        <domain includeSubdomains="true">172.16.0.0</domain>
+        <domain includeSubdomains="true">172.17.0.0</domain>
+        <domain includeSubdomains="true">172.18.0.0</domain>
+        <domain includeSubdomains="true">172.19.0.0</domain>
+        <domain includeSubdomains="true">172.20.0.0</domain>
+        <domain includeSubdomains="true">172.24.0.0</domain>
+        <domain includeSubdomains="true">172.28.0.0</domain>
+        <domain includeSubdomains="true">172.31.0.0</domain>
+        <!-- 192.168.0.0/16 —— 家用最主流的几个网段 -->
+        <domain includeSubdomains="true">192.168.0.0</domain>
+        <domain includeSubdomains="true">192.168.1.0</domain>
+        <domain includeSubdomains="true">192.168.2.0</domain>
+        <domain includeSubdomains="true">192.168.3.0</domain>
+        <domain includeSubdomains="true">192.168.31.0</domain>
+        <!-- 链路本地 169.254.0.0/16 -->
+        <domain includeSubdomains="true">169.254.0.0</domain>
+        <!-- mDNS / 家庭网络规范 -->
+        <domain includeSubdomains="true">local</domain>
+        <domain includeSubdomains="true">home.arpa</domain>
+    </domain-config>
+</network-security-config>

@@ -15,6 +15,27 @@
         android:layout_height="match_parent"
         android:visibility="gone" />
 
+    <!-- 常驻页码浮层（2026-10-17 用户体验轮）：工具栏收起时也能看见当前页码，
+         带半透明底衬 → 在淡色漫画页上也读得清。不可点击，不抢点击区的触摸
+         （TextView 非 clickable，触摸会穿透到下面的 pager/vscroll）。 -->
+    <TextView
+        android:id="@+id/page_overlay"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom|center_horizontal"
+        android:layout_marginBottom="16dp"
+        android:background="@drawable/page_badge_bg"
+        android:clickable="false"
+        android:focusable="false"
+        android:paddingStart="12dp"
+        android:paddingTop="3dp"
+        android:paddingEnd="12dp"
+        android:paddingBottom="3dp"
+        android:textColor="#FFE8E8E8"
+        android:textSize="12sp"
+        android:textStyle="bold"
+        android:visibility="gone" />
+
     <!-- 顶部栏：中间单击切换 -->
     <LinearLayout
         android:id="@+id/top_bar"
@@ -122,6 +143,16 @@
                 android:layout_height="wrap_content"
                 android:minWidth="0dp"
                 android:text="自动"
+                android:textColor="#FFCFCFCF" />
+
+            <!-- 书签快捷按钮（2026-10-17 用户体验轮）：原来只能长按页面才能加书签，太隐蔽 -->
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btn_bookmark"
+                style="@style/Widget.Material3.Button.TextButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:minWidth="0dp"
+                android:text="书签"
                 android:textColor="#FFCFCFCF" />
 
             <com.google.android.material.button.MaterialButton

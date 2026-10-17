@@ -80,6 +80,11 @@ class RemoteActivity : AppCompatActivity() {
         showServers()
     }
 
+    // 与 OnlineActivity.goBack 同一套写法：Android 13 起 onBackPressed 已废弃，
+    // 但本项目**不引 androidx.activity**（引了就要把全部 Activity 改成 OnBackPressedDispatcher），
+    // 所以继续覆写它，只做转发；顶栏的「返回」按钮直接调 onBack()。
+    // 告警名是 OVERRIDE_DEPRECATION（管"覆写"），不是 DEPRECATION（管"调用"）。
+    @Suppress("OVERRIDE_DEPRECATION")
     override fun onBackPressed() {
         onBack()
     }
@@ -278,7 +283,7 @@ class RemoteActivity : AppCompatActivity() {
             val tmp = java.io.File(cacheDir, "sidecar_" + System.nanoTime())
             runCatching {
                 RemoteClient.download(s, pick.url, tmp) { _, _ -> }
-                CoverLoader.putDisk(this@RemoteActivity, comic.id, tmp)
+                CoverLoader.putDisk(this@RemoteActivity, comic.id, tmp, CoverLoader.BANNER_COVER_SIZE)
             }
             tmp.delete()
         }

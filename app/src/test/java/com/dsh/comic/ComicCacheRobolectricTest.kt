@@ -1,0 +1,220 @@
+package com.dsh.comic
+
+import android.content.Context
+import android.net.Uri
+import androidx.test.core.app.ApplicationProvider
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/**
+ * `ComicCache` 的 Context 路径测试（Robolectric）。
+ *
+ * ★ 为什么需要：
+ *   第二轮排查出的 P1「删除离线副本静默失效」就出在这个类——
+ *   它内部同时存在两套 id 口径：
+ *     - `idOf(comic)`：**来源 uri** 的 MD5（`comic.uri` 口径）
+ *     - `entryFor(comic)`：能同时匹配来源 uri **和** `file://…/<hash>.cbz`
+ *   用错口径就静默失效（`remove` 里 `?: return` 不报错）。
+ *   纯 JVM 单测跑不了 `filesDir` / `openFileOutput`，所以这块一直零覆盖。
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class ComicCacheRobolectricTest {
+
+    private lateinit var ctx: Context
+
+    @Before
+    fun setUp() {
+        ctx = ApplicationProvider.getApplicationContext()
+        // 清掉上一轮用例留下的缓存目录与索引，保证用例独立
+        ComicCache.dir(ctx).listFiles()?.forEach { it.deleteRecursively() }
+    }
+
+    /** 造一本"扫描来的"书：uri 指向 SAF document */
+    private fun comic(path: String, title: String = "测试书") = Comic(
+        uri = Uri.parse("content://com.android.externalstorage.documents/document/primary%3A$path"),
+        title = title,
+        kind = Comic.Kind.FOLDER,
+        pageCount = 3,
+        sizeBytes = 0L,
+    )
+
+    private fun entryFor(comic: Comic, bytes: Long = 0L) = ComicCache.Entry(
+        id = ComicCache.idOf(comic),
+        title = comic.title,
+        kind = "FOLDER",
+        pageCount = comic.pageCount,
+        bytes = bytes,
+        isDir = true,
+        addedAt = 0L,
+        originUri = comic.uri.toString(),
+    )
+
+    // ---------- 两套 id 口径 ----------
+
+    @Test
+    fun idOfIsStableForSameComic() {
+        val c = comic("Comics/BookA")
+        assertEquals(ComicCache.idOf(c), ComicCache.idOf(c))
+    }
+
+    @Test
+    fun idOfDiffersForDifferentOrigins() {
+        assertNotEquals(ComicCache.idOf(comic("Comics/BookA")), ComicCache.idOf(comic("Comics/BookB")))
+    }
+
+    // ---------- 索引读写 ----------
+
+    @Test
+    fun emptyCacheHasNoEntries() {
+        assertEquals(0, ComicCache.count(ctx))
+        assertTrue(ComicCache.list(ctx).isEmpty())
+        assertEquals(0L, ComicCache.bytes(ctx))
+    }
+
+    @Test
+    fun replaceIndexThenListRoundTrip() {
+        val c = comic("Comics/书一", "书一")
+        ComicCache.replaceIndex(ctx, listOf(entryFor(c, bytes = 4096)))
+
+        val got = ComicCache.list(ctx)
+        assertEquals(1, got.size)
+        assertEquals(ComicCache.idOf(c), got[0].id)
+        assertEquals("书一", got[0].title)
+        assertEquals(3, got[0].pageCount)
+        assertEquals(4096L, got[0].bytes)
+        assertEquals(1, ComicCache.count(ctx))
+        assertEquals(4096L, ComicCache.bytes(ctx))
+    }
+
+    @Test
+    fun updateBytesReflectsInTotals() {
+        val c = comic("Comics/书", "书")
+        ComicCache.replaceIndex(ctx, listOf(entryFor(c, bytes = 100)))
+        ComicCache.updateBytes(ctx, ComicCache.idOf(c), 999)
+        assertEquals(999L, ComicCache.bytes(ctx))
+    }
+
+    @Test
+    fun updateMetaOnlyChangesTargetEntry() {
+        val a = comic("Comics/书一", "书一")
+        val b = comic("Comics/书二", "书二")
+        ComicCache.replaceIndex(ctx, listOf(entryFor(a, bytes = 10), entryFor(b, bytes = 20)))
+
+        ComicCache.updateMeta(ctx, ComicCache.idOf(a), author = "作者甲", series = "系列乙")
+
+        val got = ComicCache.list(ctx).associateBy { it.id }
+        assertEquals("作者甲", got[ComicCache.idOf(a)]?.author)
+        assertEquals("系列乙", got[ComicCache.idOf(a)]?.series)
+        assertEquals("书二", got[ComicCache.idOf(b)]?.title)
+        assertTrue("不该动到别的条目", (got[ComicCache.idOf(b)]?.author ?: "").isEmpty())
+    }
+
+    // ---------- entryFor：两套口径的桥 ----------
+
+    @Test
+    fun entryForMatchesByOriginUri() {
+        val c = comic("Comics/书A", "书A")
+        ComicCache.replaceIndex(ctx, listOf(entryFor(c)))
+        val found = ComicCache.entryFor(ctx, c)
+        assertEquals("按来源 uri 应能找回条目", ComicCache.idOf(c), found?.id)
+    }
+
+    @Test
+    fun entryForReturnsNullForUnknownComic() {
+        assertNull("库里没有的书应返回 null，而不是乱匹配", ComicCache.entryFor(ctx, comic("Comics/nope")))
+    }
+
+    @Test
+    fun containsReflectsEntryFor() {
+        val c = comic("Comics/书C", "书C")
+        assertFalse(ComicCache.contains(ctx, c))
+        ComicCache.replaceIndex(ctx, listOf(entryFor(c)))
+        assertTrue(ComicCache.contains(ctx, c))
+    }
+
+    // ---------- 删除（第二轮 P1 的现场）----------
+
+    /**
+     * ★ 核心回归：**通过 `removeFor(comic)` 删除必须真的删掉**。
+     * 原实现只按一个口径找 id，找不着就 `?: return` 静默返回，
+     * 调用方以为删了、界面提示成功，实际文件还在。
+     */
+    @Test
+    fun removeForActuallyRemovesByOriginUri() {
+        val c = comic("Comics/要删的书", "要删的书")
+        ComicCache.replaceIndex(ctx, listOf(entryFor(c)))
+        assertTrue("删除应返回 true（真的删掉了）", ComicCache.removeFor(ctx, c))
+        assertFalse("删完不该还在库里", ComicCache.contains(ctx, c))
+        assertEquals(0, ComicCache.count(ctx))
+    }
+
+    @Test
+    fun removeForReturnsFalseForUnknownComic() {
+        assertFalse(
+            "删不存在的书应返回 false，把失败暴露给调用方",
+            ComicCache.removeFor(ctx, comic("Comics/never_added"))
+        )
+    }
+
+    @Test
+    fun removeByIdReturnsFalseWhenMissing() {
+        assertFalse(ComicCache.remove(ctx, "不存在的id"))
+    }
+
+    // ---------- relink（换源）----------
+
+    @Test
+    fun relinkMovesEntryToNewOrigin() {
+        val old = comic("Comics/旧位置", "书")
+        val newUri = "content://com.android.externalstorage.documents/document/primary%3AComics%2F新位置"
+        ComicCache.replaceIndex(ctx, listOf(entryFor(old)))
+
+        assertTrue(ComicCache.relink(ctx, old.uri.toString(), newUri))
+        val got = ComicCache.list(ctx).single()
+        assertEquals("originUri 应已指向新位置", newUri, got.originUri)
+    }
+
+    @Test
+    fun relinkRefusesWhenTargetAlreadyExists() {
+        val old = comic("Comics/旧", "书")
+        val other = comic("Comics/新", "书")
+        ComicCache.replaceIndex(ctx, listOf(entryFor(old), entryFor(other)))
+
+        assertFalse(
+            "新地址已有副本时不该重复搬运（否则两条指向同一处）",
+            ComicCache.relink(ctx, old.uri.toString(), other.uri.toString())
+        )
+    }
+
+    @Test
+    fun relinkSameOriginIsNoop() {
+        val c = comic("Comics/同一处", "书")
+        assertFalse(ComicCache.relink(ctx, c.uri.toString(), c.uri.toString()))
+    }
+
+    // ---------- 目录与文件名 ----------
+
+    @Test
+    fun dirIsCreatedUnderFilesDir() {
+        val d = ComicCache.dir(ctx)
+        assertTrue("缓存目录应被自动创建", d.exists())
+        assertTrue("应位于 app 私有目录下", d.absolutePath.startsWith(ctx.filesDir.absolutePath))
+    }
+
+    @Test
+    fun clearEmptiesIndex() {
+        ComicCache.replaceIndex(ctx, listOf(entryFor(comic("Comics/x", "书"), bytes = 500)))
+        ComicCache.clear(ctx)
+        assertEquals(0, ComicCache.count(ctx))
+        assertTrue(ComicCache.list(ctx).isEmpty())
+    }
+}

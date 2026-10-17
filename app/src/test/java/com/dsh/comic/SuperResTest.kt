@@ -58,7 +58,32 @@ class SuperResTest {
             "GPU 档的最小倍率应高于 CPU 档",
             SuperRes.minGainFor(SuperRes.LEVEL_GPU) > SuperRes.minGainFor(SuperRes.LEVEL_ENHANCE)
         )
-        assertEquals(1.5f, SuperRes.minGainFor(SuperRes.LEVEL_GPU), 0.001f)
+        // A4（2026-10-16）：默认 1.2（原来是 1.5，把"中度放大"整档页面挡在 AI 档外）
+        assertEquals(1.2f, SuperRes.minGainFor(SuperRes.LEVEL_GPU), 0.001f)
+        assertEquals(1.2f, SuperRes.GPU_MIN_GAIN_DEFAULT, 0.001f)
+    }
+
+    @Test
+    fun gpuMinGain_isClampedToRange() {
+        // 低于 1.0 会给"正在缩小的页面"做无用放大；高于 1.5 等于没改
+        assertEquals(1.0f, SuperRes.clampGpuMinGain(0.4f), 0.001f)
+        assertEquals(1.5f, SuperRes.clampGpuMinGain(3f), 0.001f)
+        assertEquals(1.2f, SuperRes.clampGpuMinGain(Float.NaN), 0.001f)
+        // 合法值原样透传
+        assertEquals(1.35f, SuperRes.clampGpuMinGain(1.35f), 0.001f)
+    }
+
+    @Test
+    fun gpuTier_thresholdIsAdjustable() {
+        // 用户选 1.0（最灵敏）：gain=1.05 也走 AI 档
+        assertTrue(SuperRes.shouldApplyForScale(1.05f, SuperRes.LEVEL_GPU, 1.0f))
+        // 选 1.5（最省电）：1.05 不走了
+        assertFalse(SuperRes.shouldApplyForScale(1.05f, SuperRes.LEVEL_GPU, 1.5f))
+        // 1.2 正好卡在边界（含等于）
+        assertTrue(SuperRes.shouldApplyForScale(1.2f, SuperRes.LEVEL_GPU, 1.2f))
+        assertFalse(SuperRes.shouldApplyForScale(1.19f, SuperRes.LEVEL_GPU, 1.2f))
+        // CPU 档不受这个阈值影响（永远看 MIN_GAIN）
+        assertTrue(SuperRes.shouldApplyForScale(1.05f, SuperRes.LEVEL_SHARPEN, 1.5f))
     }
 
     @Test
@@ -84,9 +109,11 @@ class SuperResTest {
     }
 
     @Test
-    fun defaultLevel_isOff() {
-        // 默认必须是关：超分会耗电，不能默认给所有人开
-        assertEquals(SuperRes.LEVEL_OFF, SuperRes.DEFAULT_LEVEL)
+    fun defaultLevel_isSharpen() {
+        // A2（2026-10-16）：默认从「关」改成「锐化」。
+        // 原来是关，实测（09 文档 §1.2②）这是"超分感觉不明显"的直接原因之一：
+        // 新用户/重装后等于没有这个功能。锐化门槛 0.95 几乎总触发、开销低。
+        assertEquals(SuperRes.LEVEL_SHARPEN, SuperRes.DEFAULT_LEVEL)
     }
 
     // ---------- 锐化参数 ----------
@@ -504,5 +531,141 @@ class SuperResTest {
         assertEquals(1f, SuperRes.upscaleFor(100, 0, 2f, 8_000_000), 0.001f)
         assertEquals(1f, SuperRes.upscaleFor(100, 100, Float.NaN, 8_000_000), 0.001f)
         assertEquals(1f, SuperRes.upscaleFor(100, 100, 2f, 0), 0.001f)
+    }
+
+    // ---------- A4：门也要认可调阈值 ----------
+
+    @Test
+    fun gate_respectsGpuMinGain() {
+        val g = SuperResGate()
+        // gain 1.1：默认 1.2 不触发；用户调到 1.0 就触发
+        assertFalse(g.canSubmit(SuperRes.LEVEL_GPU, 1.1f, hasResult = false))
+        assertTrue(g.canSubmit(SuperRes.LEVEL_GPU, 1.1f, hasResult = false, gpuMinGain = 1.0f))
+        // CPU 档不受影响
+        assertTrue(g.canSubmit(SuperRes.LEVEL_SHARPEN, 1f, hasResult = false, gpuMinGain = 1.5f))
+    }
+
+    // ---------- A1：增强状态反馈 ----------
+
+    @Test
+    fun describe_offLevel() {
+        val s = SuperRes.notTriggered(SuperRes.LEVEL_OFF, 2f)
+        assertEquals("画质增强：关", SuperRes.describe(s))
+        assertFalse(s.applied)
+    }
+
+    @Test
+    fun describe_notTriggered_saysHowFarOff() {
+        // 09 文档 §1.2① 最常见的场景：1200×1800 的页在 720 宽屏上 gain≈0.6
+        val s = SuperRes.notTriggered(SuperRes.LEVEL_GPU, 0.6f)
+        assertFalse(s.applied)
+        val text = SuperRes.describe(s)
+        assertTrue("要说清差多少：$text", text.contains("0.60") && text.contains("1.20"))
+    }
+
+    @Test
+    fun describe_gpuApplied_showsScale() {
+        val s = SuperRes.applied(SuperRes.LEVEL_GPU, SuperRes.LEVEL_GPU, 4f, 3.2f)
+        assertTrue(s.applied)
+        assertEquals("AI 超分 ×4.0", SuperRes.describe(s))
+    }
+
+    @Test
+    fun describe_gpuFallback_isHonest() {
+        // 选了 AI 档但本机跑不了 → 必须说"回退了"，不能冒充 AI 超分
+        val s = SuperRes.applied(SuperRes.LEVEL_GPU, SuperRes.LEVEL_ENHANCE, 2f, 1.8f, gpuFallback = true)
+        assertEquals("AI 超分不可用，已回退增强档", SuperRes.describe(s))
+        assertTrue(s.applied)
+    }
+
+    @Test
+    fun describe_cpuLevels_distinguishScale() {
+        assertEquals(
+            "已锐化（原尺寸）",
+            SuperRes.describe(SuperRes.applied(SuperRes.LEVEL_SHARPEN, SuperRes.LEVEL_SHARPEN, 1f, 1f))
+        )
+        assertEquals(
+            "锐化 ×2.0",
+            SuperRes.describe(SuperRes.applied(SuperRes.LEVEL_SHARPEN, SuperRes.LEVEL_SHARPEN, 2f, 2f))
+        )
+        assertEquals(
+            "增强 ×1.5",
+            SuperRes.describe(SuperRes.applied(SuperRes.LEVEL_ENHANCE, SuperRes.LEVEL_ENHANCE, 1.5f, 1.5f))
+        )
+    }
+
+    // ---------- A3：只增强看得见的区域 ----------
+
+    @Test
+    fun cropForVisible_wholePageVisible_doesNotCrop() {
+        // 整页都看得见（适宽/整页模式）：裁了白裁，还多一次位图拷贝
+        assertFalse(SuperRes.cropForVisible(1200, 1800, 1200, 1800))
+        // 看到 81% 面积（线性 90%）→ 仍算"基本看得见"，不裁
+        assertFalse(SuperRes.cropForVisible(1200, 1800, 1080, 1620))
+        // 72% 面积（线性 85%）→ 过了阈值，该裁
+        assertTrue(SuperRes.cropForVisible(1200, 1800, 1020, 1530))
+    }
+
+    @Test
+    fun cropForVisible_zoomedIn_crops() {
+        // 400×600 捏到 3.2×：视口约占源图的 1/10 → 裁
+        assertTrue(SuperRes.cropForVisible(400, 600, 140, 250))
+        // 宽页拆分：一屏看半张图（50%）→ 也裁
+        assertTrue(SuperRes.cropForVisible(1200, 900, 600, 900))
+    }
+
+    @Test
+    fun cropForVisible_sidesTooSmall_doesNotCrop() {
+        // 裁剪区域太小：CNN 固定开销占比过高，收益边际
+        assertFalse(SuperRes.cropForVisible(2000, 2000, 50, 2000))
+        assertFalse(SuperRes.cropForVisible(2000, 2000, 2000, 50))
+    }
+
+    @Test
+    fun cropForVisible_degenerateInputs_doNotCrop() {
+        assertFalse(SuperRes.cropForVisible(0, 100, 10, 10))
+        assertFalse(SuperRes.cropForVisible(100, 0, 10, 10))
+        assertFalse(SuperRes.cropForVisible(100, 100, 0, 10))
+        // 可见比源图还大（脏数据）→ 不裁，走整图老路
+        assertFalse(SuperRes.cropForVisible(100, 100, 500, 500))
+    }
+
+    // ---------- B1：增强结果缓存的键（纯逻辑） ----------
+
+    @Test
+    fun cacheGainBucket_bucketsByFiveHundredths() {
+        // 0.05 一档：桶内相邻倍率得到同一个桶，跨档才不同
+        assertEquals(SuperRes.cacheGainBucket(1.20f), SuperRes.cacheGainBucket(1.22f))
+        assertEquals(24, SuperRes.cacheGainBucket(1.20f))
+        assertEquals(20, SuperRes.cacheGainBucket(1.00f))
+        // 非法/非正倍率一律归到 0 桶，不得抛异常
+        assertEquals(0, SuperRes.cacheGainBucket(Float.NaN))
+        assertEquals(0, SuperRes.cacheGainBucket(Float.POSITIVE_INFINITY))
+        assertEquals(0, SuperRes.cacheGainBucket(0f))
+        assertEquals(0, SuperRes.cacheGainBucket(-2f))
+    }
+
+    @Test
+    fun cacheKey_includesContentLevelAndGainBucket() {
+        // 同内容同档同桶 → 必命中
+        assertEquals(
+            SuperRes.cacheKey("n1#7", SuperRes.LEVEL_GPU, 1.20f),
+            SuperRes.cacheKey("n1#7", SuperRes.LEVEL_GPU, 1.21f)
+        )
+        // 内容不同（换页 / 换书）→ 不命中
+        assertTrue(
+            SuperRes.cacheKey("n1#7", SuperRes.LEVEL_GPU, 1.2f) !=
+                SuperRes.cacheKey("n1#8", SuperRes.LEVEL_GPU, 1.2f)
+        )
+        // 档位不同 → 不命中（锐化与 AI 的结果不能混用）
+        assertTrue(
+            SuperRes.cacheKey("n1#7", SuperRes.LEVEL_SHARPEN, 1.2f) !=
+                SuperRes.cacheKey("n1#7", SuperRes.LEVEL_GPU, 1.2f)
+        )
+        // 倍率明显不同 → 不命中
+        assertTrue(
+            SuperRes.cacheKey("n1#7", SuperRes.LEVEL_GPU, 1.2f) !=
+                SuperRes.cacheKey("n1#7", SuperRes.LEVEL_GPU, 3.0f)
+        )
     }
 }

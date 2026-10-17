@@ -161,13 +161,32 @@ class HttpFetcher(
     }
 
     companion object {
-        fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(20, TimeUnit.SECONDS)
-            .callTimeout(30, TimeUnit.SECONDS)
-            .followRedirects(true)
-            .followSslRedirects(true)
-            .build()
+        /**
+         * 默认客户端 —— **进程级单例**。
+         *
+         * ★ 2026-10-11：原来是每次调用都 `OkHttpClient.Builder()...build()` 新建一个。
+         *   而 OkHttp 官方明确要求「共享一个实例」：每个 `OkHttpClient` 都自带
+         *   **连接池**（默认 5 个空闲连接 / 5 分钟）和 **Dispatcher 的线程池**，
+         *   新建一个就等于开一堆线程 + 丢掉所有已建立的 TLS 连接。
+         *   现有调用点全在热路径上：`SourceEngine` 每次开书都建（第 34/77/191 行）、
+         *   `OnlineActivity` 每次拉订阅/仓库/图片都建（第 489/819/1369 行）、
+         *   `SourceRepoCheck` 每轮检查都建（第 57 行）。
+         *   刷十来本书就是十几个客户端 → 几十个空闲线程 + 每次重做 TLS 握手。
+         *
+         * 需要不同行为（如不跟随重定向）的地方应走 [HttpFetcher.noFollowClient]
+         * 那种 `client.newBuilder()` 派生 —— 派生实例**共享**底层连接池，不会泄漏。
+         */
+        private val sharedClient: OkHttpClient by lazy {
+            OkHttpClient.Builder()
+                .connectTimeout(15, TimeUnit.SECONDS)
+                .readTimeout(20, TimeUnit.SECONDS)
+                .callTimeout(30, TimeUnit.SECONDS)
+                .followRedirects(true)
+                .followSslRedirects(true)
+                .build()
+        }
+
+        fun defaultClient(): OkHttpClient = sharedClient
 
         /** 相对 / 协议相对地址解析（与 Dart 的 `Uri.resolve` 等价，见 [Urls]）。 */
         fun resolveUrl(base: String, ref: String): String = Urls.resolve(base, ref)

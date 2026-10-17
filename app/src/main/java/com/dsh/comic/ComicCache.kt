@@ -183,15 +183,27 @@ object ComicCache {
 
     // ---------------- 离线缓存上限（P1 补充） ----------------
 
-    /** 把索引条目转成"清理候选"（带上各自的最后打开时间，供 LRU 排序） */
-    fun trimItems(ctx: Context): List<CacheTrim.Item> = list(ctx).map { e ->
+    /**
+     * 把索引条目转成"清理候选"（带上各自的最后打开时间，供 LRU 排序）。
+     *
+     * @param only 只统计这些条目（传 null = 全部）。私密库审计（2026-10-17）用它让
+     *   锁定态的缓存页**只对可见副本**计算超限与清理计划——否则清理对话框会把
+     *   私密书的标题列出来，还会删掉用户看不到的副本。
+     */
+    fun trimItems(ctx: Context, only: List<Entry>? = null): List<CacheTrim.Item> = (only ?: list(ctx)).map { e ->
         CacheTrim.Item(
             key = e.id,
             title = e.title,
             bytes = e.bytes,
             addedAt = e.addedAt,
-            // openedAt 是按"书 key"存的（不是副本 id）：这里用两条可能的 key 取较新的那个
-            openedAt = maxOf(Prefs.openedAt(ctx, e.id), Prefs.openedAt(ctx, e.originUri)),
+            // ★ 2026-10-11：进度/打开时间一律按 **Comic.key** 存：
+            //   `Prefs.setOpenedAt(…, comic.key, …)`（ReaderActivity / LibraryActivity），
+            //   而 Comic.key = `uri.lastPathSegment`。
+            //   原来这里查的是 `e.id`（副本文件的 MD5 名）和 `e.originUri`（整个 content:// 串），
+            //   两个**都不是** key → 永远取到 0 → 「最近 7 天打开过就保护」形同虚设，
+            //   自动清理会把刚看完的副本也排进删除队列。
+            //   正确取法是还原成 Comic 再取它在书架上的 key（与写入端同一口径）。
+            openedAt = Prefs.openedAt(ctx, toComic(ctx, e).key),
         )
     }
 
@@ -227,6 +239,18 @@ object ComicCache {
             }
         }.getOrNull()?.also {
             copySidecarCover(ctx, comic, it)
+            // ★ 2026-10-11：把进度从「来源 key」接到「副本 key」上。
+            //   两者不一样：来源是 SAF documentId（`primary:Comics/x.cbz`），
+            //   副本是 files/comics 下的 `<md5>.cbz`。而阅读进度按 Comic.key 存，
+            //   不搬的话用户「缓存到本地」之后进度直接从零开始（书架显示未读）。
+            val copyKey = toComic(ctx, it).key
+            if (copyKey != comic.key) {
+                runCatching { Prefs.mergeProgress(ctx, comic.key, copyKey) }
+                // ★ 2026-10-11：标签/合集**也按 Comic.key 存**（ShelfMeta），
+                //   同样要从「来源 key」搬到「副本 key」。不搬的话用户「缓存到本地」之后
+                //   那本书的标签与合集归属就查不到了（书还在，分组消失）。
+                runCatching { ShelfMeta.mergeKeys(ctx, comic.key, copyKey) }
+            }
             // 顺手补元数据（ComicInfo 的作者/系列）+ 首图指纹（重复书检测用）
             // 放在导入路径里，是为了让「从文件管理器打开」「扫描导入」「换源」都自动受益
             ComicMeta.enrichCache(ctx, it.id, comic)
@@ -250,7 +274,8 @@ object ComicCache {
                 }
             } ?: return@runCatching
             try {
-                CoverLoader.putDisk(ctx, e.id, src)
+                // 导入时来源自带的是原图，落到「大横幅」档；后续各档按需各自采样落盘。
+                CoverLoader.putDisk(ctx, e.id, src, CoverLoader.BANNER_COVER_SIZE)
             } finally {
                 // SAF 那条路会先落到 cacheDir 的临时文件，用完即删
                 if (src.parentFile == ctx.cacheDir) src.delete()
@@ -458,14 +483,54 @@ object ComicCache {
     // ---------------- 删除 ----------------
 
     @Synchronized
-    fun remove(ctx: Context, id: String) {
+    fun remove(ctx: Context, id: String): Boolean {
         val list = list(ctx)
-        val e = list.firstOrNull { it.id == id } ?: return
+        // ★ 2026-10-11：找不到就**返回 false**，别再静默 return。
+        //   原先返回 Unit 时，调用方（书架的「删除离线副本」）传了个错的 id 也照样
+        //   弹「已删除」—— 用户看到的是"提示成功但书还在"，是最难排查的一类反馈。
+        val e = list.firstOrNull { it.id == id } ?: return false
         runCatching {
             if (e.isDir) File(dir(ctx), e.id).deleteRecursively()
             else localFile(ctx, e).delete()
         }
         saveIndex(ctx, list.filter { it.id != id })
+        return true
+    }
+
+    /**
+     * 按 Comic 删除离线副本 —— **外部调用方应该一律用这个**。
+     *
+     * ★ 2026-10-11：`remove(ctx, id)` 需要调用方自己把 id 算对，而 id 有两种口径：
+     *   索引里的 `Entry.id` = `idOf(来源 comic)`（`import` 时生成），
+     *   而书架上那本缓存书的 `comic.uri` 是 `file://…/<md5>.cbz` —— 对它再算一次 `idOf`
+     *   得到的是**另一个值**。`LibraryActivity.removeOffline` 就踩了这个坑：
+     *   删不掉、还弹成功。这里用 [entryFor] 统一匹配（它同时认来源 uri 和本地文件 uri），
+     *   调用方不必再关心自己手上这本 comic 是"扫描态"还是"缓存态"。
+     *
+     * @return true 表示确实删掉了一条
+     */
+    @Synchronized
+    fun removeFor(ctx: Context, comic: Comic): Boolean {
+        val e = entryFor(ctx, comic) ?: return false
+        val copyKey = toComic(ctx, e).key
+        val ok = remove(ctx, e.id)
+        // ★ 2026-10-11：删掉副本后，书架上的这本书会**回到扫描态**（key 变成 SAF documentId）——
+        //   所以标签/合集要从「副本 key」搬回「来源 key」，否则删副本后分组消失。
+        //   来源 key 的算法与 `Comic.key` 一致：originUri 存的就是当初扫描态 comic.uri 的字符串
+        //   （见 copyFile 里 `comic.uri.toString()`），所以 `Uri.parse(originUri).lastPathSegment` 即 key。
+        if (ok) {
+            // C1：离线预增强结果按 `Comic.key` 存盘 —— 副本删掉后这些文件成了孤儿，
+            // 顺手清掉（不清的话用户删书也腾不出空间，越用越占）。
+            runCatching { OfflineEnhanceStore.clearFor(ctx, copyKey) }
+            val originKey = runCatching {
+                val u = Uri.parse(e.originUri)
+                u.lastPathSegment ?: e.originUri
+            }.getOrNull()
+            if (!originKey.isNullOrEmpty() && originKey != copyKey) {
+                runCatching { ShelfMeta.mergeKeys(ctx, copyKey, originKey) }
+            }
+        }
+        return ok
     }
 
     @Synchronized

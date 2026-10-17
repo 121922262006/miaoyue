@@ -33,6 +33,15 @@ object DownloadQueue {
         @Volatile var state: State = State.QUEUED,
         @Volatile var note: String = "",
         @Volatile var error: String = "",
+        /**
+         * 这一章的**未来书架 key**（2026-10-17 私密库审计补齐）。
+         *
+         * 口径与下载落点严格一致：`SourceEngine.fetchChapter` 用 `id = ComicCache.remoteId(origin)`
+         * 建**目录副本**，而目录副本的 `Comic.key` 就是 `remoteId(origin)`（见 [ComicCache.localFile]）。
+         * 有了这个 key，就能按书架同口径**精确**判断"这个任务属不属于私密书"，
+         * 不必再拿书名去猜（同名公开书不再被误藏）。
+         */
+        val comicKey: String = "",
     ) {
         val title: String get() = chapter.title
     }
@@ -88,7 +97,9 @@ object DownloadQueue {
             val key = "${source.id}|${ch.url}"
             if (tasks.values.any { "${it.source.id}|${it.chapter.url}" == key && it.state != State.DONE && it.state != State.CANCELED }) continue
             val id = "dq-${seq.incrementAndGet()}"
-            tasks[id] = Task(id, source, bookTitle, ch)
+            // 顺带算出这一章下载后的书架 key（口径见 Task.comicKey 注释）
+            val comicKey = ComicCache.remoteId(SourceEngine.originOf(source, ch.url))
+            tasks[id] = Task(id, source, bookTitle, ch, comicKey = comicKey)
             added++
         }
         pump()
@@ -116,6 +127,39 @@ object DownloadQueue {
         }
     }
 
+    /**
+     * 只取消**某个源**的任务；返回取消条数。
+     *
+     * ★ 2026-10-11：详情页的「停止」原来调的是 [cancelAll]，会把队列里**别的书**也停掉。
+     *   用户点的是"停这一本"，语义必须按源收窄。
+     */
+    @Synchronized
+    fun cancelBySource(sourceId: String): Int {
+        var n = 0
+        for (t in tasks.values) {
+            if (t.source.id != sourceId) continue
+            if (t.state == State.QUEUED || t.state == State.RUNNING) {
+                jobs.remove(t.id)?.cancel()
+                t.state = State.CANCELED
+                t.note = "已取消"
+                n++
+            }
+        }
+        return n
+    }
+
+    /** 某个源还有多少任务在排队/下载（详情页「停止」按钮的可用性判据）。 */
+    @Synchronized
+    fun pendingCountOfSource(sourceId: String): Int {
+        var n = 0
+        for (t in tasks.values) {
+            if (t.source.id == sourceId &&
+                (t.state == State.QUEUED || t.state == State.RUNNING)
+            ) n++
+        }
+        return n
+    }
+
     @Synchronized
     fun retry(id: String) {
         val t = tasks[id] ?: return
@@ -132,7 +176,16 @@ object DownloadQueue {
         tasks.entries.removeAll { it.value.state == State.DONE || it.value.state == State.CANCELED }
     }
 
-    /** 把 QUEUED 的任务真正跑起来（已经跑着的不重复启动）。 */
+    /**
+     * 把 QUEUED 的任务真正跑起来（已经跑着的不重复启动）。
+     *
+     * ⚠ 锁语义（2026-10-11 修正）：必须与 [enqueue]/[cancel]/[cancelAll] 的 `@Synchronized`
+     *   用**同一把锁**（即 `DownloadQueue` 这个对象监视器）。启动协程的 lambda 带
+     *   `CoroutineScope` receiver，块内写 `synchronized(this)` 锁到的是 **CoroutineScope**，
+     *   两把锁互不相干 ⇒ 收尾时的 `jobs.remove` 与 `tasks` 遍历会和 UI 线程的入队真并发，
+     *   表现为 `ConcurrentModificationException`、丢任务或留下永远 RUNNING 的僵尸条目。
+     */
+    @Synchronized
     private fun pump() {
         val ctx = appCtx ?: return
         val sc = scope ?: return
@@ -160,11 +213,13 @@ object DownloadQueue {
                     t.error = ex.message ?: ex.javaClass.simpleName
                     t.note = "失败"
                 } finally {
-                    synchronized(this) { jobs.remove(t.id) }
+                    // ★ 必须锁 `DownloadQueue` 本身（不是块内 receiver 的 CoroutineScope），
+                    //   否则与 enqueue/cancel 的 @Synchronized 不是同一把锁 —— 见 pump() 的说明。
+                    synchronized(DownloadQueue) { jobs.remove(t.id) }
                     // 下载是离线缓存增长的主要来源：收尾时按用户开关做一次自动清理
                     runCatching { OfflineTrim.autoTrimIfEnabled(ctx) }
                     // 一个任务结束后接着排下一个（同源会自然被 limiter 串起来）
-                    synchronized(this) { pump() }
+                    synchronized(DownloadQueue) { pump() }
                 }
             }
         }

@@ -59,6 +59,10 @@ class UpdateWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
     }
 
     private fun notifyUpdates(ctx: Context, fresh: List<Pair<Follow.Item, Int>>) {
+        // 私密库审计（2026-10-17）：锁定态不能把私密书的书名写进通知——
+        // 通知会出现在**锁屏**上，比书架泄露得更直接。更新记账照旧（上面已做），只是不弹。
+        val visible = fresh.filter { !PrivateShelf.isHidden(ctx, it.first.key) }
+        if (visible.isEmpty()) return
         val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             nm.createNotificationChannel(
@@ -67,9 +71,9 @@ class UpdateWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
                 }
             )
         }
-        val title = if (fresh.size == 1) "《${fresh[0].first.title}》更新了" else "${fresh.size} 部漫画更新了"
-        val text = fresh.take(4).joinToString("\n") { (it, n) -> "《${it.title}》 +$n 章" } +
-            if (fresh.size > 4) "\n…还有 ${fresh.size - 4} 部" else ""
+        val title = if (visible.size == 1) "《${visible[0].first.title}》更新了" else "${visible.size} 部漫画更新了"
+        val text = visible.take(4).joinToString("\n") { (it, n) -> "《${it.title}》 +$n 章" } +
+            if (visible.size > 4) "\n…还有 ${visible.size - 4} 部" else ""
 
         val open = PendingIntent.getActivity(
             ctx, 0,

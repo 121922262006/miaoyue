@@ -1,0 +1,412 @@
+package com.dsh.comic
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.content.Intent
+import android.provider.Settings
+import androidx.lifecycle.LifecycleCoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/**
+ * 书架「导入」子系统（2026-10-11 从 LibraryActivity 拆出）。
+ *
+ * 拆出来之前 `LibraryActivity` 有 1920 行、7+ 项互不相关的职责，其中**导入**
+ * 这块（扫本机 / 扫 SAF 文件夹 / 从皮皮喵导入 / 一键离线缓存订阅正文）
+ * 占了 ~330 行，且是全类里**外部调用面最窄、最自洽**的一块：
+ * 只被设置页的 4 个按钮调用（`Pages.kt`），不参与书架的渲染与状态机。
+ *
+ * 与 [ShelfBatch] 同构：**状态与逻辑在这，UI 控件与书架侧能力由 Activity 注入**，
+ * 需要回读书架（合并、重新过滤、提示条）的部分走 [Host] 回调，
+ * 避免反向依赖整个 Activity。
+ *
+ * 三条导入路径的差异只有"怎么拿到候选书"，拿到之后的「逐本缓存 + 统计 + 反馈」
+ * 完全一致 —— 所以统一收敛到 [importAll]，避免三份几乎相同的循环各自漂移。
+ */
+class ImportController(
+    private val ctx: Activity,
+    private val scope: LifecycleCoroutineScope,
+    private val host: Host,
+) {
+
+    /** 由宿主（LibraryActivity）提供书架侧的刷新能力与提示条 */
+    interface Host {
+        /** 以最近的扫描结果重建书架（导入完成后要用） */
+        fun mergeLibrary()
+        fun applyFilter()
+        /** 导入后顺带应用一次字号（旧实现如此） */
+        fun applySpan()
+        fun toastOk(msg: String)
+        fun toastErr(msg: String)
+        fun warn(msg: String)
+        fun info(msg: String)
+        /** 当前是否停在「缓存」页（离线缓存完成后要重建该页） */
+        fun onCacheTab(): Boolean
+        /** 重建「缓存」页 */
+        fun rebuildCachePage()
+    }
+
+    // ================= 入口：本机扫描 =================
+
+    /**
+     * 直接按路径扫常见下载目录与外插 SD 卡，不用让用户去 SAF 里一个个翻。
+     *
+     * Android 11+ 读这些位置要「所有文件访问」，先按 [ensureAllFilesAccess] 分流。
+     */
+    fun scanDevice() {
+        if (!ensureAllFilesAccess(
+                "扫描迅雷下载目录、外插 SD 卡这类位置需要这个权限。\n\n" +
+                    "这是本机文件读取权限；喵阅 不会联网，也不会去任何网站抓内容。"
+            )
+        ) return
+
+        val loader = Feedback.loading(ctx, "正在扫描下载目录和存储卡…")
+        scope.launch {
+            val found = withContext(Dispatchers.IO) {
+                DeviceScanner.scan { msg -> ctx.runOnUiThread { loader.setText(msg) } }
+            }
+            loader.dismiss()
+            if (found.isEmpty()) {
+                AlertDialog.Builder(ctx)
+                    .setTitle("没找到漫画文件")
+                    .setMessage(
+                        "扫过这些位置：\n" +
+                            DeviceScanner.roots().joinToString("\n") { it.absolutePath } +
+                            "\n\n支持 .cbz / .zip / .cbr / .rar / .pdf，或者一个直接装着图片的文件夹。"
+                    )
+                    .setPositiveButton("知道了", null)
+                    .show()
+                return@launch
+            }
+            val known = ComicCache.list(ctx).map { it.originUri }.toSet()
+            val labels = found.map { f ->
+                buildString {
+                    append(f.title)
+                    append("   ")
+                    append(if (f.kind == Comic.Kind.FOLDER) "${f.pageCount} 张图" else Pages.fmt(f.bytes))
+                    append("   ")
+                    append(f.file.parentFile?.absolutePath?.removePrefix("/sdcard/") ?: "")
+                    if (f.origin in known) append("   [已在库中]")
+                }
+            }.toTypedArray()
+            val checked = BooleanArray(found.size) { found[it].origin !in known }
+            AlertDialog.Builder(ctx)
+                .setTitle("找到 ${found.size} 本漫画")
+                .setMultiChoiceItems(labels, checked) { _, w, v -> checked[w] = v }
+                .setPositiveButton("收进喵阅") { _, _ ->
+                    val picked = found.filterIndexed { i, _ -> checked[i] }
+                    if (picked.isEmpty()) {
+                        host.info("没有选中任何一本")
+                        return@setPositiveButton
+                    }
+                    importLocal(picked)
+                }
+                .setNegativeButton("取消", null)
+                .show()
+        }
+    }
+
+    private fun importLocal(picked: List<DeviceScanner.Found>) {
+        importAll(
+            picked,
+            loadingText = "准备导入 ${picked.size} 本…",
+            itemLabel = { it.title },
+            importer = { f, msg -> ComicCache.importLocal(ctx, f, msg) },
+            // 与旧实现一致：本机路径只报成功数，失败提示也是同一句
+            summaryOf = { "已收进喵阅 ${it.ok} 本" },
+            emptyErr = "导入失败，文件可能不可读",
+        )
+    }
+
+    // ================= 入口：SAF 文件夹 =================
+
+    /** 用户已选好文件夹：扫出里面的漫画，一次性收进书库 */
+    fun importFolder(tree: Uri) {
+        val loader = Feedback.loading(ctx, "正在扫描文件夹…")
+        scope.launch {
+            val list = withContext(Dispatchers.IO) {
+                runCatching { LibraryScanner.scan(ctx, tree) }.getOrDefault(emptyList())
+            }
+            if (list.isEmpty()) {
+                loader.dismiss()
+                host.warn("这个文件夹里没找到漫画")
+                return@launch
+            }
+            loader.dismiss()
+            importAll(
+                list,
+                loadingText = "准备导入 ${list.size} 本…",
+                itemLabel = { it.title },
+                importer = { c, _ -> ComicCache.import(ctx, c) },
+                // 旧实现有三档措辞：全成功 / 部分失败（带 warn 语气）/ 全失败
+                summaryOf = { st ->
+                    if (st.failed.isEmpty()) "导入完成：${st.ok} 本已收进喵阅"
+                    else "导入 ${st.ok} 本，${st.failed.size} 本失败（文件可能不可读）"
+                },
+                emptyErr = "导入失败：文件可能已不可读",
+            )
+        }
+    }
+
+    // ================= 入口：皮皮喵 =================
+
+    /**
+     * 皮皮喵默认把漫画存在私有目录，其他 App 读不到；
+     * 但它「缓存管理 → 迁移数据到外部储存」会把内容搬到公共目录，那就可读了。
+     */
+    fun importFromPpcat() {
+        if (!ensureAllFilesAccess(
+                "皮皮喵把漫画搬到了公共目录，但 Android 11 起，\n" +
+                    "读取那个目录需要你手动授予「所有文件访问」。\n\n" +
+                    "这是本机文件读取权限，用来把漫画收进喵阅；\n" +
+                    "喵阅 不会联网、也不会去任何网站抓内容。"
+            )
+        ) return
+
+        if (!PpcatImporter.available()) {
+            AlertDialog.Builder(ctx)
+                .setTitle("没找到皮皮喵的缓存目录")
+                .setMessage(
+                    "喵阅 找的是：\n${PpcatImporter.rootPath()}\n\n" +
+                        "请先在皮皮喵里操作一次：\n" +
+                        "设置 → 缓存管理 → 打开「外部储存位置」+ 点「迁移数据到外部储存」\n\n" +
+                        "搬完之后再回来点这里。"
+                )
+                .setPositiveButton("知道了", null)
+                .show()
+            return
+        }
+
+        val loader = Feedback.loading(ctx, "正在扫描皮皮喵缓存…")
+        scope.launch {
+            val books = withContext(Dispatchers.IO) {
+                PpcatImporter.scan { msg -> ctx.runOnUiThread { loader.setText(msg) } }
+            }
+            loader.dismiss()
+            if (books.isEmpty()) {
+                AlertDialog.Builder(ctx)
+                    .setTitle("目录里还没有可导入的漫画")
+                    .setMessage(
+                        "找到了目录，但里面还没有完整的章节页面。\n\n" +
+                            "可能迁移还在进行中——皮皮喵搬完一本的时间取决于体积，\n" +
+                            "等一会儿再点一次试试。"
+                    )
+                    .setPositiveButton("知道了", null)
+                    .show()
+                return@launch
+            }
+            showPpcatPicker(books)
+        }
+    }
+
+    /** 列出可导入的书，让用户挑 */
+    private fun showPpcatPicker(books: List<PpcatImporter.Book>) {
+        val labels = books.map { b ->
+            val done = PpcatImporter.importedChapters(ctx, b)
+            buildString {
+                append(b.title)
+                append("   ")
+                append("${b.chapterCount} 章 / ${b.pageCount} 页 / ${Pages.fmt(b.bytes)}")
+                when {
+                    done == 0 -> {}
+                    done >= b.chapterCount -> append("   [已全部导入]")
+                    else -> append("   [已导入 $done 章]")
+                }
+            }
+        }.toTypedArray()
+        // 已全部导入的默认不勾；有增量的默认勾上，一键补齐
+        val checked = BooleanArray(books.size) {
+            PpcatImporter.importedChapters(ctx, books[it]) < books[it].chapterCount
+        }
+
+        AlertDialog.Builder(ctx)
+            .setTitle("从皮皮猫导入（${books.size} 本）")
+            .setMultiChoiceItems(labels, checked) { _, which, isChecked -> checked[which] = isChecked }
+            .setPositiveButton("导入") { _, _ ->
+                val picked = books.filterIndexed { i, _ -> checked[i] }
+                if (picked.isEmpty()) {
+                    host.info("没有选中任何一本")
+                    return@setPositiveButton
+                }
+                importPpcat(picked)
+            }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
+    private fun importPpcat(picked: List<PpcatImporter.Book>) {
+        val clean = Prefs.ppcatClean(ctx)
+        importAll(
+            picked,
+            loadingText = "准备导入 ${picked.size} 本…",
+            itemLabel = { it.title },
+            importer = { b, msg ->
+                val r = PpcatImporter.import(ctx, b, msg)
+                // ✱ 「清理源缓存」释放的字节要带回来给用户看，否则"我勾了清理、
+                //   可它到底清了多少"完全不可知。旧实现就是把它累加进总结文案的。
+                if (r.entry != null && clean) r.freed = PpcatImporter.cleanSources(ctx, b, msg)
+                r
+            },
+            // 皮皮喵这条路的反馈更细：区分"已是最新"、累计新增页数、清理源缓存的体积
+            onResult = { r, st ->
+                when {
+                    r == null -> st.failed.add(st.currentTitle)
+                    r.entry == null -> st.failed.add(st.currentTitle)
+                    r.upToDate -> { st.upToDate++; st.ok++ }
+                    else -> { st.ok++; st.addedPages += r.addedPages }
+                }
+                st.freed += r?.freed ?: 0L
+            },
+            summaryOf = { st ->
+                buildString {
+                    append("导入完成：${st.ok} 本")
+                    if (st.addedPages > 0) append("，新增 ${st.addedPages} 页")
+                    if (st.upToDate > 0) append("，${st.upToDate} 本已是最新")
+                    if (st.freed > 0) append("，清理源缓存释放 ${Pages.fmt(st.freed)}")
+                }
+            },
+            emptyErr = "导入失败，页面可能还没迁移完",
+        )
+    }
+
+    // ================= 入口：一键离线缓存订阅正文 =================
+
+    /** 一键把全部已启用订阅源的文章正文存到本地 */
+    fun cacheAllOffline() {
+        val srcs = Prefs.enabledSources(ctx)
+        if (srcs.isEmpty()) { host.warn("没有启用的订阅源，先去「发现」加几个"); return }
+        val loader = Feedback.loading(ctx, "正在离线缓存 ${srcs.size} 个源…")
+        scope.launch {
+            var items = 0
+            var saved = 0
+            var failed = 0
+            for ((idx, s) in srcs.withIndex()) {
+                loader.setText("正在缓存 ${idx + 1}/${srcs.size}：${s.name}")
+                val r = withContext(Dispatchers.IO) {
+                    runCatching { FeedRepository.load(ctx, s.url, false) }.getOrNull()
+                }
+                if (r == null) { failed++; continue }
+                for (it in r.feed.items) {
+                    items++
+                    // 与旧实现逐字一致：先看正文非空，再看 save 的返回值
+                    // （save 返回"是不是新写的"，重跑同一篇不会重复计数）
+                    if (it.content.isNotBlank() &&
+                        ArticleCache.save(ctx, it.guid, it.content)
+                    ) saved++
+                }
+            }
+            loader.dismiss()
+            when {
+                saved > 0 -> host.toastOk("离线缓存完成：新增 $saved 篇（扫描 $items 篇）")
+                failed == srcs.size -> host.toastErr("全部 ${srcs.size} 个源都抓取失败，检查网络")
+                else -> host.info("没有新内容可缓存（扫描 $items 篇）")
+            }
+            if (failed > 0 && failed < srcs.size) host.warn("有 $failed 个源没抓到，稍后再试")
+            if (host.onCacheTab()) host.rebuildCachePage()
+        }
+    }
+
+    // ================= 统一的「逐本导入 + 统计 + 反馈」 =================
+
+    /** 一次批量导入的滚动统计（三条路径共用） */
+    private class Stats(val total: Int) {
+        var ok = 0
+        var upToDate = 0
+        var addedPages = 0
+        /** 导入过程中顺带清理源缓存释放的字节（皮皮喵路径用） */
+        var freed = 0L
+        var currentTitle = ""
+        val failed = ArrayList<String>()
+    }
+
+    /**
+     * 逐本导入 + 进度提示 + 汇总反馈。
+     *
+     * 三条导入路径（本机 / SAF / 皮皮喵）的差异只有三处：
+     *   1. 怎么拿到候选（调用方已扫好，传 [items]）；
+     *   2. 单本怎么导（[importer]）；
+     *   3. 反馈措辞（[summaryOf] / [emptyErr]）。
+     * 其余（循环、进度文案 `(i/n) msg`、失败清单弹窗、收尾刷新）完全一致，
+     * 抽到这里避免三份实现各自漂移 —— 之前「换源」「删副本」就吃过这种亏。
+     *
+     * [importer] 的第二个参数是 `进度回调`：上层直接把它转给底层。
+     * [R] 是单本导入的返回类型（本机/SAF 是 `Entry?`，皮皮喵是 `Result?`），
+     * 用 [onResult] 把它翻成对 [Stats] 的累加 —— 这样通用层不必知道具体类型。
+     */
+    private fun <T, R> importAll(
+        items: List<T>,
+        loadingText: String,
+        itemLabel: (T) -> String,
+        importer: suspend (T, (String) -> Unit) -> R?,
+        onResult: (R?, Stats) -> Unit = { r, st ->
+            if (r == null) st.failed.add(st.currentTitle) else st.ok++
+        },
+        summaryOf: (Stats) -> String = { "导入完成：${it.ok} 本" },
+        emptyErr: String = "导入失败：文件可能不可读",
+    ) {
+        if (items.isEmpty()) return
+        val loader = Feedback.loading(ctx, loadingText)
+        scope.launch {
+            val st = Stats(items.size)
+            for ((i, x) in items.withIndex()) {
+                st.currentTitle = itemLabel(x)
+                val r = withContext(Dispatchers.IO) {
+                    runCatching {
+                        // ★ 必须传对象本身、不能传它的 title/下标 ——
+                        //   原来本机那条路的进度回调里写的是 `${i + 1}/${picked.size}`，
+                        //   在这里由通用层补给，语义一致。
+                        importer(x) { msg -> ctx.runOnUiThread { loader.setText("(${i + 1}/${st.total})  $msg") } }
+                    }.getOrNull()
+                }
+                onResult(r, st)
+            }
+            loader.dismiss()
+            host.mergeLibrary()
+            host.applyFilter()
+            if (st.ok > 0) host.toastOk(summaryOf(st)) else host.toastErr(emptyErr)
+            if (st.failed.isNotEmpty()) {
+                AlertDialog.Builder(ctx)
+                    .setTitle("这些没导进来")
+                    .setMessage(st.failed.take(20).joinToString("\n"))
+                    .setPositiveButton("知道了", null)
+                    .show()
+            }
+            // 导入后应用一次字号（与旧实现一致：导入路径会顺带刷新排版）
+            host.applySpan()
+        }
+    }
+
+    // ================= 权限分流 =================
+
+    /**
+     * Android 11+ 读公共目录要「所有文件访问」。
+     * @return true = 已有权限、可以继续；false = 已弹引导（或正要跳设置），调用方应 return
+     */
+    private fun ensureAllFilesAccess(message: String): Boolean {
+        if (Build.VERSION.SDK_INT < 30 || Environment.isExternalStorageManager()) return true
+        AlertDialog.Builder(ctx)
+            .setTitle("需要「所有文件访问」权限")
+            .setMessage(message)
+            .setPositiveButton("去授权") { _, _ ->
+                runCatching {
+                    ctx.startActivity(
+                        Intent(
+                            Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                            Uri.parse("package:${ctx.packageName}")
+                        )
+                    )
+                }.onFailure {
+                    runCatching {
+                        ctx.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+                    }
+                }
+            }
+            .setNegativeButton("取消", null)
+            .show()
+        return false
+    }
+}

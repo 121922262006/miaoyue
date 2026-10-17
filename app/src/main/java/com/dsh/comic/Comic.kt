@@ -79,11 +79,35 @@ object LibraryScanner {
             }
         }
 
-        if (imageCount > 0) {
+        // ★ 2026-10-11：判定规则**必须与 `DeviceScanner`（扫本机那条路）一致**，
+        //   统一走 [FolderBookRule]。原实现是 `if (imageCount > 0)` —— 只要有一张图
+        //   就把这个目录当成"一本书"并且**不再递归子目录**。
+        //   于是「用户选的根目录里有 1 张海报 + 几十本漫画子目录」时，
+        //   整个漫画库被吞成一本 1 页的"书"（同一批文件用「扫描本机」导入却正常）。
+        //   规则细节与理由见 [FolderBookRule] 的注释。
+        if (FolderBookRule.isBookFolder(imageCount, hasBookLikeSubdir(subDirs))) {
             out.add(Comic(dir.uri, dir.name ?: "未命名", Comic.Kind.FOLDER, imageCount, 0))
         } else {
             for (d in subDirs) walk(context, d, out, tick)
         }
+    }
+
+    /**
+     * 子目录里有没有"自己就像一本书"的（直属图片数 ≥ [FolderBookRule.MIN_IMAGES]）。
+     * 与 `DeviceScanner.hasBookLikeSubdir` 同一套判据 —— 见 [FolderBookRule]。
+     */
+    private fun hasBookLikeSubdir(subDirs: List<DocumentFile>): Boolean {
+        for (d in subDirs) {
+            var n = 0
+            for (f in runCatching { d.listFiles() }.getOrNull() ?: continue) {
+                if (f.isDirectory) continue
+                val name = f.name ?: continue
+                if (name.startsWith(".")) continue
+                if (kindOf(name) == null && ZipArchive.isImage(name)) n++
+                if (FolderBookRule.looksLikeBook(n)) return true
+            }
+        }
+        return false
     }
 
     private fun countZipPages(context: Context, uri: Uri): Int =

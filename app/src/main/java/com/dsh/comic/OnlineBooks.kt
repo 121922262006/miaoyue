@@ -39,6 +39,11 @@ object OnlineBooks {
         val lastNewAt: Long = 0L,
         /** 累计发现过多少新章 */
         val totalNew: Int = 0,
+        /**
+         * 每次"发现新章"的时间点（P1-4，最多 [UpdatePredictor.MAX_LOG] 个）。
+         * 智能调度据此学出这本书的更新节奏，没到预测时间就不白跑源站。
+         */
+        val updateLog: List<Long> = emptyList(),
     ) {
         /** 比上次多出几章（0 = 没有新章；未检查过返回 0）。 */
         fun freshCount(newCount: Int): Int =
@@ -79,6 +84,8 @@ object OnlineBooks {
                     lastCheckAt = (m["lastCheckAt"] as? Number)?.toLong() ?: 0L,
                     lastNewAt = (m["lastNewAt"] as? Number)?.toLong() ?: 0L,
                     totalNew = (m["totalNew"] as? Number)?.toInt() ?: 0,
+                    updateLog = (m["updateLog"] as? List<*>)
+                        ?.mapNotNull { (it as? Number)?.toLong() }?.sorted() ?: emptyList(),
                 )
             )
         }
@@ -96,6 +103,10 @@ object OnlineBooks {
                     put("lastCount", i.lastCount); put("cachedCount", i.cachedCount)
                     put("lastCheckAt", i.lastCheckAt); put("lastNewAt", i.lastNewAt)
                     put("totalNew", i.totalNew)
+                    // 更新日志（P1-4）：JSONArray，空时不写，兼容旧文件读取
+                    if (i.updateLog.isNotEmpty()) {
+                        put("updateLog", JSONArray().also { a -> i.updateLog.forEach { a.put(it) } })
+                    }
                 }
             )
         }
@@ -168,15 +179,18 @@ object OnlineBooks {
     /** 检查完一本后回写结果。 */
     @Synchronized
     fun update(ctx: Context, key: String, count: Int, newCount: Int) {
+        val now = System.currentTimeMillis()
         save(
             ctx,
             list(ctx).map {
                 if (it.key != key) it
                 else it.copy(
                     lastCount = count,
-                    lastCheckAt = System.currentTimeMillis(),
-                    lastNewAt = if (newCount > 0) System.currentTimeMillis() else it.lastNewAt,
+                    lastCheckAt = now,
+                    lastNewAt = if (newCount > 0) now else it.lastNewAt,
                     totalNew = it.totalNew + newCount,
+                    // P1-4：只有"真的发现新章"才进更新日志——这是学习节奏的样本
+                    updateLog = if (newCount > 0) UpdatePredictor.append(it.updateLog, now) else it.updateLog,
                 )
             }
         )
@@ -198,6 +212,28 @@ object OnlineBooks {
         if (maxPerRun <= 0) return emptyList()
         return items
             .filter { minIntervalMs <= 0 || now - it.lastCheckAt >= minIntervalMs }
+            .sortedBy { it.lastCheckAt }
+            .take(maxPerRun)
+    }
+
+    /**
+     * 智能调度版（P1-4）：在 [select] 的地板之上，再用 [UpdatePredictor] 的书本节奏筛一遍 ——
+     * 没到"预测下次更新时间"的书这轮不发请求。
+     *
+     * 只有"省请求"一个方向的收紧：地板（minIntervalMs）与兜底（30 天）都在
+     * [UpdatePredictor.shouldCheck] 里保留。名单全没到期时返回空，worker 直接收工。
+     *
+     * @param minIntervalMs 用户设置的检查间隔，作为两次检查之间的下限
+     */
+    fun selectSmart(
+        items: List<Item>,
+        now: Long,
+        minIntervalMs: Long,
+        maxPerRun: Int = MAX_PER_RUN,
+    ): List<Item> {
+        if (maxPerRun <= 0) return emptyList()
+        return items
+            .filter { UpdatePredictor.shouldCheck(now, it.lastCheckAt, it.updateLog, minIntervalMs) }
             .sortedBy { it.lastCheckAt }
             .take(maxPerRun)
     }

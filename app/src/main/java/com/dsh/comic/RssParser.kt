@@ -56,72 +56,120 @@ object RssParser {
         p.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
         p.setInput(input, null)
 
-        var feedTitle = ""
-        var feedLink = ""
-        var feedDesc = ""
-        val items = ArrayList<FeedItem>()
-
-        var inItem = false
-        var field = ""          // 当前正在读取的字段
-        val buf = StringBuilder()
-        var tTitle = ""; var tLink = ""; var tDate = ""; var tSummary = ""; var tContent = ""; var tGuid = ""
-
+        val c = FeedCollector()
         var ev = p.eventType
         while (ev != XmlPullParser.END_DOCUMENT) {
             when (ev) {
-                XmlPullParser.START_TAG -> {
-                    val name = p.name.lowercase(Locale.ROOT)
-                    if (name == "item" || name == "entry") {
-                        inItem = true
-                        tTitle = ""; tLink = ""; tDate = ""; tSummary = ""; tContent = ""; tGuid = ""
-                    }
-                    field = name
-                    buf.setLength(0)
-                    if (name == "link" && inItem) {
-                        // Atom: <link href="..."/>
-                        val href = p.getAttributeValue(null, "href")
-                        if (!href.isNullOrEmpty()) tLink = href
-                    }
-                }
-                XmlPullParser.TEXT -> buf.append(p.text ?: "")
-                XmlPullParser.END_TAG -> {
-                    val name = p.name.lowercase(Locale.ROOT)
-                    val text = buf.toString().trim()
-                    if (inItem) {
-                        when (name) {
-                            "title" -> if (tTitle.isEmpty()) tTitle = text
-                            "link" -> if (tLink.isEmpty()) tLink = text
-                            "pubdate", "published", "updated", "date" -> if (tDate.isEmpty()) tDate = text
-                            "description", "summary" -> if (tSummary.isEmpty()) tSummary = text
-                            "encoded", "content" -> if (tContent.isEmpty()) tContent = text
-                            "guid", "id" -> if (tGuid.isEmpty()) tGuid = text
-                        }
-                        if (name == "item" || name == "entry") {
-                            items.add(
-                                FeedItem(
-                                    title = html(tTitle).ifEmpty { "(无标题)" },
-                                    link = tLink,
-                                    date = parseDate(tDate),
-                                    summary = html(tSummary),
-                                    content = if (tContent.isNotEmpty()) tContent else tSummary,
-                                    guid = tGuid.ifEmpty { tLink }
-                                )
-                            )
-                            inItem = false
-                        }
-                    } else {
-                        when (name) {
-                            "title" -> if (feedTitle.isEmpty()) feedTitle = html(text)
-                            "link" -> if (feedLink.isEmpty()) feedLink = text
-                            "subtitle", "description" -> if (feedDesc.isEmpty()) feedDesc = html(text)
-                        }
-                    }
-                    field = ""
-                }
+                XmlPullParser.START_TAG ->
+                    c.onStart(p.name, p.getAttributeValue(null, "href"))
+                XmlPullParser.TEXT -> c.onText(p.text)
+                XmlPullParser.END_TAG -> c.onEnd(p.name)
             }
             ev = p.next()
         }
-        return Feed(feedTitle.ifEmpty { "订阅源" }, feedLink, feedDesc, items)
+        return c.finish()
+    }
+
+    /**
+     * RSS/Atom 的**状态机本体**，脱离 XML 解析器。
+     *
+     * ★ 2026-10-11：抽出来的直接原因是 `parse()` 用了 `android.util.Xml`，
+     *   在 JVM 单测里是桩、跑不起来 —— 于是这块最容易悄悄出错的逻辑**一直测不到**，
+     *   而它恰恰出过一次真 bug（见下面「嵌套标签」）。现在测试可以直接投喂事件序列，
+     *   不用任何 XML 实现。
+     *
+     * ⚠ 嵌套标签的坑（本次修的就是它）：
+     *   `<title>Vol.1 <b>特别版</b></title>`
+     *   旧写法在遇到内层 `<b>` 的 START_TAG 时也会 `buf.setLength(0)`、并把当前字段换掉，
+     *   于是外层 title 只收到后半段 "特别版"（前半段 "Vol.1 " 被吞），
+     *   更糟的是内层 `</b>` 会把"当前字段"清空，外层 `</title>` 收尾时完全对不上。
+     *   现在用「字段深度」界定：只有闭合的标签正好是开启收集的那个标签时，
+     *   buf 里才是该字段的完整文本；内层标签只往 buf 里追加文本。
+     */
+    class FeedCollector {
+
+        private var feedTitle = ""
+        private var feedLink = ""
+        private var feedDesc = ""
+        private val items = ArrayList<FeedItem>()
+
+        private var inItem = false
+        private val buf = StringBuilder()
+        private val depthStack = ArrayList<String>()   // 每个未闭合标签的（小写）名字
+        private var fieldDepth = 0                     // 正在收集文本的字段标签所处深度（入栈后）
+        private var tTitle = ""; private var tLink = ""; private var tDate = ""
+        private var tSummary = ""; private var tContent = ""; private var tGuid = ""
+
+        fun onStart(rawName: String?, href: String? = null) {
+            val name = rawName.orEmpty().lowercase(Locale.ROOT)
+            val isContainer = name == "item" || name == "entry" ||
+                name == "rss" || name == "channel" || name == "feed"
+            if (name == "item" || name == "entry") {
+                inItem = true
+                tTitle = ""; tLink = ""; tDate = ""; tSummary = ""; tContent = ""; tGuid = ""
+                depthStack.clear()
+                fieldDepth = 0
+            }
+            // 容器标签只入栈，不占用「字段」位；其余标签在没有收集中的字段时才开启新字段
+            if (!isContainer && fieldDepth == 0) {
+                fieldDepth = depthStack.size + 1
+                buf.setLength(0)
+            }
+            depthStack.add(name)
+            if (name == "link" && inItem) {
+                // Atom: <link href="..."/>
+                if (!href.isNullOrEmpty()) tLink = href
+            }
+        }
+
+        fun onText(text: String?) {
+            if (text != null) buf.append(text)
+        }
+
+        fun onEnd(rawName: String?) {
+            val name = rawName.orEmpty().lowercase(Locale.ROOT)
+            // 闭合到「字段标签本身」时，buf 里的就是该字段的完整文本
+            val isFieldTag = depthStack.size == fieldDepth
+            val text = if (isFieldTag) buf.toString().trim() else ""
+            if (depthStack.isNotEmpty()) depthStack.removeAt(depthStack.size - 1)
+            if (inItem && (name == "item" || name == "entry")) {
+                // ★ 容器标签收尾：它本身不是「字段」（never 设 fieldDepth），
+                //   但必须在这里把这一条落进列表 —— 早先漏了这步，所有 item 都收不进来。
+                items.add(
+                    FeedItem(
+                        title = RssParser.html(tTitle).ifEmpty { "(无标题)" },
+                        link = tLink,
+                        date = RssParser.parseDate(tDate),
+                        summary = RssParser.html(tSummary),
+                        content = if (tContent.isNotEmpty()) tContent else tSummary,
+                        guid = tGuid.ifEmpty { tLink }
+                    )
+                )
+                inItem = false
+                fieldDepth = 0
+                return
+            }
+            if (!isFieldTag) return
+            if (inItem) {
+                when (name) {
+                    "title" -> if (tTitle.isEmpty()) tTitle = text
+                    "link" -> if (tLink.isEmpty()) tLink = text
+                    "pubdate", "published", "updated", "date" -> if (tDate.isEmpty()) tDate = text
+                    "description", "summary" -> if (tSummary.isEmpty()) tSummary = text
+                    "encoded", "content" -> if (tContent.isEmpty()) tContent = text
+                    "guid", "id" -> if (tGuid.isEmpty()) tGuid = text
+                }
+            } else {
+                when (name) {
+                    "title" -> if (feedTitle.isEmpty()) feedTitle = RssParser.html(text)
+                    "link" -> if (feedLink.isEmpty()) feedLink = text
+                    "subtitle", "description" -> if (feedDesc.isEmpty()) feedDesc = RssParser.html(text)
+                }
+            }
+            fieldDepth = 0   // 字段收尾，允许下一个标签开启新字段
+        }
+
+        fun finish(): Feed = Feed(feedTitle.ifEmpty { "订阅源" }, feedLink, feedDesc, items)
     }
 
     /** 去掉 HTML 标签与实体，用于列表摘要（正文保留原样给 WebView） */

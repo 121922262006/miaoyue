@@ -31,6 +31,16 @@ object UiKit {
     fun dp(ctx: Context, v: Int): Int =
         TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), ctx.resources.displayMetrics).toInt()
 
+    /**
+     * 低内存设备判定（R8 弱机自适应）。
+     *
+     * 用的是系统的 `ActivityManager.isLowRamDevice`——这正是 LMK 会不会盯上我们的
+     * 同一个信号，别自己拿 `totalMem` 阈值重新发明一套。取不到服务时按 false（普通机）。
+     */
+    fun isLowRam(ctx: Context): Boolean = runCatching {
+        (ctx.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager).isLowRamDevice
+    }.getOrDefault(false)
+
     /** 组之间的浅灰间隔 */
     fun gap(ctx: Context, heightDp: Int = 10): View = View(ctx).apply {
         layoutParams = LinearLayout.LayoutParams(

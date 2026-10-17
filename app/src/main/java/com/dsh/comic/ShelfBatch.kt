@@ -40,6 +40,8 @@ class ShelfBatch(
         fun assignCollection(keys: Collection<String>)
         /** 刮削元数据（漫画模式第 5 个按钮） */
         fun scrapeComics(keys: Collection<String>)
+        /** 漫画模式第 5 个按钮：更多（私密标记 / 刮削等） */
+        fun moreComics(keys: Collection<String>)
         fun toastOk(msg: String)
         fun toastErr(msg: String)
         fun warn(msg: String)
@@ -122,8 +124,8 @@ class ShelfBatch(
     /** 同一条操作条，按当前模式换标签和动作 */
     private fun configureBar() {
         val comic = mode == MODE_COMIC
-        // 漫画模式补第 4 个「合集」：合集天然是批量操作（多选 → 归组）
-        val labels = if (comic) arrayOf("缓存", "删缓存", "换源", "合集", "刮削")
+        // 漫画模式补第 4 个「合集」；第 5 个「更多」里放低频动作，避免操作条再挤一个按钮。
+        val labels = if (comic) arrayOf("缓存", "删缓存", "换源", "合集", "更多")
         else arrayOf("启用", "禁用", "锁定", "删除")
         val btns = listOf(btnA, btnB, btnC, btnD, btnE)
         for (i in btns.indices) {
@@ -136,7 +138,7 @@ class ShelfBatch(
             btnB.setOnClickListener { batchCacheComics(false) }
             btnC.setOnClickListener { batchSwapSource() }
             btnD.setOnClickListener { host.assignCollection(selectedComics.toList()) }
-            btnE.setOnClickListener { host.scrapeComics(selectedComics.toList()) }
+            btnE.setOnClickListener { host.moreComics(selectedComics.toList()) }
         } else {
             btnA.setOnClickListener { batchSetEnabled(true) }
             btnB.setOnClickListener { batchSetEnabled(false) }

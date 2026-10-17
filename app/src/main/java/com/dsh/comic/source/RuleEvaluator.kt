@@ -213,11 +213,29 @@ class RuleEvaluator {
         if (steps.isEmpty()) return emptyList()
 
         var cur: List<Element> = listOf(scope)
-        for (step in steps) {
+        for ((si, step) in steps.withIndex()) {
             val out = mutableListOf<Element>()
             for (e in cur) {
                 val children: List<Element> = if (step.isDescendant) {
                     e.descendantsMatching(step.tag)
+                } else if (si == 0 && step.tag != "*") {
+                    // ★ 2026-10-11：**第一步**的 `tag` 是「相对于根的绝对/相对路径起点」，
+                    //   不能用 `children()` 严格比对 —— 那要求根节点直接就是 `<tag>`。
+                    //   而这里传进来的 `scope` 通常是 Jsoup 的 `Document`，它的 `children()`
+                    //   只有 `<html>`：
+                    //     · `/body//a`  → 第一步找 `body`，Document.children()=[html] → **恒空**
+                    //     · `./div/ul/li` → 第一步找 `div`，Document.children()=[html] → **恒空**
+                    //   实测：`@XPath:/body//a/@href` → `[]`、`@XPath:./div/ul/li` → `[]`，
+                    //   而 `//a/@href`（descendant 分支）正常。
+                    //   绝对路径本该「从根往下找」，所以第一步改用 `selectFirst`：
+                    //   它能穿透 Document→html→body 这一层，同时**保留**「绝对定位」的语义
+                    //   （不是无脑 descendant —— 见下面 else 分支仍按 children 逐级推进）。
+                    //
+                    //   ⚠ `selectFirst` 吃的是 **CSS 选择器**语法，遇到畸形 tag（空串、
+                    //     `[[[` 之类）会抛 `SelectorParseException`。解析器面对的是任意输入，
+                    //     用户不该看到崩溃，所以这里兜住异常、退化成空结果。
+                    runCatching { e.selectFirst(step.tag) }.getOrNull()?.let { listOf(it) }
+                        ?: emptyList()
                 } else {
                     // Elements 自带一个已废弃的 filter(NodeFilter) 成员方法，会遮蔽
                     // Kotlin 的 Iterable.filter，所以先 toList()
@@ -250,6 +268,7 @@ class RuleEvaluator {
         val n = path.length
         while (i < n) {
             var desc = false
+            val before = i
             if (path.startsWith("//", i)) {
                 desc = true
                 i += 2
@@ -264,7 +283,21 @@ class RuleEvaluator {
             while (j < n && path[j] != '/' && path[j] != '[') j++
             val tag = path.substring(i, j).trim()
             if (tag == ".") {
-                i = j
+                // 同上：`.` 只是路径前缀，不是步骤；也要保证下标推进
+                i = if (j > i) j else i + 1
+                continue
+            }
+            // ★ 2026-10-11：**空 tag 不能当成一个真实步骤**。
+            //   `./a` / `.//a` 在剥掉 `./`（上面 i += 2）之后，紧接着就是 `/` 或 `//`，
+            //   于是这里读出的 tag 是空串，被当成「找一个标签名叫空的元素」→ 恒不命中。
+            //   实测：`@XPath:.//a/@href` → `[]`、`@XPath:./div/ul/li` → `[]`（就是死在这）。
+            //   空 tag 表示「这里只是一个路径分隔符」，跳过即可（`./` / 开头 `/` 的语义
+            //   已由上面那几步消费掉，不需要再产生一个步骤）。
+            //
+            //   ⚠ 必须**强制推进下标**：当 `path[j] == '['` 时 `j == i`（tag 循环一进去就停），
+            //   直接 `i = j; continue` 会让 `@XPath:[[[` 这类畸形串**死转**。
+            if (tag.isEmpty()) {
+                i = if (j > i) j else i + 1
                 continue
             }
             // 读谓词
@@ -280,10 +313,17 @@ class RuleEvaluator {
                     }
                     k++
                 }
-                if (k >= n) break
+                // ★ 2026-10-11：`[` 没闭合（k 走到末尾）→ 直接放弃这条规则的谓词，
+                //   并且**必须让 j 前进**，否则外层 while 会卡在这里死转。
+                if (k >= n) {
+                    j = n
+                    break
+                }
                 val pred = path.substring(j + 1, k)
                 parsePredicate(pred.trim())?.let { predicates.add(it) }
-                j = k + 1
+                val nj = k + 1
+                if (nj <= j) { j = n; break }   // 防御：谓词解析没能推进
+                j = nj
             }
             steps.add(XPathStep(tag, desc, predicates))
             i = j
@@ -292,6 +332,10 @@ class RuleEvaluator {
                 if (path.startsWith("//", i)) break // 下一步循环处理为 descendant
                 i++
             }
+            // ★ 2026-10-11：防御性兜底 —— 任何分支若没能推进下标就直接退出，
+            //   否则畸形规则（如 `a[`、`[n]` 单独出现）会让这个循环**死转**。
+            //   解析器面对的是用户/社区的任意字符串，不能假设它一定合法。
+            if (i <= before) break
         }
         return steps
     }
@@ -453,7 +497,14 @@ class RuleEvaluator {
         is String -> v
         is Document -> v.text().trim()
         is Element -> v.text().trim()
-        is Number, is Boolean -> Json.numToString(v as Number)
+        // ⚠ 必须**分开**写两个分支（2026-10-11 实测修复）：
+        //   `when` 的逗号分支不做智能转换，`is Number, is Boolean -> Json.numToString(v as Number)`
+        //   里的 `v as Number` 是受检 cast —— JSON 里出现布尔（`{"isEnd":true}`）时直接抛
+        //   ClassCastException，整条规则作废、该源被记成"失败"。
+        //   实测：`$.flag` on `{"flag":true}` → CCE；`$.a || $.b` 这类分支探测（下面
+        //   evalBranches 用 stringify 判空）同样会炸，所以影响面比"只是取不到值"更大。
+        is Boolean -> v.toString()
+        is Number -> Json.numToString(v)
         is List<*>, is Map<*, *> -> Json.encode(v)
         else -> v.toString()
     }

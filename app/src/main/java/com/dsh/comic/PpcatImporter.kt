@@ -49,7 +49,18 @@ object PpcatImporter {
         val chapterCount: Int get() = chapters.size
     }
 
-    data class Result(val entry: ComicCache.Entry?, val addedPages: Int, val addedChapters: Int, val upToDate: Boolean)
+    /**
+     * @param freed 调用方在 [cleanSources] 之后回填的「清理源缓存释放的字节」。
+     *   由 [ImportController] 回填（`import` 本身不负责清理，拿不到这个数），
+     *   默认 0 表示没清理 / 未回填。
+     */
+    data class Result(
+        val entry: ComicCache.Entry?,
+        val addedPages: Int,
+        val addedChapters: Int,
+        val upToDate: Boolean,
+        var freed: Long = 0L,
+    )
 
     fun available(): Boolean = ROOT.isDirectory && ROOT.canRead()
 
@@ -198,7 +209,9 @@ object PpcatImporter {
         // 封面优先用皮皮猫自带那张 Cover，而不是拿第一页顶替
         if (e != null) {
             val key = ComicCache.toComic(ctx, e).key
-            runCatching { b.cover?.let { c -> CoverLoader.putDisk(ctx, key, c) } }
+            runCatching {
+                b.cover?.let { c -> CoverLoader.putDisk(ctx, key, c, CoverLoader.BANNER_COVER_SIZE) }
+            }
         }
         return Result(e, added, b.chapters.size - startChapter, false)
     }

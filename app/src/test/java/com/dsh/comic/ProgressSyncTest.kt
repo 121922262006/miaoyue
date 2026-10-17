@@ -241,4 +241,49 @@ class ProgressSyncTest {
         assertTrue(r.conflicts.isEmpty())
         assertEquals("被忽略的条目不能改本地进度", 10, r.books.first { it.key == "k1" }.page)
     }
+
+    // ---------------- 标题兜底 ----------------
+
+    /**
+     * `fallbackTitle` 是**两个调用点共用的**兜底（`SyncEngine.titleResolver`、
+     * `Conflict.describe`）。抽出来之前它被内联写了两遍——
+     * 而"同一个东西写两遍"正是第三轮 #1/#7 的 bug 模式，所以这里钉住它的语义。
+     */
+    @Test
+    fun fallbackTitleStripsDirAndExtension() {
+        assertEquals("浪客剑心", ProgressSync.fallbackTitle("primary:Comics/浪客剑心.cbz"))
+        assertEquals("vol01", ProgressSync.fallbackTitle("a/b/c/vol01.zip"))
+        assertEquals("无扩展名", ProgressSync.fallbackTitle("dir/无扩展名"))
+        assertEquals("", ProgressSync.fallbackTitle(""))
+        // 末段以点开头：substringBeforeLast('.') 会取到空串（边界行为，钉住防漂移）
+        assertEquals("", ProgressSync.fallbackTitle(".hidden"))
+    }
+
+    /**
+     * ★ 核心回归：**冲突明细必须优先显示刮削来的正式书名**。
+     * 原实现 `titleResolver` 收着 `ctx` 却从不读它，只返回文件名末段 ——
+     * 于是同步冲突弹窗里明明有正式书名却显示 `sr_small_400x600` 这类原始文件名，
+     * 用户根本认不出是哪本书。
+     */
+    @Test
+    fun conflictPrefersScrapedTitle() {
+        val c = ProgressSync.Conflict(
+            key = "primary:Comics/sr_small_400x600.cbz",
+            title = "浪客剑心",
+            localPage = 10, localAt = 0L, remotePage = 20, remoteAt = 0L, remoteWon = true,
+        )
+        assertTrue("有正式书名就该显示它", c.describe().contains("浪客剑心"))
+        assertFalse("不该再显示原始文件名", c.describe().contains("sr_small_400x600"))
+    }
+
+    /** 没有刮削标题时才退回文件名（兜底路径） */
+    @Test
+    fun conflictFallsBackToFilenameWhenNoTitle() {
+        val c = ProgressSync.Conflict(
+            key = "primary:Comics/浪客剑心.cbz",
+            title = "",
+            localPage = 1, localAt = 0L, remotePage = 2, remoteAt = 0L, remoteWon = false,
+        )
+        assertTrue("没有正式书名时显示文件名末段", c.describe().contains("浪客剑心"))
+    }
 }

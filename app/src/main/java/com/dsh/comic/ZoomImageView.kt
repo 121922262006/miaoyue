@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.RectF
 import android.util.AttributeSet
 import android.view.GestureDetector
@@ -12,6 +13,8 @@ import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.View
 import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.floor
 import kotlin.math.min
 
 /**
@@ -37,12 +40,38 @@ class ZoomImageView @JvmOverloads constructor(
         set(value) { field = value; resetToFit() }
 
     /**
+     * 适宽时若画面**纵向溢出**（会裁掉内容）是否退为「完整显示」。
+     *
+     * 默认 true。原因：适宽 = 宽度撑满，一旦页面比屏幕更"细长"（sy < sx），
+     * 图就会高出屏幕，顶部/底部的对话框直接被裁掉 —— 用户的要求是
+     * "适宽下**不手动移动**也能看到全部内容"，所以这里自动退成完整显示。
+     *
+     * 关掉则恢复"宽度撑满、上下超出"的行为，此时靠 [canPanVertically] 支持纵向拖动查看。
+     * 连续滚动模式不受影响：那里的 item 高度是按图高撑开的（见 PageSizing），本来就不溢出。
+     */
+    var fitWidthNoCrop: Boolean = true
+        set(value) {
+            if (field == value) return
+            field = value
+            resetToFit()
+        }
+
+    /**
      * 纵切：把「一张超长图」按垂直方向切成 N 段分别显示（0/1 = 不切）。
      * 皮皮猫的「纵切」就是给条漫那种一图几千 px 的页面用，避免整页缩成一条细线。
      * 切段后每次只显示当前段的画面，靠内部翻段切换。
      */
     var sliceCount: Int = 0
-        set(value) { field = value.coerceIn(0, 8); resetToFit() }
+        set(value) {
+            field = value.coerceIn(0, 8)
+            // ★ 2026-10-11：段数变了必须把当前段位也夹回来。
+            //   原来只 `resetToFit()`，不动 sliceIndex —— 用户从「纵切 4 段」调到「不切（1 段）」
+            //   时 sliceIndex 还停在 2/3，绘制时按 segTop = bmp.height/1 偏移，
+            //   画面直接偏出可视区（表现为整页空白 / 只剩一条边）。
+            //   段数**变小时**这一段尤其明显；用 coerceIn 一并覆盖变大的情况（本无害）。
+            sliceIndex = sliceIndex.coerceIn(0, (sliceSegments - 1).coerceAtLeast(0))
+            resetToFit()
+        }
 
     /**
      * 宽页拆分：**宽高比 ≥ [WIDE_RATIO] 的页面自动横向拆成左右两半**。
@@ -62,6 +91,41 @@ class ZoomImageView @JvmOverloads constructor(
 
     /** 本页是否被判定为「宽页」并已自动横拆。 */
     private var autoWide = false
+
+    /**
+     * 宽图自动放大（P1-10）：宽页在「整页适配」下放大到高度撑满，横向溢出靠拖动看。
+     *
+     * 宿主传 `Prefs.autoZoomWide() && !continuous`——连续滚动下 item 高度是按图高撑开的，
+     * 再放大没有意义（见 [PageAdapter] 里 wideSplit 的同类说明）。
+     * 已启用宽页拆分（[wideSplit]）时以拆分为准：半页适配比"放大后拖来拖去"更好读。
+     */
+    var autoZoomWide: Boolean = false
+        set(value) {
+            if (field == value) return
+            field = value
+            resetToFit()
+        }
+
+    /**
+     * 缩放/溢出时的起始位置是否对齐**阅读起点边缘**（P1-10）。
+     *
+     * 居中在宽页上必然停在两页接缝处，等于每次都要多拖一次；对齐起点后
+     * 打开即从该读的那半边开始。关掉则恢复居中（旧行为）。
+     */
+    var zoomStartAtEdge: Boolean = true
+        set(value) {
+            if (field == value) return
+            field = value
+            resetToFit()
+        }
+
+    /** 阅读起点是否在右侧（右→左=日漫默认）。宿主从翻页方向设置传进来。 */
+    var startAtRight: Boolean = true
+        set(value) {
+            if (field == value) return
+            field = value
+            resetToFit()
+        }
 
     /** 右→左阅读：宽页先看右半（宿主从翻页方向设置里传进来）。 */
     var wideSplitReversed: Boolean = false
@@ -107,6 +171,12 @@ class ZoomImageView @JvmOverloads constructor(
 
     /** 绘制增强图时用的临时矩阵（复用，避免每帧 new）。见 [onDraw]。 */
     private val tmpMatrix = Matrix()
+
+    /** 求逆矩阵用（A3 算可见区域）；与 [tmpMatrix] 分开，避免嵌套调用时互相踩。 */
+    private val tmpInvert = Matrix()
+
+    /** 视口矩形（屏幕坐标）临时变量，A3 / [cropStillValid] 复用。 */
+    private val tmpRectF2 = RectF()
     private val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
 
     /**
@@ -136,8 +206,27 @@ class ZoomImageView @JvmOverloads constructor(
             if (field == value) return
             field = value
             invalidateEnhanced()
+            // A1：改档的瞬间就把"这一页现在能不能超分"讲清楚 ——
+            // 用户开完没效果时最想看的就是这句话（09 文档 §1.2③）
+            publishStatus()
             invalidate()
         }
+
+    /**
+     * AI 档触发阈值（A4，见 [SuperRes.GPU_MIN_GAIN_DEFAULT]）。
+     * 宿主从 Prefs 读（1.0~1.5 可调，默认 1.2）；其余档忽略。
+     */
+    var gpuMinGain: Float = SuperRes.GPU_MIN_GAIN_DEFAULT
+
+    /**
+     * A1：增强状态回调（UI 线程）。宿主（ReaderActivity）用它把
+     * "这一页有没有超分、为什么"显示给用户。
+     *
+     * 只在**有意义的变化**时回调：增强真正生效、GPU 回落、改档重判。
+     * 刻意不在"每次翻页都没触发"时回调 —— 那会变成每翻一页一条 toast。
+     */
+    var onEnhanceStatus: ((SuperRes.EnhanceStatus) -> Unit)? = null
+    private var lastStatus: SuperRes.EnhanceStatus? = null
 
     /**
      * 已算好的增强图。null = 还没算或不需要。
@@ -148,10 +237,42 @@ class ZoomImageView @JvmOverloads constructor(
     private var enhanced: Bitmap? = null
 
     /**
+     * B1：当前页的**内容 key**（宿主 `PageAdapter` 设，= 「阅读会话命名空间 # 页号」）。
+     * 用于超分结果缓存；null = 这一页不参与缓存。
+     */
+    var contentKey: String? = null
+
+    /**
+     * C1：这一页读的是**已落盘的预增强结果** —— 别再实时增强一次。
+     *
+     * 落盘图已经按阅读增益增强（并放大）过了；再走一遍锐化是"锐化两遍"，画面会发脏。
+     * 宿主在采用离线页时置 true（见 `PageAdapter.loadInto`）。
+     */
+    var enhanceSuppressed: Boolean = false
+
+    /**
+     * [enhanced] 是否**由缓存持有**（B1）。
+     *
+     * 为 true 时视图**不许 recycle 它**：同一个对象可能同时躺在 [SuperResCache] 里，
+     * 视图回收它就会让缓存里的那份变成"已回收"，翻回来一点就崩。
+     */
+    private var enhancedFromCache = false
+
+    /**
      * [enhanced] 是按几倍放大算出来的（1f = 与源图同尺寸）。
      * 用来把绘制矩阵反向缩放，保证"换了张更大的图"不会让画面尺寸跳动。
      */
     private var enhanceScale = 1f
+
+    /**
+     * A3：[enhanced] 只是源图的一个**子区域**时，子区域左上角在源图中的像素坐标。
+     * 0/0 = 整幅增强。绘制时连同 [enhanceScale] 一起补偿（见 [onDraw]）。
+     */
+    private var enhanceCropX = 0
+    private var enhanceCropY = 0
+
+    /** 提交中的那一发增强所裁的区域（null = 整幅）。结果到达时按它验"过期没有"。 */
+    private var pendingCrop: Rect? = null
 
     /**
      * 「现在该不该提交一次后台增强」的状态机。
@@ -168,18 +289,77 @@ class ZoomImageView @JvmOverloads constructor(
      */
     private var curScale = 1f
 
+    /**
+     * 当前显示倍率（B2）：邻页预热要读它，用**本页的倍率**估算邻页倍率
+     * （同一章相邻页尺寸接近，同桶即命中；不同桶则只是没命中，不会出错）。
+     */
+    val currentScale: Float get() = curScale
+
     /** 丢弃增强图（换页 / 改档 / 被回收时）。 */
     private fun invalidateEnhanced() {
         val e = enhanced
+        val ownedByCache = enhancedFromCache
         enhanced = null
+        enhancedFromCache = false
         enhanceScale = 1f
+        enhanceCropX = 0
+        enhanceCropY = 0
+        pendingCrop = null
         enhanceGate.reset()
-        if (e != null && e !== bitmap && !e.isRecycled) e.recycle()
+        // B1：缓存持有的位图**不能回收**（它可能还在缓存里、被别的页复用）
+        if (e != null && e !== bitmap && !e.isRecycled && !ownedByCache) e.recycle()
     }
 
     /** 回收"没被采用"的增强结果（换页/改档期间算完的、或结果就是原图时的多余对象）。 */
     private fun recycleIfUnused(b: Bitmap?, src: Bitmap) {
         if (b != null && b !== src && b !== bitmap && !b.isRecycled) b.recycle()
+    }
+
+    /**
+     * A1：发布一次状态（内容没变就别打扰宿主）。
+     *
+     * @param status 直接给状态；null = 按"当前档位 + 当前倍率"现算一个
+     *   （用于改档瞬间的解释：这一页现在会不会触发、为什么）
+     */
+    private fun publishStatus(status: SuperRes.EnhanceStatus? = null) {
+        val s = status ?: SuperRes.notTriggered(superResLevel, curScale, gpuMinGain)
+        if (s == lastStatus) return
+        lastStatus = s
+        onEnhanceStatus?.invoke(s)
+    }
+
+    /**
+     * 当前视口对应的**源图矩形**（位图像素坐标）。A3 用它决定"只增强看得见的那块"。
+     *
+     * 做法：把矩阵求逆，映射视口四角，再与位图范围求交。向外取整（floor/ceil）保证
+     * 不切掉看得见的内容 —— 少裁一点只是少省一点，裁少了会花。
+     */
+    private fun visibleSrcRect(): Rect? {
+        val bmp = bitmap ?: return null
+        if (width == 0 || height == 0) return null
+        if (!matrix.invert(tmpInvert)) return null   // 矩阵不可逆（理论不上，防脏数据）
+        tmpRectF2.set(0f, 0f, width.toFloat(), height.toFloat())
+        tmpInvert.mapRect(tmpRectF2)
+        val l = floor(tmpRectF2.left).toInt().coerceIn(0, bmp.width - 1)
+        val t = floor(tmpRectF2.top).toInt().coerceIn(0, bmp.height - 1)
+        val r = ceil(tmpRectF2.right).toInt().coerceIn(l + 1, bmp.width)
+        val b = ceil(tmpRectF2.bottom).toInt().coerceIn(t + 1, bmp.height)
+        return Rect(l, t, r, b)
+    }
+
+    /**
+     * 裁剪增强的结果到达时，用户看到的地方还在不在裁剪区域内。
+     *
+     * 不在（捏大/捏小/拖走）就**丢弃结果**回调 null：裁剪图只包含那一块的像素，
+     * 硬画会缺内容。留 20% 余量，避免"边缘轻微移动就白算"。
+     */
+    private fun cropStillValid(crop: Rect?): Boolean {
+        if (crop == null) return true                // 整幅增强，无此问题
+        val now = visibleSrcRect() ?: return false
+        val mx = (crop.width() * 0.2f).toInt()
+        val my = (crop.height() * 0.2f).toInt()
+        return now.left >= crop.left - mx && now.right <= crop.right + mx &&
+            now.top >= crop.top - my && now.bottom <= crop.bottom + my
     }
 
     /**
@@ -194,6 +374,11 @@ class ZoomImageView @JvmOverloads constructor(
     private fun ensureEnhanced() {
         val src = bitmap ?: return
         if (src.isRecycled) return
+        // C1：离线预增强页不再实时增强（否则等于锐化两遍）
+        if (enhanceSuppressed) {
+            publishStatus(SuperRes.applied(superResLevel, superResLevel, 1f, curScale))
+            return
+        }
 
         val ratio = if (enhanceScale > 0f) curScale / enhanceScale else 1f
         val resultStillFits = enhanced != null &&
@@ -206,39 +391,108 @@ class ZoomImageView @JvmOverloads constructor(
             if (!scaleDetector.isInProgress) enhanceGate.allowRetry()
         }
 
-        if (!enhanceGate.canSubmit(superResLevel, curScale, resultStillFits)) return
+        // B1：先查缓存 —— 这一页（同档位、同倍率桶）算过的增强图直接复用，省掉一次重算。
+        // 放在 canSubmit 之前：命中就不该再提交后台任务。
+        if (!resultStillFits && tryAdoptFromCache()) return
+
+        if (!enhanceGate.canSubmit(superResLevel, curScale, resultStillFits, gpuMinGain)) return
 
         enhanceGate.markSubmitted()
         val lvl = superResLevel
         val gain = curScale
+        // A3：只在确实放大时裁剪（捏到 2~3× 时屏幕只看得见图的一小块，
+        // 整幅放大的 2/3 算力花在屏幕外 —— 09 文档 §1.3）
+        val crop = if (gain > 1.02f) visibleSrcRect() else null
+        pendingCrop = crop
         android.util.Log.i(
             "SuperRes",
-            "提交增强: ${src.width}x${src.height} level=$lvl gain=$gain"
+            "提交增强: ${src.width}x${src.height} level=$lvl gain=$gain" +
+                if (crop != null) " crop=${crop.width()}x${crop.height()}@${crop.left},${crop.top}" else ""
         )
         SuperResRenderer.submit {
             // 用 applicationContext：增强是异步的，别把 Activity 带进后台线程
             val appCtx = context.applicationContext
             val result = runCatching {
-                SuperResRenderer.enhance(appCtx, src, lvl, gain)
+                SuperResRenderer.enhance(appCtx, src, lvl, gain, visible = crop)
             }.getOrNull()
             post {
                 val sameLevel = superResLevel == lvl
                 // 只有"档位没变"才记「已尝试」；变了的话新档位还得重新试
                 enhanceGate.markFinished(sameLevel)
                 val r = result?.bitmap
-                // 结果期间可能已换页 / 改档 / 被回收 —— 只在"还是同一张源图 + 档位没变"时采用
-                if (sameLevel && r != null && r !== src && bitmap === src && !src.isRecycled) {
+                val stale = crop != null && !cropStillValid(crop)
+                // 结果期间可能已换页 / 改档 / 被回收 / 裁剪区已过期 —— 只在全都对得上时才采用
+                if (sameLevel && r != null && r !== src && bitmap === src && !src.isRecycled && !stale) {
                     val old = enhanced
-                    if (old != null && old !== bitmap && !old.isRecycled) old.recycle()
+                    if (old != null && old !== bitmap && !old.isRecycled && !enhancedFromCache) old.recycle()
                     enhanced = r
                     enhanceScale = result.scale
+                    enhanceCropX = result.cropX
+                    enhanceCropY = result.cropY
+                    // B1：**整幅**增强（未裁剪）才入缓存 —— 裁剪图只对应当初那块视口，
+                    // 视口一变就不可复用（且缓存命中路径不做 cropStillValid 校验）。
+                    // 键里的档位用**用户选的** lvl（而不是回落后的 appliedLevel），
+                    // 这样下次同档位查询才命中。
+                    // ⚠ 先显式复位：上一张可能是"缓存命中"采用来的（flagged true），
+                    //   不复位的话这张**新算出来**的图会被误当成缓存所有 → 永不回收。
+                    enhancedFromCache = false
+                    val ns = contentKey
+                    if (crop == null && ns != null && lvl != SuperRes.LEVEL_OFF) {
+                        SuperResCache.put(ns, lvl, gain, result)
+                        enhancedFromCache = true
+                    }
+                    // A1：这一页真的增强了 —— 告诉用户"有超分、几倍"
+                    publishStatus(
+                        SuperRes.applied(lvl, result.appliedLevel, result.scale, gain, result.gpuFallback)
+                    )
                     invalidate()
                 } else {
                     // 没采用就回收，别漏内存
                     recycleIfUnused(r, src)
+                    if (sameLevel && stale) {
+                        // 裁剪区过期（用户捏大/拖走了）：清掉"已尝试"，
+                        // 下一帧按新区域重新提交；整幅路径无此问题
+                        enhanceGate.reset()
+                    }
                 }
             }
         }
+    }
+
+    /**
+     * B1：尝试从 [SuperResCache] 复用这一页的增强结果。
+     *
+     * 命中时直接采用（并把 [enhancedFromCache] 置 true，视图不再回收它），
+     * 省掉一次后台重算 —— AI（GPU）档尤其贵。返回是否命中。
+     *
+     * 只在"还需增强"时调用（调用方已判过 `!resultStillFits`）。缓存里存的是**整幅**结果，
+     * 故 [enhanceCropX]/[enhanceCropY] 恒为 0，无需再做 `cropStillValid` 校验。
+     */
+    private fun tryAdoptFromCache(): Boolean {
+        val src = bitmap ?: return false
+        if (src.isRecycled) return false
+        val ns = contentKey ?: return false
+        val lvl = superResLevel
+        if (lvl == SuperRes.LEVEL_OFF) return false
+        if (!SuperRes.shouldApplyForScale(curScale, lvl, gpuMinGain)) return false
+        val hit = SuperResCache.get(ns, lvl, curScale) ?: return false
+        if (hit.bitmap === src || hit.bitmap.isRecycled) return false
+
+        val old = enhanced
+        if (old != null && old !== bitmap && !old.isRecycled && !enhancedFromCache) old.recycle()
+        enhanced = hit.bitmap
+        enhanceScale = hit.scale
+        enhanceCropX = 0
+        enhanceCropY = 0
+        enhancedFromCache = true
+        pendingCrop = null
+        // 记「已尝试」：这一页这一档已经拿到结果，别再排一次后台任务。
+        enhanceGate.markSubmitted()
+        enhanceGate.markFinished(sameLevel = true)
+        publishStatus(SuperRes.applied(lvl, hit.appliedLevel, hit.scale, curScale, hit.gpuFallback))
+        android.util.Log.i("SuperRes", "增强缓存命中: $ns level=$lvl gain=$curScale")
+        invalidate()
+        return true
     }
 
     private var minScale = 1f
@@ -313,7 +567,24 @@ class ZoomImageView @JvmOverloads constructor(
             }
 
             override fun onScroll(e1: MotionEvent?, e2: MotionEvent, dx: Float, dy: Float): Boolean {
-                if (!isZoomed && !scaleDetector.isInProgress) return false
+                if (scaleDetector.isInProgress) return false
+                if (!isZoomed) {
+                    // ★ 2026-10-16：适宽（以及任何"图比视口高"的适配）下，页面上下会超出屏幕，
+                    //   顶部/底部的对话框就永远看不见（用户报的"适宽下对话框跳出屏幕"）。
+                    //   这里让**未缩放**时也能纵向拖动查看，但只在「纵向确实可动」且
+                    //   「纵向位移占主导」时消费手势 —— 横向为主的滑动仍然留给 ViewPager 翻页，
+                    //   左右缘的上下滑（调亮度/音量）也仍然优先（见 [handleEdgeDrag]）。
+                    if (dragging) return false                 // 边缘拖动中，不平移
+                    val canV = canPanVertically()
+                    val canH = canPanHorizontally()
+                    if (!canV && !canH) return false
+                    // P1-10：宽图自动放大后横向溢出——横向滑动是"看另一半"，不是翻页
+                    if (abs(dx) > abs(dy)) {
+                        if (!canH) return false
+                    } else {
+                        if (!canV) return false
+                    }
+                }
                 matrix.postTranslate(-dx, -dy)
                 clamp()
                 invalidate()
@@ -326,7 +597,11 @@ class ZoomImageView @JvmOverloads constructor(
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        parent?.requestDisallowInterceptTouchEvent(isZoomed || dragging)
+        // P1-10：宽图自动放大后 isZoomed 仍是 false（fit 本身就是放大后的比例），
+        // 但横向已溢出——此时的横拖是"看另一半"。必须**在移动早期**就把事件从
+        // ViewPager 手里扣下，否则手指一横移就被判成翻页（拖不动画面）。
+        val holdForPan = !isZoomed && event.actionMasked == MotionEvent.ACTION_MOVE && canPanHorizontally()
+        parent?.requestDisallowInterceptTouchEvent(isZoomed || dragging || holdForPan)
         val handled = handleEdgeDrag(event)
         scaleDetector.onTouchEvent(event)
         gestureDetector.onTouchEvent(event)
@@ -398,8 +673,22 @@ class ZoomImageView @JvmOverloads constructor(
         val sx = width.toFloat() / segW
         val sy = height.toFloat() / segH
         val s = when (fitMode) {
-            FitMode.FIT_SCREEN -> min(sx, sy)
-            FitMode.FIT_WIDTH -> sx
+            // P1-10：宽页在整页适配下自动放大到「高度撑满」（横向溢出，靠拖动看两半）。
+            // 已拆分（autoWide）/已纵切（sliceCount>1）时以段适配为准，不再放大。
+            FitMode.FIT_SCREEN -> {
+                val autoWideZoom = autoZoomWide && !autoWide && sliceCount <= 1 &&
+                    WideZoom.shouldAutoZoom(bmp.width, bmp.height, true)
+                if (autoWideZoom) {
+                    WideZoom.targetScale(width, height, bmp.width, bmp.height).coerceAtMost(maxScale)
+                } else {
+                    min(sx, sy)
+                }
+            }
+            // 适宽 = 宽度撑满。但 `sy < sx` 说明高度才是限制因素（页面比屏幕更细长），
+            // 宽度撑满会让画面纵向溢出、裁掉顶部/底部的对话框。用户要求"不手动移动
+            // 也能看到全部内容"，故此时退为完整显示（= 取两边较小的缩放）。
+            // 连续滚动模式不受影响：item 高度是按图高撑开的，sy 恒等于 sx。
+            FitMode.FIT_WIDTH -> if (fitWidthNoCrop && sy < sx) min(sx, sy) else sx
             FitMode.FIT_HEIGHT -> sy
             FitMode.ORIGINAL -> 1f
         }
@@ -412,7 +701,13 @@ class ZoomImageView @JvmOverloads constructor(
         val segLeft = segW * s
         val segs = sliceSegments
         val drawSeg = PageSlicing.drawSegment(autoWide, sliceIndex, wideSplitReversed, segs)
-        val dx = (width - segLeft) / 2f - (if (autoWide) drawSeg * segLeft else 0f)
+        val dx = if (autoWide) {
+            (width - segLeft) / 2f - drawSeg * segLeft
+        } else {
+            // P1-10：横向溢出（适高 / 宽图自动放大）时对齐阅读起点边缘；
+            // 不溢出时 startLeft 退化为居中，与原行为一致。
+            WideZoom.startLeft(width.toFloat(), bmp.width * s, zoomStartAtEdge, startAtRight)
+        }
         val dy = (height - segTop) / 2f - (if (autoWide) 0f else sliceIndex * segTop)
         fitMatrix.postTranslate(dx, dy)
         matrix.set(fitMatrix)
@@ -494,6 +789,37 @@ class ZoomImageView @JvmOverloads constructor(
         if (abs(dx) > 0.5f || abs(dy) > 0.5f) matrix.postTranslate(dx, dy)
     }
 
+    /**
+     * 当前适配下，图片在**纵向**是否超出了视口（超出才允许未缩放时纵向拖动）。
+     *
+     * 只看 [fitMatrix] 的缩放、不看 [matrix]：拖动本身不改缩放，
+     * 用 fit 缩放算出的"图高"才是"能不能拖"的稳定判据。
+     * 切段（纵切 / 宽页拆分）时一屏只显示一段，纵向拖动没有意义 → 返回 false。
+     */
+    private fun canPanVertically(): Boolean {
+        val bmp = bitmap ?: return false
+        if (width == 0 || height == 0) return false
+        if (sliceSegments > 1) return false
+        val v = FloatArray(9).also { fitMatrix.getValues(it) }
+        val drawnH = bmp.height * v[Matrix.MSCALE_Y]
+        return drawnH > height + 1f
+    }
+
+    /**
+     * 当前适配下横向是否溢出（宽图自动放大 / 适高模式的宽页）。
+     *
+     * 与 [canPanVertically] 同一口径：看 fit 缩放、不看拖动后的矩阵；
+     * 切段时一屏只显示一段，横向拖动没有意义 → false。
+     */
+    private fun canPanHorizontally(): Boolean {
+        val bmp = bitmap ?: return false
+        if (width == 0 || height == 0) return false
+        if (sliceSegments > 1) return false
+        val v = FloatArray(9).also { fitMatrix.getValues(it) }
+        val drawnW = bmp.width * v[Matrix.MSCALE_X]
+        return drawnW > width + 1f
+    }
+
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val bmp = bitmap ?: return
@@ -513,9 +839,19 @@ class ZoomImageView @JvmOverloads constructor(
         //   用成 postScale 会得到 `screen = coord'/k + t/k`（t 也被除了 k），
         //   画面整体**向上偏**一大截 —— 实测 gain=3.2 时页面被上移了约 600px，
         //   看到的已经不是同一个区域了。这个 bug 只在"真的在放大"时才显形。
-        val m = if (draw !== bmp && enhanceScale > 1f) {
+        //
+        // ★ A3 裁剪版（2026-10-16）：增强图只是源图子区域 (cx,cy,cw,ch) 放大 k 倍的产物时，
+        //   增强图坐标 p 对应的源图坐标是 `c + p/k`。推导：
+        //     M' = matrix · T(c·k) · S(1/k)  →  p ↦ matrix( (p + c·k)/k ) = matrix( c + p/k ) ✓
+        //   所以先 preScale(1/k)、再 preTranslate(c·k)（乘积里 T 在 S 右侧）。
+        //   k=1 的裁剪（同尺寸只锐化）同理：M' = matrix · T(c)。
+        val cropped = enhanceCropX != 0 || enhanceCropY != 0
+        val m = if (draw !== bmp && (enhanceScale > 1f || cropped)) {
             tmpMatrix.set(matrix)
             tmpMatrix.preScale(1f / enhanceScale, 1f / enhanceScale)
+            if (cropped) {
+                tmpMatrix.preTranslate(enhanceCropX * enhanceScale, enhanceCropY * enhanceScale)
+            }
             tmpMatrix
         } else matrix
 

@@ -7,6 +7,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.RecyclerView
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -37,8 +38,21 @@ class PageAdapter(
      * （实测：适高 + 连续滚动下宽页看起来像被切掉了），交给滚动反而更自然。
      */
     private val wideSplitEnabled: () -> Boolean = { false },
+    /**
+     * 宽图自动放大（P1-10）：宽页在整页适配下放大到高度撑满、横向拖动看两半。
+     * 宿主传 `Prefs.autoZoomWide() && !continuous`——连续滚动下 item 高度本就按图高撑开，
+     * 再放大只会把横向溢出变成新的麻烦（同 [wideSplitEnabled] 的说明）。
+     */
+    private val autoZoomWideEnabled: () -> Boolean = { false },
+    /** 缩放/溢出时对齐阅读起点边缘（P1-10）；宿主从 Prefs 读 */
+    private val zoomStartAtEdge: () -> Boolean = { true },
     /** 是否连续滚动模式（决定长条页要不要撑开到整页高） */
     private val continuous: () -> Boolean = { false },
+    /**
+     * 「页间贴合」：连续滚动时**所有页**都按宽度撑高（消除页与页之间的黑幕）。
+     * 语义见 [PageSizing.itemHeight] 的 `seamlessAll`；宿主从 Prefs 读。
+     */
+    private val seamlessAll: () -> Boolean = { false },
     /**
      * 每一项占几列（双页连续模式是 2）。
      *
@@ -46,7 +60,30 @@ class PageAdapter(
      * parent 为 null，只能退回整屏宽 → 长条页高度会算成两倍（画面被拉伸）。
      * 由宿主直接告诉"几列"是确定性的。
      */
-    private val columns: () -> Int = { 1 }
+    private val columns: () -> Int = { 1 },
+    /** AI 超分档触发倍率（A4，见 Prefs.gpuMinGain）；宿主从 Prefs 读 */
+    private val gpuMinGain: () -> Float = { SuperRes.GPU_MIN_GAIN_DEFAULT },
+    /** A1：增强状态回调（这一页有没有超分、为什么）；宿主用它 toast 给用户 */
+    private val onEnhanceStatus: (SuperRes.EnhanceStatus) -> Unit = {},
+    /** 长条两侧留白（P0-7③）的像素值；宿主从 Prefs 读（连续模式才用） */
+    private val longStripPadPx: () -> Int = { 0 },
+    /**
+     * 双页「左右交换」（P0-2）：扫描顺序与阅读方向相反时对调配对内的两页。
+     * 只在双页网格（[columns] ≥ 2）里生效；映射规则见 [DualPair]。
+     */
+    private val dualSwap: () -> Boolean = { false },
+    /** 「封面独占一页」：决定配对从哪里起算（0/1 还是 1/2），必须与宿主给网格的 spanSizeLookup 一致 */
+    private val coverAloneInDual: () -> Boolean = { true },
+    /**
+     * 顺带预取的内容页跨度（R8 弱机自适应）：普通机 2（覆盖下一对的开头），
+     * 低内存机 1——每多预取一页就多一张几十 MB 的位图压在缓存里，弱机上宁可翻页时现解。
+     */
+    private val prefetchSpan: () -> Int = { 2 },
+    /**
+     * F2：用户是否**正在快速滚动**（宿主从滚动状态回调里读）。
+     * 为 true 时先上低清预览，消掉滚动过程中的整屏黑；停稳/或已缓存全清时直接解全清。
+     */
+    private val scrolling: () -> Boolean = { false },
 ) : RecyclerView.Adapter<PageAdapter.VH>() {
 
     var pageCount: Int = 0
@@ -57,6 +94,12 @@ class PageAdapter(
      * 视图被回收/重绑后如果直接归零，用户刚翻到的第 2、3 段会丢，只能重新点回来。
      */
     private val slicePos = HashMap<Int, Int>()
+
+    /**
+     * B1：本阅读会话在超分结果缓存里的**命名空间**（见 [SuperResCache.newNamespace]）。
+     * 每个 adapter 实例取一个，保证换书后旧书的结果不会串到新书上。
+     */
+    private val superResNamespace = SuperResCache.newNamespace()
 
     fun sliceIndexOf(position: Int): Int = slicePos[position] ?: 0
 
@@ -71,20 +114,44 @@ class PageAdapter(
 
     override fun getItemCount() = pageCount
 
+    /**
+     * 这个**槽位**该显示哪一页。
+     *
+     * 非双页（[columns] < 2）时槽位即页号，恒等映射；双页交换见 [DualPair]。
+     * ⚠ 只改画面内容，不挪槽位——进度/书签/跳页/预载的记账口径保持"槽位 = 页号"。
+     */
+    private fun shownPage(position: Int): Int =
+        if (columns() < 2) position
+        else DualPair.pageAt(position, pageCount, coverAloneInDual(), dualSwap())
+
     override fun onBindViewHolder(holder: VH, position: Int) {
         val iv = holder.iv
         val l = loader() ?: return
+        val shown = shownPage(position)
         iv.bitmap = null
         iv.fitMode = fitMode()
+        // 适宽"不裁内容"：溢出时退为完整显示（见 ZoomImageView.fitWidthNoCrop）
+        iv.fitWidthNoCrop = Prefs.fitWidthNoCrop(activity)
         iv.edgeDragEnabled = edgeDragEnabled()
         iv.sliceCount = sliceCount()
         // 宽页拆分：宽高比 ≥1.25 的双页扫描图自动横拆（判定在 ZoomImageView 拿到位图后做）
         iv.wideSplit = wideSplitEnabled()
         iv.wideSplitReversed = rtlReading()
+        // P1-10：宽图自动放大 + 起始位置（宽页拆分启用时以拆分为准，见 ZoomImageView）
+        iv.autoZoomWide = autoZoomWideEnabled()
+        iv.zoomStartAtEdge = zoomStartAtEdge()
+        iv.startAtRight = rtlReading()
         // 墨水屏单色：灰度渲染（黑白电纸书上减少彩转灰的噪点观感、残影也更淡）
         iv.colorFilter = if (Prefs.einkGray(activity)) GRAY_FILTER else null
         // 画质增强（超分）：放大到超过原图分辨率时后台锐化（见 SuperRes / ZoomImageView）
         iv.superResLevel = Prefs.superResLevel(activity)
+        iv.gpuMinGain = gpuMinGain()
+        // C1：视图会被复用，先复位"离线页"标记；真正的离线页在 loadInto 里再置 true
+        iv.enhanceSuppressed = false
+        // B1：内容 key 在**全清位图到达时**才设（见 loadInto）—— 低清预览期间必须保持 null，
+        // 否则 F2 的预览图会被当成"这一页"提交超分并写进缓存（缓存里存了一张糊图，翻回来更差）。
+        // A1：这一页增强/回落时通知宿主（Feedback toast），让"有没有超分"看得见
+        iv.onEnhanceStatus = onEnhanceStatus
         // 恢复该页上次停留的段位（视图回收后不能丢）
         iv.restoreSlice(sliceIndexOf(position))
         iv.onSliceChanged = { idx -> setSliceIndexOf(position, idx) }
@@ -98,6 +165,10 @@ class PageAdapter(
         }
         iv.tag = position
 
+        // 先清掉上一轮的失败态（视图回收后复用，不清理会留着重试提示）
+        holder.error.visibility = View.GONE
+        holder.error.setOnClickListener(null)
+
         // 条漫「先占位、不跳动」：连续+适宽时，长条页按「宽度 × 高宽比」把 item 撑到整页高，
         // 图片解出来正好填满 → 图片到达时布局不再跳（这是条漫最高频的体验问题）。
         // 尺寸未知（还没读到）就退回原来的一屏一项，绝不让占位本身成为新问题。
@@ -107,10 +178,21 @@ class PageAdapter(
         //   只把子 View 撑高的话会被裁掉、看起来毫无变化（实测踩到）。
         // ⚠ 可用宽度要按"这一项实际占多宽"算：双页连续模式下每项只有半屏宽，
         //   用整屏宽算出来的长条页高度会**翻倍**（画面被拉伸/只看到一半）。
-        val avail = (activity.resources.displayMetrics.widthPixels / columns().coerceAtLeast(1))
-            .coerceAtLeast(1)
+        //
+        // 2026-10-16 长条两侧留白（P0-7③）：连续滚动时给 item 加左右内边距，
+        // ZoomImageView 是 match_parent 子 view，拿到的就是"扣掉留白后的宽"。
+        val pad = if (continuous()) longStripPadPx() else 0
+        if (holder.itemView.paddingLeft != pad || holder.itemView.paddingRight != pad) {
+            holder.itemView.setPadding(pad, 0, pad, 0)
+        }
+        val avail = PageSizing.availWidth(
+            activity.resources.displayMetrics.widthPixels,
+            columns().coerceAtLeast(1),
+            pad * 2,
+        )
         val wantH = PageSizing.itemHeight(
-            l.pageSizeCached(position), avail, continuous(), fitMode() == ZoomImageView.FitMode.FIT_WIDTH
+            l.pageSizeCached(shown), avail, continuous(),
+            fitMode() == ZoomImageView.FitMode.FIT_WIDTH, seamlessAll()
         )
         val newH = if (PageSizing.isSeamless(wantH)) wantH else ViewGroup.LayoutParams.MATCH_PARENT
 
@@ -125,17 +207,136 @@ class PageAdapter(
             iv.layoutParams = lp
         }
 
-        activity.lifecycleScope.launch {
-            val bmp = withContext(Dispatchers.IO) {
-                runCatching { l.get(position) }.getOrNull()
-            }
-            if (iv.tag == position && bmp != null) {
-                iv.bitmap = bmp
-                // 顺带预取相邻页，翻页更顺
-                activity.lifecycleScope.launch(Dispatchers.IO) {
-                    l.prefetch(position + 1)
-                    l.prefetch(position - 1)
+        loadInto(holder, position, l, shown)
+    }
+
+    /**
+     * 把某一页解码进 [VH]；失败时给「点按重试」占位。
+     *
+     * 原来失败只是 `bitmap = null` → 一片纯黑，用户分不清"在加载 / 坏了"。
+     * 空白的背后往往是坏索引或损坏文件，重试一次常能过（比如文件刚被系统释放）。
+     */
+    private fun loadInto(holder: VH, position: Int, l: PageLoader, shown: Int) {
+        val iv = holder.iv
+        // F1：这一轮解码会作废该 VH 上一轮未完成的解码。
+        // 快速滑动时同一个 VH 会被反复重绑（甚至同一 position 重绑），旧任务要么还没排上
+        // （cancel 直接拦下，不占线程），要么已在解码（cancel 不会中断阻塞的 BitmapFactory，
+        // 但回来后凭 token 判定丢弃，不会把旧图塞进新画面）。
+        holder.decodeJob?.cancel()
+        val token = holder.loadToken.next()
+        val job = activity.lifecycleScope.launch {
+            // C1：这一页若已有**离线预增强**的落盘结果，直接读它 ——
+            // 比实时解码+实时超分更清晰（已按阅读增益增强），也省掉一次算力。
+            val lvl = Prefs.superResLevel(activity)
+            val stored = if (lvl != SuperRes.LEVEL_OFF) {
+                OfflineEnhanceStore.fileOrNull(activity, l.comicKey, lvl, shown)
+            } else null
+            if (stored != null) {
+                val ob = withContext(DECODE_DISPATCHER) {
+                    runCatching { l.decodeStored(stored) }.getOrNull()
                 }
+                if (iv.tag != position || !holder.loadToken.isCurrent(token)) return@launch
+                if (ob != null) {
+                    holder.error.visibility = View.GONE
+                    iv.contentKey = null        // 已是增强结果：不参与在线超分缓存
+                    iv.enhanceSuppressed = true // 别再实时增强一次
+                    iv.bitmap = ob
+                    android.util.Log.i(
+                        "SuperRes",
+                        "离线预增强页: key=${l.comicKey} level=$lvl index=$shown"
+                    )
+                    launch(DECODE_DISPATCHER) {
+                        val span = prefetchSpan().coerceIn(1, 3)
+                        for (d in 1..span) {
+                            l.prefetch(shown + d)
+                            l.prefetch(shown - d)
+                        }
+                    }
+                    return@launch
+                }
+                // 落盘图坏了（被截断/损坏）→ 删掉它并退回正常路径，不能让坏文件卡住这一页
+                runCatching { stored.delete() }
+            }
+
+            // F2 两段式：滚动中且该页全清还没缓存 → 先解一张低清预览顶上去，
+            // 用户立刻"看得见页面"，而不是盯着整屏黑等大图。
+            if (DecodeSizing.shouldPreview(scrolling(), l.isCachedFull(shown))) {
+                val pv = withContext(DECODE_DISPATCHER) {
+                    runCatching { l.preview(shown) }.getOrNull()
+                }
+                if (iv.tag == position && holder.loadToken.isCurrent(token) && pv != null) {
+                    iv.contentKey = null      // 预览不参与超分缓存（见 onBindViewHolder 的说明）
+                    iv.bitmap = pv
+                }
+            }
+            // 预览本身要花时间；回来时如果用户已经划走（本站位过期），
+            // 就没必要再解全清了 —— 这才是"停稳后才解全清"的真实含义。
+            if (iv.tag != position || !holder.loadToken.isCurrent(token)) return@launch
+            val bmp = withContext(DECODE_DISPATCHER) {
+                runCatching { l.get(shown) }.getOrNull()
+            }
+            // 视图已被回收/复用到别的槽位，或本站位又发起了更新的一轮：这次结果作废
+            if (iv.tag != position || !holder.loadToken.isCurrent(token)) return@launch
+            if (bmp == null) {
+                holder.error.visibility = View.VISIBLE
+                holder.error.setOnClickListener { loadInto(holder, position, l, shown) }
+                return@launch
+            }
+            holder.error.visibility = View.GONE
+            // B1：全清到位，才把这一页的内容 key 挂上（参与超分结果缓存）
+            iv.contentKey = "$superResNamespace#$shown"
+            iv.bitmap = bmp
+            // 顺带预取**内容**的相邻页（不是槽位的）：交换后槽位±1 可能是同屏另一页，
+            // 看着"下一屏"其实还没解码。跨度覆盖到下一对的开头（默认 2），
+            // 低内存设备由宿主收窄到 1（R8）。
+            // ⚠ 作为本次任务的**子协程**：本 VH 被重绑/回收时预取随之取消，
+            //   否则快速滑动会留下大量"已翻过去"的页还在排队解码。
+            launch(DECODE_DISPATCHER) {
+                val span = prefetchSpan().coerceIn(1, 3)
+                for (d in 1..span) {
+                    l.prefetch(shown + d)
+                    l.prefetch(shown - d)
+                }
+            }
+            // B2：邻页预热 —— 把「下一页」的超分结果先算好放进 B1 缓存，
+            // 用户翻过去时直接命中，不会在翻页瞬间撞上一次冷的 GPU/CPU 增强（尖峰）。
+            launch { warmNextForEnhance(l, shown, iv) }
+        }
+        holder.decodeJob = job
+    }
+
+    /**
+     * B2：为「下一页」预热超分结果（见 09 文档 B2）。
+     *
+     * 只在**没在滚动**、档位非关、且该页值得超分时做；倍率用**本页的** [ZoomImageView.currentScale]
+     * 估算（同章相邻页尺寸接近，同桶即命中；不同桶只是没命中，不会算错）。
+     * 结果写进 [SuperResCache]，翻页时由 [ZoomImageView.tryAdoptFromCache] 直接复用。
+     *
+     * ⚠ 作为本 VH 本轮任务的子协程：用户快速划走时随之取消，不会给"已翻过去"的页白算。
+     */
+    private suspend fun warmNextForEnhance(l: PageLoader, shown: Int, iv: ZoomImageView) {
+        if (scrolling()) return
+        val idx = shown + 1
+        if (idx < 0 || idx >= pageCount) return
+        val level = Prefs.superResLevel(activity)
+        if (level == SuperRes.LEVEL_OFF) return
+        val gain = iv.currentScale
+        if (!SuperRes.shouldApplyForScale(gain, level, gpuMinGain())) return
+        val ns = "$superResNamespace#$idx"
+        // C1：这一页若已有离线预增强结果，阅读时会直接读它 —— 再预热在线结果是白算
+        if (OfflineEnhanceStore.has(activity, l.comicKey, level, idx)) return
+        if (SuperResCache.get(ns, level, gain) != null) return   // 已经热过
+        val nb = withContext(DECODE_DISPATCHER) {
+            runCatching { l.get(idx) }.getOrNull()
+        } ?: return
+        // 交给超分自己的单线程执行器：与"当前页的增强"串行，当前页永远排在前面
+        SuperResRenderer.submit {
+            val r = runCatching {
+                SuperResRenderer.enhance(activity.applicationContext, nb, level, gain, visible = null)
+            }.getOrNull() ?: return@submit
+            // 只有"真的做了增强"的结果才入缓存（原样返回的不算）
+            if (r.bitmap !== nb && r.appliedLevel != SuperRes.LEVEL_OFF && !r.bitmap.isRecycled) {
+                SuperResCache.put(ns, level, gain, r)
             }
         }
     }
@@ -143,11 +344,23 @@ class PageAdapter(
 
     override fun onViewRecycled(holder: VH) {
         super.onViewRecycled(holder)
+        // F1：回收即作废未完成的解码（含作为子协程的预取），别让"已经翻过去"的页继续占线程。
+        holder.decodeJob?.cancel()
+        holder.decodeJob = null
+        holder.loadToken.next()   // 递代：即使有在途结果回来，也判为过期
+        holder.iv.contentKey = null   // B1：这一槽位不再代表任何页
         holder.iv.bitmap = null
+        holder.error.visibility = View.GONE
+        holder.error.setOnClickListener(null)
     }
 
     class VH(v: View) : RecyclerView.ViewHolder(v) {
         val iv: ZoomImageView = v.findViewById(R.id.page)
+        val error: android.widget.TextView = v.findViewById(R.id.page_error)
+        /** 本轮解码任务（F1）；重绑/回收时取消，避免过期解码继续排队。 */
+        var decodeJob: Job? = null
+        /** 本站位的「最新请求」代际闸门（F1），用于丢弃过期的解码结果。 */
+        val loadToken = LoadToken()
     }
 
     private companion object {
@@ -155,5 +368,36 @@ class PageAdapter(
         val GRAY_FILTER = android.graphics.ColorMatrixColorFilter(
             android.graphics.ColorMatrix().apply { setSaturation(0f) }
         )
+
+        /**
+         * 解码专用调度器（F1）：**并发上限 2**。
+         *
+         * 原先每次都 `launch(Dispatchers.IO)`，而 IO 池有 64 个线程 ——
+         * 快速 fling 时几十页的解码会同时涌进内存（每页几十 MB），
+         * 既抢 CPU 又逼近堆上限，体感就是"越滑越卡"。
+         * 限定 2 个并发：解码仍是真并行（不会退化成串行），
+         * 但排队深度可控，配合"取消过期解码"只做用户当下真正要看的页。
+         */
+        val DECODE_DISPATCHER: kotlinx.coroutines.CoroutineDispatcher =
+            @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+            Dispatchers.IO.limitedParallelism(2)
     }
+}
+
+/**
+ * 「最新请求」代际闸门（纯逻辑，可单测）。
+ *
+ * 用途：回收/重绑后丢弃过期的解码结果（见 [PageAdapter.loadInto]）。
+ * 每次发起新解码就 [next] 取一个新代号；结果回来时用 [isCurrent] 判断自己是否仍是最新，
+ * 不是就丢弃。比只比 `iv.tag`（页号）更可靠——**同一个页号重绑时 tag 不变**，
+ * 只有单调递增的代际号能区分"新一轮"。
+ */
+class LoadToken {
+    private var latest = 0L
+
+    /** 取下一个代号（严格递增）。 */
+    fun next(): Long = ++latest
+
+    /** 该代号是否仍是当前最新的。 */
+    fun isCurrent(token: Long): Boolean = token == latest
 }

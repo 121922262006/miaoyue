@@ -13,7 +13,9 @@ import org.json.JSONObject
  * - **阅读进度**（`last_page_*` / `opened_at_*`）与全部阅读偏好 —— 直接搬 SharedPreferences；
  * - **书源**（用户自己导入的，含健康分与锁定状态）；
  * - **源订阅表**（仓库 → 已应用版本，恢复后「检查更新」能接着用）；
- * - **离线副本索引**（只恢复「文件还在」的那些，避免恢复出一堆打不开的书）。
+ * - **离线副本索引**（只恢复「文件还在」的那些，避免恢复出一堆打不开的书）；
+ * - **书架元数据**（合集 / 标签 / 显示标题 / 作者 / 私密标记）；
+ * - 私密库 PIN 的 salt/hash **不导出**，避免备份文件被拿到后离线猜 PIN。
  *
  * 为什么不做云同步：定位是「本地优先、进度属于你自己」——导出成文件，
  * 用户想放 NAS/网盘/另一台手机都行，App 不碰服务器。
@@ -55,6 +57,9 @@ object Backup {
         val sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val prefs = JSONObject()
         for ((k, v) in sp.all) {
+            // 私密库 PIN 的 salt/hash 不随备份导出：hash 虽不可逆，但放进别人可读的文件后
+            // 仍能给 4 位 PIN 提供离线穷举机会。恢复到另一台设备后用户重新设置 PIN 即可。
+            if (k == "private_shelf_pin_salt" || k == "private_shelf_pin_hash") continue
             runCatching { prefs.put(k, encodeValue(v)) }
         }
 
@@ -81,6 +86,8 @@ object Backup {
             put("sources", sources)
             put("subs", subs)
             put("comicIndex", index)
+            // 合集/标签/显示标题/私密标记存在独立 files/shelf_meta.json，也必须进备份。
+            put("shelfMeta", ShelfMetaCodec.encode(ShelfMeta.all(ctx)))
             put("prefs", prefs)
         }.toString()
     }
@@ -129,7 +136,14 @@ object Backup {
             }
         }
 
-        // 3) 离线副本索引（只保留文件还在的）
+        // 3) 书架元数据（合集 / 标签 / 显示标题 / 作者 / 私密标记）。
+        // 旧版备份没有 shelfMeta，遇到时不覆盖当前值，避免"恢复旧备份"意外清空本机分组。
+        if (root.has("shelfMeta") && !root.isNull("shelfMeta")) {
+            val meta = ShelfMetaCodec.decode(root.optString("shelfMeta"))
+            ShelfMeta.replaceAll(ctx, meta)
+        }
+
+        // 4) 离线副本索引（只保留文件还在的）
         var nIndex = 0
         root.optJSONArray("comicIndex")?.let { arr ->
             val existing = ComicCache.list(ctx).associateBy { it.id }.toMutableMap()
@@ -164,7 +178,7 @@ object Backup {
             if (nIndex > 0) ComicCache.replaceIndex(ctx, existing.values.toList())
         }
 
-        // 4) 偏好（进度、阅读设置、RSS 源都在这里）
+        // 5) 偏好（进度、阅读设置、RSS 源都在这里）
         var nPrefs = 0
         root.optJSONObject("prefs")?.let { o ->
             val sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -208,10 +222,10 @@ object Backup {
      * ⚠ 不能直接 `JSONObject.opt(k)` 拼 Map：嵌套的 `rules` 会是 **JSONObject**，
      * 而 `ComicSource.fromJson` 只认 `Map`，结果**规则全被静默丢掉**
      * （恢复后源还在、但一个都搜不出东西——实测踩到，sources.json 从 5.2 MB 缩成 114 KB）。
-     * 统一走我们自己的 `Json.decode`，嵌套结构才会还原成 Map/List。
+     * 统一走我们自己的 `Json.decodeMap`，嵌套结构才会还原成 Map/List。
      */
     internal fun sourceFrom(o: JSONObject): ComicSource? {
-        val m = Json.decode(o.toString()) as? Map<String, Any?> ?: return null
+        val m = Json.decodeMap(o.toString()) ?: return null
         val flat = m.containsKey("ruleSearchList") || m.containsKey("ruleFindList") ||
             m.containsKey("ruleId") || m.containsKey("bookSourceName")
         return if (flat) ComicSource.fromPpcatFlat(m) else ComicSource.fromJson(m)

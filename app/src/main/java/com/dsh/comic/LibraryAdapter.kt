@@ -22,6 +22,10 @@ class LibraryAdapter(
     private val selectedKeys: () -> Set<String> = { emptySet() },
     /** 显示标题解析：刮削到的正式书名优先于文件名 */
     private val titleOf: (Comic) -> String = { it.title },
+    /** 是否私密；解锁后显示「私密」标记，防止用户忘了当前正处于解锁态 */
+    private val privateOf: (Comic) -> Boolean = { false },
+    /** 当前书架搜索词：用于给书名里的命中片段加高亮（空串=不高亮） */
+    private val queryOf: () -> String = { "" },
 ) : RecyclerView.Adapter<LibraryAdapter.VH>() {
 
     private val items = ArrayList<Comic>()
@@ -41,7 +45,7 @@ class LibraryAdapter(
 
     override fun onBindViewHolder(holder: VH, position: Int) {
         val comic = items[position]
-        holder.title.text = titleOf(comic)
+        holder.title.text = highlightedTitle(titleOf(comic))
 
         val last = Prefs.lastPage(activity, comic.key)
         val total = comic.pageCount
@@ -58,9 +62,19 @@ class LibraryAdapter(
             holder.itemView.alpha = if (picked) 1f else 0.62f
         } else {
             holder.itemView.alpha = 1f
-            if (last > 0) {
+            if (ReadProgress.isFinished(last, total)) {
+                // 读完的书给一个与「进行中」不同的角标与颜色，一眼能从一堆 12/40 里分出来
                 holder.badge.visibility = View.VISIBLE
-                holder.badge.text = if (total > 0) "${last + 1}/$total" else "${last + 1}"
+                holder.badge.text = if (privateOf(comic)) "私密 · 已读" else "已读"
+                holder.badge.setBackgroundColor(FINISHED_BG)
+            } else if (last > 0) {
+                holder.badge.visibility = View.VISIBLE
+                val progress = if (total > 0) "${last + 1}/$total" else "${last + 1}"
+                holder.badge.text = if (privateOf(comic)) "私密 · $progress" else progress
+                holder.badge.setBackgroundColor(0xB3000000.toInt())
+            } else if (privateOf(comic)) {
+                holder.badge.visibility = View.VISIBLE
+                holder.badge.text = "私密"
                 holder.badge.setBackgroundColor(0xB3000000.toInt())
             } else {
                 holder.badge.visibility = View.GONE
@@ -70,13 +84,15 @@ class LibraryAdapter(
         holder.cover.tag = comic.key
         holder.cover.setImageBitmap(null)
 
-        val cached = CoverLoader.cached(comic.key)
+        // ★ 2026-10-11：尺寸档必须与下面 load() 的 320 一致，否则这里永远读不到
+        //   内存缓存（内存键 = "key@sizePx"），每次都白跑一趟磁盘/回源。
+        val cached = CoverLoader.cached(comic.key, CoverLoader.GRID_COVER_SIZE)
         if (cached != null) {
             holder.cover.setImageBitmap(cached)
         } else {
             activity.lifecycleScope.launch {
                 val bmp = withContext(Dispatchers.IO) {
-                    runCatching { CoverLoader.load(activity, comic, 320) }.getOrNull()
+                    runCatching { CoverLoader.load(activity, comic, CoverLoader.GRID_COVER_SIZE) }.getOrNull()
                 }
                 if (holder.cover.tag == comic.key && bmp != null) {
                     holder.cover.setImageBitmap(bmp)
@@ -90,10 +106,40 @@ class LibraryAdapter(
         Feedback.pressEffect(holder.itemView)
     }
 
+    /**
+     * 书名 + 搜索命中高亮（2026-10-17 用户体验轮）。
+     *
+     * 搜「火影」时把命中的字加上半透明底色，长书名/被刮削改名的书一眼能看到命中在哪。
+     * 命中区间由纯逻辑 [SearchHighlight.ranges] 算（有单测），这里只负责往上贴 Span。
+     */
+    private fun highlightedTitle(title: String): CharSequence {
+        val q = queryOf()
+        if (q.isBlank()) return title
+        val ranges = SearchHighlight.ranges(title, q)
+        if (ranges.isEmpty()) return title
+        return android.text.SpannableString(title).apply {
+            for (r in ranges) {
+                setSpan(
+                    android.text.style.BackgroundColorSpan(HIGHLIGHT_BG),
+                    r.start, r.end,
+                    android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                )
+            }
+        }
+    }
+
     class VH(v: View) : RecyclerView.ViewHolder(v) {
         val cover: ImageView = v.findViewById(R.id.cover)
         val title: TextView = v.findViewById(R.id.title)
         val badge: TextView = v.findViewById(R.id.badge)
         val offline: TextView = v.findViewById(R.id.offline_badge)
+    }
+
+    private companion object {
+        /** 命中高亮底色：半透明琥珀色，深浅主题下都能看见。 */
+        const val HIGHLIGHT_BG = 0x66FFB300
+
+        /** 「已读」角标底色：半透明绿，与进行中的黑角标区分开。 */
+        const val FINISHED_BG = 0xB3247A4B.toInt()
     }
 }

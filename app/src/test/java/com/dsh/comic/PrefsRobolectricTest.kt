@@ -1,0 +1,307 @@
+package com.dsh.comic
+
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/**
+ * `Prefs` 的 Context 路径测试（Robolectric）。
+ *
+ * ★ 为什么需要这个文件：
+ *   `Prefs` 是**历史 bug 高发区**——前三轮排查出的典型：
+ *     - 键口径不一致（`bk_*` 前缀与全局键混用）
+ *     - 「关掉再打开」把本书设置抹成全局值（数据被删了）
+ *     - 档位下标越界（裸 `getInt` 拿到旧版本残留值）
+ *   这些 bug 的共同点是**都能在"测试全绿"下存活**，因为纯 JVM 单测跑不了
+ *   `getSharedPreferences`。本文件用 Robolectric 把这块补上。
+ *
+ * 覆盖重点不是"get 能取到 set 的值"这种废话，而是**三层作用域的交互**：
+ * 全局 / 本书覆盖 / 休眠值之间的优先级与保留语义。
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class PrefsRobolectricTest {
+
+    private lateinit var ctx: Context
+
+    @Before
+    fun setUp() {
+        ctx = ApplicationProvider.getApplicationContext()
+        // 每个用例从干净状态开始：Prefs 的真实存储是 SharedPreferences，
+        // 不清理会让用例互相污染（Robolectric 默认每个测试是独立沙箱，
+        // 但作用是进程级静态字段 scopeKey 必须手动复位）。
+        ctx.getSharedPreferences("comic_reader", Context.MODE_PRIVATE).edit().clear().commit()
+        Prefs.setReaderScope(null)
+    }
+
+    @After
+    fun tearDown() {
+        Prefs.setReaderScope(null)
+    }
+
+    // ============ 基础存取 ============
+
+    @Test
+    fun treeUriRoundTrip() {
+        assertNull("初始应无 tree_uri", Prefs.treeUri(ctx))
+        val uri = android.net.Uri.parse("content://com.android.externalstorage.documents/tree/primary%3AComics")
+        Prefs.setTreeUri(ctx, uri)
+        assertEquals(uri.toString(), Prefs.treeUri(ctx)?.toString())
+    }
+
+    @Test
+    fun treeUriNullRemovesKey() {
+        Prefs.setTreeUri(ctx, android.net.Uri.parse("content://x/y"))
+        Prefs.setTreeUri(ctx, null)
+        assertNull(Prefs.treeUri(ctx))
+    }
+
+    @Test
+    fun lastPageDefaultsToZero() {
+        assertEquals(0, Prefs.lastPage(ctx, "从未读过的书"))
+        Prefs.setLastPage(ctx, "书A", 7)
+        assertEquals(7, Prefs.lastPage(ctx, "书A"))
+    }
+
+    // ============ 进度合并（换源场景）============
+
+    @Test
+    fun mergeProgressOnlyOneSide() {
+        Prefs.setLastPage(ctx, "旧位置", 0)
+        Prefs.setLastPage(ctx, "新位置", 12)
+        Prefs.setOpenedAt(ctx, "新位置", 500L)
+
+        val changed = Prefs.mergeProgress(ctx, "旧位置", "新位置")
+        assertTrue("有进度的一边应补齐另一边", changed)
+        assertEquals(12, Prefs.lastPage(ctx, "旧位置"))
+        assertEquals(12, Prefs.lastPage(ctx, "新位置"))
+        assertEquals(500L, Prefs.openedAt(ctx, "旧位置"))
+    }
+
+    /**
+     * ★ 回归：两边都有进度时**不能各留各的**。
+     * 原实现只在"一边为 0"时搬运，两边都有就各留各的页码
+     * → 换源后用户莫名回到更早的一页（"换源"的意义就没了）。
+     */
+    @Test
+    fun mergeProgressBothSidesPicksNewer() {
+        Prefs.setLastPage(ctx, "旧", 50)
+        Prefs.setOpenedAt(ctx, "旧", 900L)
+        Prefs.setLastPage(ctx, "新", 12)
+        Prefs.setOpenedAt(ctx, "新", 100L)     // 时间更早
+
+        assertTrue(Prefs.mergeProgress(ctx, "旧", "新"))
+        // 时间新的赢 → 应以"旧位置"的 50 页为准
+        assertEquals(50, Prefs.lastPage(ctx, "旧"))
+        assertEquals(50, Prefs.lastPage(ctx, "新"))
+        assertEquals(900L, Prefs.openedAt(ctx, "新"))
+    }
+
+    @Test
+    fun mergeProgressSameKeyIsNoop() {
+        Prefs.setLastPage(ctx, "同一本", 5)
+        assertFalse("同一个 key 不该算迁移", Prefs.mergeProgress(ctx, "同一本", "同一本"))
+        assertEquals(5, Prefs.lastPage(ctx, "同一本"))
+    }
+
+    // ============ 书籍级设置覆盖（P1-⑮，三层作用域）============
+
+    @Test
+    fun withoutScopeUsesGlobalValue() {
+        Prefs.setFitMode(ctx, 1)
+        // 没有设置 scope → 读全局
+        assertEquals(1, Prefs.fitMode(ctx))
+    }
+
+    @Test
+    fun bookOverrideSeedsFromGlobalThenIsIndependent() {
+        Prefs.setFitMode(ctx, 1)                 // 全局 = 1
+        Prefs.setReaderScope("书A")
+        assertFalse("刚开始未开启覆盖", Prefs.bookOverrideOn(ctx))
+
+        Prefs.setBookOverride(ctx, true)         // 开启覆盖
+        assertTrue(Prefs.bookOverrideOn(ctx))
+        // 开启时以"当前生效值"为起点 → 应是全局的 1，不是默认值
+        assertEquals("应从全局值开始，而非默认值", 1, Prefs.fitMode(ctx))
+
+        Prefs.setFitMode(ctx, 3)                 // 改本书 → 只影响本书
+        assertEquals(3, Prefs.fitMode(ctx))
+
+        Prefs.setReaderScope(null)               // 切回全局视角
+        assertEquals("全局不该被本书改动污染", 1, Prefs.fitMode(ctx))
+    }
+
+    /**
+     * ★ 核心回归：**「关掉再打开」不能丢本书设置**。
+     *
+     * 原实现关闭时 `filter { startsWith(prefix) }.forEach { remove }` 把 `bk_*` 全删了
+     * → 用户"关掉 → 再打开"时本书设置**必然**重置成全局值（数据已经没了），
+     * 表现为"我刚调好的本书画面设置莫名其妙没了"。
+     *
+     * 正确语义：关闭只是翻标志（值进入"休眠"），重新打开能原样恢复。
+     */
+    @Test
+    fun bookOverrideOffThenOnKeepsDormantValues() {
+        Prefs.setFitMode(ctx, 1)                 // 全局 1
+        Prefs.setReaderScope("书B")
+        Prefs.setBookOverride(ctx, true)
+        Prefs.setFitMode(ctx, 3)                 // 本书改成 3
+
+        Prefs.setBookOverride(ctx, false)        // 关掉
+        assertFalse(Prefs.bookOverrideOn(ctx))
+        assertEquals("关闭后读的应是全局值", 1, Prefs.fitMode(ctx))
+
+        Prefs.setBookOverride(ctx, true)         // 再打开
+        assertEquals(
+            "★ 重新打开必须恢复休眠的本书值 3，而不是被重置为全局的 1",
+            3, Prefs.fitMode(ctx)
+        )
+    }
+
+    /**
+     * 开着覆盖时再点"开启"，不该用全局值覆盖已调好的本书值。
+     * （原实现在这种情形下读的是全局键的原始存储值 → 错。）
+     */
+    @Test
+    fun bookOverrideReopenWhileAlreadyOnKeepsBookValue() {
+        Prefs.setFitMode(ctx, 1)
+        Prefs.setReaderScope("书C")
+        Prefs.setBookOverride(ctx, true)
+        Prefs.setFitMode(ctx, 2)
+
+        Prefs.setBookOverride(ctx, true)         // 幂等地再开一次
+        assertEquals("已是覆盖态时再开，不该动本书值", 2, Prefs.fitMode(ctx))
+    }
+
+    @Test
+    fun bookOverrideWithoutScopeIsNoop() {
+        Prefs.setFitMode(ctx, 1)
+        // 没设 scope 就开覆盖 → 不该崩、不该写任何东西
+        Prefs.setBookOverride(ctx, true)
+        assertEquals(1, Prefs.fitMode(ctx))
+    }
+
+    // ============ 清除类操作的边界 ============
+
+    @Test
+    fun clearProgressOnlyTouchesThatBook() {
+        Prefs.setLastPage(ctx, "书A", 5)
+        Prefs.setLastPage(ctx, "书B", 9)
+        Prefs.clearProgress(ctx, "书A")
+        assertEquals(0, Prefs.lastPage(ctx, "书A"))
+        assertEquals("不该误删别的书", 9, Prefs.lastPage(ctx, "书B"))
+    }
+
+    @Test
+    fun clearAllProgressRemovesBothPageAndTime() {
+        Prefs.setLastPage(ctx, "书A", 5)
+        Prefs.setOpenedAt(ctx, "书A", 100L)
+        Prefs.clearAllProgress(ctx)
+        assertEquals(0, Prefs.lastPage(ctx, "书A"))
+        assertEquals(0L, Prefs.openedAt(ctx, "书A"))
+    }
+
+    // ============ 已保存搜索（P1-6）============
+
+    @Test
+    fun savedSearchNewestFirstAndRoundTrip() {
+        assertTrue(Prefs.addSavedSearch(ctx, "画集"))
+        assertTrue(Prefs.addSavedSearch(ctx, "-连载"))
+        assertEquals("最新保存的排最前", listOf("-连载", "画集"), Prefs.savedSearches(ctx))
+        assertEquals("原样保留查询串（含引号/排除词）", "-连载", Prefs.savedSearches(ctx)[0])
+    }
+
+    @Test
+    fun savedSearchDedupesByNormalizedForm() {
+        Prefs.addSavedSearch(ctx, "字 幕")
+        assertFalse("大小写/空白不同但归一化相同 → 不重复存", Prefs.addSavedSearch(ctx, "  字　幕 "))
+        assertEquals(1, Prefs.savedSearches(ctx).size)
+    }
+
+    @Test
+    fun savedSearchEmptyRejectedAndRemoveExact() {
+        assertFalse("空查询不该存", Prefs.addSavedSearch(ctx, "   "))
+        assertTrue(Prefs.savedSearches(ctx).isEmpty())
+
+        Prefs.addSavedSearch(ctx, "甲")
+        Prefs.addSavedSearch(ctx, "乙")
+        assertTrue(Prefs.removeSavedSearch(ctx, "甲"))
+        assertEquals(listOf("乙"), Prefs.savedSearches(ctx))
+        assertFalse("删已经删掉的不该再报成功", Prefs.removeSavedSearch(ctx, "甲"))
+    }
+
+    // ============ 章节级跳过（P1-7）============
+
+    @Test
+    fun chapterSkipDefaultsAllOn() {
+        assertTrue("默认跳过已读（追更场景的默认诉求）", Prefs.chapterSkipRead(ctx))
+        assertTrue(Prefs.chapterSkipDuplicate(ctx))
+        assertTrue(Prefs.chapterFilterKeywords(ctx).isEmpty())
+    }
+
+    @Test
+    fun chapterSkipRoundTripAndKeywordSanitize() {
+        Prefs.setChapterSkipRead(ctx, false)
+        Prefs.setChapterSkipDuplicate(ctx, false)
+        assertFalse(Prefs.chapterSkipRead(ctx))
+        assertFalse(Prefs.chapterSkipDuplicate(ctx))
+
+        Prefs.setChapterFilterKeywords(ctx, listOf(" 公告 ", "公告", "", "番外"))
+        assertEquals("去空、去重、去首尾空白", listOf("公告", "番外"), Prefs.chapterFilterKeywords(ctx))
+
+        val rules = Prefs.chapterSkipRules(ctx)
+        assertFalse(rules.skipRead)
+        assertEquals(listOf("公告", "番外"), rules.keywords)
+    }
+
+    // ============ 宽图自动放大 / 起始位置（P1-10）============
+
+    @Test
+    fun wideZoomDefaultsOnAndRoundTrip() {
+        assertTrue("宽图自动放大默认开（不开时宽页缩成一条）", Prefs.autoZoomWide(ctx))
+        assertTrue("缩放起点默认对齐阅读起点", Prefs.zoomStartEdge(ctx))
+        Prefs.setAutoZoomWide(ctx, false)
+        Prefs.setZoomStartEdge(ctx, false)
+        assertFalse(Prefs.autoZoomWide(ctx))
+        assertFalse(Prefs.zoomStartEdge(ctx))
+    }
+
+    // ============ 智能更新调度（P1-4）============
+
+    @Test
+    fun smartUpdateDefaultOnAndRoundTrip() {
+        assertTrue("智能调度默认开（纯省请求，只可能推迟不会多发）", Prefs.onlineSmartUpdate(ctx))
+        Prefs.setOnlineSmartUpdate(ctx, false)
+        assertFalse(Prefs.onlineSmartUpdate(ctx))
+    }
+
+    // ============ 双页左右交换（P0-2，2026-10-17 补）============
+
+    @Test
+    fun dualSwapDefaultsOffAndRoundTrip() {
+        assertFalse("左右交换默认关（只有扫描顺序反了的书才需要打开）", Prefs.dualSwap(ctx))
+        Prefs.setDualSwap(ctx, true)
+        assertTrue(Prefs.dualSwap(ctx))
+        Prefs.setDualSwap(ctx, false)
+        assertFalse(Prefs.dualSwap(ctx))
+        assertTrue("「封面独占」默认保持不变", Prefs.dualCoverAlone(ctx))
+    }
+
+    // ============ 菜单自动收起（P0-7 残余，2026-10-17 补）============
+
+    @Test
+    fun menuAutoHideDefaultsOffAndRoundTrip() {
+        assertEquals("默认不自动收起（保持旧行为：工具栏一直显示到再点中间区）", 0, Prefs.menuAutoHideSec(ctx))
+        Prefs.setMenuAutoHideSec(ctx, 4)
+        assertEquals(4, Prefs.menuAutoHideSec(ctx))
+    }
+}

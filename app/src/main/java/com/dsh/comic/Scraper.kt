@@ -45,8 +45,6 @@ object Scraper {
     suspend fun search(query: String): List<Metadata.Candidate> = withContext(Dispatchers.IO) {
         val q = query.trim()
         if (q.isEmpty()) return@withContext emptyList()
-        var b: List<Metadata.Candidate> = emptyList()
-        var a: List<Metadata.Candidate> = emptyList()
         return@withContext coroutineScope {
             val bgm = async {
                 runCatching { searchBangumi(q) }
@@ -58,8 +56,8 @@ object Scraper {
                     .onFailure { android.util.Log.w(TAG, "anilist 搜索失败: ${it.javaClass.simpleName} ${it.message}") }
                     .getOrDefault(emptyList())
             }
-            b = bgm.await()
-            a = ani.await()
+            val b = bgm.await()
+            val a = ani.await()
             // 一行日志就能看出是"源挂了"还是"源里真没有"——刮削失败最先要区分这两件事
             android.util.Log.i(TAG, "搜索「$q」→ bangumi=${b.size} anilist=${a.size}")
             Metadata.rank(q, b + a)

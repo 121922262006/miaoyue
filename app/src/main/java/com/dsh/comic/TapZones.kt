@@ -35,6 +35,13 @@ object TapZones {
                 else -> Action.NONE      // 纯阅读预设：中间连工具栏都不弹
             }
             Prefs.TAP_ZONE_HALF -> if (fx < 0.5f) left else right
+            // 上下半区：竖切，**不看阅读方向**。上=上一页、下=下一页（拇指够得着），
+            // 中间 45%~55% 这条窄带唤工具栏——否则单手方案就没有入口打开工具栏了。
+            Prefs.TAP_ZONE_VHALF -> when {
+                fy < 0.45f -> Action.PREV
+                fy > 0.55f -> Action.NEXT
+                else -> Action.MENU
+            }
             Prefs.TAP_ZONE_OFF -> Action.NONE
             else -> {
                 val third = 1f / 3f

@@ -94,19 +94,41 @@ class ZipArchive private constructor(
             }
             if (e.method != 8) throw IOException("不支持的压缩方式: ${e.method}")
 
-            // DEFLATE：一次读一小块压缩数据，解到够用就收工
-            val comp = ByteArray(minOf(want, 16 * 1024))
-            readFully(ByteBuffer.wrap(comp), dataStart)
+            // DEFLATE：分块喂压缩数据，解到够 [max] 就收工。
+            //
+            // ★ 2026-10-11：原实现是「一次只读 minOf(want, 16KB) 压缩数据」。
+            //   但调用方 `ComicSession.headBytes` 传的是 `HEAD_FOR_SIZE = 64 * 1024`，
+            //   注释里明确说要容忍"前面挂着大段 EXIF/ICC 的扫描件"。结果：
+            //     · 单次最多喂 16 KB 压缩数据，deflate 对已压缩的 JPEG 压缩比接近 1:1，
+            //       解压出来也就 ~16–20 KB —— **承诺的 64 KB 根本兑不了**；
+            //     · 若 SOF/IHDR 落在 20 KB 之后，就找不到尺寸、静默退化成"尺寸未知"。
+            //   现在按需循环：`needsInput()` 时再读下一块（同样是 16 KB 粒度，
+            //   所以**成本不是一次付清**，仍是"解到够用为止"）。
             val out = ByteArray(minOf(max.toLong(), maxOf(e.size, 1L)).toInt())
             val inf = Inflater(true)
             try {
-                inf.setInput(comp)
+                var srcRead = 0L            // 已从 dataStart 读入的压缩字节数
+                var srcEof = false
                 var written = 0
+                val block = 16 * 1024
                 while (written < out.size) {
+                    if (inf.needsInput()) {
+                        if (srcEof) break
+                        val remain = e.compressedSize - srcRead
+                        if (remain <= 0) break
+                        val take = minOf(remain, block.toLong()).toInt()
+                        val comp = ByteArray(take)
+                        readFully(ByteBuffer.wrap(comp), dataStart + srcRead)
+                        inf.setInput(comp)
+                        srcRead += take
+                        if (srcRead >= e.compressedSize) srcEof = true
+                        continue
+                    }
                     val n = inf.inflate(out, written, out.size - written)
                     if (n == 0) {
                         if (inf.finished() || inf.needsDictionary()) break
-                        if (inf.needsInput()) break   // 这块压缩数据用完了，头部也够长了
+                        // 既不 needsInput 又没产出 → 避免死循环
+                        if (!inf.needsInput()) break
                     }
                     written += n
                 }

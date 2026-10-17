@@ -25,6 +25,7 @@ import com.dsh.comic.source.Book
 import com.dsh.comic.source.Chapter
 import com.dsh.comic.source.ComicSource
 import com.dsh.comic.source.HttpFetcher
+import com.dsh.comic.source.Json
 import com.dsh.comic.source.RepoClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -104,7 +105,6 @@ class OnlineActivity : AppCompatActivity() {
     private var taskJob: Job? = null
 
     /** 正在跑的批量下载任务。 */
-    private var downloadJob: Job? = null
 
     /** 已缓存章节的 origin 集合（避免逐个章节都去读一次索引文件）。 */
     private var cachedOrigins: Set<String> = emptySet()
@@ -121,6 +121,9 @@ class OnlineActivity : AppCompatActivity() {
     private var exploreNext: String? = null
     private var explorePage = 1
 
+    /** 是否有一次 `loadExplore` 正在飞 —— 防「加载下一页」连点导致的同一页重复追加。 */
+    private var exploreLoading = false
+
     /**
      * 发现页是否已经到底。
      *
@@ -135,7 +138,13 @@ class OnlineActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(buildUi())
-        showSources()
+        // ★ 2026-10-16：从「发现 → 搜漫画」点结果进来时，**直接打开那本书的详情**，
+        //   而不是回到源列表让用户再搜一遍（参数由 Pages.buildComicSearch 写入）。
+        val sid = intent.getStringExtra(OnlineIntent.EXTRA_SOURCE_ID)
+        val bjson = intent.getStringExtra(OnlineIntent.EXTRA_BOOK_JSON)
+        val src = sid?.let { id -> SourceStore.list(this).find { it.id == id } }
+        val book = bjson?.let { Json.decodeMap(it)?.let(Book::fromJson) }
+        if (src != null && book != null) openBook(src, book) else showSources()
     }
 
     /**
@@ -149,8 +158,11 @@ class OnlineActivity : AppCompatActivity() {
         if (mode == Mode.DETAIL && s != null && b != null) renderDetail(s, b, detailChapters)
     }
 
-    @Deprecated("沿用 RemoteActivity 的手写返回逻辑")
-    override fun onBackPressed() {
+    /**
+     * 一屏一层地往回退。全项目只有「顶栏返回按钮」和「系统返回手势」两处触发，
+     * 两条入口共用本函数即可保证行为一致。
+     */
+    private fun goBack() {
         when (mode) {
             Mode.SOURCES -> finish()
             Mode.DETAIL -> if (detailFromExplore && exploreEntry != null) backToExplore() else backToResults()
@@ -158,6 +170,15 @@ class OnlineActivity : AppCompatActivity() {
             Mode.EXPLORE -> if (exploreEntry != null) showExploreEntries() else showSources()
         }
     }
+
+    /**
+     * Android 13 起 `onBackPressed` 已废弃，但本项目**不引 androidx.activity**（见
+     * RemoteActivity 顶部同一段说明），因此这里继续覆写它，只做转发。
+     * 告警名是 `OVERRIDE_DEPRECATION`（不是 `DEPRECATION`：后者管的是"调用"已废弃 API，
+     * 这里管的是"覆写"已废弃成员）。
+     */
+    @Suppress("OVERRIDE_DEPRECATION")
+    override fun onBackPressed() = goBack()
 
     // ================= 发现页浏览（引擎早有 exploreEntries/explore，这里接 UI）=================
 
@@ -195,7 +216,14 @@ class OnlineActivity : AppCompatActivity() {
         emptyBox.visibility = View.GONE
     }
 
-    /** 载入某个分类的第 [page] 页；[append] = true 表示「加载更多」追加。 */
+    /**
+     * 载入某个分类的第 [page] 页；[append] = true 表示「加载更多」追加。
+     *
+     * ⚠ **有 in-flight 守卫**（2026-10-11 补）：`append=true` 时没有加载遮罩，
+     *   而 `explorePage` 要等请求成功才更新 —— 用户快速双击「加载下一页」会用
+     *   同一个 `explorePage+1` 发两次请求，两次都 `rows.removeAll{More}` 后追加，
+     *   结果是**同一页的书出现两遍**、后面分页全乱。用 [exploreLoading] 挡住重复请求。
+     */
     private fun loadExplore(
         src: ComicSource,
         entry: Pair<String, String>,
@@ -203,70 +231,88 @@ class OnlineActivity : AppCompatActivity() {
         append: Boolean,
         nextUrl: String? = null,
     ) {
+        if (exploreLoading) return
+        exploreLoading = true
         val loader = if (append) null else Feedback.loading(this, "正在读取「${entry.first}」…")
         lifecycleScope.launch {
-            val paged = try {
-                withContext(Dispatchers.IO) { SourceEngine.explore(src, entry.second, page, nextUrl) }
-            } catch (e: Exception) {
-                loader?.dismiss()
-                if (append) {
-                    // 「下一页」取不到（多半是 404 / 没有第 N 页）→ 按「到底了」处理，
-                    // 别弹错误吓人：模板翻页的源本来就没有「最后一页」信号。
-                    exploreExhausted = true
-                    exploreNext = null
-                    withContext(Dispatchers.Main) {
-                        rows.removeAll { it is Row.More }
-                        rows.add(Row.Info("没有更多了（第 $page 页取不到：${e.shortMessage()}）"))
-                        adapter.notifyDataSetChanged()
-                        status.text = "${entry.first} · 已载入 ${exploreRows.size} 本（没有更多）"
-                    }
-                } else {
-                    SourceStore.reportHealth(this@OnlineActivity, src.id, false, e.shortMessage())
-                    Feedback.err(this@OnlineActivity, "浏览失败：${e.shortMessage()}", 20)
-                }
-                return@launch
+            try {
+                loadExploreInner(src, entry, page, append, nextUrl, loader)
+            } finally {
+                // 无论成功/失败/取消都要复位，否则一次失败会让「加载下一页」永久失效
+                exploreLoading = false
             }
+        }
+    }
+
+    private suspend fun loadExploreInner(
+        src: ComicSource,
+        entry: Pair<String, String>,
+        page: Int,
+        append: Boolean,
+        nextUrl: String?,
+        loader: Feedback.Loading?,
+    ) {
+        val paged = try {
+            withContext(Dispatchers.IO) { SourceEngine.explore(src, entry.second, page, nextUrl) }
+        } catch (e: Exception) {
             loader?.dismiss()
-            SourceStore.reportHealth(this@OnlineActivity, src.id, true)
-            exploreEntry = entry
-            explorePage = page
-            exploreNext = paged.nextPage
-            mode = Mode.EXPLORE
-            titleView.text = entry.first
-            manageBtn.visibility = View.VISIBLE
-            healthBtn.visibility = View.GONE
-            subsBtn.visibility = View.GONE
-            searchRow.visibility = View.GONE
-            if (!append) {
-                rows.clear()
-                exploreRows.clear()
-                exploreExhausted = false
-                if (paged.items.isEmpty()) {
-                    rows.add(Row.Info("这个分类没有内容（源规则可能已失效）"))
+            if (append) {
+                // 「下一页」取不到（多半是 404 / 没有第 N 页）→ 按「到底了」处理，
+                // 别弹错误吓人：模板翻页的源本来就没有「最后一页」信号。
+                exploreExhausted = true
+                exploreNext = null
+                withContext(Dispatchers.Main) {
+                    rows.removeAll { it is Row.More }
+                    rows.add(Row.Info("没有更多了（第 $page 页取不到：${e.shortMessage()}）"))
+                    adapter.notifyDataSetChanged()
+                    status.text = "${entry.first} · 已载入 ${exploreRows.size} 本（没有更多）"
                 }
             } else {
-                rows.removeAll { it is Row.More }
-                // 模板翻页的源没有「最后一页」信号：翻到空页就认定到底，别再往下翻
-                if (paged.items.isEmpty()) {
-                    exploreExhausted = true
-                    exploreNext = null
-                    rows.add(Row.Info("没有更多了"))
-                }
+                SourceStore.reportHealth(this@OnlineActivity, src.id, false, e.shortMessage())
+                Feedback.err(this@OnlineActivity, "浏览失败：${e.shortMessage()}", 20)
             }
-            paged.items.forEach { b ->
-                val r = Row.Bk(src, b)
-                rows.add(r)
-                exploreRows.add(r)
-            }
-            if (exploreCanLoadMore()) {
-                // 源给了 UrlNext 就用它；否则靠入口 URL 里的 {{page}} 模板翻页
-                rows.add(Row.More(paged.nextPage ?: entry.second))
-            }
-            adapter.notifyDataSetChanged()
-            status.text = "${entry.first} · 第 $page 页 · 已载入 ${exploreRows.size} 本" +
-                if (exploreCanLoadMore()) "" else "（没有更多）"
-            emptyBox.visibility = View.GONE
+            return
         }
+        loader?.dismiss()
+        SourceStore.reportHealth(this@OnlineActivity, src.id, true)
+        exploreEntry = entry
+        explorePage = page
+        exploreNext = paged.nextPage
+        mode = Mode.EXPLORE
+        titleView.text = entry.first
+        manageBtn.visibility = View.VISIBLE
+        healthBtn.visibility = View.GONE
+        subsBtn.visibility = View.GONE
+        searchRow.visibility = View.GONE
+        if (!append) {
+            rows.clear()
+            exploreRows.clear()
+            exploreExhausted = false
+            if (paged.items.isEmpty()) {
+                rows.add(Row.Info("这个分类没有内容（源规则可能已失效）"))
+            }
+        } else {
+            rows.removeAll { it is Row.More }
+            // 模板翻页的源没有「最后一页」信号：翻到空页就认定到底，别再往下翻
+            if (paged.items.isEmpty()) {
+                exploreExhausted = true
+                exploreNext = null
+                rows.add(Row.Info("没有更多了"))
+            }
+        }
+        paged.items.forEach { b ->
+            val r = Row.Bk(src, b)
+            rows.add(r)
+            exploreRows.add(r)
+        }
+        if (exploreCanLoadMore()) {
+            // 源给了 UrlNext 就用它；否则靠入口 URL 里的 {{page}} 模板翻页
+            rows.add(Row.More(paged.nextPage ?: entry.second))
+        }
+        adapter.notifyDataSetChanged()
+        status.text = "${entry.first} · 第 $page 页 · 已载入 ${exploreRows.size} 本" +
+            if (exploreCanLoadMore()) "" else "（没有更多）"
+        emptyBox.visibility = View.GONE
     }
 
     /** 还能不能继续翻页：要么源给了 UrlNext，要么入口 URL 带 `{{page}}` 模板；且尚未到底。 */
@@ -275,8 +321,6 @@ class OnlineActivity : AppCompatActivity() {
 
     /** 从详情回到上一个搜索结果页（而不是把结果丢掉回书源列表）。 */
     private fun backToResults() {
-        downloadJob?.cancel()
-        downloadJob = null
         mode = Mode.RESULTS
         titleView.text = resultTitle
         manageBtn.visibility = View.VISIBLE
@@ -292,8 +336,6 @@ class OnlineActivity : AppCompatActivity() {
 
     /** 从详情回到发现页（保留已载入的封面墙，不重新抓）。 */
     private fun backToExplore() {
-        downloadJob?.cancel()
-        downloadJob = null
         val entry = exploreEntry ?: return showExploreEntries()
         mode = Mode.EXPLORE
         titleView.text = entry.first
@@ -325,7 +367,7 @@ class OnlineActivity : AppCompatActivity() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(12), dp(10), dp(12), dp(4))
         }
-        bar.addView(textButton("返回") { onBackPressed() })
+        bar.addView(textButton("返回") { goBack() })
         titleView = TextView(this).apply {
             text = "在线漫画"
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
@@ -487,6 +529,12 @@ class OnlineActivity : AppCompatActivity() {
             .setPositiveButton("导入") { _, _ ->
                 val url = et.text.toString().trim()
                 if (url.isEmpty()) return@setPositiveButton
+                // ★ 2026-10-11：公网 http 会被 network_security_config 拦掉，
+                //   提前说清楚"换成 https"，别让用户对着"下载失败"发懵。
+                CleartextPolicy.hint(url)?.let {
+                    Feedback.warn(this@OnlineActivity, it, 30)
+                    return@setPositiveButton
+                }
                 val loader = Feedback.loading(this, "正在下载书源…")
                 lifecycleScope.launch {
                     val text = try {
@@ -577,7 +625,7 @@ class OnlineActivity : AppCompatActivity() {
             }
             jobs.joinAll()
             withContext(Dispatchers.IO) { SourceStore.reportHealthBatch(this@OnlineActivity, health) }
-            finishTask(failed.get(), hits.get(), srcs.size, errs.toList(), key)
+            finishTask(failed.get(), srcs.size, errs.toList(), key)
         }
     }
 
@@ -629,6 +677,8 @@ class OnlineActivity : AppCompatActivity() {
         val done = AtomicInteger(0)
         val full = AtomicInteger(0)
         val partial = AtomicInteger(0)
+        // 网络到不了而**没被判定**的源（见 SourceEngine.Probe.unreachable）：既不禁用也不计失败
+        val unreachable = AtomicInteger(0)
         val deadIds = java.util.Collections.synchronizedList(mutableListOf<String>())
         val deadNotes = java.util.Collections.synchronizedList(mutableListOf<String>())
         val reports = java.util.Collections.synchronizedList(mutableListOf<SourceStore.ProbeReport>())
@@ -642,10 +692,15 @@ class OnlineActivity : AppCompatActivity() {
                         val probe = try {
                             withTimeout(PROBE_TIMEOUT_MS) { SourceEngine.probe(s, key, quick = quick) }
                         } catch (e: Exception) {
-                            SourceEngine.Probe(0, if (quick) 1 else 3, "超时：${e.shortMessage()}")
+                            // 整体超时同样是「没测出来」，不是「源坏了」→ 标 unreachable，后续会跳过
+                            SourceEngine.Probe(0, if (quick) 1 else 3, "超时：${e.shortMessage()}", true)
                         }
                         reports.add(SourceStore.ProbeReport(s.id, probe.score, probe.total, probe.note))
-                        if (probe.score == 0) {
+                        if (probe.unreachable) {
+                            // ★ 2026-10-11：网络到不了 → **跳过**，既不禁用也不算失败。
+                            //   否则在断网/飞机模式下点一次体检，整个源库会被永久禁用。
+                            unreachable.incrementAndGet()
+                        } else if (probe.score == 0) {
                             deadIds.add(s.id)
                             deadNotes.add("${s.name}：${probe.note}")
                         } else if (probe.score == probe.total) {
@@ -655,7 +710,9 @@ class OnlineActivity : AppCompatActivity() {
                         }
                         withContext(Dispatchers.Main) {
                             done.incrementAndGet()
-                            status.text = "体检 ${done.get()}/$total · 正常 ${full.get()} · 部分 ${partial.get()} · 失败 ${deadIds.size}"
+                            status.text = "体检 ${done.get()}/$total · 正常 ${full.get()} · 部分 ${partial.get()} · " +
+                                "失败 ${deadIds.size}" +
+                                if (unreachable.get() > 0) " · 跳过（网络）${unreachable.get()}" else ""
                         }
                     }
                 }
@@ -667,7 +724,7 @@ class OnlineActivity : AppCompatActivity() {
                 SourceStore.setEnabledMany(this@OnlineActivity, deadIds.toSet(), false)
             }
             withContext(Dispatchers.Main) {
-                finishTask(deadIds.size, full.get(), total, emptyList(), "")
+                finishTask(deadIds.size, total, emptyList(), "")
                 val modeLabel = if (quick) "快速体检" else "深度体检"
                 AlertDialog.Builder(this@OnlineActivity)
                     .setTitle("${modeLabel}完成")
@@ -676,6 +733,9 @@ class OnlineActivity : AppCompatActivity() {
                             "· 完全可用 ${full.get()} 个\n" +
                             "· 部分可用 ${partial.get()} 个（搜索能出结果，但目录/取图有问题）\n" +
                             "· 失败 ${deadIds.size} 个（已自动禁用，可在书源管理里重新启用）\n" +
+                            (if (unreachable.get() > 0)
+                                "· 跳过 ${unreachable.get()} 个（网络到不了，**没有**禁用；连上网再体检一次）\n"
+                            else "") +
                             if (deadNotes.isEmpty()) "" else "\n失败原因示例：\n" + deadNotes.take(5).joinToString("\n")
                     )
                     .setPositiveButton("看书源列表") { _, _ -> showSources() }
@@ -711,14 +771,30 @@ class OnlineActivity : AppCompatActivity() {
         healthBtn.visibility = View.VISIBLE
         subsBtn.visibility = View.VISIBLE
         manageBtn.visibility = View.VISIBLE
-        // 体检/更新这类「任务型标题」停下后要复位，否则标题一直挂着「体检中」
-        if (titleView.text in setOf("体检中", "快速体检中", "深度体检中", "检查订阅更新")) {
-            titleView.text = "在线漫画"
+        // ★ 2026-10-11：体检 / 检查更新这两类任务**中途停下时没有可用的结果列表**
+        //   （rows 被 startTask 清空了，只填了一半）—— 原来只复位按钮和标题，
+        //   于是界面停在"空的结果页"上，看起来像坏了，得再按一次返回才回书源列表。
+        //   这里直接回到书源列表（搜索结果页不受影响：它是 `「x」的结果`，不会命中下面这些标题）。
+        val wasTaskTitle = titleView.text in setOf("体检中", "快速体检中", "深度体检中", "检查订阅更新")
+        if (wasTaskTitle) {
+            showSources()
+            // showSources 会把 status 重置成书源统计，这里再补一句"刚才是被停掉的"，
+            // 否则用户会以为体检自己没了。
+            status.text = status.text.toString() + " ·（体检已停止）"
+            return
         }
         status.text = status.text.toString() + " ·（已停止）"
     }
 
-    private fun finishTask(failed: Int, hits: Int, total: Int, errs: List<String>, keyword: String) {
+    /**
+     * 一轮搜索/体检结束后的收尾。
+     *
+     * ⚠ 这里的"找到几条"用 [rows] 里实际的 [Row.Bk] 计数（`found`），
+     *   而**不是**调用方累加的 `hits` —— 探针命中数和最终渲染出的条目数
+     *   可能因为去重/过滤而不等，界面上显示的必须是用户真能看到的那一个。
+     *   （原来签名里传了 `hits` 但函数体从不读它，2026-10-11 清掉。）
+     */
+    private fun finishTask(failed: Int, total: Int, errs: List<String>, keyword: String) {
         searchBtn.text = "搜索"
         healthBtn.visibility = View.VISIBLE
         subsBtn.visibility = View.VISIBLE
@@ -862,7 +938,7 @@ class OnlineActivity : AppCompatActivity() {
     }
 
     /**
-     * 拉一个订阅并合并进书源。
+     * 拉一个订阅并合并进书源（**交互式**：自带加载遮罩，失败弹错）。
      *
      * [force] = false 时先比 `meta.ruleVersion`（只拉几 KB），版本没涨就不拉全量——
      * 这就是「增量更新」的成本控制点。
@@ -870,39 +946,59 @@ class OnlineActivity : AppCompatActivity() {
     private fun fetchSub(input: String, force: Boolean, onDone: ((String) -> Unit)? = null) {
         val loader = Feedback.loading(this, "正在读取订阅…")
         lifecycleScope.launch {
-            try {
-                val client = repoClient()
-                val remote = withContext(Dispatchers.IO) { client.fetchMeta(input) }
-                val local = SourceSubs.all(this@OnlineActivity)[input] ?: -1L
-                if (!force && remote.ruleVersion in 1..local) {
-                    loader.dismiss()
-                    onDone?.invoke("$input：已是最新（v$local）")
-                    return@launch
-                }
-                loader.setText("正在拉取源列表…")
-                val bundle = withContext(Dispatchers.IO) { client.subscribe(input) }
-                loader.setText("正在合并 ${bundle.sources.size} 个源…")
-                val added = withContext(Dispatchers.IO) {
-                    SourceStore.add(this@OnlineActivity, bundle.sources)
-                }
-                val track = when (bundle.track) {
-                    "A" -> "明文"
-                    "B-partial" -> "加密仓库·部分提取"
-                    else -> bundle.track ?: "?"
-                }
-                SourceSubs.set(this@OnlineActivity, input, bundle.meta.ruleVersion)
-                loader.dismiss()
+            val line = fetchSubCore(input, force, loader)
+            loader.dismiss()
+            if (line.startsWith("✗")) {
+                Feedback.err(this@OnlineActivity, "订阅失败：${line.removePrefix("✗")}", 24)
+            } else {
                 showSources()
-                val msg = "$input：${bundle.sources.size} 个源（新增 $added，$track，v${bundle.meta.ruleVersion}）"
-                Feedback.ok(this@OnlineActivity, msg, 24)
-                onDone?.invoke(msg)
-            } catch (e: Exception) {
-                loader.dismiss()
-                val msg = "${e.message?.take(120) ?: e.javaClass.simpleName}"
-                Feedback.err(this@OnlineActivity, "订阅失败：$msg", 24)
-                onDone?.invoke("$input：失败（$msg）")
+                Feedback.ok(this@OnlineActivity, line, 24)
             }
+            onDone?.invoke(line)
         }
+    }
+
+    /**
+     * 静默版：不弹加载遮罩、不弹反馈，只返回一行结果 —— 给「检查更新」串行 await 用。
+     *
+     * ★ 2026-10-11：原来 checkUpdates 在循环里直接调 [fetchSub]，而后者内部**自己 launch**
+     *   一个游离协程 ⇒ 循环没有任何挂起点、瞬间跑完，弹窗读的还是空 summary，
+     *   无论有多少订阅都显示「没有可更新的订阅」。改成 suspend 才能真的等。
+     */
+    private suspend fun fetchSubQuiet(input: String, force: Boolean): String =
+        fetchSubCore(input, force, null)
+
+    /**
+     * 订阅合并的**核心**（无 UI 壳）：返回一行给人看的结果。
+     * 成功形如 `repo：12 个源（新增 3，明文，v42）`；失败以 `✗` 开头。
+     */
+    private suspend fun fetchSubCore(
+        input: String,
+        force: Boolean,
+        loader: Feedback.Loading?,
+    ): String = try {
+        val client = repoClient()
+        val remote = withContext(Dispatchers.IO) { client.fetchMeta(input) }
+        val local = SourceSubs.all(this@OnlineActivity)[input] ?: -1L
+        if (!force && remote.ruleVersion in 1..local) {
+            "$input：已是最新（v$local）"
+        } else {
+            loader?.setText("正在拉取源列表…")
+            val bundle = withContext(Dispatchers.IO) { client.subscribe(input) }
+            loader?.setText("正在合并 ${bundle.sources.size} 个源…")
+            val added = withContext(Dispatchers.IO) {
+                SourceStore.add(this@OnlineActivity, bundle.sources)
+            }
+            val track = when (bundle.track) {
+                "A" -> "明文"
+                "B-partial" -> "加密仓库·部分提取"
+                else -> bundle.track ?: "?"
+            }
+            SourceSubs.set(this@OnlineActivity, input, bundle.meta.ruleVersion)
+            "$input：${bundle.sources.size} 个源（新增 $added，$track，v${bundle.meta.ruleVersion}）"
+        }
+    } catch (e: Exception) {
+        "✗${e.message?.take(120) ?: e.javaClass.simpleName}"
     }
 
     private fun updateOne(repo: String) = fetchSub(repo, force = true)
@@ -914,11 +1010,14 @@ class OnlineActivity : AppCompatActivity() {
         val done = AtomicInteger(0)
         taskJob = lifecycleScope.launch {
             for (repo in repos) {
-                fetchSub(repo, force = false) { line -> summary.add(line) }
+                // ★ 必须 await：fetchSubQuiet 是 suspend，这里才真的"一个一个等结果"。
+                val line = fetchSubQuiet(repo, force = false)
+                summary.add(line)
                 done.incrementAndGet()
                 status.text = "检查更新 ${done.get()}/${repos.size}"
             }
-            finishTask(0, 0, repos.size, emptyList(), "")
+            runCatching { showSources() }   // 有实际更新时，源列表要跟着刷新
+            finishTask(0, repos.size, emptyList(), "")
             AlertDialog.Builder(this@OnlineActivity)
                 .setTitle("订阅更新结果")
                 .setMessage(summary.joinToString("\n").ifEmpty { "没有可更新的订阅" })
@@ -993,100 +1092,101 @@ class OnlineActivity : AppCompatActivity() {
         chapters: List<Chapter>,
         onlyMissing: Boolean,
     ) {
+        // P1-7：先过「章节级跳过」（已读/重复/关键词；规则可在 Tools 行**长按**里调）。
+        // 跳过规则只在"下载"路径生效——「阅读」单章不受影响，用户点开就是要看。
+        val plan = ChapterSkip.plan(chapters, readChapterUrls(s, chapters), Prefs.chapterSkipRules(this))
         val todo = if (onlyMissing) {
-            chapters.filter { SourceEngine.originOf(s, it.url) !in cachedOrigins }
+            plan.todo.filter { SourceEngine.originOf(s, it.url) !in cachedOrigins }
         } else {
-            chapters
+            plan.todo
         }
+        val note = ChapterSkip.summary(plan)
         if (todo.isEmpty()) {
-            Feedback.info(this, if (onlyMissing) "所有章节都已缓存" else "这个源没有章节", 20)
+            val why = when {
+                note.isNotEmpty() -> note
+                onlyMissing -> "所有章节都已缓存"
+                else -> "这个源没有章节"
+            }
+            Feedback.info(this, why, 20)
             return
         }
         // P1-⑪：改为投进**全局下载队列**（跨书排队、可取消/重试、退出页面继续跑）。
         // 队列内部同样是「同源串行、跨源并行」（KeyedLimiter），防封策略不变。
         DownloadQueue.attach(this)
         val n = DownloadQueue.enqueue(s, book.name, todo)
-        status.text = "已加入下载队列 $n 章"
-        Feedback.ok(this, "已加入下载队列 $n 章，可在「缓存」页查看进度", 24)
+        status.text = "已加入下载队列 $n 章" + if (note.isEmpty()) "" else "；$note"
+        Feedback.ok(
+            this,
+            "已加入下载队列 $n 章" + (if (note.isEmpty()) "，可在「缓存」页查看进度" else "；$note"),
+            24
+        )
     }
 
-    /** 旧的页内直下实现（保留：队列不可用时的兜底与将来「立即下载」用） */
-    private fun downloadChaptersInline(
-        s: ComicSource,
-        book: Book,
-        chapters: List<Chapter>,
-        onlyMissing: Boolean,
-    ) {
-        val todo = if (onlyMissing) {
-            chapters.filter { SourceEngine.originOf(s, it.url) !in cachedOrigins }
-        } else {
-            chapters
+    /**
+     * 「已读」章节判据（P1-7）：该章**已缓存**，且本地进度读到了最后一页。
+     *
+     * 为什么不把"点开过"也算：点开看一眼就退出（进度还在第 1 页）不该让这一章
+     * 永远从下载队列里消失——那是"跳过"最容易变成"丢章"的坑。
+     */
+    private fun readChapterUrls(s: ComicSource, chapters: List<Chapter>): Set<String> {
+        val out = HashSet<String>()
+        val entries = ComicCache.list(this).associateBy { it.originUri }
+        for (c in chapters) {
+            val e = entries[SourceEngine.originOf(s, c.url)] ?: continue
+            if (e.pageCount <= 0) continue
+            val key = ComicCache.toComic(this, e).key
+            if (Prefs.lastPage(this, key) >= e.pageCount - 1) out.add(c.url)
         }
-        if (todo.isEmpty()) {
-            Feedback.info(this, if (onlyMissing) "所有章节都已缓存" else "这个源没有章节", 20)
-            return
-        }
-        downloadJob?.cancel()
-        val done = AtomicInteger(0)
-        val ok = AtomicInteger(0)
-        val fail = AtomicInteger(0)
-        val errs = java.util.Collections.synchronizedList(mutableListOf<String>())
-        status.text = "准备下载 ${todo.size} 章…"
+        return out
+    }
 
-        downloadJob = lifecycleScope.launch {
-            // 同源串行（防封）；跨源并行由 limiter 的全局许可控制，以后加多书队列即可复用
-            val limiter = KeyedLimiter(MAX_PARALLEL_SOURCES)
-            val jobs = todo.map { ch ->
-                launch(Dispatchers.IO) {
-                    limiter.withKey(s.id) {
-                        var success = false
-                        try {
-                            SourceEngine.fetchChapter(this@OnlineActivity, s, book.name, ch)
-                            success = true
-                            ok.incrementAndGet()
-                        } catch (e: Exception) {
-                            fail.incrementAndGet()
-                            errs.add("${ch.title.ifEmpty { ch.url.takeLast(24) }}：${e.shortMessage()}")
-                        }
-                        withContext(Dispatchers.Main) {
-                            if (success) cachedOrigins = cachedOrigins + SourceEngine.originOf(s, ch.url)
-                            done.incrementAndGet()
-                            val idx = rows.indexOfFirst { it is Row.Ch && it.c.url == ch.url }
-                            if (idx >= 0) adapter.notifyItemChanged(idx)
-                            status.text = "下载 ${done.get()}/${todo.size} · 成功 ${ok.get()} · 失败 ${fail.get()}"
-                        }
-                    }
-                }
-            }
-            jobs.joinAll()
-            // 自动登记：下载过章节 = 用户在意这本书 → 替他把新章盯着（见 OnlineBooks）
-            runCatching {
-                val cachedNow = chapters.count { SourceEngine.originOf(s, it.url) in cachedOrigins }
-                OnlineBooks.register(
-                    this@OnlineActivity, s.id, book.bookUrl, book.name, book.coverUrl,
-                    chapterCount = chapters.size, cachedCount = cachedNow,
+    /**
+     * 章节级跳过的设置（P1-7）：Tools 行长按进入。
+     *
+     * 放进对话框而不是常驻开关：这是"偶尔调一次"的策略项，
+     * 但**必须能被发现**——否则用户只会觉得"怎么下载变少了"。
+     */
+    private fun showChapterSkipSettings() {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), 0)
+        }
+        val cbRead = android.widget.CheckBox(this).apply {
+            text = "跳过已读完的章节"
+            isChecked = Prefs.chapterSkipRead(this@OnlineActivity)
+        }
+        val cbDup = android.widget.CheckBox(this).apply {
+            text = "跳过重复章节（标题相同保留第一个）"
+            isChecked = Prefs.chapterSkipDuplicate(this@OnlineActivity)
+        }
+        val etKw = android.widget.EditText(this).apply {
+            hint = "过滤关键词（空格分隔，如：公告 番外 应援）"
+            setText(Prefs.chapterFilterKeywords(this@OnlineActivity).joinToString(" "))
+        }
+        box.addView(cbRead)
+        box.addView(cbDup)
+        box.addView(etKw)
+        AlertDialog.Builder(this)
+            .setTitle("章节下载跳过")
+            .setView(box)
+            .setPositiveButton("保存") { _, _ ->
+                Prefs.setChapterSkipRead(this, cbRead.isChecked)
+                Prefs.setChapterSkipDuplicate(this, cbDup.isChecked)
+                Prefs.setChapterFilterKeywords(
+                    this,
+                    etKw.text.toString().split(' ', '　').filter { it.isNotBlank() }
                 )
-                OnlineUpdateWorker.reschedule(this@OnlineActivity)
+                Feedback.ok(this, "已保存；下次「下载全部」按新规则跳过", 20)
             }
-            withContext(Dispatchers.Main) {
-                // 重新渲染详情：这样「下载未读（N）」的计数和每行的「已缓存」都同步刷新
-                renderDetail(s, book, chapters)
-                status.text = "下载完成：成功 ${ok.get()} / 失败 ${fail.get()}（共 ${todo.size} 章）"
-                val msg = if (fail.get() == 0) {
-                    "全部下载完成：${ok.get()} 章已进书架"
-                } else {
-                    "下载完成：成功 ${ok.get()}，失败 ${fail.get()}\n" + errs.take(5).joinToString("\n")
-                }
-                if (fail.get() == 0) Feedback.ok(this@OnlineActivity, msg, 24)
-                else Feedback.warn(this@OnlineActivity, msg, 24)
-            }
-        }
+            .setNegativeButton("取消", null)
+            .show()
     }
+
 
     private fun openChapter(s: ComicSource, book: Book, c: Chapter) {
         val origin = SourceEngine.originOf(s, c.url)
         if (origin in cachedOrigins) {
-            ComicCache.list(this).firstOrNull { it.originUri == origin }?.let { openCached(it) }
+            ComicCache.list(this).firstOrNull { it.originUri == origin }?.let { openCached(it, c) }
             return
         }
         val loader = Feedback.loading(this, "正在抓取章节…")
@@ -1112,7 +1212,7 @@ class OnlineActivity : AppCompatActivity() {
                         OnlineUpdateWorker.reschedule(this@OnlineActivity)
                     }
                     Feedback.ok(this@OnlineActivity, "已收进喵阅：${e.title}", 20)
-                    openCached(e)
+                    openCached(e, c)
                 }
             } catch (ex: Exception) {
                 loader.dismiss()
@@ -1121,13 +1221,27 @@ class OnlineActivity : AppCompatActivity() {
         }
     }
 
-    private fun openCached(e: ComicCache.Entry) {
+    /**
+     * 打开一章（本地文件 → 阅读器）。
+     *
+     * P1-8：带上**整本目录 + 当前章位置 + 源信息**，阅读器才能在读到末尾时给出
+     * 「上一章/下一章」过渡卡；不带也能读，只是没有过渡卡（从书架进的书就属于这种）。
+     */
+    private fun openCached(e: ComicCache.Entry, chapter: Chapter? = null) {
         val comic = ComicCache.toComic(this, e)
+        val s = detailSource
+        val idx = if (chapter != null) detailChapters.indexOfFirst { it.url == chapter.url } else -1
         startActivity(
             Intent(this, ReaderActivity::class.java).apply {
                 putExtra(ReaderActivity.EXTRA_URI, comic.uri.toString())
                 putExtra(ReaderActivity.EXTRA_TITLE, comic.title)
                 putExtra(ReaderActivity.EXTRA_KIND, comic.kind.name)
+                if (s != null && idx >= 0) {
+                    putExtra(ReaderActivity.EXTRA_CH_JSON, ChapterNav.toJson(ChapterNav.fromChapters(detailChapters)))
+                    putExtra(ReaderActivity.EXTRA_CH_INDEX, idx)
+                    putExtra(ReaderActivity.EXTRA_SOURCE_ID, s.id)
+                    putExtra(ReaderActivity.EXTRA_BOOK_NAME, detailBook?.name ?: "")
+                }
             }
         )
     }
@@ -1326,7 +1440,11 @@ class OnlineActivity : AppCompatActivity() {
                     h.missing.text = "下载未读（$missing）"
                     h.all.isEnabled = r.total > 0
                     h.missing.isEnabled = missing > 0
-                    h.stop.isEnabled = downloadJob?.isActive == true
+                    // ★ 2026-10-11：原来判的是 `downloadJob?.isActive`，而 downloadJob 的
+                    //   唯一赋值点在 downloadChaptersInline（全项目无调用点，是死代码）
+                    //   ⇒ 这个按钮**永久灰着**，用户根本点不了。现在的下载都走全局队列，
+                    //   所以要看"这个源在队列里还有没有活"。
+                    h.stop.isEnabled = DownloadQueue.pendingCountOfSource(r.s.id) > 0
                     h.all.setOnClickListener {
                         downloadChapters(r.s, r.b, detailChapters, onlyMissing = false)
                         adapter.notifyDataSetChanged()
@@ -1336,11 +1454,16 @@ class OnlineActivity : AppCompatActivity() {
                         adapter.notifyDataSetChanged()
                     }
                     h.stop.setOnClickListener {
-                        // 现在下载都进了全局队列，这里的「停止」等价于取消本源的排队任务
+                        // 只停**当前这个源**的排队任务。原来调 cancelAll() 会把别的书一起停掉。
                         DownloadQueue.attach(this@OnlineActivity)
-                        DownloadQueue.cancelAll()
-                        status.text = "已取消队列里的下载"
+                        val n = DownloadQueue.cancelBySource(r.s.id)
+                        status.text = if (n > 0) "已取消本源的 $n 个下载任务" else "本源没有在排队的下载"
                         adapter.notifyDataSetChanged()
+                    }
+                    // P1-7：长按这一行设置「章节级跳过」规则（已读/重复/关键词）
+                    h.itemView.setOnLongClickListener {
+                        showChapterSkipSettings()
+                        true
                     }
                     val followed = Follow.isFollowed(this@OnlineActivity, r.s.id, r.b.bookUrl)
                     h.follow.text = if (followed) "✓ 已追更" else "追更"
@@ -1410,7 +1533,21 @@ class OnlineActivity : AppCompatActivity() {
 }
 
 /** 搜索结果的封面缩略图：内存 LRU + OkHttp，失败就静默留在占位色块。 */
-private object OnlineCover {
+/**
+ * 「发现 → 搜漫画」跳到 [OnlineActivity] 打开详情时的 intent 契约。
+ * 写入方见 `Pages.buildComicSearch`，读取方见 [OnlineActivity.onCreate]。
+ */
+object OnlineIntent {
+    const val EXTRA_SOURCE_ID = "discover_source_id"
+    const val EXTRA_BOOK_JSON = "discover_book_json"
+}
+
+/**
+ * 在线封面（内存 LRU）。
+ *
+ * **非 private**：发现页的搜索结果卡片也要用它（同一个文件级对象，避免两套缓存）。
+ */
+internal object OnlineCover {
     private val cache = LruCache<String, Bitmap>(60)
 
     suspend fun load(url: String): Bitmap? {

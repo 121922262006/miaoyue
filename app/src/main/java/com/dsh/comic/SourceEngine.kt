@@ -4,6 +4,7 @@ import android.content.Context
 import com.dsh.comic.source.Book
 import com.dsh.comic.source.Chapter
 import com.dsh.comic.source.ComicSource
+import com.dsh.comic.source.FetchException
 import com.dsh.comic.source.HttpFetcher
 import com.dsh.comic.source.Paged
 import com.dsh.comic.source.SourceRuntime
@@ -144,7 +145,19 @@ object SourceEngine {
      * - [quick] = true → 1 档（只探搜索）；
      * - 深度 → 3 档（搜索命中 → 详情/目录 → 取图规则能拿到图片地址，并真实取回第一张图）。
      */
-    data class Probe(val score: Int, val total: Int, val note: String)
+    /**
+     * 体检结果。
+     *
+     * [unreachable] = 「这次没测出来，但**不是源的问题**」（断网/超时/DNS）。
+     * 调用方必须据此**跳过**这个源 —— 既不禁用，也不算失败。
+     * 详见 [isTransportFailure]。
+     */
+    data class Probe(
+        val score: Int,
+        val total: Int,
+        val note: String,
+        val unreachable: Boolean = false,
+    )
 
     /**
      * 对一个源做可用性体检。
@@ -164,6 +177,13 @@ object SourceEngine {
         val books = try {
             rt.search(keyword).items
         } catch (e: Exception) {
+            // ★ 2026-10-11：**传输层失败（断网/超时/DNS/TLS）不等于「源坏了」**。
+            //   原来一律 `Probe(0, …)`，而调用方（runHealthCheck）把 score==0 的源
+            //   直接 `setEnabledMany(…, false)` **永久禁用**。于是「在飞机上点了一次体检」
+            //   就能把用户整个源库全禁掉 —— 而且提示写的是「已自动禁用」，
+            //   用户很难想到要重新启用。
+            //   这里把「网络不可达」标成 **UNREACHABLE**，交调用方跳过（不禁用、不计失败）。
+            if (isTransportFailure(e)) return Probe(0, if (quick) 1 else 3, "网络不可达，未判定", true)
             return Probe(0, if (quick) 1 else 3, "搜索失败：${e.message?.take(60) ?: e.javaClass.simpleName}")
         }
         if (books.isEmpty()) return Probe(0, if (quick) 1 else 3, "搜索无结果（「$keyword」）")
@@ -193,5 +213,38 @@ object SourceEngine {
         } catch (e: Exception) {
             Probe(2, 3, "首图下载失败：${e.message?.take(60) ?: e.javaClass.simpleName}")
         }
+    }
+
+    /**
+     * 这次失败是不是「网络本身到不了」。
+     *
+     * 判据：IOException 家族（`SocketTimeoutException` / `UnknownHostException` /
+     * `ConnectException` / `SSLException` …）以及 OkHttp 的 `InterruptedIOException`。
+     * 这些属于**环境问题**，不是源站规则的问题 —— 不能据此禁用用户的源。
+     *
+     * ⚠ 注意区分：**HTTP 层**错误（404/403/500）在 Fetcher 里已被翻成
+     * `FetchException`，那说明连接是通的、是源站/规则的问题，**不算**传输失败，
+     * 应当照旧判为源的问题。
+     */
+    private fun isTransportFailure(e: Throwable): Boolean {
+        // 有些实现会把 IO 异常包一层，往下挖两三层
+        var t: Throwable? = e
+        var depth = 0
+        while (t != null && depth < 4) {
+            when (t) {
+                is java.net.UnknownHostException,
+                is java.net.ConnectException,
+                is java.net.SocketTimeoutException,
+                is java.net.NoRouteToHostException,
+                is java.net.PortUnreachableException,
+                is javax.net.ssl.SSLException,
+                is java.io.InterruptedIOException -> return true
+            }
+            if (t is FetchException) return false   // 已到 HTTP 层 → 不是传输失败
+            t = t.cause
+            depth++
+        }
+        // 兜底：直接的 IOException（且没被包成 FetchException）也算
+        return e is java.io.IOException
     }
 }

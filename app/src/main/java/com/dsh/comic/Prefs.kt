@@ -12,6 +12,8 @@ object Prefs {
     private const val K_FIT = "fit_mode"
     private const val K_RTL = "rtl"
     private const val K_CONT = "continuous"
+    private const val K_SEAMLESS = "seamless_scroll"
+    private const val K_FIT_NOCROP = "fit_width_no_crop"
     private const val K_SORT = "sort_mode"
     private const val K_SPAN = "span_count"
     private const val K_DARK = "dark_mode"
@@ -89,10 +91,25 @@ object Prefs {
         sp(c).edit().putLong(K_OPEN + key, ts).apply()
     }
 
-    fun clearAllProgress(c: Context) {
+    /**
+     * 清除全部阅读进度。
+     *
+     * @param mayRemove 可选过滤：返回 false 的 key **保留**。
+     *   私密库审计（2026-10-17）用它跳过锁定态的私密书——
+     *   设置页文案按"可见的书"报数，清除动作必须是同一集合，
+     *   否则用户以为只清了自己看得见的书，私密书的进度却被悄悄抹掉。
+     */
+    fun clearAllProgress(c: Context, mayRemove: ((String) -> Boolean)? = null) {
         val e = sp(c).edit()
         sp(c).all.keys
             .filter { it.startsWith(K_LAST) || it.startsWith(K_OPEN) }
+            .filter { k ->
+                if (mayRemove == null) true
+                else {
+                    val bookKey = if (k.startsWith(K_LAST)) k.removePrefix(K_LAST) else k.removePrefix(K_OPEN)
+                    mayRemove(bookKey)
+                }
+            }
             .forEach { e.remove(it) }
         e.apply()
     }
@@ -128,33 +145,56 @@ object Prefs {
     /**
      * 开关本书覆盖。
      *
-     * 打开时把**当前全局值复制一份**进本书作用域：用户是从「现在的样子」开始调的，
-     * 而不是从默认值开始。关闭时把本书的键清干净，避免留下"看不见的旧值"。
+     * 打开时把**当前对本书生效的值**复制进本书作用域：用户是从「现在的样子」开始调的，
+     * 而不是从默认值开始。
+     *
+     * ★ 2026-10-11 修正两处：
+     *   ① **关闭时不再抹掉 `bk_*` 值**，只把 enabled 标志翻成 false。
+     *      原实现是 `sp.all.keys.filter { it.startsWith(prefix) }.forEach { e.remove(it) }` ——
+     *      用户「关掉 → 再打开」时，本书设置**必然**被重置成全局值（数据已经被删了），
+     *      表现为"我刚调好的本书画面设置莫名其妙没了"。保留成"休眠"值，
+     *      重新打开就能原样恢复；`bookOverrideOn` 为 false 时这些键不会被读取。
+     *   ② 拷贝时读的是**当前生效值**（走 `getIntSetting`/`getBoolSetting`，它们会先看
+     *      bookKey），而不是全局键的原始存储值 —— 后者在"已经开着覆盖"时是错的。
      */
     fun setBookOverride(c: Context, on: Boolean) {
         val key = scopeKey ?: return
         val e = sp(c).edit()
+        e.putBoolean("bk_${key}_$OVERRIDE_ENABLED", on)
         if (on) {
-            e.putBoolean("bk_${key}_$OVERRIDE_ENABLED", true)
-            e.putInt("bk_${key}_fit", sp(c).getInt(K_FIT, ZoomImageView.FitMode.FIT_SCREEN.ordinal))
-            e.putBoolean("bk_${key}_rtl", sp(c).getBoolean(K_RTL, false))
-            e.putBoolean("bk_${key}_cont", sp(c).getBoolean(K_CONT, false))
-            e.putBoolean("bk_${key}_dual", sp(c).getBoolean(K_DUAL, false))
-            e.putInt("bk_${key}_dirmode", sp(c).getInt(K_DIRMODE, 0))
-            e.putInt("bk_${key}_slice", sp(c).getInt(K_SLICE, 0))
-            e.putBoolean("bk_${key}_crop", sp(c).getBoolean(K_CROP, false))
-            e.putInt("bk_${key}_superres", sp(c).getInt(K_SUPER_RES, SuperRes.DEFAULT_LEVEL))
-            e.putBoolean("bk_${key}_wide", sp(c).getBoolean(K_WIDE_SPLIT, true))
-            e.putInt("bk_${key}_tapzone", sp(c).getInt(K_TAP_ZONE, TAP_ZONE_DEFAULT))
-            e.putInt("bk_${key}_dim", sp(c).getInt(K_DIM, 0))
-            e.putInt("bk_${key}_eink", sp(c).getInt(K_EINK, 0))
-            e.putBoolean("bk_${key}_gray", sp(c).getBoolean(K_EINK_GRAY, false))
-            e.putInt("bk_${key}_res", sp(c).getInt(K_RES, 1))
-            e.putBoolean("bk_${key}_dualcover", sp(c).getBoolean(K_DUAL_COVER, true))
-        } else {
-            val prefix = "bk_${key}_"
-            sp(c).all.keys.filter { it.startsWith(prefix) }.forEach { e.remove(it) }
+            // 一律以「当前生效值」为起点。注意：刚打开时 bookOverrideOn 还是 false，
+            // 所以下面这些 getter 返回的就是全局值 —— 正是我们要的"从现在的样子开始"。
+            // 若这本之前关过一次（休眠值还在），getter 也够不到它们，因此这里再补一层：
+            // 有休眠值就用休眠值，没有才用生效值。
+            fun seedInt(name: String, globalKey: String, def: Int) {
+                val bk = "bk_${key}_$name"
+                if (!sp(c).contains(bk)) e.putInt(bk, sp(c).getInt(globalKey, def))
+            }
+            fun seedBool(name: String, globalKey: String, def: Boolean) {
+                val bk = "bk_${key}_$name"
+                if (!sp(c).contains(bk)) e.putBoolean(bk, sp(c).getBoolean(globalKey, def))
+            }
+            seedInt("fit", K_FIT, ZoomImageView.FitMode.FIT_SCREEN.ordinal)
+            seedBool("rtl", K_RTL, false)
+            seedBool("cont", K_CONT, false)
+            seedBool("dual", K_DUAL, false)
+            seedInt("dirmode", K_DIRMODE, 0)
+            seedInt("slice", K_SLICE, 0)
+            seedBool("crop", K_CROP, false)
+            seedInt("superres", K_SUPER_RES, SuperRes.DEFAULT_LEVEL)
+            seedInt("gpumingain", K_GPU_MIN_GAIN, (SuperRes.GPU_MIN_GAIN_DEFAULT * 10).toInt())
+            seedBool("wide", K_WIDE_SPLIT, true)
+            seedBool("autozoomwide", K_AUTO_ZOOM_WIDE, true)
+            seedBool("zoomstartedge", K_ZOOM_START_EDGE, true)
+            seedInt("tapzone", K_TAP_ZONE, TAP_ZONE_DEFAULT)
+            seedInt("dim", K_DIM, 0)
+            seedInt("eink", K_EINK, 0)
+            seedBool("gray", K_EINK_GRAY, false)
+            seedInt("res", K_RES, 1)
+            seedBool("dualcover", K_DUAL_COVER, true)
+            seedBool("dualswap", K_DUAL_SWAP, false)
         }
+        // 关闭时不删任何 bk_* —— 见上面 ① 的说明。
         e.apply()
     }
 
@@ -201,10 +241,36 @@ object Prefs {
     fun continuous(c: Context): Boolean = getBoolSetting(c, K_CONT, "cont", false)
     fun setContinuous(c: Context, v: Boolean) = setBoolSetting(c, K_CONT, "cont", v)
 
+    /**
+     * 连续滚动时「页间贴合」：**所有页**都按宽度撑高、页页首尾相接（消除页间黑幕）。
+     *
+     * 默认 **开** —— 不开时，普通比例的页（4 格漫画约 1.4~1.8）在连续滚动下仍占一整屏，
+     * 图片居中后上下露底，页与页之间就是用户看到的"大段黑幕"。
+     * 关掉则回到旧行为：长条页无缝、普通页一屏一页。
+     */
+    fun seamlessScroll(c: Context): Boolean = getBoolSetting(c, K_SEAMLESS, "seamless", true)
+    fun setSeamlessScroll(c: Context, v: Boolean) = setBoolSetting(c, K_SEAMLESS, "seamless", v)
+
+    /**
+     * 适宽时若画面**纵向溢出**（会裁掉顶部/底部的对话框）是否退为「完整显示」。
+     *
+     * 默认 **开** —— 用户的要求是"适宽下不手动移动也能看到全部内容"。
+     * 关掉则恢复"宽度撑满、上下超出可拖动查看"（见 `ZoomImageView.canPanVertically`）。
+     */
+    fun fitWidthNoCrop(c: Context): Boolean = getBoolSetting(c, K_FIT_NOCROP, "fitnocrop", true)
+    fun setFitWidthNoCrop(c: Context, v: Boolean) = setBoolSetting(c, K_FIT_NOCROP, "fitnocrop", v)
+
     // ---- 2026-10-09 阅读器增强 ----
     /** 音量键翻页：true = 音量键翻页，false = 音量键调音量（默认关，避免误触） */
     fun volKeyPage(c: Context): Boolean = sp(c).getBoolean(K_VOLKEY, false)
     fun setVolKeyPage(c: Context, v: Boolean) { sp(c).edit().putBoolean(K_VOLKEY, v).apply() }
+
+    /**
+     * 音量键到章末自动跳上/下一章（仅当「音量键翻页」开启时有效）。
+     * 依据用户调研 venera#250：按键不易误触，看完一话再按一下就进下一话最顺手。
+     */
+    fun volKeyChapter(c: Context): Boolean = sp(c).getBoolean(K_VOLKEY_CHAPTER, false)
+    fun setVolKeyChapter(c: Context, v: Boolean) { sp(c).edit().putBoolean(K_VOLKEY_CHAPTER, v).apply() }
 
     /** 双页模式（横屏/平板并排两页） */
     fun dualPage(c: Context): Boolean = getBoolSetting(c, K_DUAL, "dual", false)
@@ -213,6 +279,40 @@ object Prefs {
     /** 左缘上下滑调亮度是否启用 */
     fun slideBrightness(c: Context): Boolean = sp(c).getBoolean(K_SLIDE_BRIGHT, true)
     fun setSlideBrightness(c: Context, v: Boolean) { sp(c).edit().putBoolean(K_SLIDE_BRIGHT, v).apply() }
+
+    /** 阅读时保持屏幕常亮（P0-7①，2026-10-16）。 */
+    fun keepScreenOn(c: Context): Boolean = sp(c).getBoolean(K_KEEP_SCREEN, true)
+    fun setKeepScreenOn(c: Context, v: Boolean) { sp(c).edit().putBoolean(K_KEEP_SCREEN, v).apply() }
+
+    /**
+     * 自动备份开关（P0-8，2026-10-16）。默认**开**：
+     * 每天往内部目录写一份整库备份（几百 KB，零权限、零网络、零用户打扰），
+     * 是"误恢复/误清数据"时的安全网 —— 这种兜底功能默认关等于没有。
+     */
+    fun autoBackupOn(c: Context): Boolean = sp(c).getBoolean(K_AUTO_BACKUP, true)
+    fun setAutoBackupOn(c: Context, v: Boolean) { sp(c).edit().putBoolean(K_AUTO_BACKUP, v).apply() }
+
+    /** 上次自动备份成功的时间戳；0 = 从来没有过（设置页据此显示"上次：x 前"）。 */
+    fun lastAutoBackupAt(c: Context): Long = sp(c).getLong(K_LAST_AUTO_BACKUP, 0L)
+    fun setLastAutoBackupAt(c: Context, ts: Long) { sp(c).edit().putLong(K_LAST_AUTO_BACKUP, ts).apply() }
+
+    /**
+     * C1：整本离线预增强（充电时把书库里的书提前增强好落盘）。
+     *
+     * 默认**关**：它会占可观磁盘（按页存 JPEG）与后台算力，属于"高级优化"，
+     * 不该新装即悄悄打开（同 [autoBackupOn] 相反的理由——那个几乎零成本）。
+     */
+    fun offlineEnhanceOn(c: Context): Boolean = sp(c).getBoolean(K_OFFLINE_ENHANCE, false)
+    fun setOfflineEnhanceOn(c: Context, v: Boolean) { sp(c).edit().putBoolean(K_OFFLINE_ENHANCE, v).apply() }
+
+    /**
+     * 连续滚动时「长条两侧留白」（P0-7③，2026-10-16）：dp 值。
+     * 0 = 不留（默认，保持既有行为）；8/16/24 = 左右各留这么多。
+     * 依据：Mihon 同款项 —— 条漫撑满宽度时两侧贴边，长时间阅读/单手捏持都累，
+     * 一点留白明显舒服。只对连续滚动生效（翻页模式一页一屏，没有"长条"）。
+     */
+    fun longStripPadDp(c: Context): Int = sp(c).getInt(K_LONGSTRIP_PAD, 0)
+    fun setLongStripPadDp(c: Context, v: Int) { sp(c).edit().putInt(K_LONGSTRIP_PAD, v.coerceIn(0, 48)).apply() }
 
     /**
      * 阅读方向：0=系统默认（不强制）1=左→右 2=右→左。
@@ -238,12 +338,34 @@ object Prefs {
 
     /**
      * 画质增强（超分）档位，见 [SuperRes]。
-     * 默认关：这是**耗电**功能，不能默认给所有人开；只在"放大到超过原图分辨率"时才真正跑。
+     * 默认**锐化**（2026-10-16 从「关」改，A2）：锐化门槛 0.95 几乎总触发、开销低，
+     * "开了没感觉"的反馈才会消失。真正耗电的 AI 档仍要用户自己选。
      */
     fun superResLevel(c: Context): Int =
         getIntSetting(c, K_SUPER_RES, "superres", SuperRes.DEFAULT_LEVEL)
 
     fun setSuperResLevel(c: Context, v: Int) = setIntSetting(c, K_SUPER_RES, "superres", v)
+
+    /**
+     * AI 超分档的触发倍率阈值（A4，0.10 步进存整数：12 = 1.2）。
+     *
+     * 为什么可调：固定 1.5 时，"中度放大"（0.9~1.35）的页面永远走不到 AI 档
+     * （09 文档 §1.2① 实测的"开了没感觉"主因）。默认 1.2，范围 1.0~1.5。
+     */
+    fun gpuMinGainTenths(c: Context): Int = getIntSetting(
+        c, K_GPU_MIN_GAIN, "gpumingain", (SuperRes.GPU_MIN_GAIN_DEFAULT * 10).toInt()
+    )
+
+    fun setGpuMinGainTenths(c: Context, v: Int) {
+        val tenths = v.coerceIn(
+            (SuperRes.GPU_MIN_GAIN_MIN * 10).toInt(),
+            (SuperRes.GPU_MIN_GAIN_MAX * 10).toInt()
+        )
+        setIntSetting(c, K_GPU_MIN_GAIN, "gpumingain", tenths)
+    }
+
+    /** 触发阈值的浮点形式（喂给 SuperRes / ZoomImageView）。 */
+    fun gpuMinGain(c: Context): Float = gpuMinGainTenths(c) / 10f
 
     // ---- 点击翻页区 ----
     const val TAP_ZONE_DEFAULT = 0
@@ -252,6 +374,13 @@ object Prefs {
     const val TAP_ZONE_EDGE = 3
     const val TAP_ZONE_HALF = 4
     const val TAP_ZONE_OFF = 5
+
+    /**
+     * 上下半区（2026-10-17 用户体验轮）：**与阅读方向无关**的竖切方案——
+     * 上半屏=上一页、下半屏=下一页（拇指够得着），中间窄带唤出工具栏。
+     * 给「左手勾不到右半区」的用户一个不用进设置反转的选项。
+     */
+    const val TAP_ZONE_VHALF = 6
 
     fun tapZone(c: Context): Int = getIntSetting(c, K_TAP_ZONE, "tapzone", TAP_ZONE_DEFAULT)
     fun setTapZone(c: Context, v: Int) = setIntSetting(c, K_TAP_ZONE, "tapzone", v)
@@ -276,6 +405,14 @@ object Prefs {
     fun setDualCoverAlone(c: Context, v: Boolean) = setBoolSetting(c, K_DUAL_COVER, "dualcover", v)
 
     /**
+     * 双页时交换左右（P0-2 缺项，2026-10-17）：扫描顺序与阅读方向相反时，
+     * 把每个配对内的两页对调。只影响画面摆放，进度/书签仍按槽位记账（见 [DualPair]）。
+     * 按书覆盖（`dualswap`）——同一本书的扫描顺序是固定的。
+     */
+    fun dualSwap(c: Context): Boolean = getBoolSetting(c, K_DUAL_SWAP, "dualswap", false)
+    fun setDualSwap(c: Context, v: Boolean) = setBoolSetting(c, K_DUAL_SWAP, "dualswap", v)
+
+    /**
      * 墨水屏单色：页面渲染成灰度。
      *
      * 依据用户调研（r/ereader 的 overlay 帖 + Mihon #1747 单色主题）：
@@ -287,9 +424,42 @@ object Prefs {
     /** 宽页拆分：宽高比 ≥1.25 的页面（双页扫描图）自动横拆成左右两屏。 */
     fun wideSplit(c: Context): Boolean = getBoolSetting(c, K_WIDE_SPLIT, "wide", true)
     fun setWideSplit(c: Context, v: Boolean) = setBoolSetting(c, K_WIDE_SPLIT, "wide", v)
+
+    /**
+     * 宽图自动放大（P1-10，2026-10-17）：宽页在整页适配下放大到高度撑满，横向拖动看两半。
+     * 默认**开**——不开时双页扫描图缩成屏幕中间一条，字看不清（见 [WideZoom]）。
+     * 只对翻页模式生效；已启用宽页拆分时以拆分为准。
+     */
+    fun autoZoomWide(c: Context): Boolean = getBoolSetting(c, K_AUTO_ZOOM_WIDE, "autozoomwide", true)
+    fun setAutoZoomWide(c: Context, v: Boolean) = setBoolSetting(c, K_AUTO_ZOOM_WIDE, "autozoomwide", v)
+
+    /**
+     * 缩放起始位置对齐阅读起点（P1-10）：溢出时从"该读的那一边"开始而不是居中。
+     * 默认**开**——居中必然停在双页接缝上，每次都要多拖一次。
+     */
+    fun zoomStartEdge(c: Context): Boolean = getBoolSetting(c, K_ZOOM_START_EDGE, "zoomstartedge", true)
+    fun setZoomStartEdge(c: Context, v: Boolean) = setBoolSetting(c, K_ZOOM_START_EDGE, "zoomstartedge", v)
+
     /** 自动滚动档位（0=关闭，1~5 由慢到快） */
     fun autoScrollLevel(c: Context): Int = sp(c).getInt(K_AUTO_SCROLL, 0)
     fun setAutoScrollLevel(c: Context, v: Int) { sp(c).edit().putInt(K_AUTO_SCROLL, v).apply() }
+
+    /**
+     * 菜单自动收起秒数（P0-7 残余，2026-10-17）：显示工具栏后多少秒自动隐藏。
+     * 0 = 不自动收起（保持旧行为：一直显示到用户再点中间区）。
+     * 全局习惯而非书的属性 → 不用书级覆盖。
+     */
+    fun menuAutoHideSec(c: Context): Int = sp(c).getInt(K_MENU_AUTOHIDE, 0)
+    fun setMenuAutoHideSec(c: Context, v: Int) { sp(c).edit().putInt(K_MENU_AUTOHIDE, v).apply() }
+
+    /**
+     * 阅读器屏幕方向（0=跟随系统，1=锁定竖屏，2=锁定横屏）。
+     * 躺着/侧卧看时手机跟着重力翻来翻去很烦；这里只锁本阅读页，不动系统旋转锁定。
+     */
+    fun readerOrientation(c: Context): Int =
+        OrientationLock.sanitize(sp(c).getInt(K_READER_ORIENT, OrientationLock.FOLLOW))
+
+    fun setReaderOrientation(c: Context, v: Int) { sp(c).edit().putInt(K_READER_ORIENT, v).apply() }
     /** 页内偏移比例（0~0.98）：条漫一页多屏，只记页号会丢位置 */
     fun pageOffset(c: Context, key: String): Float = sp(c).getFloat("off_$key", 0f)
 
@@ -380,6 +550,13 @@ object Prefs {
     fun onlineLastSummary(c: Context): String = sp(c).getString(K_ONLINE_SUMMARY, "") ?: ""
     fun setOnlineLastSummary(c: Context, v: String) { sp(c).edit().putString(K_ONLINE_SUMMARY, v).apply() }
 
+    /**
+     * 智能调度（P1-4）：按每本书的历史更新间隔预测"下次该看的时间"，没到期就不请求源站。
+     * 默认**开**——这是纯粹的省请求（源站少挨打）、省电，只可能推迟请求，不会多发。
+     */
+    fun onlineSmartUpdate(c: Context): Boolean = sp(c).getBoolean(K_ONLINE_SMART, true)
+    fun setOnlineSmartUpdate(c: Context, v: Boolean) { sp(c).edit().putBoolean(K_ONLINE_SMART, v).apply() }
+
     // ---- 源订阅启动检查 ----
 
     /** 是否在启动时静默检查源订阅的新版本（默认开）。 */
@@ -435,23 +612,36 @@ object Prefs {
 
     /** 阅读器手动亮度 -1 = 跟随系统；0..255 = 覆盖值（不落盘，每次进入重置为 -1） */
     private const val K_VOLKEY = "reader_volkey_page"
+    private const val K_VOLKEY_CHAPTER = "reader_volkey_chapter"
     private const val K_DUAL = "reader_dual_page"
     private const val K_SLIDE_BRIGHT = "reader_slide_brightness"
+    private const val K_KEEP_SCREEN = "reader_keep_screen_on"
+    private const val K_AUTO_BACKUP = "auto_backup_on"
+    private const val K_OFFLINE_ENHANCE = "offline_enhance_on"
+    private const val K_LAST_AUTO_BACKUP = "auto_backup_last_at"
+    private const val K_LONGSTRIP_PAD = "reader_longstrip_pad"
     private const val K_DIRMODE = "reader_dir_mode"
     private const val K_SLICE = "reader_slice_count"
     private const val K_PRELOAD = "reader_preload_pages"
     private const val OVERRIDE_ENABLED = "override_enabled"
     private const val K_CROP = "reader_crop_borders"
     private const val K_SUPER_RES = "reader_super_res"
+    /** AI 超分档的触发倍率阈值，按「十分之一」存整数（12 = 1.2）。见 SuperRes.GPU_MIN_GAIN_* */
+    private const val K_GPU_MIN_GAIN = "reader_gpu_min_gain"
     private const val K_TAP_ZONE = "reader_tap_zone"
     private const val K_TAP_INV_H = "reader_tap_invert_h"
     private const val K_TAP_INV_V = "reader_tap_invert_v"
     private const val K_DIM = "reader_dim_level"
     private const val K_EINK = "reader_eink_refresh"
     private const val K_DUAL_COVER = "reader_dual_cover_alone"
+    private const val K_DUAL_SWAP = "reader_dual_swap"
     private const val K_EINK_GRAY = "reader_eink_gray"
     private const val K_WIDE_SPLIT = "reader_wide_split"
+    private const val K_AUTO_ZOOM_WIDE = "reader_auto_zoom_wide"
+    private const val K_ZOOM_START_EDGE = "reader_zoom_start_edge"
     private const val K_AUTO_SCROLL = "auto_scroll_level"
+    private const val K_MENU_AUTOHIDE = "reader_menu_autohide"
+    private const val K_READER_ORIENT = "reader_orientation"
     private const val K_AUTO_WEBTOON = "auto_webtoon"
     private const val K_SYNC_URL = "sync_webdav_url"
     private const val K_SYNC_USER = "sync_webdav_user"
@@ -465,6 +655,7 @@ object Prefs {
     private const val K_ONLINE_UPDATE = "online_update_enabled"
     private const val K_ONLINE_INTERVAL = "online_update_interval_hours"
     private const val K_ONLINE_SUMMARY = "online_update_summary"
+    private const val K_ONLINE_SMART = "online_smart_update"
     private const val K_REPO_AUTO = "repo_auto_check"
     private const val K_REPO_CHECK_AT = "repo_check_at"
     private const val K_STATUSBAR = "reader_show_statusbar"
@@ -637,6 +828,97 @@ object Prefs {
     }
 
     fun lockedCount(c: Context): Int = sources(c).count { it.locked }
+
+    // ---- 已保存的书架搜索（P1-6，2026-10-17）----
+    // 存原始查询串（含引号/排除词），归一化只用于去重判等——保存的是用户写的样子。
+
+    private const val K_SAVED_SEARCHES = "shelf_saved_searches_v1"
+
+    /** 已保存上限：chips 一行能滑到头，再多了管理对话框自己都难找。 */
+    const val MAX_SAVED_SEARCHES = 20
+
+    fun savedSearches(c: Context): MutableList<String> {
+        val raw = sp(c).getString(K_SAVED_SEARCHES, null) ?: return ArrayList()
+        val out = ArrayList<String>()
+        // 存储损坏/旧格式时返回空表而不是崩：搜索入口不值得让书架起不来
+        runCatching {
+            val arr = org.json.JSONArray(raw)
+            for (i in 0 until arr.length()) {
+                val s = arr.optString(i)
+                if (s.isNotBlank()) out.add(s)
+            }
+        }
+        return out
+    }
+
+    fun saveSearches(c: Context, list: List<String>) {
+        val arr = org.json.JSONArray()
+        for (s in list) arr.put(s)
+        sp(c).edit().putString(K_SAVED_SEARCHES, arr.toString()).apply()
+    }
+
+    /** 保存一条搜索；归一化后已存在则返回 false（不重复存）。最新保存的排最前。 */
+    fun addSavedSearch(c: Context, query: String): Boolean {
+        val q = query.trim()
+        val key = ShelfSearch.norm(q)
+        if (key.isEmpty()) return false
+        val list = savedSearches(c)
+        if (list.any { ShelfSearch.norm(it) == key }) return false
+        list.add(0, q)
+        while (list.size > MAX_SAVED_SEARCHES) list.removeAt(list.size - 1)
+        saveSearches(c, list)
+        return true
+    }
+
+    /** 按原始串精确删除；返回是否真的删掉了一条。 */
+    fun removeSavedSearch(c: Context, query: String): Boolean {
+        val list = savedSearches(c)
+        val removed = list.removeAll { it == query }
+        if (removed) saveSearches(c, list)
+        return removed
+    }
+
+    // ---- 章节级跳过（P1-7，2026-10-17）----
+    // 默认三条全开：不跳过的话「下载全部」对追更用户就是重复劳动（见 ChapterSkip 顶部说明）。
+
+    private const val K_CH_SKIP_READ = "ch_skip_read_v1"
+    private const val K_CH_SKIP_DUP = "ch_skip_dup_v1"
+    private const val K_CH_FILTER_KW = "ch_filter_keywords_v1"
+
+    fun chapterSkipRead(c: Context): Boolean = sp(c).getBoolean(K_CH_SKIP_READ, true)
+
+    fun setChapterSkipRead(c: Context, on: Boolean) = sp(c).edit().putBoolean(K_CH_SKIP_READ, on).apply()
+
+    fun chapterSkipDuplicate(c: Context): Boolean = sp(c).getBoolean(K_CH_SKIP_DUP, true)
+
+    fun setChapterSkipDuplicate(c: Context, on: Boolean) = sp(c).edit().putBoolean(K_CH_SKIP_DUP, on).apply()
+
+    /** 过滤关键词（标题命中任一即跳过）。 */
+    fun chapterFilterKeywords(c: Context): MutableList<String> {
+        val raw = sp(c).getString(K_CH_FILTER_KW, null) ?: return ArrayList()
+        val out = ArrayList<String>()
+        runCatching {
+            val arr = org.json.JSONArray(raw)
+            for (i in 0 until arr.length()) {
+                val s = arr.optString(i)
+                if (s.isNotBlank()) out.add(s)
+            }
+        }
+        return out
+    }
+
+    fun setChapterFilterKeywords(c: Context, list: List<String>) {
+        val arr = org.json.JSONArray()
+        for (s in list.map { it.trim() }.filter { it.isNotEmpty() }.distinct()) arr.put(s)
+        sp(c).edit().putString(K_CH_FILTER_KW, arr.toString()).apply()
+    }
+
+    /** 打包成 [ChapterSkip.Rules]，下载路径只认这一个入口，避免三处分别读、口径漂移。 */
+    fun chapterSkipRules(c: Context): ChapterSkip.Rules = ChapterSkip.Rules(
+        skipRead = chapterSkipRead(c),
+        skipDuplicate = chapterSkipDuplicate(c),
+        keywords = chapterFilterKeywords(c),
+    )
 
     /** 批量加锁 / 解锁；返回受影响条数 */
     fun setLock(c: Context, urls: Collection<String>, on: Boolean): Int {

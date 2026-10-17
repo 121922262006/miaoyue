@@ -35,6 +35,13 @@ class ReaderActivity : AppCompatActivity() {
         const val EXTRA_TITLE = "title"
         const val EXTRA_KIND = "kind"
 
+        // ---- P1-8：章节过渡卡上下文 ----
+        // 只有从在线详情页点进来的章节才带；从书架打开的书不带（没有"上一章"这回事）。
+        const val EXTRA_CH_JSON = "ch_json"
+        const val EXTRA_CH_INDEX = "ch_index"
+        const val EXTRA_SOURCE_ID = "ch_source_id"
+        const val EXTRA_BOOK_NAME = "ch_book_name"
+
         /** 统计打点间隔：只有 RESUMED 时计时（切后台不计）。 */
         private const val STATS_TICK_MS = 10_000L
 
@@ -48,12 +55,15 @@ class ReaderActivity : AppCompatActivity() {
     private lateinit var bottomBar: LinearLayout
     private lateinit var seek: SeekBar
     private lateinit var pageInfo: TextView
+    /** 常驻页码浮层：工具栏收起时也能看见页码（带底衬）。 */
+    private lateinit var pageOverlay: TextView
     private lateinit var btnFit: MaterialButton
     private lateinit var btnDir: MaterialButton
     private lateinit var btnMode: MaterialButton
     private lateinit var btnDual: MaterialButton
     private lateinit var btnSettings: MaterialButton
     private lateinit var btnAuto: MaterialButton
+    private lateinit var btnBookmark: MaterialButton
     private lateinit var loading: View
 
     private var session: ComicSession? = null
@@ -62,10 +72,44 @@ class ReaderActivity : AppCompatActivity() {
     private var rtl = true
     private var continuous = false
     private var barsShown = false
+
+    /**
+     * 菜单自动收起（P0-7 残余「菜单隐藏灵敏度」，2026-10-17）。
+     *
+     * [updateBarVisibility] 是所有"会刷新工具栏"路径的汇合点（显示、翻页、跳页都过它），
+     * 在那里统一重置计时。用户翻了一页/调了位置后通常还要继续用工具栏，
+     * 计时若从"第一次显示"起算，会用到一半突然消失。
+     */
+    private val autoHideBars = Runnable {
+        if (barsShown) {
+            barsShown = false
+            updateBarVisibility()
+        }
+    }
     private var current = 0
     private var pageCount = 0
     private var lastTapAt = 0L
+    /** 最近一次连续滚动"落停"的时刻（见 [TapCooldown]）；0 = 本次进入还没滚动过 */
+    private var lastScrollStopAt = 0L
+    /**
+     * F2：用户此刻是否**正在滚动**（拖动/惯性滑行）。
+     * 为 true 时页适配器先上低清预览，让快速滑动过程中先看得见页面，而不是整屏黑等全清。
+     */
+    private var fastScrolling = false
+
     private lateinit var adapter: PageAdapter
+
+    // ---- 章节过渡卡（P1-8）----
+    private var chList: List<ChapterNav.Ch> = emptyList()
+    private var chIndex = -1
+    private var chSourceId: String? = null
+    private var chBookName = ""
+    private var chapterCard: View? = null
+    private var chapterCardLine: TextView? = null
+    private var btnPrevCh: MaterialButton? = null
+    private var btnNextCh: MaterialButton? = null
+    /** 用户手动收起过渡卡；离开末尾页后再到末尾会重新出现。 */
+    private var chapterCardDismissed = false
 
     // ---- 2026-10-09 增强 ----
     private var volKeyPage = false
@@ -81,6 +125,10 @@ class ReaderActivity : AppCompatActivity() {
     private var pagesSinceFlash = 0
     private var lastCountedPage = -1
     private var statsTick: Job? = null
+    /** 本段阅读开始时刻（见 [ReadingClock]）；<= 0 = 当前没在计时 */
+    private var readSinceAt = 0L
+    /** 上一段结算剩下的不足 1 秒零头，留到下一段累加（切章/退出不白丢） */
+    private var readPendingMs = 0L
     /** 当前手动亮度覆盖值；1f = 跟随系统（WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE） */
     private var brightnessOverride = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
 
@@ -95,7 +143,7 @@ class ReaderActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_reader)
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        applyKeepScreenOn()
 
         pager = findViewById(R.id.pager)
         vscroll = findViewById(R.id.vscroll)
@@ -103,16 +151,24 @@ class ReaderActivity : AppCompatActivity() {
         bottomBar = findViewById(R.id.bottom_bar)
         seek = findViewById(R.id.seek)
         pageInfo = findViewById(R.id.page_info)
+        pageOverlay = findViewById(R.id.page_overlay)
         btnFit = findViewById(R.id.btn_fit)
         btnDir = findViewById(R.id.btn_dir)
         btnMode = findViewById(R.id.btn_mode)
         btnDual = findViewById(R.id.btn_dual)
         btnSettings = findViewById(R.id.btn_settings)
         btnAuto = findViewById(R.id.btn_auto)
+        btnBookmark = findViewById(R.id.btn_bookmark)
         loading = findViewById(R.id.loading)
 
         findViewById<TextView>(R.id.title).text = intent.getStringExtra(EXTRA_TITLE) ?: ""
         findViewById<ImageButton>(R.id.btn_back).setOnClickListener { finish() }
+
+        // P1-8：目录 + 位置（没有就从书架来的，过渡卡不出现）
+        chList = ChapterNav.parse(intent.getStringExtra(EXTRA_CH_JSON))
+        chIndex = intent.getIntExtra(EXTRA_CH_INDEX, -1)
+        chSourceId = intent.getStringExtra(EXTRA_SOURCE_ID)
+        chBookName = intent.getStringExtra(EXTRA_BOOK_NAME) ?: ""
 
         rtl = Prefs.rtl(this)
         continuous = Prefs.continuous(this)
@@ -121,7 +177,7 @@ class ReaderActivity : AppCompatActivity() {
         slideBrightness = Prefs.slideBrightness(this)
 
         adapter = PageAdapter(
-            this, { loader }, { fitModes[Prefs.fitMode(this).coerceIn(0, fitModes.size - 1)] },
+            this, { loader }, { renderFitMode() },
             { x, y -> onPageTap(x, y) },
             { onPageLongPress() },
             { side, dy -> onEdgeDrag(side, dy) },
@@ -129,8 +185,20 @@ class ReaderActivity : AppCompatActivity() {
             { Prefs.sliceCount(this) },
             { rtl },
             { Prefs.wideSplit(this) && !continuous },
+            { Prefs.autoZoomWide(this) && !continuous },
+            { Prefs.zoomStartEdge(this) },
             { continuous },
-            { if (continuous && dualPage) 2 else 1 }
+            { continuous && Prefs.seamlessScroll(this) },
+            { if (continuous && dualPage) 2 else 1 },
+            { Prefs.gpuMinGain(this) },
+            { status -> onEnhanceStatus(status) },
+            { longStripPadPx() },
+            { Prefs.dualSwap(this) },
+            { Prefs.dualCoverAlone(this) },
+            // R8：低内存机预取跨度收到 ±1（每页几十 MB，弱机上多预取一页就可能被 LMK 盯上）
+            { if (UiKit.isLowRam(this)) 1 else 2 },
+            // F2：滚动中先上低清预览（见 fastScrolling）
+            { fastScrolling },
         )
         pager.adapter = adapter
         vscroll.layoutManager = if (dualPage) GridLayoutManager(this, 2) else LinearLayoutManager(this)
@@ -141,6 +209,12 @@ class ReaderActivity : AppCompatActivity() {
                 current = position
                 onPositionChanged()
             }
+
+            override fun onPageScrollStateChanged(state: Int) {
+                // F2：横向翻页同样有"拖动/惯性"过程，一并作为"正在滚动"
+                fastScrolling = state != ViewPager2.SCROLL_STATE_IDLE
+                if (state == ViewPager2.SCROLL_STATE_IDLE) lastScrollStopAt = SystemClock.uptimeMillis()
+            }
         })
         vscroll.addOnScrollListener(object : RecyclerView.OnScrollListener() {
             override fun onScrolled(rv: RecyclerView, dx: Int, dy: Int) {
@@ -149,6 +223,15 @@ class ReaderActivity : AppCompatActivity() {
                 onPositionChanged()
                 // 条漫页内进度：一页 800×6000 等于 8 屏，只记页号会让"读到一半退出"回到页首
                 savePageOffset(lm)
+            }
+
+            override fun onScrollStateChanged(rv: RecyclerView, newState: Int) {
+                // F2：拖动/惯性期间 = "正在滚动"，页适配器据此先上低清预览
+                fastScrolling = newState != RecyclerView.SCROLL_STATE_IDLE
+                // 记录"滚动刚落停"的时刻：尾巴上的轻触常被当成单击而误弹工具栏（venera#680）
+                if (newState == RecyclerView.SCROLL_STATE_IDLE) {
+                    lastScrollStopAt = SystemClock.uptimeMillis()
+                }
             }
         })
 
@@ -161,6 +244,8 @@ class ReaderActivity : AppCompatActivity() {
         })
 
         btnAuto.setOnClickListener { toggleAutoScroll() }
+        // 书签快捷按钮：一键加/取消本页书签（原来只能长按页面，太隐蔽）
+        btnBookmark.setOnClickListener { toggleCurrentBookmark() }
         // 手指一碰就暂停（"手势暂停"）：用户随时接管，重新点「自动」继续
         vscroll.setOnTouchListener { _, e ->
             if (e.actionMasked == android.view.MotionEvent.ACTION_DOWN) {
@@ -175,7 +260,10 @@ class ReaderActivity : AppCompatActivity() {
             false
         }
         btnFit.setOnClickListener {
-            val next = (Prefs.fitMode(this) + 1) % fitModes.size
+            // ★ 2026-10-11：`(v + 1) % size` 对**负值**会算出负下标（Kotlin 的 % 保留符号，
+            //   `-3 + 1 = -2` → `fitLabels[-2]` → AIOOBE 闪退）。先钳到合法域再取模。
+            val cur = Prefs.fitMode(this).coerceIn(0, fitModes.size - 1)
+            val next = (cur + 1) % fitModes.size
             Prefs.setFitMode(this, next)
             btnFit.text = fitLabels[next]
             adapter.notifyDataSetChanged()
@@ -205,8 +293,11 @@ class ReaderActivity : AppCompatActivity() {
         applyDirection()
         applyMode()
         applyDual()
-        btnFit.text = fitLabels[Prefs.fitMode(this)]
+        // ★ 2026-10-11：这里原先没钳位（同文件 124/406/581 都钳了，只有这处漏了）。
+        //   Prefs 里存了越界值（旧版本残留 / 恢复的备份）时，一进阅读器就 AIOOBE 闪退。
+        btnFit.text = fitLabels[Prefs.fitMode(this).coerceIn(0, fitLabels.size - 1)]
         setupOverlays()
+        setupChapterCard()
         applyReaderSettings()
         updateBarVisibility()
         startStatsTicker()
@@ -233,6 +324,18 @@ class ReaderActivity : AppCompatActivity() {
                 finish()
                 return@launch
             }
+            if (ShelfMeta.isPrivate(this@ReaderActivity, s.comic.key)) {
+                if (!PrivateShelfLock.isUnlocked()) {
+                    runCatching { s.close() }
+                    Feedback.warn(this@ReaderActivity, "私密书需要先解锁私密库", 26)
+                    finish()
+                    return@launch
+                }
+                // 最近任务快照/系统截图不应直接露出正在读的私密内容。
+                window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            } else {
+                window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            }
             session = s
             pageCount = s.pageCount
             // 书籍级设置覆盖：先把作用域切到这本书，再读任何阅读设置
@@ -243,7 +346,8 @@ class ReaderActivity : AppCompatActivity() {
                 resources.displayMetrics.widthPixels,
                 resources.displayMetrics.heightPixels,
                 Prefs.resolutionScale(this@ReaderActivity),
-                Prefs.cropBorders(this@ReaderActivity)
+                Prefs.cropBorders(this@ReaderActivity),
+                lowRam = UiKit.isLowRam(this@ReaderActivity),
             )
             adapter.pageCount = pageCount
             seek.max = (pageCount - 1).coerceAtLeast(0)
@@ -251,6 +355,17 @@ class ReaderActivity : AppCompatActivity() {
             val resumeOffset = Prefs.pageOffset(this@ReaderActivity, s.comic.key)
             goTo(resume, resumeOffset)
             onPositionChanged()
+            // P0-7②：进入时短暂显示当前阅读模式/方向（Mihon 同款）。
+            // Feedback 条 2.2s 自消、且同一时刻只有一条（不会跟后面的"识别为条漫"提示叠成一堆）。
+            // 用户已经碰过屏幕就别显摆 —— 他在自己滑，别打扰。
+            if (!userTouched) {
+                Feedback.info(
+                    this@ReaderActivity,
+                    "模式：${ReaderSettings.modeLabel(this@ReaderActivity)} · " +
+                        "方向：${ReaderSettings.dirLabel(this@ReaderActivity)}",
+                    bottomMarginDp = 70,
+                )
+            }
             // 预热页尺寸（条漫展开与自动识别都要提前知道），必要时自动切到条漫模式。
             // 放协程里：每页只读头部 16KB，但页数多时也不该卡住"打开"这一步。
             lifecycleScope.launch {
@@ -398,14 +513,43 @@ class ReaderActivity : AppCompatActivity() {
         if (reason != null) Feedback.info(this, "自动滚动已停止：$reason", 50)
     }
 
-    /** 该页当前的 item 高度（连续+适宽+长条页才撑开；其它情况就是一屏） */
+    /**
+     * 实际用于**渲染**的适配模式。
+     *
+     * 「连续滚动 + 页间贴合」时强制**适宽**：只有宽度贴合才能让页首尾相接、不留黑边；
+     * 用户选的「整页/适高」在连续模式下本来就做不到"无黑边"，此时以贴合优先。
+     * 其余情况照旧用用户选的适配（翻页模式完全不受影响）。
+     */
+    private fun renderFitMode(): ZoomImageView.FitMode {
+        if (continuous && Prefs.seamlessScroll(this)) return ZoomImageView.FitMode.FIT_WIDTH
+        return fitModes[Prefs.fitMode(this).coerceIn(0, fitModes.size - 1)]
+    }
+
+    /**
+     * 该页当前的 item 高度（连续+适宽+长条页才撑开；开了页间贴合则所有页都撑开）。
+     *
+     * ⚠ 可用宽度要按"这一项实际占多宽"算：双页连续模式每项只有半屏宽，
+     *   用整屏宽算出的高度会翻倍（与 [PageAdapter.onBindViewHolder] 的算法保持一致）。
+     */
     private fun itemHeightOf(pos: Int): Int {
         val sz = session?.pageSizeCached(pos)
+        val seamless = continuous && Prefs.seamlessScroll(this)
+        val cols = if (continuous && dualPage) 2 else 1
+        // 与 PageAdapter 保持同一个口径：可用宽 = 列宽 − 长条留白（两边合计 ×2）
+        val pad = if (continuous) longStripPadPx() else 0
+        val avail = PageSizing.availWidth(resources.displayMetrics.widthPixels, cols, pad * 2)
         val h = PageSizing.itemHeight(
-            sz, resources.displayMetrics.widthPixels, continuous,
-            fitModes[Prefs.fitMode(this).coerceIn(0, fitModes.size - 1)] == ZoomImageView.FitMode.FIT_WIDTH
+            sz, avail, continuous,
+            renderFitMode() == ZoomImageView.FitMode.FIT_WIDTH,
+            seamless
         )
         return if (PageSizing.isSeamless(h)) h else resources.displayMetrics.heightPixels
+    }
+
+    /** 长条两侧留白的像素值（P0-7③）。 */
+    private fun longStripPadPx(): Int {
+        val dp = Prefs.longStripPadDp(this)
+        return (dp * resources.displayMetrics.density).toInt()
     }
 
     private fun onPositionChanged() {
@@ -414,6 +558,8 @@ class ReaderActivity : AppCompatActivity() {
         lastCountedPage = current
         seek.progress = current
         pageInfo.text = "${current + 1} / $pageCount"
+        pageOverlay.text = "${current + 1} / $pageCount"
+        updateBookmarkLabel()
         // 翻页即"最后阅读时间"：跨设备同步按这个时间戳比谁新，
         // 只在打开书时写的话，"在 A 机读到 50 页"会被"在 B 机刚打开"比下去（P2-⑯）
         session?.let {
@@ -424,31 +570,70 @@ class ReaderActivity : AppCompatActivity() {
             countPageRead()
             maybeEinkFlash()
         }
+        updateChapterCard()
     }
 
     /**
-     * 阅读相关的小时/页统计。
+     * 阅读时长统计。
      *
-     * 口径很朴素但够用：**只有 Activity 处于 RESUMED 时才计时**（切后台/锁屏不计），
-     * 每 10 秒记一次；翻页在 [onPositionChanged] 里记。数据全在本地 SharedPreferences，
-     * 不给任何人上传。
+     * 口径：**只有 Activity 处于前台（onResume~onPause）才计时**（切后台/锁屏不计）。
+     * 结算走 [flushReading]：**按真实经过时间**记整秒，不足 1 秒的零头留到下段——
+     * 于是"读 9 秒就退出"也能记上、切章/暂停都不再丢那半段（Mihon 0.19.4 修的就是这个）。
+     * 数据全在本地 SharedPreferences，不向任何人上传。
      */
     private fun startStatsTicker() {
         statsTick?.cancel()
         statsTick = lifecycleScope.launch {
             while (isActive) {
                 delay(STATS_TICK_MS)
-                if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
-                    Prefs.addReadingSeconds(this@ReaderActivity, dayKey(), STATS_TICK_MS / 1000)
-                    Prefs.addTotals(this@ReaderActivity, STATS_TICK_MS / 1000, 0)
-                }
+                flushReading()
             }
+        }
+    }
+
+    /** 进入前台开始计时（onResume 调用；已在计时则不重复开段）。 */
+    private fun markReadingStart() {
+        if (readSinceAt <= 0L) readSinceAt = SystemClock.uptimeMillis()
+    }
+
+    /**
+     * 按真实经过时间结算阅读时长并落盘（tick 与 onPause 都走这里）。
+     * 不足 1 秒的零头留在 [readPendingMs]，切章/退出时不丢。
+     */
+    private fun flushReading(now: Long = SystemClock.uptimeMillis()) {
+        val r = ReadingClock.flush(readPendingMs, readSinceAt, now)
+        readPendingMs = r.pendingMs
+        if (readSinceAt > 0L) readSinceAt = now
+        if (r.seconds > 0) {
+            Prefs.addReadingSeconds(this, dayKey(), r.seconds.toLong())
+            Prefs.addTotals(this, r.seconds.toLong(), 0)
         }
     }
 
     private fun countPageRead() {
         Prefs.addPagesRead(this, dayKey(), 1)
         Prefs.addTotals(this, 0, 1)
+    }
+
+    /** 工具栏「书签」按钮：一键加/取消**当前页**书签（与长按菜单里的那条同口径）。 */
+    private fun toggleCurrentBookmark() {
+        val s = session ?: return
+        if (s.pageCount <= 0) return
+        val nowBookmarked = PageBookmarks.toggle(this, s.comic.key, current)
+        updateBookmarkLabel()
+        Feedback.ok(
+            this,
+            if (nowBookmarked) "已收藏第 ${current + 1} 页" else "已取消第 ${current + 1} 页书签",
+            26
+        )
+    }
+
+    /** 按钮文案跟随当前页是否已加书签（翻页时刷新），让状态一眼可见。 */
+    private fun updateBookmarkLabel() {
+        if (!::btnBookmark.isInitialized) return
+        val s = session
+        val on = s != null && s.pageCount > 0 && PageBookmarks.contains(this, s.comic.key, current)
+        btnBookmark.text = if (on) "已书签" else "书签"
     }
 
     private fun dayKey(): String =
@@ -511,6 +696,185 @@ class ReaderActivity : AppCompatActivity() {
         )
     }
 
+    // ================= 章节过渡卡（P1-8，2026-10-17）=================
+
+    /**
+     * 末尾过渡卡：读到本章最后一页时浮出一张卡，「上一章/下一章」一键切换。
+     *
+     * 只在上游带了目录（[EXTRA_CH_JSON] + 索引）时建这张卡；从书架直接打开的书没有"章节"概念。
+     * 卡片挂在 content 根上、不占布局位置——两种阅读模式（翻页/连续）共用同一张卡，
+     * 不用去动 ViewPager2 的 item 数（那是进度/书签/页码统计共用的口径，不能塞合成页）。
+     */
+    private fun setupChapterCard() {
+        if (chIndex < 0 || chList.isEmpty()) return
+        val root = findViewById<android.view.ViewGroup>(android.R.id.content)
+
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = android.view.Gravity.CENTER
+            visibility = View.GONE
+            setBackgroundResource(R.drawable.bg_search_box)
+            setPadding(UiKit.dp(this@ReaderActivity, 14), UiKit.dp(this@ReaderActivity, 10),
+                UiKit.dp(this@ReaderActivity, 14), UiKit.dp(this@ReaderActivity, 10))
+        }
+        val line = TextView(this).apply {
+            textSize = 13f
+            setTextColor(androidx.core.content.ContextCompat.getColor(this@ReaderActivity, R.color.text_title))
+            gravity = android.view.Gravity.CENTER
+        }
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER
+        }
+        val prev = com.google.android.material.button.MaterialButton(
+            this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle
+        ).apply {
+            textSize = 12f
+            minWidth = 0
+            minimumWidth = 0
+            setOnClickListener { goChapter(forward = false) }
+        }
+        val next = com.google.android.material.button.MaterialButton(
+            this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle
+        ).apply {
+            textSize = 12f
+            minWidth = 0
+            minimumWidth = 0
+            setOnClickListener { goChapter(forward = true) }
+        }
+        val close = ImageButton(this).apply {
+            setImageResource(R.drawable.ic_close)
+            setBackgroundColor(android.graphics.Color.TRANSPARENT)
+            contentDescription = "收起"
+            setColorFilter(androidx.core.content.ContextCompat.getColor(this@ReaderActivity, R.color.icon_tint))
+            setOnClickListener {
+                chapterCardDismissed = true
+                updateChapterCard()
+            }
+        }
+        val closeWrap = android.widget.FrameLayout(this).apply {
+            addView(close, android.widget.FrameLayout.LayoutParams(UiKit.dp(this@ReaderActivity, 28), UiKit.dp(this@ReaderActivity, 28)))
+        }
+        row.addView(prev, LinearLayout.LayoutParams(
+            android.view.ViewGroup.LayoutParams.WRAP_CONTENT, UiKit.dp(this@ReaderActivity, 34)
+        ).apply { marginEnd = UiKit.dp(this@ReaderActivity, 8) })
+        row.addView(next, LinearLayout.LayoutParams(
+            android.view.ViewGroup.LayoutParams.WRAP_CONTENT, UiKit.dp(this@ReaderActivity, 34)
+        ))
+        row.addView(closeWrap, LinearLayout.LayoutParams(
+            android.view.ViewGroup.LayoutParams.WRAP_CONTENT, UiKit.dp(this@ReaderActivity, 34)
+        ).apply { marginStart = UiKit.dp(this@ReaderActivity, 8) })
+        card.addView(line)
+        card.addView(row)
+
+        root.addView(
+            card,
+            android.widget.FrameLayout.LayoutParams(
+                android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
+                android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                gravity = android.view.Gravity.BOTTOM or android.view.Gravity.CENTER_HORIZONTAL
+                bottomMargin = UiKit.dp(this@ReaderActivity, 96)
+            }
+        )
+        chapterCard = card
+        chapterCardLine = line
+        btnPrevCh = prev
+        btnNextCh = next
+    }
+
+    /** 只在"读到末尾页"时出现；离开末尾页就把手动收起状态复位。 */
+    private fun updateChapterCard() {
+        val card = chapterCard ?: return
+        val atEnd = pageCount > 0 && current >= pageCount - 1
+        if (!atEnd) chapterCardDismissed = false
+        if (!atEnd || chapterCardDismissed) {
+            card.visibility = View.GONE
+            return
+        }
+        val nav = ChapterNav.nav(chList, chIndex)
+        // 单章本（或目录只有一章）：前后都没有，卡片没有任何可点的东西，别弹
+        if (nav.prev == null && nav.next == null) {
+            card.visibility = View.GONE
+            return
+        }
+        chapterCardLine?.text = ChapterNav.cardLine(nav)
+        btnPrevCh?.text = ChapterNav.buttonLabel("上一章", nav.prev)
+        btnNextCh?.text = ChapterNav.buttonLabel("下一章", nav.next)
+        btnPrevCh?.isEnabled = nav.prev != null
+        btnNextCh?.isEnabled = nav.next != null
+        card.visibility = View.VISIBLE
+    }
+
+    /**
+     * 切到上一章/下一章。
+     *
+     * 已缓存 → 直接进；没缓存 → 先抓（同一个 [SourceEngine]，同源串行不变），抓完再进。
+     * 失败不把用户晾在卡上：给一句明确原因（源被删/规则失效/网络）。
+     */
+    private fun goChapter(forward: Boolean) {
+        val nav = ChapterNav.nav(chList, chIndex)
+        val target = if (forward) nav.next else nav.prev
+        val targetIndex = if (forward) nav.index + 1 else nav.index - 1
+        if (target == null) {
+            Feedback.info(this, if (forward) "已经是最后一章了" else "已经是第一章了", 70)
+            return
+        }
+        val src = chSourceId?.let { id -> SourceStore.list(this).firstOrNull { it.id == id } }
+        if (src == null) {
+            Feedback.err(this, "找不到这个书源了（可能在设置里被删了）", 70)
+            return
+        }
+        val cached = ComicCache.list(this).firstOrNull { it.originUri == SourceEngine.originOf(src, target.url) }
+        if (cached != null) {
+            reopenChapter(cached, targetIndex)
+            return
+        }
+        // R7：带上目标章名——"正在抓取下一章"看不出抓的是哪一章，几十秒等待时格外重要
+        val loader = Feedback.loading(
+            this,
+            "正在抓取${if (forward) "下一" else "上一"}章：${ChapterNav.ellipsis(target.title, 10)}…"
+        )
+        lifecycleScope.launch {
+            val r = runCatching {
+                withContext(Dispatchers.IO) {
+                    SourceEngine.fetchChapter(
+                        this@ReaderActivity, src, chBookName,
+                        com.dsh.comic.source.Chapter(title = target.title, url = target.url)
+                    ) { msg -> runOnUiThread { loader.setText(msg) } }
+                }
+            }
+            loader.dismiss()
+            val entry = r.getOrNull()
+            if (entry == null) {
+                Feedback.err(this@ReaderActivity, "抓取失败：${r.exceptionOrNull()?.message ?: "未知原因"}", 70)
+                return@launch
+            }
+            reopenChapter(entry, targetIndex)
+        }
+    }
+
+    /**
+     * 换章 = **重启一个阅读器实例**（带上同一份目录上下文，索引换成目标章），而不是在活着的会话里换文件。
+     *
+     * 活会话里换文件要同时重置：session/loader/adapter/进度/书签作用域/条漫判定/双页对齐……
+     * 任何一处漏掉都是"翻页串了/进度写到别人头上"这类难查的错；重启实例这些天然全新建。
+     * 代价只是过渡时闪一下（有 loading 遮罩），换来的状态干净得多。
+     */
+    private fun reopenChapter(e: ComicCache.Entry, index: Int) {
+        val c = ComicCache.toComic(this, e)
+        startActivity(android.content.Intent(this, ReaderActivity::class.java).apply {
+            putExtra(EXTRA_URI, c.uri.toString())
+            putExtra(EXTRA_TITLE, c.title)
+            putExtra(EXTRA_KIND, c.kind.name)
+            putExtra(EXTRA_CH_JSON, ChapterNav.toJson(chList))
+            putExtra(EXTRA_CH_INDEX, index)
+            putExtra(EXTRA_SOURCE_ID, chSourceId)
+            putExtra(EXTRA_BOOK_NAME, chBookName)
+        })
+        finish()
+    }
+
     private fun applyDirection() {
         val mode = Prefs.dirMode(this)
         // 系统默认：按 LayoutDirection 让 ViewPager2 自行决定（LTR 通常即右→左体验）
@@ -530,10 +894,18 @@ class ReaderActivity : AppCompatActivity() {
     private fun applyMode() {
         pager.visibility = if (continuous) View.GONE else View.VISIBLE
         vscroll.visibility = if (continuous) View.VISIBLE else View.GONE
+        // F2：切模式时把"正在滚动"复位。切换会让原来那个容器被隐藏，
+        // 它的滚动状态回调可能不再补发 IDLE —— 若不复位，fastScrolling 会一直挂着 true，
+        // 于是低清预览永远生效、B2 邻页预热永不执行。
+        fastScrolling = false
         btnMode.text = if (continuous) "滚动" else "翻页"
         // 预载：横向翻页用 offscreenPageLimit 预取相邻页；纵向连续由列表自带预取
         pager.offscreenPageLimit = 1
+        // ★ 2026-10-11：两种模式各自维护「当前位置」，切模式时必须**双向**回写。
+        //   原来只写了连续那一侧，于是「连续滚到第 50 页 → 切翻页」会显示第 1 页，
+        //   而页码标签仍是 51 —— 再滑一下 onPageSelected(1) 就把 current 拉回 1，进度被覆盖。
         if (continuous) vscroll.scrollToPosition(current)
+        else pager.setCurrentItem(current, false)
     }
 
     /**
@@ -590,10 +962,24 @@ class ReaderActivity : AppCompatActivity() {
         }
         applyDim()
 
+        // 屏幕方向锁定（2026-10-17 用户体验轮）：只作用本阅读页的活动窗口，
+        // 不动系统旋转锁定（否则会影响别的 App）。用 SENSOR_* 变体：
+        // 锁"竖/横"但仍允许在该方向内翻转 180°（躺另一侧也能看）。
+        requestedOrientation = when (Prefs.readerOrientation(this)) {
+            OrientationLock.PORTRAIT ->
+                android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+            OrientationLock.LANDSCAPE ->
+                android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            else -> android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
+
         // 指示栏（底部页码/进度条）显隐
         val indicator = if (Prefs.showIndicator(this)) View.VISIBLE else View.GONE
         seek.visibility = indicator
         pageInfo.visibility = indicator
+
+        // 屏幕常亮：设置里刚改的话立刻生效
+        applyKeepScreenOn()
 
         // 状态栏：需要沉浸时由 updateBarVisibility 统一处理
         updateBarVisibility()
@@ -609,6 +995,8 @@ class ReaderActivity : AppCompatActivity() {
      * - Kindle 式：只有最外侧 15% 是翻页区，其余全部出工具栏（防误触）；
      * - 仅边缘：同上但窄一些（12%），中间区连工具栏都不弹（纯阅读，防误触）；
      * - 左右各半：屏幕对半分，没有中间区（工具栏走长按/返回键）；
+     * - 上下半区：竖切且**与阅读方向无关**（上=上一页、下=下一页），中间窄带唤工具栏——
+     *   给「左手勾不到右半区」的用户一个不用反转的单手方案；
      * - 关闭：点击不做任何事。
      *
      * [invertH] 水平反转（左右互换），[invertV] 垂直反转（上下互换）——给左撇子/特殊握持。
@@ -629,6 +1017,9 @@ class ReaderActivity : AppCompatActivity() {
             TapZones.Action.NEXT -> tapNext()
             TapZones.Action.PREV -> tapPrev()
             TapZones.Action.MENU -> {
+                // 滑动刚落停的 250ms 内不弹工具栏：手指离开时尾巴上那一下会被当成单击（venera#680）。
+                // 只拦「唤菜单」——有意的翻页点击照常生效，别误伤。
+                if (TapCooldown.shouldIgnoreMenu(lastScrollStopAt, SystemClock.uptimeMillis())) return
                 barsShown = !barsShown
                 updateBarVisibility()
             }
@@ -641,20 +1032,89 @@ class ReaderActivity : AppCompatActivity() {
      *
      * 以前长按没有任何反应；想存一张图只能截图（还带着工具栏），想翻到第 200 页只能一页页划。
      */
+    // ================= 画质增强状态反馈（A1，2026-10-16） =================
+
+    /**
+     * 把「这一页有没有超分、为什么」 toast 给用户。
+     *
+     * 只在该有意义的变化时来（ZoomImageView 里按状态去重）：增强生效、GPU 回落、
+     * 改档重判。刻意不为"每次翻页都没触发"发 toast —— 那会每翻一页响一次。
+     */
+    private fun onEnhanceStatus(s: SuperRes.EnhanceStatus) {
+        if (s.level == SuperRes.LEVEL_OFF && !s.applied) return   // 关档：没什么要说的
+        Feedback.info(this, "画质增强：${SuperRes.describe(s)}", 48)
+    }
+
+    // ================= 屏幕常亮开关（P0-7①，2026-10-16） =================
+
+    /**
+     * 阅读时保持屏幕常亮。
+     *
+     * 原来是进阅读器就**写死** addFlags，没有开关。默认开（保持既有行为），
+     * 但用户在设置里可以关 —— 常亮是耗电项，且看扫描书时经常想让它自己熄。
+     */
+    private fun applyKeepScreenOn() {
+        if (Prefs.keepScreenOn(this)) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
+
     private fun onPageLongPress() {
         val total = session?.pageCount ?: 0
+        val s = session ?: return
         if (total <= 0) return
-        val labels = arrayOf("保存这一页", "跳到第 N 页（共 $total 页）", "检查重复页")
+        val isBookmarked = PageBookmarks.contains(this, s.comic.key, current)
+        val bookmarks = PageBookmarks.list(this, s.comic.key)
+        val labels = arrayOf(
+            if (isBookmarked) "取消本页书签" else "加入页级书签",
+            "书签列表（${bookmarks.size}）",
+            "保存这一页",
+            "跳到第 N 页（共 $total 页）",
+            "检查重复页"
+        )
         androidx.appcompat.app.AlertDialog.Builder(this)
             .setTitle("第 ${current + 1} / $total 页")
             .setItems(labels) { _, which ->
                 when (which) {
-                    0 -> saveCurrentPage()
-                    1 -> askJumpToPage(total)
-                    2 -> checkDuplicatePages()
+                    0 -> {
+                        val nowBookmarked = PageBookmarks.toggle(this, s.comic.key, current)
+                        Feedback.ok(this, if (nowBookmarked) "已收藏第 ${current + 1} 页" else "已取消第 ${current + 1} 页书签", 26)
+                    }
+                    1 -> showPageBookmarks(s.comic.key, s.pageCount)
+                    2 -> saveCurrentPage()
+                    3 -> askJumpToPage(total)
+                    4 -> checkDuplicatePages()
                 }
             }
             .setNegativeButton("取消", null)
+            .show()
+    }
+
+    /** 当前书的页级书签列表：点条目跳转，清空操作有二次确认。 */
+    private fun showPageBookmarks(comicKey: String, total: Int) {
+        val pages = PageBookmarks.list(this, comicKey).filter { it in 0 until total }
+        if (pages.isEmpty()) {
+            Feedback.info(this, "这本书还没有书签：长按页面即可添加", 26)
+            return
+        }
+        val labels = pages.map { "第 ${it + 1} 页" }.toTypedArray()
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("页级书签 · ${pages.size} 个")
+            .setItems(labels) { _, which -> gotoPage(pages[which]) }
+            .setNeutralButton("清空书签") { _, _ ->
+                androidx.appcompat.app.AlertDialog.Builder(this)
+                    .setTitle("清空本书书签？")
+                    .setMessage("将删除 ${pages.size} 个页级书签；阅读进度和漫画文件不受影响。")
+                    .setPositiveButton("清空") { _, _ ->
+                        PageBookmarks.clear(this, comicKey)
+                        Feedback.ok(this, "本书书签已清空", 26)
+                    }
+                    .setNegativeButton("取消", null)
+                    .show()
+            }
+            .setNegativeButton("关闭", null)
             .show()
     }
 
@@ -787,6 +1247,9 @@ class ReaderActivity : AppCompatActivity() {
     /** 到头/到尾时给一句提示：静默无反应最容易被当成"坏了" */
     private fun edgeHint(first: Boolean) {
         if (!barsShown) {
+            // R7：末页且过渡卡已弹出时不再补一句"已经是最后一页了"——卡本身就写着"已读完"，
+            // 两句话叠着出现像出了两次错。
+            if (!first && chapterCard?.visibility == View.VISIBLE) return
             // 只在工具栏隐藏（沉浸阅读）时提示，避免跟工具栏文字打架
             Feedback.info(this, if (first) "已经是第一页了" else "已经是最后一页了", bottomMarginDp = 70)
         }
@@ -817,7 +1280,25 @@ class ReaderActivity : AppCompatActivity() {
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
         if (volKeyPage && (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN)) {
             if (event?.repeatCount ?: 0 == 0) {
-                if (keyCode == KeyEvent.KEYCODE_VOLUME_UP) prevPage() else nextPage()
+                // 章内翻页；到本章头/尾且用户开了「到章末跳章」时，顺势跳到上/下一章
+                // （判定在 [VolumeKeyAction]，纯逻辑有单测）
+                val nav = ChapterNav.nav(chList, chIndex)
+                when (
+                    VolumeKeyAction.resolve(
+                        volumeUp = keyCode == KeyEvent.KEYCODE_VOLUME_UP,
+                        atFirstPage = current <= 0,
+                        atLastPage = current >= pageCount - 1,
+                        hasPrevChapter = nav.prev != null,
+                        hasNextChapter = nav.next != null,
+                        chapterJump = Prefs.volKeyChapter(this),
+                    )
+                ) {
+                    VolumeKeyAction.Act.PREV_PAGE -> prevPage()
+                    VolumeKeyAction.Act.NEXT_PAGE -> nextPage()
+                    VolumeKeyAction.Act.PREV_CHAPTER -> goChapter(false)
+                    VolumeKeyAction.Act.NEXT_CHAPTER -> goChapter(true)
+                    VolumeKeyAction.Act.IGNORE -> Unit
+                }
             }
             return true
         }
@@ -878,6 +1359,10 @@ class ReaderActivity : AppCompatActivity() {
     private fun updateBarVisibility() {
         topBar.visibility = if (barsShown) View.VISIBLE else View.GONE
         bottomBar.visibility = if (barsShown) View.VISIBLE else View.GONE
+        // 常驻页码：只在工具栏收起时显示（工具栏在时底部已有 page_info，避免重复出现）。
+        // 仍然受「显示指示栏」开关约束——不想看页码的用户可以关掉。
+        pageOverlay.visibility =
+            if (!barsShown && Prefs.showIndicator(this)) View.VISIBLE else View.GONE
         val ctrl = WindowInsetsControllerCompat(window, window.decorView)
         // 「显示状态栏」开启时，即使沉浸阅读也保留系统状态栏
         val wantStatusBar = barsShown || Prefs.showStatusBar(this)
@@ -891,11 +1376,34 @@ class ReaderActivity : AppCompatActivity() {
                 WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         }
         WindowCompat.setDecorFitsSystemWindows(window, wantStatusBar)
+
+        // 菜单自动收起：每次刷新都重新计时；隐藏状态立即取消（见 [autoHideBars]）
+        window.decorView.removeCallbacks(autoHideBars)
+        val hideSec = Prefs.menuAutoHideSec(this)
+        if (barsShown && hideSec > 0) {
+            window.decorView.postDelayed(autoHideBars, hideSec * 1000L)
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // 回到前台开始计阅读时长（配合 onPause 结算，精确到秒）
+        markReadingStart()
+        val s = session ?: return
+        if (ShelfMeta.isPrivate(this, s.comic.key) && !PrivateShelfLock.isUnlocked()) {
+            // App 进入后台后会锁私密库；若用户回到了仍存活的私密阅读页，不继续露内容。
+            finish()
+        }
     }
 
     override fun onPause() {
         super.onPause()
+        // 离开前台先把本段阅读时长结算掉（不足 10 秒的碎段不再丢，Mihon 0.19.4 同款修复）
+        flushReading()
+        readSinceAt = 0L
         stopAutoScroll(null)
+        // 自动收起计时不留到后台（回前台时若仍显示工具栏，用户操作会重新触发刷新）
+        window.decorView.removeCallbacks(autoHideBars)
         // 翻页即"最后阅读时间"：跨设备同步按这个时间戳比谁新，
         // 只在打开书时写的话，"在 A 机读到 50 页"会被"在 B 机刚打开"比下去（P2-⑯）
         session?.let {

@@ -48,7 +48,8 @@ object Dedup {
 
     /** 首图哈希（走封面加载器，拿到的是小图，正好适合 dHash）。失败返回 0L。 */
     fun firstPageHash(ctx: Context, comic: Comic): Long {
-        val bmp = runCatching { CoverLoader.load(ctx, comic, 96) }.getOrNull() ?: return 0L
+        val bmp = runCatching { CoverLoader.load(ctx, comic, CoverLoader.HASH_COVER_SIZE) }.getOrNull()
+            ?: return 0L
         return runCatching { hashOf(bmp) }.getOrDefault(0L)
     }
 
@@ -62,11 +63,15 @@ object Dedup {
     /**
      * 给还没有指纹的缓存条目补算（已算过的跳过）。
      *
+     * @param only 只处理这些条目（传 null = 全部）。私密库审计（2026-10-17 残留②）：
+     *   调用方在锁定态传 [PrivateShelf.visibleEntries] —— 否则进度条的 `done/total`
+     *   和「本次新算 N 本指纹」的 N 会把隐藏副本算进去，和可见书架数对不上，
+     *   等于从侧面报出"还有几本看不见的书"。报数口径与动作集合必须一致。
      * @param onProgress 已处理数量回调（给 UI 显示进度用）
      * @return 本次新算了几本
      */
-    fun ensureHashes(ctx: Context, onProgress: ((Int, Int) -> Unit)? = null): Int {
-        val all = ComicCache.list(ctx)
+    fun ensureHashes(ctx: Context, only: List<ComicCache.Entry>? = null, onProgress: ((Int, Int) -> Unit)? = null): Int {
+        val all = only ?: ComicCache.list(ctx)
         val todo = all.filter { it.dhash.isEmpty() }
         var done = 0
         for (e in todo) {

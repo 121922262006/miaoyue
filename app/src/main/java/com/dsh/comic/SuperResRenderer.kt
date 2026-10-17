@@ -56,8 +56,23 @@ object SuperResRenderer {
      * @param bitmap 增强后的位图；**可能与入参是同一个对象**（未处理时）
      * @param scale 它是按几倍放大算出来的。宿主绘制时要用 `1/scale` 补偿矩阵，
      *   否则画面尺寸会跳。1f = 没放大（尺寸与源图一致）。
+     * @param appliedLevel 实际生效的档位（[SuperRes.LEVEL_OFF] = 什么也没做）——
+     *   GPU 档失败回落时是 [SuperRes.LEVEL_ENHANCE]，用于 A1 状态反馈。
+     * @param gpuFallback 选了 AI 档但本机跑不了，回落到 CPU 增强档
+     * @param cropX / @param cropY A3：只增强了源图的这个子区域时，子区域在源图中的
+     *   左上角像素坐标。宿主绘制时要连同 [scale] 一起补偿（见 ZoomImageView.onDraw）。
      */
-    data class Enhanced(val bitmap: Bitmap, val scale: Float)
+    data class Enhanced(
+        val bitmap: Bitmap,
+        val scale: Float,
+        val appliedLevel: Int = SuperRes.LEVEL_OFF,
+        val gpuFallback: Boolean = false,
+        val cropX: Int = 0,
+        val cropY: Int = 0,
+    )
+
+    /** 「什么也没做」的结果（尺寸/档位/像素上限任一不满足）。 */
+    private fun untouched(src: Bitmap) = Enhanced(src, 1f, SuperRes.LEVEL_OFF)
 
     /**
      * 同步增强一张位图。
@@ -68,30 +83,46 @@ object SuperResRenderer {
      *
      * 档位为关 / 尺寸过小 / 超过 [maxPixels] 时**原样返回入参**（`scale = 1f`）。
      *
+     * @param visible A3：当前视口对应的**源图矩形**（位图像素坐标）。传了且"明显只看了
+     *   局部"（见 [SuperRes.cropForVisible]）时，只裁那一块来增强 —— 捏到 3× 时
+     *   不为看不见的区域付显存（09 文档 §1.3）。null = 整幅增强（旧行为）。
+     *
      * ⚠ 调用方需自行保证在后台线程执行（CPU 密集 + GPU 同步等待）。
      * ⚠ 返回值可能与入参是**同一个对象**（未做处理时），调用方据此判断要不要 recycle 原图。
      */
-    fun enhance(ctx: android.content.Context, src: Bitmap, level: Int, gain: Float): Enhanced {
-        if (level == SuperRes.LEVEL_OFF) return Enhanced(src, 1f)
+    fun enhance(
+        ctx: android.content.Context,
+        src: Bitmap,
+        level: Int,
+        gain: Float,
+        visible: android.graphics.Rect? = null,
+    ): Enhanced {
+        if (level == SuperRes.LEVEL_OFF) return untouched(src)
         val sw = src.width
         val sh = src.height
-        if (sw < 3 || sh < 3) return Enhanced(src, 1f)
-        if (src.isRecycled) return Enhanced(src, 1f)
+        if (sw < 3 || sh < 3) return untouched(src)
+        if (src.isRecycled) return untouched(src)
 
         val cap = maxPixels()
         if (sw.toLong() * sh.toLong() > cap) {
             android.util.Log.i("SuperRes", "跳过增强：${sw}x${sh} 超过像素上限 $cap")
-            return Enhanced(src, 1f)
+            return untouched(src)
         }
+
+        // A3：只在"确实在放大"时裁剪才有意义（放大目标才可能超出屏幕）。
+        // 判据（可见占比 / 最小边长）在 SuperRes.cropForVisible，纯函数有单测。
+        val crop = if (gain > 1.02f && visible != null &&
+            SuperRes.cropForVisible(sw, sh, visible.width(), visible.height())
+        ) visible else null
 
         // GPU 档：先试 AI 超分，失败就落到 CPU 的增强档（而不是直接放弃）
         if (SuperRes.isGpuLevel(level)) {
-            val gpu = runCatching { enhanceGpu(ctx, src, gain, cap) }.getOrNull()
+            val gpu = runCatching { enhanceGpu(ctx, src, gain, cap, crop) }.getOrNull()
             if (gpu != null) return gpu
             android.util.Log.i("SuperRes", "GPU 超分不可用，回落 CPU 增强档")
-            return enhanceCpu(src, SuperRes.LEVEL_ENHANCE, gain, cap)
+            return enhanceCpu(src, SuperRes.LEVEL_ENHANCE, gain, cap, crop).copy(gpuFallback = true)
         }
-        return enhanceCpu(src, level, gain, cap)
+        return enhanceCpu(src, level, gain, cap, crop)
     }
 
     /**
@@ -106,53 +137,92 @@ object SuperResRenderer {
      * 第二轮 4× 会到 1790 万像素超上限 → 把两轮结果**一起丢掉**，改走 CPU 锐化。
      * 用户看到的是"开了 AI 超分却明显不如预期"，日志还会说"GPU 超分不可用"（误导）。
      * 现在：2× 的结果留着（绘制时再放大 1.14×，几乎无损），只有"第一轮就超上限"才回落。
+     *
+     * A3（2026-10-16）：[crop] 非空时先把源图裁到可见矩形再跑 CNN ——
+     * 400×600 捏到 3.2× 时，整幅 4× 的 62 MB 峰值里约 2/3 在屏幕外，裁完只要 ~1/4。
      */
     private fun enhanceGpu(
         ctx: android.content.Context,
         src: Bitmap,
         gain: Float,
         cap: Int,
+        crop: android.graphics.Rect?,
     ): Enhanced? {
         if (!Anime4kUpscaler.isAvailable(ctx)) return null
+        val work = if (crop != null) {
+            runCatching { Bitmap.createBitmap(src, crop.left, crop.top, crop.width(), crop.height()) }
+                .getOrNull() ?: return null
+        } else src
         val target = minOf(gain, SuperRes.MAX_UPSCALE)
-        var cur: Bitmap = src
+        var cur: Bitmap = work
         var scale = 1f
         while (SuperRes.gpuWantsAnotherRound(scale, target, cur.width, cur.height, cap)) {
-            val next = Anime4kUpscaler.upscale2x(ctx, cur) ?: return null
-            if (cur !== src) cur.recycle()
+            // ★ 2026-10-11：失败时必须先回收上一轮的中间位图再返回。
+            //   原来写的是 `?: return null` 直接跳走，漏掉了下面那句 `cur.recycle()` ——
+            //   而 `cur` 此时可能是**上一轮成功算出来的 2× 位图**（不是 `src`）。
+            //   超分是逐轮 2× 放大的，这种中间位图尺寸/内存都不小，在"大页面 + 慢 GPU"
+            //   （第一轮成功、第二轮超时）的场景下会一轮一轮攒着不释放。
+            val next = Anime4kUpscaler.upscale2x(ctx, cur) ?: run {
+                if (cur !== work) runCatching { cur.recycle() }
+                if (work !== src) runCatching { work.recycle() }
+                return null
+            }
+            if (cur !== work) cur.recycle()
             cur = next
             scale *= 2f
         }
-        return if (cur === src) null else {
+        return if (cur === work) {
+            // 一轮都没跑（倍率门槛已在提交前判过；到这里说明 cap 卡住第一轮）
+            if (work !== src) runCatching { work.recycle() }
+            null
+        } else {
             android.util.Log.i(
                 "SuperRes",
-                "GPU 超分: ${src.width}x${src.height} -> ${cur.width}x${cur.height} (x$scale)"
+                "GPU 超分: ${work.width}x${work.height} -> ${cur.width}x${cur.height} (x$scale)" +
+                    if (crop != null) " [A3 裁剪 ${crop.width()}x${crop.height()}@${crop.left},${crop.top}]" else ""
             )
-            Enhanced(cur, scale)
+            Enhanced(
+                bitmap = cur, scale = scale,
+                appliedLevel = SuperRes.LEVEL_GPU,
+                cropX = crop?.left ?: 0, cropY = crop?.top ?: 0,
+            )
         }
     }
 
-    /** CPU 路径：先重采样到显示分辨率，再锐化。 */
-    private fun enhanceCpu(src: Bitmap, level: Int, gain: Float, cap: Int): Enhanced {
+    /** CPU 路径：先重采样到显示分辨率，再锐化。A3 裁剪语义同 [enhanceGpu]。 */
+    private fun enhanceCpu(
+        src: Bitmap, level: Int, gain: Float, cap: Int,
+        crop: android.graphics.Rect?,
+    ): Enhanced {
         return try {
-            val k = SuperRes.upscaleFor(src.width, src.height, gain, cap)
-            val dw = (src.width * k).toInt().coerceAtLeast(1)
-            val dh = (src.height * k).toInt().coerceAtLeast(1)
+            val work = if (crop != null) {
+                runCatching { Bitmap.createBitmap(src, crop.left, crop.top, crop.width(), crop.height()) }
+                    .getOrNull() ?: return untouched(src)
+            } else src
+            val k = SuperRes.upscaleFor(work.width, work.height, gain, cap)
+            val dw = (work.width * k).toInt().coerceAtLeast(1)
+            val dh = (work.height * k).toInt().coerceAtLeast(1)
 
-            var px = IntArray(src.width * src.height)
-            src.getPixels(px, 0, src.width, 0, 0, src.width, src.height)
+            var px = IntArray(work.width * work.height)
+            work.getPixels(px, 0, work.width, 0, 0, work.width, work.height)
 
             if (k > 1f) {
-                px = Resample.resize(px, src.width, src.height, dw, dh)
+                px = Resample.resize(px, work.width, work.height, dw, dh)
             }
 
-            if (!SuperResFilter.enhanceInPlace(px, dw, dh, level)) {
-                return if (k > 1f) Enhanced(toBitmap(px, dw, dh), k) else Enhanced(src, 1f)
+            val didEnhance = SuperResFilter.enhanceInPlace(px, dw, dh, level)
+            if (!didEnhance && k <= 1.02f) {
+                // 既没放大也没锐化 → 与旧行为一致：原样返回**同一个对象**
+                // （ZoomImageView 用 `r !== src` 判断要不要采用；返回新对象会被当成"算过了"）
+                if (work !== src) runCatching { work.recycle() }
+                return untouched(src)
             }
-            Enhanced(toBitmap(px, dw, dh), k)
+            val out = toBitmap(px, dw, dh)
+            if (work !== src) runCatching { work.recycle() }
+            Enhanced(out, k, level, cropX = crop?.left ?: 0, cropY = crop?.top ?: 0)
         } catch (t: Throwable) {
             android.util.Log.w("SuperRes", "增强失败，退回原图: ${t.message}")
-            Enhanced(src, 1f)
+            untouched(src)
         }
     }
 

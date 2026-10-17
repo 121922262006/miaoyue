@@ -16,6 +16,19 @@ object Json {
         null
     }
 
+    /**
+     * 解码一个 **JSON 对象文本** 为 `Map`。
+     *
+     * 存在的意义是把"`decode` 对 JSON object 一定返回 `LinkedHashMap<String, Any?>`"
+     * 这条不变量**收在一个地方**，调用方不必再写 `as? Map<String, Any?>`
+     * （那样每个调用点都会产生一条 `Unchecked cast` 警告，且**每处都要自己记得判空**）。
+     *
+     * 不变量依据见本文件 [fromJsonOrg]：`JSONObject` 分支构造的就是
+     * `LinkedHashMap<String, Any?>`。非对象（数组/标量）或解析失败 → 返回 null。
+     */
+    @Suppress("UNCHECKED_CAST")
+    fun decodeMap(text: String): Map<String, Any?>? = decode(text) as? Map<String, Any?>
+
     private fun fromJsonOrg(v: Any?): Any? = when (v) {
         null, JSONObject.NULL -> null
         is JSONObject -> {

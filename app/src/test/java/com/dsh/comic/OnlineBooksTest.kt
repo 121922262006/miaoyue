@@ -89,4 +89,40 @@ class OnlineBooksTest {
     fun keyIsStableAcrossSourceAndUrl() {
         assertEquals("s1|http://a/b", OnlineBooks.Item.keyOf("s1", "http://a/b"))
     }
+
+    // ---------- 智能调度 selectSmart（P1-4） ----------
+
+    private val d = 24L * 60 * 60 * 1000
+    private val hh = 60L * 60 * 1000
+
+    @Test
+    fun smartSkipsBooksNotYetDue() {
+        val weekly = listOf(0L, 7 * d, 14 * d)   // 周更 → 预测 21d
+        val biweekly = listOf(0L, 14 * d, 28 * d) // 双周更 → 预测 42d
+        val due = item("到期", lastCheckAt = 20 * d, lastCount = 10).copy(updateLog = weekly)
+        val notYet = item("没到", lastCheckAt = 15 * d, lastCount = 10).copy(updateLog = biweekly)
+        val noHistory = item("没历史", lastCheckAt = 15 * d, lastCount = 10)
+        val picked = OnlineBooks.selectSmart(listOf(due, notYet, noHistory), 21 * d, 12 * hh)
+        // 到期 + 没历史都查；双周更的书预测在 42d、现在才 21d → 这轮不发请求
+        assertEquals(listOf("没历史", "到期"), picked.map { it.title })
+    }
+
+    @Test
+    fun smartStillRespectsFloorAndCap() {
+        val log = listOf(0L, d, 2 * d) // 日更 → 预测 3d
+        // 预测到点了，但 1 小时前刚查过 → 地板（12h）拦住
+        val justChecked = item("刚查过", lastCheckAt = 3 * d - hh, lastCount = 5).copy(updateLog = log)
+        assertTrue(OnlineBooks.selectSmart(listOf(justChecked), 3 * d, 12 * hh).isEmpty())
+
+        // 单轮上限仍然生效
+        val many = (1..30).map { item("书$it", 0L).copy(updateLog = log) }
+        assertEquals(OnlineBooks.MAX_PER_RUN, OnlineBooks.selectSmart(many, 10 * d, 12 * hh).size)
+    }
+
+    @Test
+    fun smartFallsBackWithoutHistory() {
+        // 从没检查过（lastCheckAt=0）且没有历史：必查（记基线）
+        val fresh = item("新书", 0L)
+        assertEquals(listOf("新书"), OnlineBooks.selectSmart(listOf(fresh), 10 * d, 12 * hh).map { it.title })
+    }
 }

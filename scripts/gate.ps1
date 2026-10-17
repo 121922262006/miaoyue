@@ -44,7 +44,7 @@ $gradle = 'C:\Java\gradle-8.7\bin\gradle.bat'
 # 用守护进程（不加 --no-daemon）：门禁会在每次提交时跑，冷启动 60s 太痛
 # ⚠ 必须显式声明 [string[]]：PowerShell 会把 `if` 输出的**单元素数组塌缩成字符串**，
 #   而 `@tasks` 展开字符串时会按**字符**拆开 → Gradle 收到 "t"（报 "Task 't' is ambiguous"）。
-[string[]]$tasks = if ($Full) { @('testDebugUnitTest', 'assembleDebug') } else { @('testDebugUnitTest') }
+[string[]]$tasks = if ($Full) { @('testDebugUnitTest', 'tlsIntegrationTest', 'assembleDebug') } else { @('testDebugUnitTest', 'tlsIntegrationTest') }
 # ⚠ 三个坑（都实测过）：
 #   1. 输出必须重定向到**文件**，不能用 `| Tee-Object`：无 TTY 时管道会让 Gradle 卡住不动；
 #   2. 必须 `--console=plain`，否则它按富终端渲染，在 hook 环境里同样会挂；
@@ -71,13 +71,21 @@ if (Test-Path $log) { $out += Get-Content $log }
 if (Test-Path $errLog) { $out += Get-Content $errLog }
 
 # 单测统计（给一句人能看懂的结论，而不是让作者翻 Gradle 日志）
-$results = Join-Path $root 'app\build\test-results\testDebugUnitTest'
+# 两个任务各写各的结果目录：主单测 + 隔离的真 TLS 集成测试（独立 JVM）
 $total = 0; $fail = 0
-if (Test-Path $results) {
-    Get-ChildItem $results -Filter '*.xml' | ForEach-Object {
-        [xml]$x = Get-Content $_.FullName -Encoding UTF8
-        $total += [int]$x.testsuite.tests
-        $fail += [int]$x.testsuite.failures + [int]$x.testsuite.errors
+$resultDirs = @(
+    (Join-Path $root 'app\build\test-results\testDebugUnitTest'),
+    (Join-Path $root 'app\build\test-results\tlsIntegrationTest')
+)
+foreach ($dir in $resultDirs) {
+    if (-not (Test-Path $dir)) { continue }
+    Get-ChildItem $dir -Filter '*.xml' | ForEach-Object {
+        # 不用 [xml] 强转：个别文件编码会让它抛，用正则抓计数更稳
+        $c = Get-Content $_.FullName -Raw -Encoding UTF8
+        if ($c -match 'tests="(\d+)"[^>]*failures="(\d+)"[^>]*errors="(\d+)"') {
+            $total += [int]$Matches[1]
+            $fail += [int]$Matches[2] + [int]$Matches[3]
+        }
     }
 }
 

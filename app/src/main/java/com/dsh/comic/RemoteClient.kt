@@ -144,42 +144,9 @@ object RemoteClient {
      * 把底层异常翻译成用户看得懂的话。
      * 2026-10-09：细分「连接超时」与「读取超时」——前者多半是地址/网络不通，
      * 后者是服务器活着但不回应（网盘限速、目录太大、服务假死），给的建议完全不同。
+     * 2026-10-11：实现抽到 [NetErrors]（纯函数，可单测），并细分证书错误。
      */
-    private fun friendly(e: Exception): String {
-        val m = e.message ?: ""
-        return when {
-            // ---- 先按异常类型分流（比抠 message 更可靠）----
-            e is java.net.SocketTimeoutException -> {
-                if (m.contains("connect", true) || m.contains("connect timed out", true))
-                    "连接超时：连不上服务器，检查地址与网络（可能不在同一局域网）"
-                else
-                    "读取超时：服务器没在 20 秒内响应，可能是网盘限速或服务假死，稍后重试"
-            }
-            e is java.net.UnknownHostException ->
-                "域名解析失败：${e.message ?: ""}，检查地址拼写或本机 DNS"
-            e is java.net.ConnectException ->
-                "连不上服务器：${e.message ?: ""}（服务没开？端口不对？）"
-            e is java.net.NoRouteToHostException ->
-                "网络不可达：检查 Wi-Fi / 数据网络是否正常"
-            e is javax.net.ssl.SSLException ->
-                "HTTPS 证书有问题：${e.message ?: ""}（自建服务可改用 http://）"
-            e is java.io.InterruptedIOException ->
-                "网络中断（已自动重试 3 次都不通）"
-
-            // ---- 再按 HTTP 状态码 ----
-            m.contains("401") -> "需要账号密码（认证失败）"
-            m.contains("403") -> "服务器拒绝访问（可能没开 WebDAV 权限）"
-            m.contains("404") -> "路径不存在"
-            m.contains("405") -> "这个地址不支持 WebDAV，试试改成「HTTP 目录」类型"
-            m.contains("500") || m.contains("502") || m.contains("503") ->
-                "服务器出错了（${m.take(40)}），已自动重试仍失败，稍后再试"
-
-            // ---- 兜底 ----
-            m.contains("timeout", true) -> "请求超时，检查网络或服务器地址"
-            m.isNotEmpty() -> m
-            else -> e.javaClass.simpleName
-        }
-    }
+    private fun friendly(e: Exception): String = NetErrors.friendly(e)
 
     private fun joinUrl(base: String, path: String): String {
         if (path.isEmpty()) return base

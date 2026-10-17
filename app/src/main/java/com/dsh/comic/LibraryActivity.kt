@@ -9,6 +9,8 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
+import com.dsh.comic.source.Book
+import com.dsh.comic.source.ComicSource
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.GridLayoutManager
@@ -59,9 +61,22 @@ class LibraryActivity : AppCompatActivity() {
     var discCat = "全部"
     var discQuery = ""
 
+    // ---- 发现页「搜漫画」（用已导入的书源跨源搜索）----
+    // 状态挂在 Activity 上而不是 Pages 的闭包里：切 tab 会重建发现页，
+    // 状态若只在闭包里，用户"搜完切走再切回来"结果就没了。
+    /** 上次搜索的关键词（重进发现页要回填输入框）。 */
+    var comicQuery = ""
+    /** 搜索结果（书源 + 书）。搜索是异步的，结果到了再刷新列表。 */
+    var comicResults: List<Pair<ComicSource, Book>> = emptyList()
+    /** 是否正在搜索（决定是否显示"搜索中…"）。 */
+    var comicSearching = false
+
     // ---- 多选 / 批量：来源与漫画共用一条操作条（逻辑已抽到 ShelfBatch）----
     lateinit var batch: ShelfBatch
         private set
+
+    // ---- 导入子系统（扫本机 / 扫文件夹 / 皮皮喵 / 一键离线缓存正文）----
+    private lateinit var imports: ImportController
     /** 兼容旧的外部调用点（Pages.kt 等）：语义不变 */
     val selectMode: Boolean get() = batch.selectMode
     val batchMode: Int get() = batch.mode
@@ -72,6 +87,8 @@ class LibraryActivity : AppCompatActivity() {
 
     // ---- 书架搜索 / 合集筛选（2026-10-09 P1）----
     private var searchQuery: String = ""
+    /** 冷启动时只尝试弹一次 PIN；取消后留在普通书架，不反复打扰。 */
+    private var privatePromptShown = false
 
     /** 当前选中的合集；空串 = 不按合集过滤 */
     private var shelfCollection: String = ""
@@ -103,7 +120,12 @@ class LibraryActivity : AppCompatActivity() {
             }
             val ok = withContext(Dispatchers.IO) {
                 runCatching {
-                    contentResolver.openOutputStream(uri)?.use { it.write(text.toByteArray(Charsets.UTF_8)) }
+                    // ★ 2026-10-11：`openOutputStream` 允许返回 null（provider 不可写 / 目标被回收）。
+                    //   原来写成 `openOutputStream(uri)?.use { ... }` 后面无条件 `true`，
+                    //   流是 null 时整行被跳过、照样返回 true → 弹「备份已保存」，
+                    //   而磁盘上什么都没有。备份是"最后一根救命稻草"，不能假成功。
+                    val os = contentResolver.openOutputStream(uri) ?: return@runCatching false
+                    os.use { it.write(text.toByteArray(Charsets.UTF_8)) }
                     true
                 }.getOrDefault(false)
             }
@@ -200,10 +222,14 @@ class LibraryActivity : AppCompatActivity() {
                 Feedback.err(this@LibraryActivity, "恢复失败：文件不是喵阅备份或版本不兼容", 24)
             } else {
                 refreshShelf()
+                // 锁定态下不报"恢复了几本离线副本"的数字：恢复的索引里可能含私密书副本
+                val idxLine = if (PrivateShelfLock.isUnlocked())
+                    "离线副本 ${res.index} 本（只恢复文件还在的）"
+                else "离线副本：已恢复（只恢复文件还在的）"
                 android.app.AlertDialog.Builder(this@LibraryActivity)
                     .setTitle("恢复完成")
                     .setMessage(
-                        "书源 ${res.sources} 个\n订阅 ${res.subs} 条\n离线副本 ${res.index} 本（只恢复文件还在的）\n偏好 ${res.prefs} 项\n\n" +
+                        "书源 ${res.sources} 个\n订阅 ${res.subs} 条\n$idxLine\n偏好 ${res.prefs} 项\n\n" +
                             "重启一次 App 让阅读设置完全生效。"
                     )
                     .setPositiveButton("知道了", null)
@@ -235,7 +261,31 @@ class LibraryActivity : AppCompatActivity() {
 
     /** 「导入漫画文件」：把整个文件夹里的漫画一次性收进喵阅自己的书库 */
     private val pickImport = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-        if (uri != null) importFolder(uri)
+        if (uri != null) imports.importFolder(uri)
+    }
+
+    // ---- 导出 CBZ（P1-9）----
+    // 单本走 CreateDocument（用户自己命名/选位置）；批量走 OpenDocumentTree（选一个目录，逐本落文件）。
+    private var pendingCbzComic: Comic? = null
+    private var pendingExportList: List<Comic> = emptyList()
+
+    private val createCbz = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("application/vnd.comicbook+zip")
+    ) { uri ->
+        val c = pendingCbzComic
+        pendingCbzComic = null
+        if (uri != null && c != null) exportCbzOne(c, uri)
+    }
+
+    private val pickExportDir = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        val list = pendingExportList
+        pendingExportList = emptyList()
+        if (uri != null && list.isNotEmpty()) {
+            runCatching {
+                contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+            }
+            exportCbzBatch(list, uri)
+        }
     }
 
     private val pickTree = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
@@ -313,7 +363,9 @@ class LibraryActivity : AppCompatActivity() {
             },
             selecting = { batchMode == MODE_COMIC },
             selectedKeys = { selectedComics },
-            titleOf = { c -> ShelfMeta.get(this, c.key).title.ifEmpty { c.title } }
+            titleOf = { c -> ShelfMeta.get(this, c.key).title.ifEmpty { c.title } },
+            privateOf = { c -> ShelfMeta.isPrivate(this, c.key) },
+            queryOf = { searchQuery },
         )
         grid.layoutManager = GridLayoutManager(this, Prefs.spanCount(this))
         grid.adapter = adapter
@@ -367,6 +419,7 @@ class LibraryActivity : AppCompatActivity() {
         batchE = findViewById(R.id.batch_e)
         batchCancel = findViewById(R.id.batch_cancel)
         setupBatch()
+        setupImports()
         // 全局下载队列：挂上 applicationContext + 生命周期作用域，跨页面持续跑
         DownloadQueue.attach(this)
         // 跨设备进度同步（P2-⑯）：启动时静默同步一次。
@@ -483,6 +536,11 @@ class LibraryActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        if (!privatePromptShown && PrivateShelfLock.isConfigured(this)) {
+            privatePromptShown = true
+            if (!PrivateShelfLock.isUnlocked()) requestPrivateUnlock()
+        }
+        // 后台 UI_HIDDEN 时进程解锁态已清空；回来刷新书架，先把私密书从显示/搜索/计数中移走。
         if (tab == TAB_SHELF && all.isNotEmpty()) applyFilter()
     }
 
@@ -534,6 +592,7 @@ class LibraryActivity : AppCompatActivity() {
     /** 供 Pages 调用 */
     fun refreshShelf() {
         rebuildCollectionRow()
+        rebuildSearchChips()
         applyFilter()
     }
     fun refreshHeader() = updateContinueHint()
@@ -574,7 +633,10 @@ class LibraryActivity : AppCompatActivity() {
     /** 建立批量子系统并与操作条控件、书架侧能力对接。onCreate 里调用一次。 */
     private fun setupBatch() {
         batch = ShelfBatch(this, lifecycleScope, object : ShelfBatch.Host {
-            override fun visibleComics(): List<Comic> = all
+            // ★ 2026-10-11：这里必须返回**筛选后**的列表（visibleList，applyFilter 里算好的）。
+            //   原来返回的是全库 `all`，于是搜索/合集/「未读」过滤后点「全选」，
+            //   选中数会大于屏幕上的数量，接着的「删缓存」会动到用户看不见的书。
+            override fun visibleComics(): List<Comic> = visibleList
             override fun discoverUrls(): List<String> = discoverList().map { it.url }
             override fun mergeLibrary() = this@LibraryActivity.mergeLibrary(scannedComics)
             override fun applyFilter() = this@LibraryActivity.applyFilter()
@@ -585,6 +647,8 @@ class LibraryActivity : AppCompatActivity() {
                 this@LibraryActivity.assignCollection(keys)
             override fun scrapeComics(keys: Collection<String>) =
                 this@LibraryActivity.scrapeComics(keys.toList())
+            override fun moreComics(keys: Collection<String>) =
+                this@LibraryActivity.showComicBatchMore(keys.toList())
             override fun toastOk(msg: String) = this@LibraryActivity.toastOk(msg)
             override fun toastErr(msg: String) = this@LibraryActivity.toastErr(msg)
             override fun warn(msg: String) = warn78(msg)
@@ -594,6 +658,21 @@ class LibraryActivity : AppCompatActivity() {
         batch.bindBar(batchBar, batchCount, batchAll, batchA, batchB, batchC, batchD, batchE, batchCancel)
     }
 
+    /** 建立导入子系统并与书架侧的刷新能力对接。onCreate 里调用一次。 */
+    private fun setupImports() {
+        imports = ImportController(this, lifecycleScope, object : ImportController.Host {
+            override fun mergeLibrary() = this@LibraryActivity.mergeLibrary(scannedComics)
+            override fun applyFilter() = this@LibraryActivity.applyFilter()
+            override fun applySpan() = this@LibraryActivity.applySpan()
+            override fun toastOk(msg: String) = this@LibraryActivity.toastOk(msg)
+            override fun toastErr(msg: String) = this@LibraryActivity.toastErr(msg)
+            override fun warn(msg: String) = warn78(msg)
+            override fun info(msg: String) = Feedback.info(this@LibraryActivity, msg, bottomMarginDp = 78)
+            override fun onCacheTab(): Boolean = tab == TAB_CACHE
+            override fun rebuildCachePage() = Pages.buildCache(this@LibraryActivity, pageBox)
+        })
+    }
+
     fun enterSelect(url: String? = null) = batch.enterSource(url)
     fun enterComicSelect(key: String? = null) = batch.enterComic(key)
     fun exitSelect() = batch.exit()
@@ -601,12 +680,152 @@ class LibraryActivity : AppCompatActivity() {
     fun toggleComicSelect(key: String) = batch.toggleComic(key)
     fun selectAllVisible() = batch.selectAllVisible()
 
+    /**
+     * 多选操作条「更多」：低频书籍动作集中在这里，避免按钮继续挤窄。
+     * 标私密前必须已经设置 PIN，避免用户点了隐藏后没有任何解锁方法。
+     */
+    private fun showComicBatchMore(keys: List<String>) {
+        if (keys.isEmpty()) {
+            Feedback.warn(this, "先选择至少一本漫画", 78)
+            return
+        }
+        val privateCount = keys.count { ShelfMeta.isPrivate(this, it) }
+        val willHide = privateCount < keys.size     // 混合状态统一为全私密；全私密则全解除
+        val privacyLabel = if (willHide) "移入私密库" else "移出私密库"
+        val actions = arrayOf(privacyLabel, "刮削元数据", "导出为 CBZ（批量）")
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("已选 ${keys.size} 本")
+            .setItems(actions) { _, which ->
+                when (which) {
+                    0 -> {
+                        if (willHide && !PrivateShelfLock.isConfigured(this)) {
+                            androidx.appcompat.app.AlertDialog.Builder(this)
+                                .setTitle("先设置 PIN")
+                                .setMessage("私密书架需要 PIN 才能解锁。标记只隐藏书架条目，不加密漫画文件。")
+                                .setPositiveButton("设置 PIN") { _, _ -> managePrivacy() }
+                                .setNegativeButton("取消", null)
+                                .show()
+                        } else {
+                            ShelfMeta.setPrivate(this, keys, willHide)
+                            applyFilter()
+                            Feedback.ok(this, if (willHide) "已移入私密库" else "已移出私密库", 78)
+                            exitSelect()
+                        }
+                    }
+                    1 -> scrapeComics(keys)
+                    2 -> {
+                        // PDF 没有原始图片字节：先剔掉再问目录；全被剔光就直说
+                        val chosen = all.filter { it.key in keys && it.kind != Comic.Kind.PDF }
+                        if (chosen.isEmpty()) {
+                            toastErr("选中的都是 PDF，导出不了 CBZ")
+                        } else {
+                            pendingExportList = chosen
+                            pickExportDir.launch(null)
+                        }
+                    }
+                }
+            }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
+    /** 私密库设置入口：设置/修改 PIN、解锁、手动上锁。 */
+    fun managePrivacy() {
+        if (!PrivateShelfLock.isConfigured(this)) {
+            showSetPrivatePin(confirmChange = false) {
+                applyFilter()
+                Feedback.ok(this, "PIN 已设置；私密库现在已解锁", 78)
+            }
+            return
+        }
+        // ⚠ 不能用 setItems + setMessage：Android 的 AlertDialog 一旦设了 message，
+        //   items 列表会被整个丢掉——真机实测（2026-10-17 MuMu）只剩说明与「取消」，
+        //   「锁定私密库 / 修改 PIN」两个动作根本没渲染，用户因此**无法上锁**。
+        //   改成正/中/负三个按钮：说明文字与动作都在，而且同一个对话框就能完成全部操作。
+        val unlocked = PrivateShelfLock.isUnlocked()
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("私密库")
+            .setMessage("私密项仅从喵阅书架、搜索和统计中隐藏，不加密原漫画文件。App 进入后台后会自动上锁。")
+            .setPositiveButton(if (unlocked) "锁定私密库" else "解锁私密库") { _, _ ->
+                if (unlocked) {
+                    PrivateShelfLock.lock()
+                    applyFilter()
+                    Feedback.info(this, "私密库已锁定", 78)
+                } else {
+                    requestPrivateUnlock()
+                }
+            }
+            .setNeutralButton("修改 PIN") { _, _ ->
+                requestPin("输入当前 PIN") { currentPin ->
+                    if (!PrivateShelfLock.verifyAndUnlock(this, currentPin)) {
+                        Feedback.err(this, "PIN 不正确", 78)
+                        return@requestPin
+                    }
+                    showSetPrivatePin(confirmChange = true) {
+                        applyFilter()
+                        Feedback.ok(this, "PIN 已更新", 78)
+                    }
+                }
+            }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
+    private fun requestPrivateUnlock() {
+        requestPin("解锁私密库") { pin ->
+            if (PrivateShelfLock.verifyAndUnlock(this, pin)) {
+                applyFilter()
+                Feedback.ok(this, "私密库已解锁", 78)
+            } else {
+                Feedback.err(this, "PIN 不正确；私密项仍保持隐藏", 78)
+            }
+        }
+    }
+
+    private fun requestPin(title: String, onSubmit: (String) -> Unit) {
+        val input = android.widget.EditText(this).apply {
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or
+                android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD
+            hint = "4–12 位数字"
+        }
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle(title)
+            .setView(input)
+            .setPositiveButton("确认") { _, _ -> onSubmit(input.text.toString()) }
+            .setNegativeButton("暂不解锁", null)
+            .show()
+    }
+
+    private fun showSetPrivatePin(confirmChange: Boolean, onDone: () -> Unit) {
+        requestPin(if (confirmChange) "输入新 PIN" else "设置 PIN") { first ->
+            if (!PrivateShelfLock.validPin(first)) {
+                Feedback.err(this, "PIN 必须是 4–12 位数字", 78)
+                return@requestPin
+            }
+            requestPin("再输入一次确认") { second ->
+                if (first != second) {
+                    Feedback.err(this, "两次 PIN 不一致", 78)
+                    return@requestPin
+                }
+                if (!PrivateShelfLock.setPin(this, first)) {
+                    Feedback.err(this, "PIN 设置失败", 78)
+                    return@requestPin
+                }
+                onDone()
+            }
+        }
+    }
+
+    private fun shelfTotalVisible(): Int =
+        if (PrivateShelfLock.isUnlocked()) all.size
+        else all.count { !ShelfMeta.isPrivate(this, it.key) }
+
     private fun doSwapSource(tree: Uri) {
-        batch.doSwapSource(tree) { askSwitchRoot(tree, 0) }
+        batch.doSwapSource(tree) { askSwitchRoot(tree) }
     }
 
     /** 换源之后，问一句要不要把书架目录也切过去 */
-    private fun askSwitchRoot(tree: Uri, count: Int) {
+    private fun askSwitchRoot(tree: Uri) {
         if (Prefs.treeUri(this) == tree) return
         android.app.AlertDialog.Builder(this)
             .setTitle("要切换书架目录吗？")
@@ -625,347 +844,19 @@ class LibraryActivity : AppCompatActivity() {
     /** 弹系统文件选择器挑 OPML */
     fun importOpml() = pickOpml.launch(arrayOf("*/*"))
 
-    // ================= 批量导入 =================
+    // ================= 批量导入（实现已抽到 ImportController）=================
 
     /** 从设置页调用：选一个文件夹，把里面所有漫画收进喵阅书库 */
-    fun importFolderPick() {
-        Feedback.info(this, "选一个装着漫画的文件夹，我会把它们收进喵阅", bottomMarginDp = 78)
-        pickImport.launch(null)
-    }
+    fun importFolderPick() = pickImport.launch(null)
 
-    // ================= 扫描手机上的漫画（迅雷下载 / SD 卡）=================
+    /** 扫描本机下载目录 / SD 卡（设置页入口） */
+    fun scanDeviceForComics() = imports.scanDevice()
 
-    /** 直接按路径扫常见下载目录与外插 SD 卡，不用让用户去 SAF 里一个个翻 */
-    fun scanDeviceForComics() {
-        if (android.os.Build.VERSION.SDK_INT >= 30 &&
-            !android.os.Environment.isExternalStorageManager()
-        ) {
-            android.app.AlertDialog.Builder(this)
-                .setTitle("需要「所有文件访问」权限")
-                .setMessage(
-                    "扫描迅雷下载目录、外插 SD 卡这类位置需要这个权限。\n\n" +
-                        "这是本机文件读取权限；喵阅 不会联网，也不会去任何网站抓内容。"
-                )
-                .setPositiveButton("去授权") { _, _ ->
-                    runCatching {
-                        startActivity(
-                            android.content.Intent(
-                                android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
-                                Uri.parse("package:$packageName")
-                            )
-                        )
-                    }
-                }
-                .setNegativeButton("取消", null)
-                .show()
-            return
-        }
+    /** 从皮皮喵导入（设置页入口） */
+    fun importFromPpcat() = imports.importFromPpcat()
 
-        val loader = Feedback.loading(this, "正在扫描下载目录和存储卡…")
-        lifecycleScope.launch {
-            val found = withContext(Dispatchers.IO) {
-                DeviceScanner.scan { msg -> runOnUiThread { loader.setText(msg) } }
-            }
-            loader.dismiss()
-            if (found.isEmpty()) {
-                android.app.AlertDialog.Builder(this@LibraryActivity)
-                    .setTitle("没找到漫画文件")
-                    .setMessage(
-                        "扫过这些位置：\n" +
-                            DeviceScanner.roots().joinToString("\n") { it.absolutePath } +
-                            "\n\n支持 .cbz / .zip / .cbr / .rar / .pdf，或者一个直接装着图片的文件夹。"
-                    )
-                    .setPositiveButton("知道了", null)
-                    .show()
-                return@launch
-            }
-            val known = ComicCache.list(this@LibraryActivity).map { it.originUri }.toSet()
-            val labels = found.map { f ->
-                buildString {
-                    append(f.title)
-                    append("   ")
-                    append(if (f.kind == Comic.Kind.FOLDER) "${f.pageCount} 张图" else Pages.fmt(f.bytes))
-                    append("   ")
-                    append(f.file.parentFile?.absolutePath?.removePrefix("/sdcard/") ?: "")
-                    if (f.origin in known) append("   [已在库中]")
-                }
-            }.toTypedArray()
-            val checked = BooleanArray(found.size) { found[it].origin !in known }
-            android.app.AlertDialog.Builder(this@LibraryActivity)
-                .setTitle("找到 ${found.size} 本漫画")
-                .setMultiChoiceItems(labels, checked) { _, w, v -> checked[w] = v }
-                .setPositiveButton("收进喵阅") { _, _ ->
-                    val picked = found.filterIndexed { i, _ -> checked[i] }
-                    if (picked.isEmpty()) {
-                        Feedback.info(this@LibraryActivity, "没有选中任何一本", bottomMarginDp = 78)
-                        return@setPositiveButton
-                    }
-                    doLocalImport(picked)
-                }
-                .setNegativeButton("取消", null)
-                .show()
-        }
-    }
-
-    private fun doLocalImport(picked: List<DeviceScanner.Found>) {
-        val loader = Feedback.loading(this, "准备导入 ${picked.size} 本…")
-        lifecycleScope.launch {
-            var ok = 0
-            val failed = ArrayList<String>()
-            for ((i, f) in picked.withIndex()) {
-                val e = withContext(Dispatchers.IO) {
-                    runCatching {
-                        ComicCache.importLocal(this@LibraryActivity, f) { msg ->
-                            runOnUiThread { loader.setText("(${i + 1}/${picked.size})  $msg") }
-                        }
-                    }.getOrNull()
-                }
-                if (e == null) failed.add(f.title) else ok++
-            }
-            loader.dismiss()
-            mergeLibrary(scannedComics)
-            applyFilter()
-            if (ok > 0) toastOk("已收进喵阅 $ok 本") else toastErr("导入失败，文件可能不可读")
-            if (failed.isNotEmpty()) {
-                android.app.AlertDialog.Builder(this@LibraryActivity)
-                    .setTitle("这些没导进来")
-                    .setMessage(failed.take(20).joinToString("\n"))
-                    .setPositiveButton("知道了", null)
-                    .show()
-            }
-        }
-    }
-
-    // ================= 从皮皮喵导入 =================
-
-    /**
-     * 皮皮喵默认把漫画存在私有目录，其他 App 读不到；
-     * 但它「缓存管理 → 迁移数据到外部储存」会把内容搬到公共目录，那就可读了。
-     */
-    fun importFromPpcat() {
-        if (android.os.Build.VERSION.SDK_INT >= 30 &&
-            !android.os.Environment.isExternalStorageManager()
-        ) {
-            android.app.AlertDialog.Builder(this)
-                .setTitle("需要「所有文件访问」权限")
-                .setMessage(
-                    "皮皮喵把漫画搬到了公共目录，但 Android 11 起，\n" +
-                        "读取那个目录需要你手动授予「所有文件访问」。\n\n" +
-                        "这是本机文件读取权限，用来把漫画收进喵阅；\n" +
-                        "喵阅 不会联网、也不会去任何网站抓内容。"
-                )
-                .setPositiveButton("去授权") { _, _ ->
-                    runCatching {
-                        startActivity(
-                            android.content.Intent(
-                                android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
-                                Uri.parse("package:$packageName")
-                            )
-                        )
-                    }.onFailure {
-                        runCatching {
-                            startActivity(
-                                android.content.Intent(
-                                    android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION
-                                )
-                            )
-                        }
-                    }
-                }
-                .setNegativeButton("取消", null)
-                .show()
-            return
-        }
-
-        if (!PpcatImporter.available()) {
-            android.app.AlertDialog.Builder(this)
-                .setTitle("没找到皮皮喵的缓存目录")
-                .setMessage(
-                    "喵阅 找的是：\n${PpcatImporter.rootPath()}\n\n" +
-                        "请先在皮皮喵里操作一次：\n" +
-                        "设置 → 缓存管理 → 打开「外部储存位置」+ 点「迁移数据到外部储存」\n\n" +
-                        "搬完之后再回来点这里。"
-                )
-                .setPositiveButton("知道了", null)
-                .show()
-            return
-        }
-
-        val loader = Feedback.loading(this, "正在扫描皮皮喵缓存…")
-        lifecycleScope.launch {
-            val books = withContext(Dispatchers.IO) {
-                PpcatImporter.scan { msg -> runOnUiThread { loader.setText(msg) } }
-            }
-            loader.dismiss()
-            if (books.isEmpty()) {
-                android.app.AlertDialog.Builder(this@LibraryActivity)
-                    .setTitle("目录里还没有可导入的漫画")
-                    .setMessage(
-                        "找到了目录，但里面还没有完整的章节页面。\n\n" +
-                            "可能迁移还在进行中——皮皮喵搬完一本的时间取决于体积，\n" +
-                            "等一会儿再点一次试试。"
-                    )
-                    .setPositiveButton("知道了", null)
-                    .show()
-                return@launch
-            }
-            showPpcatPicker(books)
-        }
-    }
-
-    /** 列出可导入的书，让用户挑 */
-    private fun showPpcatPicker(books: List<PpcatImporter.Book>) {
-        val labels = books.map { b ->
-            val done = PpcatImporter.importedChapters(this, b)
-            buildString {
-                append(b.title)
-                append("   ")
-                append("${b.chapterCount} 章 / ${b.pageCount} 页 / ${Pages.fmt(b.bytes)}")
-                when {
-                    done == 0 -> {}
-                    done >= b.chapterCount -> append("   [已全部导入]")
-                    else -> append("   [已导入 $done 章]")
-                }
-            }
-        }.toTypedArray()
-        // 已全部导入的默认不勾；有增量的默认勾上，一键补齐
-        val checked = BooleanArray(books.size) {
-            PpcatImporter.importedChapters(this, books[it]) < books[it].chapterCount
-        }
-
-        android.app.AlertDialog.Builder(this)
-            .setTitle("从皮皮猫导入（${books.size} 本）")
-            .setMultiChoiceItems(labels, checked) { _, which, isChecked -> checked[which] = isChecked }
-            .setPositiveButton("导入") { _, _ ->
-                val picked = books.filterIndexed { i, _ -> checked[i] }
-                if (picked.isEmpty()) {
-                    Feedback.info(this, "没有选中任何一本", bottomMarginDp = 78)
-                    return@setPositiveButton
-                }
-                doPpcatImport(picked)
-            }
-            .setNegativeButton("取消", null)
-            .show()
-    }
-
-    private fun doPpcatImport(picked: List<PpcatImporter.Book>) {
-        val clean = Prefs.ppcatClean(this)
-        val loader = Feedback.loading(this, "准备导入 ${picked.size} 本…")
-        lifecycleScope.launch {
-            var ok = 0
-            var upToDate = 0
-            var addedPages = 0
-            var freed = 0L
-            val failed = ArrayList<String>()
-
-            for ((i, b) in picked.withIndex()) {
-                val res = withContext(Dispatchers.IO) {
-                    runCatching {
-                        val r = PpcatImporter.import(this@LibraryActivity, b) { msg ->
-                            runOnUiThread { loader.setText("(${i + 1}/${picked.size})  $msg") }
-                        }
-                        if (r.entry != null && clean) {
-                            freed += PpcatImporter.cleanSources(this@LibraryActivity, b) { msg ->
-                                runOnUiThread { loader.setText("(${i + 1}/${picked.size})  $msg") }
-                            }
-                        }
-                        r
-                    }.getOrNull()
-                }
-                when {
-                    res == null -> failed.add(b.title)
-                    res.entry == null -> failed.add(b.title)
-                    res.upToDate -> { upToDate++; ok++ }
-                    else -> { ok++; addedPages += res.addedPages }
-                }
-            }
-
-            loader.dismiss()
-            mergeLibrary(scannedComics)
-            applyFilter()
-
-            val msg = buildString {
-                append("导入完成：$ok 本")
-                if (addedPages > 0) append("，新增 $addedPages 页")
-                if (upToDate > 0) append("，$upToDate 本已是最新")
-                if (freed > 0) append("，清理源缓存释放 ${Pages.fmt(freed)}")
-            }
-            if (ok > 0) toastOk(msg) else toastErr("导入失败，页面可能还没迁移完")
-
-            if (failed.isNotEmpty()) {
-                android.app.AlertDialog.Builder(this@LibraryActivity)
-                    .setTitle("这些没导进来")
-                    .setMessage(failed.take(20).joinToString("\n"))
-                    .setPositiveButton("知道了", null)
-                    .show()
-            }
-        }
-    }
-
-    private fun importFolder(tree: Uri) {
-        val loader = Feedback.loading(this, "正在扫描文件夹…")
-        lifecycleScope.launch {
-            val list = withContext(Dispatchers.IO) {
-                runCatching { LibraryScanner.scan(this@LibraryActivity, tree) }.getOrDefault(emptyList())
-            }
-            if (list.isEmpty()) {
-                loader.dismiss()
-                Feedback.warn(this@LibraryActivity, "这个文件夹里没找到漫画", bottomMarginDp = 78)
-                return@launch
-            }
-            var ok = 0
-            val failed = ArrayList<String>()
-            for ((i, c) in list.withIndex()) {
-                loader.setText("正在收进喵阅 ${i + 1}/${list.size}\n${c.title}")
-                val e = withContext(Dispatchers.IO) {
-                    runCatching { ComicCache.import(this@LibraryActivity, c) }.getOrNull()
-                }
-                if (e == null) failed.add(c.title) else ok++
-            }
-            loader.dismiss()
-            mergeLibrary(scannedComics)
-            applyFilter()
-            when {
-                ok > 0 && failed.isEmpty() -> toastOk("导入完成：$ok 本已收进喵阅")
-                ok > 0 -> Feedback.warn(this@LibraryActivity,
-                    "导入 $ok 本，${failed.size} 本失败（文件可能不可读）", bottomMarginDp = 78)
-                else -> toastErr("导入失败：文件可能已不可读")
-            }
-        }
-    }
-
-    /** 一键把全部已启用订阅源的文章正文存到本地 */
-    fun cacheAllOffline() {
-        val srcs = Prefs.enabledSources(this)
-        if (srcs.isEmpty()) { Feedback.warn(this, "没有启用的订阅源，先去「发现」加几个", bottomMarginDp = 78); return }
-        val loader = Feedback.loading(this, "正在离线缓存 ${srcs.size} 个源…")
-        lifecycleScope.launch {
-            var items = 0
-            var saved = 0
-            var failed = 0
-            for ((idx, s) in srcs.withIndex()) {
-                loader.setText("正在缓存 ${idx + 1}/${srcs.size}：${s.name}")
-                val r = withContext(Dispatchers.IO) {
-                    runCatching { FeedRepository.load(this@LibraryActivity, s.url, false) }.getOrNull()
-                }
-                if (r == null) { failed++; continue }
-                for (it in r.feed.items) {
-                    items++
-                    if (it.content.isNotBlank() &&
-                        ArticleCache.save(this@LibraryActivity, it.guid, it.content)
-                    ) saved++
-                }
-            }
-            loader.dismiss()
-            if (saved > 0) toastOk("离线缓存完成：新增 $saved 篇（扫描 $items 篇）")
-            else if (failed == srcs.size) toastErr("全部 ${srcs.size} 个源都抓取失败，检查网络")
-            else Feedback.info(this@LibraryActivity, "没有新内容可缓存（扫描 $items 篇）", bottomMarginDp = 78)
-            if (failed > 0 && failed < srcs.size) {
-                Feedback.warn(this@LibraryActivity, "有 $failed 个源没抓到，稍后再试", bottomMarginDp = 78)
-            }
-            if (tab == TAB_CACHE) Pages.buildCache(this@LibraryActivity, pageBox)
-        }
-    }
+    /** 一键把全部已启用订阅源的文章正文存到本地（设置页入口） */
+    fun cacheAllOffline() = imports.cacheAllOffline()
 
     private fun importOpml(uri: Uri) {
         val loader = Feedback.loading(this, "正在读取 OPML…")
@@ -1005,7 +896,38 @@ class LibraryActivity : AppCompatActivity() {
         (grid.layoutManager as? GridLayoutManager)?.spanCount = span
     }
 
-    fun progressCount(): Int = all.count { Prefs.lastPage(this, it.key) > 0 }
+    /** 有阅读位置的书数；锁定态下私密书不计入（设置页「清除进度」的报数口径）。 */
+    fun progressCount(): Int = all.count {
+        Prefs.lastPage(this, it.key) > 0 && !PrivateShelf.isHidden(this, it.key)
+    }
+
+    /**
+     * 「封面缓存」一行的摘要（锁定态口径，私密库审计 2026-10-17 残留②）。
+     *
+     * 张数若全量统计，锁定态会比可见书架多出来 —— 用户数一数书就知道"还有看不见的书"。
+     * 锁定态按**可见书 key** 反查磁盘封面（[CoverLoader.diskStatsFor]）；
+     * 解锁态照旧全量（口径同以前）。
+     */
+    fun coverCacheSummary(): String {
+        if (PrivateShelfLock.isUnlocked()) {
+            return "${CoverLoader.diskCount(this)} 张 · ${Fmt.bytes(CoverLoader.bytes(this))}"
+        }
+        val keys = all.filter { !PrivateShelf.isHidden(this, it.key) }.map { it.key }
+        val (n, b) = CoverLoader.diskStatsFor(this, keys)
+        return "$n 张 · ${Fmt.bytes(b)}"
+    }
+
+    /**
+     * 「清空封面缓存？」确认文案。锁定态不写张数（见 [coverCacheSummary]）。
+     *
+     * 清空动作本身两种状态都清**全部**：删封面是安全动作（会重新解码），
+     * 且对隐私更有利——没必要留"删不掉的隐藏封面"。
+     */
+    fun coverCacheClearPrompt(): String {
+        val head = if (PrivateShelfLock.isUnlocked()) "将删除 ${CoverLoader.diskCount(this)} 张已缓存的封面。"
+        else "将删除已缓存的全部封面。"
+        return head + "\n\n书架会重新解码封面（大库会慢一会儿）；源文件夹不在线时，这些封面暂时显示不出来。"
+    }
 
     fun emptyRow(box: LinearLayout, title: String, sub: String) {
         val card = UiKit.card(this)
@@ -1133,15 +1055,20 @@ class LibraryActivity : AppCompatActivity() {
         }
         all.clear()
         all.addAll(merged)
+        // ★ 2026-10-11：顺手同步一份可见列表。
+        //   setupBatch() 在 applyFilter() 之前调用，「全选」读的就是 visibleList ——
+        //   若这里不更新，mergeLibrary 之后但 applyFilter 之前那段时间点全选会是空的。
+        //   （正常流程紧接着就会 applyFilter，这里只是消掉那个时间窗）
+        visibleList = merged
     }
 
-    /** 书架条目长按菜单：缓存到本地 / 删除离线副本 / 打开 */
+    /** 书架条目长按菜单：缓存到本地 / 删除离线副本 / 导出 CBZ / 打开 */
     private fun showComicMenu(comic: Comic) {
         val isCached = comic.cached || ComicCache.contains(this, comic)
         val items = if (isCached)
-            arrayOf("打开", "删除离线副本", "取消")
+            arrayOf("打开", "删除离线副本", "导出为 CBZ", "取消")
         else
-            arrayOf("打开", "缓存到本地（离线可读）", "取消")
+            arrayOf("打开", "缓存到本地（离线可读）", "导出为 CBZ", "取消")
         android.app.AlertDialog.Builder(this)
             .setTitle(comic.title)
             .setItems(items) { _, which ->
@@ -1149,6 +1076,7 @@ class LibraryActivity : AppCompatActivity() {
                     which == 0 -> openReader(comic)
                     which == 1 && isCached -> removeOffline(comic)
                     which == 1 -> importComic(comic)
+                    which == 2 -> startExportCbz(comic)
                 }
             }
             .show()
@@ -1173,23 +1101,124 @@ class LibraryActivity : AppCompatActivity() {
     }
 
     private fun removeOffline(comic: Comic) {
-        val id = ComicCache.list(this).firstOrNull { it.originUri == comic.uri.toString() }?.id
-            ?: ComicCache.idOf(comic)
-        ComicCache.remove(this, id)
-        Feedback.info(this, "已删除离线副本（原文件夹不受影响）", bottomMarginDp = 78)
+        // ★ 2026-10-11：这里原来自己算 id（先按 originUri 找、找不到再 idOf(comic)），
+        //   但书架上的缓存书 comic.uri 是 `file://…/<md5>.cbz`，两种算法都**对不上**
+        //   索引里的 Entry.id（= idOf(来源 comic)）→ ComicCache.remove 静默返回，
+        //   书没删掉、提示却照样弹「已删除」。改用 removeFor（内部走 entryFor，
+        //   同时认来源 uri 和本地文件 uri），并**按真实结果给反馈**。
+        val removed = ComicCache.removeFor(this, comic)
+        if (removed) {
+            Feedback.info(this, "已删除离线副本（原文件夹不受影响）", bottomMarginDp = 78)
+        } else {
+            Feedback.warn(this, "没找到这本书的离线副本，可能已经被删过了", bottomMarginDp = 78)
+        }
         mergeLibrary(scannedComics)
         applyFilter()
+    }
+
+    // ================= 导出 CBZ（P1-9） =================
+
+    /** 单本导出入口：PDF 没有"原始页字节"，直接说清原因，别导出个打不开的包 */
+    private fun startExportCbz(comic: Comic) {
+        if (comic.kind == Comic.Kind.PDF) {
+            toastErr("PDF 不支持导出为 CBZ（它的页不是图片字节）")
+            return
+        }
+        pendingCbzComic = comic
+        createCbz.launch(CbzExport.fileName(comic.title))
+    }
+
+    private fun exportCbzOne(comic: Comic, uri: Uri) {
+        val loader = Feedback.loading(this, "正在导出《${comic.title}》…")
+        lifecycleScope.launch {
+            val err = withContext(Dispatchers.IO) {
+                runCatching {
+                    // R6：长书导出可能几十秒——报页级进度，别让用户看着静止的圈以为卡死
+                    writeCbz(comic, uri) { done, total ->
+                        runOnUiThread { loader.setText("正在导出《${comic.title}》 $done/$total 页") }
+                    }
+                }.exceptionOrNull()
+            }
+            loader.dismiss()
+            if (err == null) toastOk("已导出《${comic.title}》")
+            else toastErr("导出失败：${err.message ?: "文件不可读"}")
+        }
+    }
+
+    /** 真打包：一页一页读、一页一页写（不整包进内存）；ComicInfo.xml 带上书架上的显示信息 */
+    private fun writeCbz(comic: Comic, uri: Uri, onProgress: ((Int, Int) -> Unit)? = null): Int {
+        ComicSession.open(this, comic).use { session ->
+            val out = contentResolver.openOutputStream(uri) ?: throw java.io.IOException("打不开导出目标")
+            out.use {
+                return CbzExport.write(
+                    out, session.pageCount, { i -> session.imageBytes(i) }, comicInfoFor(comic, session.pageCount),
+                    onPage = { done -> onProgress?.invoke(done, session.pageCount) },
+                )
+            }
+        }
+    }
+
+    private fun comicInfoFor(comic: Comic, pageCount: Int): String {
+        val meta = ShelfMeta.get(this, comic.key)
+        val title = meta.title.ifEmpty { comic.title }
+        return ComicInfoFile.toXml(
+            ComicInfo(
+                title = title,
+                series = title,
+                writer = meta.author,
+                pageCount = pageCount,
+                tags = meta.tags.joinToString(", "),
+            )
+        )
+    }
+
+    /** 批量导出：用户已选好目录，逐本写一个 .cbz 进去（单本失败不中断，最后汇总） */
+    private fun exportCbzBatch(comics: List<Comic>, tree: Uri) {
+        val dir = androidx.documentfile.provider.DocumentFile.fromTreeUri(this, tree)
+        if (dir == null) {
+            toastErr("打不开目标文件夹")
+            return
+        }
+        val loader = Feedback.loading(this, "正在导出 0/${comics.size}…")
+        lifecycleScope.launch {
+            var ok = 0
+            val failed = ArrayList<String>()
+            for ((i, c) in comics.withIndex()) {
+                loader.setText("正在导出 ${i + 1}/${comics.size}：${c.title.take(16)}")
+                val err = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val doc = dir.createFile("application/vnd.comicbook+zip", CbzExport.fileName(c.title))
+                            ?: throw java.io.IOException("在目标目录建文件失败")
+                        // R6：每本内部也报页级进度（大书才看得出在动）
+                        writeCbz(c, doc.uri) { done, total ->
+                            runOnUiThread {
+                                loader.setText("正在导出 ${i + 1}/${comics.size}：${c.title.take(16)} $done/$total 页")
+                            }
+                        }
+                    }.exceptionOrNull()
+                }
+                // R6：失败要带一句原因（"哪本为什么失败"比只报个数可排查得多）
+                if (err == null) ok++ else failed.add("${c.title}（${err.message?.take(24) ?: "文件不可读"}）")
+            }
+            loader.dismiss()
+            when {
+                ok > 0 && failed.isEmpty() -> toastOk("已导出 $ok 本 CBZ")
+                ok > 0 -> warn78("已导出 $ok 本；${failed.size} 本失败：" + failed.take(3).joinToString("、"))
+                else -> toastErr("导出失败：" + failed.take(3).joinToString("、"))
+            }
+            exitSelect()
+        }
     }
 
     // ================= 书架搜索 / 合集（2026-10-09 P1） =================
 
     /**
-     * 关键词匹配：书名 / 标签 / 合集名。
+     * 关键词匹配：书名 / 标签 / 合集名，支持 `"精确短语"` 与 `-排除词`（P1-6）。
      *
-     * 扫描出来的 [Comic] 只有 uri 和标题，作者信息不一定有；标签与合集名从 [ShelfMeta] 取。
-     * 多关键词用空格分隔，**全部命中**才算匹配（便于「作者 卷号」这种组合搜索）。
+     * 解析在 [applyFilter] 里做一次（[ShelfSearch.parse]），这里只拿着 [ShelfSearch.Spec] 做匹配；
+     * 归一化（大小写/全角空格/空白折叠）由 [ShelfSearch] 统一处理，别在两边各写一套。
      */
-    private fun matches(c: Comic, query: String): Boolean {
+    private fun matches(c: Comic, spec: ShelfSearch.Spec): Boolean {
         val meta = ShelfMeta.get(this, c.key)
         val hay = buildString {
             append(c.title).append(' ')
@@ -1197,8 +1226,8 @@ class LibraryActivity : AppCompatActivity() {
             append(c.uri.lastPathSegment ?: "").append(' ')
             append(meta.collection).append(' ')
             append(meta.tags.joinToString(" "))
-        }.lowercase()
-        return query.lowercase().split(' ', '　').filter { it.isNotEmpty() }.all { hay.contains(it) }
+        }
+        return ShelfSearch.match(hay, spec)
     }
 
     /** 搜索框 + 合集筛选行 */
@@ -1240,6 +1269,112 @@ class LibraryActivity : AppCompatActivity() {
             clear.visibility = View.GONE
             Feedback.hideKeyboard(this)
         }
+        // 长按放大镜 = 保存当前搜索 / 管理已保存（P1-6）。
+        // 不挂在 EditText 上：那儿的长按是系统文本选择，抢了只会让用户没法选词。
+        findViewById<View>(R.id.shelf_search_icon).setOnLongClickListener {
+            showSearchMenu(box)
+            true
+        }
+        rebuildSearchChips()
+    }
+
+    // ---- 已保存的搜索（P1-6）----
+
+    /** 长按放大镜弹出的菜单：保存当前查询 / 管理已保存。 */
+    private fun showSearchMenu(box: android.widget.EditText) {
+        val items = arrayOf("保存当前搜索", "管理已保存搜索")
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("搜索")
+            .setItems(items) { _, which ->
+                if (which == 0) saveCurrentSearch()
+                else manageSavedSearches()
+            }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
+    private fun saveCurrentSearch() {
+        val q = searchQuery.trim()
+        if (q.isEmpty()) {
+            Feedback.warn(this, "搜索框是空的，先输入要保存的搜索", 78)
+            return
+        }
+        val added = Prefs.addSavedSearch(this, q)
+        rebuildSearchChips()
+        if (added) Feedback.ok(this, "已保存搜索「$q」", 78)
+        else Feedback.info(this, "这条搜索已经保存过了", 78)
+    }
+
+    /** 管理已保存搜索：点一条 → 应用/删除；列表为空就直说。 */
+    private fun manageSavedSearches() {
+        val list = Prefs.savedSearches(this)
+        if (list.isEmpty()) {
+            Feedback.info(this, "还没有保存的搜索（长按放大镜保存）", 78)
+            return
+        }
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("已保存搜索")
+            .setItems(list.toTypedArray()) { _, which ->
+                val q = list[which]
+                androidx.appcompat.app.AlertDialog.Builder(this)
+                    .setTitle(q)
+                    .setItems(arrayOf("应用到搜索框", "删除")) { _, act ->
+                        if (act == 0) applySavedSearch(q) else {
+                            Prefs.removeSavedSearch(this, q)
+                            rebuildSearchChips()
+                            Feedback.info(this, "已删除「$q」", 78)
+                        }
+                    }
+                    .setNegativeButton("取消", null)
+                    .show()
+            }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
+    /** 点 chip / 菜单「应用」：展开搜索框、填入查询、立即过滤。 */
+    private fun applySavedSearch(q: String) {
+        val box = findViewById<android.widget.EditText>(R.id.shelf_search)
+        val searchBox = findViewById<View>(R.id.shelf_search_box)
+        searchBox.visibility = View.VISIBLE
+        box.setText(q)
+        box.setSelection(q.length)
+    }
+
+    /** 重建已保存搜索 chips；没有保存项时整行隐藏（不白占高度）。 */
+    private fun rebuildSearchChips() {
+        val scroll = findViewById<android.widget.HorizontalScrollView>(R.id.saved_search_scroll)
+        val row = findViewById<LinearLayout>(R.id.saved_search_row)
+        val saves = Prefs.savedSearches(this)
+        if (saves.isEmpty()) {
+            scroll.visibility = View.GONE
+            return
+        }
+        scroll.visibility = View.VISIBLE
+        row.removeAllViews()
+        for (q in saves) {
+            val chip = com.google.android.material.button.MaterialButton(
+                this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle
+            ).apply {
+                text = q
+                textSize = 12f
+                minWidth = 0
+                minimumWidth = 0
+                setPadding(dp(14), 0, dp(14), 0)
+                setTextColor(androidx.core.content.ContextCompat.getColor(this@LibraryActivity, R.color.text_title))
+                layoutParams = LinearLayout.LayoutParams(
+                    android.view.ViewGroup.LayoutParams.WRAP_CONTENT, dp(34)
+                ).apply { marginEnd = dp(8) }
+                setOnClickListener { applySavedSearch(q) }
+                setOnLongClickListener {
+                    Prefs.removeSavedSearch(this@LibraryActivity, q)
+                    rebuildSearchChips()
+                    Feedback.info(this@LibraryActivity, "已删除「$q」", 78)
+                    true
+                }
+            }
+            row.addView(chip)
+        }
     }
 
     /**
@@ -1251,7 +1386,8 @@ class LibraryActivity : AppCompatActivity() {
     private fun rebuildCollectionRow() {
         val scroll = findViewById<android.widget.HorizontalScrollView>(R.id.collection_scroll)
         val row = findViewById<LinearLayout>(R.id.collection_row)
-        val cols = ShelfMeta.collections(this)
+        // 锁定态下「只含私密书」的合集名不出现（合集名常常就是书名缩写）
+        val cols = PrivateShelf.visibleCollections(this)
         if (shelfCollection.isNotEmpty() && shelfCollection !in cols) shelfCollection = ""
         if (cols.isEmpty()) {
             scroll.visibility = View.GONE
@@ -1291,7 +1427,8 @@ class LibraryActivity : AppCompatActivity() {
     /** 把选中的书归入合集（1 本或多本都走这里） */
     fun assignCollection(keys: Collection<String>) {
         if (keys.isEmpty()) return
-        val cols = ShelfMeta.collections(this).toMutableList()
+        // 候选合集同样按可见性过滤：不然"把书放进合集"的弹窗会列出私密合集名
+        val cols = PrivateShelf.visibleCollections(this).toMutableList()
         val input = android.widget.EditText(this).apply {
             hint = "合集名"
             setText(if (keys.size == 1) ShelfMeta.get(this@LibraryActivity, keys.first()).collection else "")
@@ -1340,7 +1477,7 @@ class LibraryActivity : AppCompatActivity() {
 
     /** 设置页入口：管理合集（重命名 / 解散） */
     fun manageCollections() {
-        val cols = ShelfMeta.collections(this)
+        val cols = PrivateShelf.visibleCollections(this)
         if (cols.isEmpty()) {
             Feedback.info(this, "还没有合集：长按书 → 合集，或在多选里点「合集」", 26)
             return
@@ -1349,7 +1486,7 @@ class LibraryActivity : AppCompatActivity() {
             .setTitle("管理合集")
             .setItems(cols.toTypedArray()) { _, which ->
                 val name = cols[which]
-                val n = ShelfMeta.keysIn(this, name).size
+                val n = PrivateShelf.visibleCountIn(this, name)
                 android.app.AlertDialog.Builder(this)
                     .setTitle("$name（$n 本）")
                     .setItems(arrayOf("重命名", "解散合集")) { _, op ->
@@ -1404,12 +1541,17 @@ class LibraryActivity : AppCompatActivity() {
         lifecycleScope.launch {
             val n = withContext(Dispatchers.IO) {
                 runCatching {
-                    Dedup.ensureHashes(this@LibraryActivity) { done, total ->
+                    // 锁定态只给可见副本补指纹：进度 done/total 与结尾的"新算 N 本"
+                    // 都不能把隐藏副本算进去（否则报数与可见书架对不上，侧面泄露存在性）。
+                    Dedup.ensureHashes(this@LibraryActivity, PrivateShelf.visibleEntries(this@LibraryActivity)) { done, total ->
                         runOnUiThread { loader.setText("正在算指纹 $done/$total") }
                     }
                 }.getOrDefault(0)
             }
             val groups = withContext(Dispatchers.IO) { runCatching { Dedup.findGroups(this@LibraryActivity) }.getOrDefault(emptyList()) }
+                // 锁定态下：私密书既不当"保留项"也不当"重复项"露出来（对话框会写书名），
+                // 后面的删除也只作用在过滤后的组上，不会碰到隐藏副本。
+                .let { PrivateShelf.visibleGroups(this@LibraryActivity, it) }
             loader.dismiss()
             if (groups.isEmpty()) {
                 Feedback.ok(this@LibraryActivity, "没找到重复书（本次新算 $n 本指纹）", 24)
@@ -1464,9 +1606,11 @@ class LibraryActivity : AppCompatActivity() {
         val loader = Feedback.loading(this, "正在删除…")
         lifecycleScope.launch {
             val n = withContext(Dispatchers.IO) {
-                doomed.count { e ->
-                    runCatching { ComicCache.remove(this@LibraryActivity, e.id) }.isSuccess
-                }
+                // ★ 2026-10-11：原来写的是 `runCatching { remove(...) }.isSuccess`。
+                //   `remove` 失败时是**静默返回**（不抛异常），所以 isSuccess **恒为 true**
+                //   → 弹窗里的「已删除 N 本重复」永远等于"打算删的数量"，即使一本都没删掉。
+                //   现在 remove 返回 Boolean，直接用它计数。
+                doomed.count { e -> ComicCache.remove(this@LibraryActivity, e.id) }
             }
             loader.dismiss()
             mergeLibrary(scannedComics)
@@ -1501,9 +1645,20 @@ class LibraryActivity : AppCompatActivity() {
      * 单独开一个页面反而增加导航成本。
      */
     fun showDownloadQueue() {
-        val tasks = DownloadQueue.snapshot()
-        if (tasks.isEmpty()) {
+        val all = DownloadQueue.snapshot()
+        if (all.isEmpty()) {
             Feedback.info(this, "队列是空的。在漫画详情页点「批量缓存」就能排进来", 26)
+            return
+        }
+        // 私密库审计（2026-10-17）：任务现在带**书架同口径的 key**，锁定态按 key 精确过滤；
+        // 只有 key 缺失的任务（理论上不该再有）才退回"隐藏书名集合"兜底。
+        val hidden = PrivateShelf.hiddenTitles(this)
+        val tasks = all.filter { t ->
+            if (t.comicKey.isNotEmpty()) !PrivateShelf.isHidden(this, t.comicKey)
+            else t.bookTitle !in hidden
+        }
+        if (tasks.isEmpty()) {
+            Feedback.info(this, "队列里的任务都属于私密书；解锁私密库后才能查看", 26)
             return
         }
         val labels = tasks.map { t ->
@@ -1581,9 +1736,8 @@ class LibraryActivity : AppCompatActivity() {
                 if (cand == null) {
                     unsure.add(c.title)
                 } else {
-                    val applied = withContext(Dispatchers.IO) {
-                        runCatching { Scrape.apply(this@LibraryActivity, c, cand) }.getOrNull()
-                    }
+                    // Scrape.apply 自带 Dispatchers.IO，这里不必再包 withContext
+                    val applied = runCatching { Scrape.apply(this@LibraryActivity, c, cand) }.getOrNull()
                     if (applied != null) ok++ else unsure.add(c.title)
                 }
                 done++
@@ -1652,9 +1806,8 @@ class LibraryActivity : AppCompatActivity() {
                     val cand = hits[which]
                     lifecycleScope.launch {
                         val loader2 = Feedback.loading(this@LibraryActivity, "正在写入…")
-                        val applied = withContext(Dispatchers.IO) {
-                            runCatching { Scrape.apply(this@LibraryActivity, c, cand) }.getOrNull()
-                        }
+                        // Scrape.apply 自带 Dispatchers.IO
+                        val applied = runCatching { Scrape.apply(this@LibraryActivity, c, cand) }.getOrNull()
                         loader2.dismiss()
                         if (applied == null) {
                             Feedback.err(this@LibraryActivity, "写入失败", 20)
@@ -1709,9 +1862,8 @@ class LibraryActivity : AppCompatActivity() {
                 .setTitle("搜索结果")
                 .setItems(labels) { _, which ->
                     lifecycleScope.launch {
-                        val applied = withContext(Dispatchers.IO) {
-                            runCatching { Scrape.apply(this@LibraryActivity, c, hits[which]) }.getOrNull()
-                        }
+                        // Scrape.apply 自带 Dispatchers.IO
+                        val applied = runCatching { Scrape.apply(this@LibraryActivity, c, hits[which]) }.getOrNull()
                         mergeLibrary(scannedComics)
                         refreshShelf()
                         Feedback.ok(this@LibraryActivity, if (applied != null) "已写入元数据" else "写入失败", 22)
@@ -1765,13 +1917,17 @@ class LibraryActivity : AppCompatActivity() {
     private fun applyFilter() {
         val sort = Prefs.sortMode(this)
         val q = searchQuery.trim()
+        // 查询解析只做一次：过滤循环里每本都 parse 的话，"字 幕" 这种查询会被重复拆几百遍
+        val spec = ShelfSearch.parse(q)
         val list = all.filter { c ->
+            // 锁住时在进入搜索/合集/最近/未读条件前先排除私密项，确保标题、命中数和排序都不泄露。
+            if (!PrivateShelfLock.isUnlocked() && ShelfMeta.isPrivate(this, c.key)) return@filter false
             // 标签/合集筛选（先过一遍，避免后面排序白算）
             if (shelfCollection.isNotEmpty() && ShelfMeta.get(this, c.key).collection != shelfCollection) {
                 return@filter false
             }
             // 关键词：书名 / 标签 / 合集名（作者在扫描结果里不一定有，能匹配就匹配）
-            if (q.isNotEmpty() && !matches(c, q)) return@filter false
+            if (!spec.isEmpty && !matches(c, spec)) return@filter false
             when (shelfTab) {
                 FILTER_RECENT -> Prefs.openedAt(this, c.key) > 0
                 FILTER_UNREAD -> Prefs.lastPage(this, c.key) == 0
@@ -1796,10 +1952,10 @@ class LibraryActivity : AppCompatActivity() {
                 shelfTab == FILTER_UNREAD -> "未读"
                 else -> "全部"
             }
-            subtitle.text = "$label ${list.size} 本 / 共 ${all.size} 本"
+            subtitle.text = "$label ${list.size} 本 / 共 ${shelfTotalVisible()} 本"
             if (q.isNotEmpty()) subtitle.text = "${subtitle.text} · 搜「$q」"
-        } else if (all.isNotEmpty()) {
-            // 书架里有书，只是当前筛选没命中 —— 文案要说清楚，别让用户以为书丢了
+        } else if (shelfTotalVisible() > 0) {
+            // 书架里可见的书存在，只是当前筛选没命中；私密书数量不参与此判断。
             subtitle.text = ""
             renderEmptyFiltered()
         } else {
@@ -1830,7 +1986,8 @@ class LibraryActivity : AppCompatActivity() {
     // ================= 继续阅读 =================
 
     private fun lastRead(): Comic? =
-        all.filter { Prefs.openedAt(this, it.key) > 0 }.maxByOrNull { Prefs.openedAt(this, it.key) }
+        all.filter { (PrivateShelfLock.isUnlocked() || !ShelfMeta.isPrivate(this, it.key)) && Prefs.openedAt(this, it.key) > 0 }
+            .maxByOrNull { Prefs.openedAt(this, it.key) }
 
     private fun updateContinueHint() {
         val placeholder = findViewById<View>(R.id.header_placeholder)
@@ -1869,14 +2026,15 @@ class LibraryActivity : AppCompatActivity() {
         // 整幅封面铺满
         val iv = findViewById<ImageView>(R.id.continue_cover)
         iv.tag = c.key
-        val cached = CoverLoader.cached(c.key)
+        // ★ 2026-10-11：尺寸档必须与下面 load() 的 480 一致（内存键 = "key@sizePx"）。
+        val cached = CoverLoader.cached(c.key, CoverLoader.BANNER_COVER_SIZE)
         if (cached != null) {
             iv.setImageBitmap(cached)
         } else {
             iv.setImageDrawable(null)
             lifecycleScope.launch {
                 val bmp = withContext(Dispatchers.IO) {
-                    runCatching { CoverLoader.load(this@LibraryActivity, c, 480) }.getOrNull()
+                    runCatching { CoverLoader.load(this@LibraryActivity, c, CoverLoader.BANNER_COVER_SIZE) }.getOrNull()
                 }
                 if (iv.tag == c.key && bmp != null) iv.setImageBitmap(bmp)
             }

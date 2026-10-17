@@ -27,14 +27,19 @@ object ShelfMetaCodec {
             val col = m["collection"]?.toString()?.trim() ?: ""
             val title = m["title"]?.toString()?.trim() ?: ""
             val author = m["author"]?.toString()?.trim() ?: ""
+            val privateBook = when (val v = m["privateBook"]) {
+                is Boolean -> v
+                is String -> v.equals("true", ignoreCase = true)
+                else -> false
+            }
             val tags = (m["tags"] as? List<*>)
                 ?.mapNotNull { it?.toString()?.trim() }
                 ?.filter { it.isNotEmpty() }
                 ?.distinct()
                 ?: emptyList()
-            // 两侧都空的条目直接丢掉：文件里不留「空记录」，避免越滚越大
-            if (col.isNotEmpty() || tags.isNotEmpty() || title.isNotEmpty() || author.isNotEmpty()) {
-                out[key] = ShelfMeta.Meta(col, tags, title, author)
+            // 私密标记也是有效元数据（其他字段全空时也必须留住）。
+            if (col.isNotEmpty() || tags.isNotEmpty() || title.isNotEmpty() || author.isNotEmpty() || privateBook) {
+                out[key] = ShelfMeta.Meta(col, tags, title, author, privateBook)
             }
         }
         return out
@@ -44,7 +49,7 @@ object ShelfMetaCodec {
         val books = JSONObject()
         for ((k, m) in map) {
             if (k.isEmpty()) continue
-            if (m.collection.isEmpty() && m.tags.isEmpty() && m.title.isEmpty() && m.author.isEmpty()) continue
+            if (m.collection.isEmpty() && m.tags.isEmpty() && m.title.isEmpty() && m.author.isEmpty() && !m.privateBook) continue
             books.put(
                 k,
                 JSONObject().apply {
@@ -52,6 +57,7 @@ object ShelfMetaCodec {
                     if (m.tags.isNotEmpty()) put("tags", JSONArray(m.tags))
                     if (m.title.isNotEmpty()) put("title", m.title)
                     if (m.author.isNotEmpty()) put("author", m.author)
+                    if (m.privateBook) put("privateBook", true)
                 }
             )
         }

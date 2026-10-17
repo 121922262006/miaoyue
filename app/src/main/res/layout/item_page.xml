@@ -9,4 +9,23 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent" />
 
+    <!-- 加载失败占位（2026-10-17 用户体验轮）：解码/取图失败时原来是一片纯黑，
+         用户分不清"在加载"还是"坏了"。这里给一句可点的提示；点它就地重试。
+         只有这块小文字区域吃点击，别处仍照常翻页。 -->
+    <TextView
+        android:id="@+id/page_error"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center"
+        android:background="@drawable/page_badge_bg"
+        android:paddingStart="16dp"
+        android:paddingTop="8dp"
+        android:paddingEnd="16dp"
+        android:paddingBottom="8dp"
+        android:text="这一页加载失败\n点按重试"
+        android:textColor="#FFE8E8E8"
+        android:textSize="13sp"
+        android:gravity="center"
+        android:visibility="gone" />
+
 </FrameLayout>

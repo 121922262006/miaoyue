@@ -38,6 +38,27 @@ object DecodeSizing {
         return b.coerceIn(16L * 1024 * 1024, 64L * 1024 * 1024).toInt()
     }
 
+    /**
+     * 已解码页的 LruCache 容量（R8 弱机自适应）。
+     *
+     * 此前是写死的 `堆 / 6`：在低内存设备（`ActivityManager.isLowRamDevice`，典型 512 MB~1 GB
+     * 整机、128~192 MB 堆）上，分母没变、但**系统杀后台更积极**——阅读器切出去回条微信
+     * 就可能被 LMK 收走，回来整本书重解码。低内存档把比例降到 1/10、上限收到 48 MB，
+     * 用"少缓存一页"换"进程活得久"。
+     *
+     * 普通设备也不再无限随堆放大：上限 96 MB（1 GB 堆的机器没有必要为翻页缓存留 170 MB）。
+     *
+     * @param heapMaxBytes `Runtime.getRuntime().maxMemory()`
+     * @param lowRam [UiKit.isLowRam] 的结果
+     */
+    fun cacheBudget(heapMaxBytes: Long, lowRam: Boolean): Int {
+        val m = 1024L * 1024
+        val div = if (lowRam) 10 else 6
+        val lo = if (lowRam) 8L else 16L
+        val hi = if (lowRam) 48L else 96L
+        return (heapMaxBytes / div).coerceIn(lo * m, hi * m).toInt()
+    }
+
     /** 按采样率解出来会占多少字节 */
     fun decodedBytes(w: Int, h: Int, sample: Int, bpp: Int = BYTES_ARGB): Long {
         val s = sample.coerceAtLeast(1)
@@ -89,5 +110,29 @@ object DecodeSizing {
         }
         return decodedBytes(w, h, s, bpp) > byteCap
     }
+
+    // ---------------- F2：快速滑动时的两段式解码 ----------------
+
+    /** 低清预览的最低采样率（4 = 每边 1/4，像素量 1/16）。 */
+    const val PREVIEW_MIN_SAMPLE = 4
+
+    /**
+     * 预览采样率：**不比正式采样率更细**，并保证至少粗到 [PREVIEW_MIN_SAMPLE]。
+     *
+     * 小页（正式 sample=1，比如 2000px 宽按屏幕宽解）预览时降到 1/4 → 500px，出图快得多；
+     * 本来就很大的页（正式 sample 已 ≥4）预览不改变采样率，但那种页本身就慢，预览也不亏。
+     */
+    fun previewSample(fullSample: Int): Int =
+        fullSample.coerceAtLeast(1).coerceAtLeast(PREVIEW_MIN_SAMPLE)
+
+    /**
+     * 要不要先上低清预览（两段式解码）。
+     *
+     * @param scrolling 用户**正在快速滚动**：此刻他要的是"看得见"而不是"看得清"，
+     *   先给一张粗图能消掉整屏黑。
+     * @param alreadyFull 该页全清**已在内存缓存**里：直接用就行，再做一遍预览纯属浪费。
+     */
+    fun shouldPreview(scrolling: Boolean, alreadyFull: Boolean): Boolean =
+        scrolling && !alreadyFull
 }
 

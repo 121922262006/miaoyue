@@ -90,7 +90,7 @@ object RhinoJs : JsRuntime.Evaluator {
                 scope.put("ajax", scope, AjaxFn())
                 val r = cx.evaluateString(scope, code, "rule.js", 1, null)
                 toText(cx, scope, r)
-            }) as String?
+            })
         } catch (_: Throwable) {
             null
         } finally {

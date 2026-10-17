@@ -37,8 +37,13 @@ class OnlineUpdateWorker(ctx: Context, params: WorkerParameters) : CoroutineWork
 
         val sources = SourceStore.list(ctx).associateBy { it.id }
         val fresh = ArrayList<Pair<OnlineBooks.Item, Int>>()
-        // 最久没检查的优先 + 单轮上限（同 FollowPlan 的理由：防单轮 10 分钟超时 + 防饿死）
-        val batch = OnlineBooks.select(items, System.currentTimeMillis())
+        val now = System.currentTimeMillis()
+        // 最久没检查的优先 + 单轮上限（同 FollowPlan 的理由：防单轮 10 分钟超时 + 防饿死）。
+        // P1-4：开了智能调度就按每本书的更新节奏筛——没到预测时间的不发请求（名单为空=本轮直接收工）。
+        val smart = Prefs.onlineSmartUpdate(ctx)
+        val intervalMs = Prefs.onlineUpdateIntervalHours(ctx).toLong() * 60 * 60 * 1000
+        val batch = if (smart) OnlineBooks.selectSmart(items, now, intervalMs)
+        else OnlineBooks.select(items, now)
         var checked = 0
         for (it in batch) {
             val src = sources[it.sourceId] ?: continue
@@ -58,8 +63,11 @@ class OnlineUpdateWorker(ctx: Context, params: WorkerParameters) : CoroutineWork
             val stamp = shortTime()
             Prefs.setOnlineLastSummary(
                 ctx,
-                if (fresh.isEmpty()) "$stamp 检查 $checked 部 · 暂无新章"
-                else "$stamp 检查 $checked 部 · ${fresh.size} 部有新章"
+                when {
+                    batch.isEmpty() -> "$stamp 按更新规律，暂无到期的书"
+                    fresh.isEmpty() -> "$stamp 检查 $checked 部 · 暂无新章"
+                    else -> "$stamp 检查 $checked 部 · ${fresh.size} 部有新章"
+                }
             )
         }
 
@@ -73,6 +81,9 @@ class OnlineUpdateWorker(ctx: Context, params: WorkerParameters) : CoroutineWork
     }
 
     private fun notifyUpdates(ctx: Context, fresh: List<Pair<OnlineBooks.Item, Int>>) {
+        // 私密库审计（2026-10-17）：锁定态不把私密在线书的书名写进通知（通知上锁屏，更直接）
+        val visible = fresh.filter { !PrivateShelf.isHidden(ctx, it.first.key) }
+        if (visible.isEmpty()) return
         val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             nm.createNotificationChannel(
@@ -81,9 +92,9 @@ class OnlineUpdateWorker(ctx: Context, params: WorkerParameters) : CoroutineWork
                 }
             )
         }
-        val title = if (fresh.size == 1) "《${fresh[0].first.title}》有新章" else "${fresh.size} 部在线漫画更新了"
-        val text = fresh.take(4).joinToString("\n") { (it, n) -> "《${it.title}》 +$n 章" } +
-            if (fresh.size > 4) "\n…还有 ${fresh.size - 4} 部" else ""
+        val title = if (visible.size == 1) "《${visible[0].first.title}》有新章" else "${visible.size} 部在线漫画更新了"
+        val text = visible.take(4).joinToString("\n") { (it, n) -> "《${it.title}》 +$n 章" } +
+            if (visible.size > 4) "\n…还有 ${visible.size - 4} 部" else ""
 
         val open = PendingIntent.getActivity(
             ctx, 0,

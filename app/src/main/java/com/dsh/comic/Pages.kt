@@ -12,22 +12,43 @@ import android.text.Editable
 import android.widget.ImageView
 import android.widget.LinearLayout
 import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.content.ContextCompat
+import com.dsh.comic.source.Book
+import com.dsh.comic.source.ComicSource
+import com.dsh.comic.source.Json
 import com.google.android.material.button.MaterialButton
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withTimeout
 
 /** 发现 / 缓存 / 设置三个页面的内容构建（皮皮猫式列表） */
 object Pages {
 
     private val FIT_LABELS = arrayOf("整页", "适宽", "适高", "原始")
-    private val RES_LABELS = arrayOf("省流量", "默认", "高清")
+    // ★ 2026-10-11：这里**必须**和 Prefs.resolution 的合法域（0..3，见 Prefs.resolutionScale
+    //   的 `3 -> 100`）以及 ReaderSettings.RES 完全对齐。原来只写了 3 项：
+    //   · 档位 3（原图）在设置页显示不出来 → 用户在阅读器里选了原图，回设置页却显示「默认」；
+    //   · 从档位 3 点一下会用 `coerceIn(0,2)` 压成 2 再 +1 取模 → 跳到 0，**跳过 1/2**。
+    private val RES_LABELS = arrayOf("省流量", "默认", "高清", "原图")
     private val CLEAN_LABELS = arrayOf("从不", "超过 1 天", "超过 3 天", "超过 7 天")
     /** 下标 = Prefs.darkMode() + 1 */
     private val DARK_LABELS = arrayOf("跟随系统", "关", "开")
     private val DIR_LABELS = arrayOf("系统默认", "左 → 右", "右 → 左")
     private val SLICE_LABELS = arrayOf("不切割", "切 2 段", "切 3 段", "切 4 段")
+
+    // ---- 发现页「搜漫画」----
+    /** 跨源搜索并发度（与 OnlineActivity.SEARCH_CONCURRENCY 同口径：6 是实测比较稳的值）。 */
+    private const val SEARCH_CONCURRENCY = 6
+    /** 单个源的搜索上限；超时算失败，不拖住整批。 */
+    private const val SEARCH_TIMEOUT_MS = 15_000L
+    /** 结果最多渲染这么多条（再多没人翻，且封面是并发网络请求）。 */
+    private const val MAX_RESULTS = 60
 
     // ==================================================================
     //  设置页
@@ -38,14 +59,17 @@ object Pages {
         // ---------- 阅读偏好 ----------
         box.addView(UiKit.groupTitle(a, "阅读偏好"))
         box.addView(UiKit.rowValue(a, R.drawable.ic_view, "翻页方向",
-            DIR_LABELS[Prefs.dirMode(a).coerceIn(0, 2)]) {
-            val n = (Prefs.dirMode(a) + 1) % 3
+            DIR_LABELS.getOrElse(Prefs.dirMode(a)) { DIR_LABELS[0] }) {
+            val n = (Prefs.dirMode(a).coerceIn(0, DIR_LABELS.size - 1) + 1) % DIR_LABELS.size
             Prefs.setDirMode(a, n); Prefs.setRtl(a, n == 2)
             buildSettings(a, box); a.flash("翻页方向：" + DIR_LABELS[n])
         })
         box.addView(UiKit.rowValue(a, R.drawable.ic_view, "默认适配",
-            FIT_LABELS[Prefs.fitMode(a)]) {
-            val n = (Prefs.fitMode(a) + 1) % FIT_LABELS.size
+            FIT_LABELS.getOrElse(Prefs.fitMode(a)) { FIT_LABELS[0] }) {
+            // ★ 2026-10-11：所有「档位数组下标」都要先钳制。
+            //   Prefs 里这些档位是裸 getInt（默认值只在键不存在时生效），
+            //   旧版本残留 / 手动改过的值可能越界 → `FIT_LABELS[i]` 直接 AIOOBE 崩在设置页。
+            val n = (Prefs.fitMode(a).coerceIn(0, FIT_LABELS.size - 1) + 1) % FIT_LABELS.size
             Prefs.setFitMode(a, n); buildSettings(a, box); a.flash("默认适配：" + FIT_LABELS[n])
         })
         box.addView(UiKit.rowValue(a, R.drawable.ic_view, "阅读方式",
@@ -61,8 +85,8 @@ object Pages {
             buildSettings(a, box); a.flash("阅读方式：" + ReaderSettings.modeLabel(a))
         })
         box.addView(UiKit.rowValue(a, R.drawable.ic_view, "纵切",
-            SLICE_LABELS[Prefs.sliceCount(a).coerceIn(0, 3)]) {
-            val n = (Prefs.sliceCount(a) + 1) % SLICE_LABELS.size
+            SLICE_LABELS.getOrElse(Prefs.sliceCount(a)) { SLICE_LABELS[0] }) {
+            val n = (Prefs.sliceCount(a).coerceIn(0, SLICE_LABELS.size - 1) + 1) % SLICE_LABELS.size
             Prefs.setSliceCount(a, n); buildSettings(a, box); a.flash("纵切：" + SLICE_LABELS[n])
         })
         box.addView(UiKit.rowValue(a, R.drawable.ic_view, "预载",
@@ -100,8 +124,8 @@ object Pages {
         box.addView(UiKit.groupTitle(a, "外观"))
         // 三态：开关只有开/关，会丢掉"跟随系统"，所以用值行循环
         box.addView(UiKit.rowValue(a, R.drawable.ic_settings, "暗黑模式",
-            DARK_LABELS[Prefs.darkMode(a) + 1]) {
-            val next = ((Prefs.darkMode(a) + 2) % 3) - 1
+            DARK_LABELS.getOrElse(Prefs.darkMode(a) + 1) { DARK_LABELS[0] }) {
+            val next = ((Prefs.darkMode(a).coerceIn(-1, 1) + 2) % 3) - 1
             Prefs.setDarkMode(a, next)
             AppCompatDelegate.setDefaultNightMode(
                 when (next) {
@@ -127,13 +151,13 @@ object Pages {
         // ---------- 性能 ----------
         box.addView(UiKit.groupTitle(a, "性能"))
         box.addView(UiKit.rowValue(a, R.drawable.ic_view, "分辨率调节",
-            RES_LABELS[Prefs.resolution(a)]) {
-            val n = (Prefs.resolution(a) + 1) % RES_LABELS.size
+            RES_LABELS.getOrElse(Prefs.resolution(a)) { RES_LABELS[1] }) {
+            val n = (Prefs.resolution(a).coerceIn(0, RES_LABELS.size - 1) + 1) % RES_LABELS.size
             Prefs.setResolution(a, n); buildSettings(a, box); a.flash("分辨率：" + RES_LABELS[n])
         })
         box.addView(UiKit.rowValue(a, R.drawable.ic_cache, "自动清理图片缓存",
-            CLEAN_LABELS[Prefs.autoClean(a)]) {
-            val n = (Prefs.autoClean(a) + 1) % CLEAN_LABELS.size
+            CLEAN_LABELS.getOrElse(Prefs.autoClean(a)) { CLEAN_LABELS[2] }) {
+            val n = (Prefs.autoClean(a).coerceIn(0, CLEAN_LABELS.size - 1) + 1) % CLEAN_LABELS.size
             Prefs.setAutoClean(a, n); buildSettings(a, box); a.flash("自动清理：" + CLEAN_LABELS[n])
         })
 
@@ -153,23 +177,70 @@ object Pages {
             showSyncDialog(a)
         })
         box.addView(UiKit.rowChevron(a, R.drawable.ic_recent, "追更",
-            "${Follow.list(a).size} 部 · 每 ${Prefs.followIntervalHours(a)} 小时") {
+            // 私密库审计（2026-10-17）：锁定态的"多少部"不把私密书算进去
+            "${Follow.list(a).count { !PrivateShelf.isHidden(a, it.key) }} 部 · 每 ${Prefs.followIntervalHours(a)} 小时") {
             Follow.showSettings(a)
         })
         box.addView(UiKit.rowChevron(a, R.drawable.ic_download, "在线书更新",
             if (!Prefs.onlineUpdateEnabled(a)) "已关闭"
             else Prefs.onlineLastSummary(a).ifEmpty {
-                "${OnlineBooks.list(a).size} 部 · 每 ${Prefs.onlineUpdateIntervalHours(a)} 小时"
+                "${OnlineBooks.list(a).count { !PrivateShelf.isHidden(a, it.key) }} 部 · " +
+                    "每 ${Prefs.onlineUpdateIntervalHours(a)} 小时"
             }) {
             showOnlineUpdateDialog(a)
+        })
+        // 追更日历（P0-5 缺项）：把在线书的「下次预计更新」按天排开，回答"接下来几天哪本更"
+        box.addView(UiKit.rowChevron(a, R.drawable.ic_recent, "追更日历", followCalendarBrief(a)) {
+            showFollowCalendar(a)
         })
         box.addView(UiKit.rowChevron(a, R.drawable.ic_recent, "阅读统计", statsBrief(a)) {
             showStatsDialog(a)
         })
+        box.addView(UiKit.rowChevron(a, R.drawable.ic_info, "私密库（PIN）",
+            when {
+                !PrivateShelfLock.isConfigured(a) -> "未设置"
+                PrivateShelfLock.isUnlocked() -> "已解锁"
+                else -> "已锁定"
+            }) {
+            a.managePrivacy()
+        })
         box.addView(UiKit.rowChevron(a, R.drawable.ic_download, "备份全部数据",
             "进度 · 源 · 订阅 · 偏好") { a.backupTo() })
+        // 自动备份（P0-8）：每天静默写一份到内部目录（保留最近 7 份）。
+        // 默认开 —— 零权限零网络的兜底，手动导出那条路不受影响。
+        box.addView(UiKit.rowSwitch(a, R.drawable.ic_download, "自动备份（每天一次）",
+            Prefs.autoBackupOn(a)) { v ->
+            Prefs.setAutoBackupOn(a, v)
+            AutoBackupWorker.reschedule(a)
+            buildSettings(a, box)
+            a.flash(if (v) "自动备份已开启（每天一次）" else "自动备份已关闭")
+        })
+        box.addView(UiKit.rowChevron(a, R.drawable.ic_recent, "立即备份",
+            "上次：" + AutoBackup.describeLast(Prefs.lastAutoBackupAt(a), System.currentTimeMillis())) {
+            AutoBackupWorker.runNow(a)
+            a.flash("已开始备份（完成后这里会更新时间）")
+        })
         box.addView(UiKit.rowChevron(a, R.drawable.ic_folder, "从备份恢复…", "选一个备份文件") {
             a.restoreFrom()
+        })
+        // C1 离线预增强：充电时把书库里的书提前增强好落盘（默认关，会占磁盘）。
+        box.addView(UiKit.rowSwitch(a, R.drawable.ic_download, "离线预增强（充电时）",
+            Prefs.offlineEnhanceOn(a)) { v ->
+            Prefs.setOfflineEnhanceOn(a, v)
+            if (v) OfflineEnhanceWorker.enqueueForLibrary(a) else OfflineEnhanceWorker.cancelAll(a)
+            buildSettings(a, box)
+            a.flash(if (v) "已排期：充电时预增强书库" else "离线预增强已关闭")
+        })
+        val offlineMb = OfflineEnhanceStore.totalBytes(a) / (1024.0 * 1024.0)
+        box.addView(UiKit.rowChevron(a, R.drawable.ic_recent, "清除离线预增强",
+            "当前占用 %.1f MB".format(offlineMb)) {
+            val off = Prefs.offlineEnhanceOn(a)
+            // 先关排期再删文件：不然删到一半任务又把新结果写回来
+            Prefs.setOfflineEnhanceOn(a, false)
+            OfflineEnhanceWorker.cancelAll(a)
+            val freed = OfflineEnhanceStore.clearAll(a)
+            buildSettings(a, box)
+            a.flash("已清除 %.1f MB".format(freed / (1024.0 * 1024.0)) + if (off) "（预增强已关）" else "")
         })
         box.addView(UiKit.rowAction(a, R.drawable.ic_settings, "清除全部阅读进度") {
             confirmClear(
@@ -177,11 +248,13 @@ object Pages {
                 "将清掉 ${a.progressCount()} 本书的阅读位置。\n\n" +
                     "清除后这些书都会从第 1 页开始（漫画文件、合集与标签不受影响）。",
                 "清除"
-            ) { Prefs.clearAllProgress(a); a.refreshShelf(); a.flash("已清除全部阅读进度") }
+            ) { Prefs.clearAllProgress(a) { key -> !PrivateShelf.isHidden(a, key) }; a.refreshShelf(); a.flash("已清除全部阅读进度") }
         })
         box.addView(UiKit.rowAction(a, R.drawable.ic_cache, "清空封面缓存",
-            "${CoverLoader.diskCount(a)} 张 · ${fmt(CoverLoader.bytes(a))}") {
-            CoverLoader.clear(a); buildSettings(a, box); a.flash("封面缓存已清空")
+            a.coverCacheSummary()) {
+            confirmClear(a, "清空封面缓存？", a.coverCacheClearPrompt(), "清空") {
+                CoverLoader.clear(a); buildSettings(a, box); a.flash("封面缓存已清空")
+            }
         })
         box.addView(UiKit.rowAction(a, R.drawable.ic_settings, "重新选择漫画文件夹") {
             a.pickFolder()
@@ -241,10 +314,191 @@ object Pages {
     }
 
     // ==================================================================
+    //  发现页 · 搜漫画（用已导入的书源跨源搜索）
+    // ==================================================================
+
+    /**
+     * 发现页顶部的「搜漫画」区块。
+     *
+     * 背景：发现页原来**只有 RSS 订阅管理** —— "想用自己导的书源找一本漫画"得绕到
+     * 「设置 → 更多 → 在线漫画」，等于没有入口（用户反馈"发现页过于简陋、无法用已有源搜索"）。
+     * 这里把跨源搜索直接摆到发现页：输入书名 → 并发搜所有启用源 → 结果卡片 →
+     * 点进 [OnlineActivity] 的详情页选章抓图。
+     *
+     * 与 [OnlineActivity] 共用同一套引擎（[SourceEngine.search]）、同一套并发纪律
+     * （[SEARCH_CONCURRENCY] + 单源 [SEARCH_TIMEOUT_MS] 超时）与同一份封面缓存（[OnlineCover]）。
+     */
+    fun buildComicSearch(a: LibraryActivity, box: LinearLayout) {
+        val wrap = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL }
+        wrap.setPadding(UiKit.dp(a, 12), UiKit.dp(a, 10), UiKit.dp(a, 12), UiKit.dp(a, 2))
+
+        wrap.addView(UiKit.text(a, "搜漫画", 15f, UiKit.cTitle(a), true))
+        val sub = UiKit.text(
+            a,
+            "用已导入的书源跨源搜索。点结果进详情，选一章即抓图入库、断网可读。",
+            12f, UiKit.cValue(a)
+        )
+        sub.setPadding(0, UiKit.dp(a, 2), 0, UiKit.dp(a, 6))
+        wrap.addView(sub)
+
+        val et = EditText(a).apply {
+            hint = "输入书名"
+            setSingleLine()
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setTextColor(UiKit.cTitle(a))
+            setHintTextColor(UiKit.cValue(a))
+            setText(a.comicQuery)
+            setPadding(UiKit.dp(a, 14), UiKit.dp(a, 8), UiKit.dp(a, 14), UiKit.dp(a, 8))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = UiKit.dp(a, 10).toFloat()
+                setColor(ContextCompat.getColor(a, R.color.bg_row))
+                setStroke(UiKit.dp(a, 1), 0xFFDDDDDD.toInt())
+            }
+        }
+        val resultBox = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL }
+
+        fun renderResults() {
+            resultBox.removeAllViews()
+            val enabled = SourceStore.enabled(a)
+            when {
+                enabled.isEmpty() -> resultBox.addView(
+                    comicHint(a, if (SourceStore.list(a).isEmpty())
+                        "还没有书源。去「设置 → 更多 → 在线漫画（书源）」导入一个。"
+                    else "所有书源都被禁用了，去「设置 → 更多 → 在线漫画」里启用。")
+                )
+                a.comicSearching -> resultBox.addView(comicHint(a, "搜索中…（有结果的源会陆续出现）"))
+                a.comicQuery.isBlank() -> resultBox.addView(
+                    comicHint(a, "已启用 ${enabled.size} 个书源。输入书名后点「搜索」。")
+                )
+                a.comicResults.isEmpty() -> resultBox.addView(
+                    comicHint(a, "没搜到「${a.comicQuery}」。换个关键词，或去在线漫画里体检一下书源。")
+                )
+                else -> {
+                    val srcCount = a.comicResults.map { it.first.id }.distinct().size
+                    resultBox.addView(comicHint(a, "找到 ${a.comicResults.size} 条 · 来自 $srcCount 个源"))
+                    a.comicResults.take(MAX_RESULTS).forEach { (s, b) ->
+                        resultBox.addView(comicResultCard(a, s, b) { openOnlineDetail(a, s, b) })
+                    }
+                    if (a.comicResults.size > MAX_RESULTS) {
+                        resultBox.addView(comicHint(a, "只显示前 $MAX_RESULTS 条；书名更精确可缩小范围。"))
+                    }
+                }
+            }
+        }
+
+        fun doSearch() {
+            val key = et.text.toString().trim()
+            if (key.isEmpty()) { a.flash("先输入书名"); return }
+            val srcs = SourceStore.enabled(a)
+            if (srcs.isEmpty()) { a.flash("还没有启用的书源"); return }
+            a.comicQuery = key
+            a.comicSearching = true
+            a.comicResults = emptyList()
+            renderResults()
+            a.lifecycleScope.launch {
+                val gate = Semaphore(SEARCH_CONCURRENCY)
+                val out = java.util.Collections.synchronizedList(mutableListOf<Pair<ComicSource, Book>>())
+                srcs.map { s ->
+                    launch(Dispatchers.IO) {
+                        gate.withPermit {
+                            runCatching { withTimeout(SEARCH_TIMEOUT_MS) { SourceEngine.search(s, key) } }
+                                .getOrNull()
+                                ?.forEach { out.add(s to it) }
+                        }
+                    }
+                }.joinAll()
+                a.comicSearching = false
+                a.comicResults = out.toList()
+                renderResults()
+            }
+        }
+
+        val btn = MaterialButton(a).apply {
+            text = "搜索"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            minWidth = 0; minimumWidth = 0
+            setOnClickListener { doSearch() }
+        }
+        val row = LinearLayout(a).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        row.addView(et, LinearLayout.LayoutParams(0, UiKit.dp(a, 44), 1f))
+        row.addView(btn, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT, UiKit.dp(a, 44)
+        ).apply { marginStart = UiKit.dp(a, 8) })
+        wrap.addView(row)
+
+        // 软键盘上直接回车即搜
+        et.imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
+        et.setOnEditorActionListener { _, actionId, _ ->
+            if (actionId == android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH ||
+                actionId == android.view.inputmethod.EditorInfo.IME_ACTION_DONE
+            ) { doSearch(); true } else false
+        }
+
+        wrap.addView(resultBox)
+        renderResults()
+        box.addView(wrap)
+    }
+
+    private fun comicHint(a: LibraryActivity, s: String): View =
+        UiKit.text(a, s, 12f, UiKit.cValue(a)).apply {
+            setPadding(UiKit.dp(a, 4), UiKit.dp(a, 6), UiKit.dp(a, 4), UiKit.dp(a, 6))
+        }
+
+    /** 一条搜索结果：封面 + 书名 / 作者 · 来源 / 最新章。点一下进详情。 */
+    private fun comicResultCard(a: LibraryActivity, s: ComicSource, b: Book, onOpen: () -> Unit): View {
+        val card = UiKit.card(a).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(UiKit.dp(a, 10), UiKit.dp(a, 10), UiKit.dp(a, 10), UiKit.dp(a, 10))
+            setOnClickListener { onOpen() }
+        }
+        val cover = ImageView(a).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            setBackgroundColor(ContextCompat.getColor(a, R.color.bg_row))
+        }
+        card.addView(cover, LinearLayout.LayoutParams(UiKit.dp(a, 54), UiKit.dp(a, 74)))
+
+        val info = LinearLayout(a).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(UiKit.dp(a, 10), 0, 0, 0)
+        }
+        info.addView(UiKit.text(a, b.name.ifEmpty { "（无标题）" }, 14f, UiKit.cTitle(a), true))
+        val meta = listOf(b.author, s.name).filter { it.isNotEmpty() }.joinToString(" · ")
+        if (meta.isNotEmpty()) info.addView(UiKit.text(a, meta, 12f, UiKit.cValue(a)))
+        if (b.lastChapter.isNotEmpty()) {
+            info.addView(UiKit.text(a, "最新：${b.lastChapter}", 11f, UiKit.cValue(a)))
+        }
+        card.addView(info, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+
+        if (b.coverUrl.isNotEmpty()) {
+            a.lifecycleScope.launch {
+                val bmp = OnlineCover.load(b.coverUrl)
+                if (bmp != null) cover.setImageBitmap(bmp)
+            }
+        }
+        return card
+    }
+
+    /** 点结果 → 打开在线漫画的详情页（带书源 id + 书的 JSON，见 [OnlineIntent]）。 */
+    private fun openOnlineDetail(a: LibraryActivity, s: ComicSource, b: Book) {
+        a.startActivity(android.content.Intent(a, OnlineActivity::class.java).apply {
+            putExtra(OnlineIntent.EXTRA_SOURCE_ID, s.id)
+            putExtra(OnlineIntent.EXTRA_BOOK_JSON, Json.encode(b.toJson()))
+        })
+    }
+
+    // ==================================================================
     //  发现页（订阅源管理：搜索 / 添加 / 导入 OPML / 多选批量 / 禁用 / 删除）
     // ==================================================================
     fun buildDiscover(a: LibraryActivity, box: LinearLayout) {
         box.removeAllViews()
+
+        // ---------- 搜漫画（用已导入的书源）----------
+        buildComicSearch(a, box)
+        box.addView(UiKit.gap(a))
 
         // ---------- 顶部操作条 ----------
         val bar = LinearLayout(a).apply {
@@ -307,10 +561,15 @@ object Pages {
         ))
 
         // ---------- 先建容器与函数，再创建视图 ----------
-        val all = Prefs.sources(a)
+        // ★ 2026-10-11：这里**不再**快照 `Prefs.sources(a)`。
+        //   原实现把 `all` 捕获一次，而 `rebuildList()` 会被反复调用
+        //   （每次搜索输入 / 点分类 chip / 来源卡片里的增删启用）。于是
+        //   「共 N 个 · 启用 M」永远停在**打开这一页那一刻**的数字 ——
+        //   新增一个源、或启用/禁用之后，这里不会跟着变（用户看到的计数是错的）。
+        //   改成每次重建时现取（`discoverList()` 本来就是这个刷新粒度）。
         val cats = ArrayList<String>()
         cats.add("全部")
-        all.map { it.category }.distinct().sorted().forEach { cats.add(it) }
+        Prefs.sources(a).map { it.category }.distinct().sorted().forEach { cats.add(it) }
 
         val chips = LinearLayout(a).apply { orientation = LinearLayout.HORIZONTAL }
         val chipViews = ArrayList<TextView>()
@@ -327,6 +586,7 @@ object Pages {
         fun rebuildList() {
             listBox.removeAllViews()
             val list = a.discoverList()
+            val all = Prefs.sources(a)          // ← 每次现取，计数才跟得上增删启用
             val sum = UiKit.text(
                 a,
                 "共 ${all.size} 个 · 启用 ${all.count { it.enabled }} · 显示 ${list.size}" +
@@ -597,6 +857,9 @@ object Pages {
             val cat = etCat.text.toString().trim().ifEmpty { "自定义" }
             if (url.isEmpty()) { a.flash("请填写 RSS 地址"); return@setOnClickListener }
             if (!url.startsWith("http://") && !url.startsWith("https://")) url = "https://$url"
+            // ★ 2026-10-11：公网 http 会被 network_security_config 拦掉，
+            //   提前说清楚"换成 https"，别让用户对着"连不上"发懵。
+            CleartextPolicy.hint(url)?.let { a.flash(it); return@setOnClickListener }
             val finalName = name.ifEmpty {
                 runCatching { java.net.URI(url).host ?: url }.getOrDefault(url)
             }
@@ -619,12 +882,19 @@ object Pages {
 
         // ---------- 漫画离线缓存 ----------
         box.addView(UiKit.groupTitle(a, "漫画离线缓存"))
+        // 锁定态下所有缓存数字/清理动作都只看「可见副本」：私密书的数量与标题不出现在这里
+        val visibleCopies = PrivateShelf.visibleEntries(a)
         box.addView(UiKit.rowAction(a, R.drawable.ic_shelf, "已下载到本地",
-            "${ComicCache.count(a)} 本 · ${fmt(ComicCache.bytes(a))}") {
+            "${visibleCopies.size} 本 · ${fmt(visibleCopies.sumOf { it.bytes })}") {
             // ⚠ 这一行看起来像"信息行"，点一下却会把**全部离线副本**删掉。
             //   离线副本可能正是唯一能读的形态（源在网盘/授权被回收），必须确认。
-            val n = ComicCache.count(a)
-            val size = fmt(ComicCache.bytes(a))
+            val cur = PrivateShelf.visibleEntries(a)
+            val n = cur.size
+            if (n == 0) {
+                Feedback.info(a, "没有可清理的离线副本", 22)
+                return@rowAction
+            }
+            val size = fmt(cur.sumOf { it.bytes })
             confirmClear(
                 a, "清空离线副本？",
                 "将删除 $n 本离线副本（$size）。\n\n" +
@@ -632,7 +902,7 @@ object Pages {
                     "原漫画文件不受影响。",
                 "清空"
             ) {
-                val freed = ComicCache.clear(a)
+                val freed = ComicCache.applyTrim(a, cur.map { it.id })
                 buildCache(a, box)
                 a.refreshShelf()
                 a.flash("已清空漫画离线副本，释放 ${fmt(freed)}")
@@ -643,15 +913,19 @@ object Pages {
         //  而这些页本来就在手机上。判据与安全约定见 ComicCompress / ComicCompressor。
         run {
             val compressing = ComicCompressor.isRunning()
-            val scan = if (compressing) null else runCatching { ComicCompressor.scan(a) }.getOrNull()
-            box.addView(
-                UiKit.rowAction(a, R.drawable.ic_cache,
-                    if (compressing) "压缩离线副本（进行中）" else "压缩离线副本（转 WebP）",
-                    when {
-                        compressing -> "点一下停止（已压的保留，下次继续）"
-                        scan == null -> "点一下开始"
-                        else -> scan.text()
-                    }) {
+            // ★ 2026-10-11：`ComicCompressor.scan` 会**逐页打开离线副本里的每个条目、读 16 字节头**
+            //   （`scan` → `forEachPage` → `readHead`），几百页 = 几百次磁盘随机读。
+            //   原来在 `buildCache` 里同步调，而 `buildCache` 跑在主线程（设置页点「缓存」就调），
+            //   大库上打开这一页会明显卡顿。改成：先建行、再后台扫描、回来后只刷新那一行的副标题。
+            // `scan` 只在同一协程里写、UI 线程里读；用普通 var 即可
+            // （原来是 @Volatile 局部变量 —— 注解不允许加在局部变量上，编译不过）。
+            var scan: ComicCompressor.Scan? = null
+            val row = UiKit.rowAction(a, R.drawable.ic_cache,
+                if (compressing) "压缩离线副本（进行中）" else "压缩离线副本（转 WebP）",
+                when {
+                    compressing -> "点一下停止（已压的保留，下次继续）"
+                    else -> "正在统计…"
+                }) {
                     if (ComicCompressor.isRunning()) {
                         ComicCompressor.cancel()
                         a.flash("正在停止…（当前这页压完就停，已压的保留）")
@@ -677,23 +951,49 @@ object Pages {
                             val rep = ComicCompressor.run(a) { done, total, saved ->
                                 a.runOnUiThread {
                                     runCatching {
-                                        loading.setText("压缩中 $done / $total\n已省 ${fmt(saved)}")
+                                        // ★ 2026-10-11：用户可能已按返回键关掉 loading，
+                                        //   View 销毁后再 setText 会崩 / 泄漏 —— 先判存活。
+                                        if (!a.isDestroyed && !a.isFinishing) {
+                                            loading.setText("压缩中 $done / $total\n已省 ${fmt(saved)}")
+                                        }
                                     }
                                 }
                             }
                             a.runOnUiThread {
                                 runCatching { loading.dismiss() }
-                                buildCache(a, box)
-                                a.refreshShelf()
+                                if (!a.isDestroyed && !a.isFinishing) {
+                                    buildCache(a, box)
+                                    a.refreshShelf()
+                                }
                                 Feedback.ok(a, rep.text(), 24)
                             }
                         }
                     }
-                })
+                }
+            box.addView(row)
+            // 统计放后台（见上面 ★）：回来后把那一行的副标题补上。
+            if (!compressing) {
+                QueueScope.app.launch {
+                    val s = withContext(Dispatchers.IO) {
+                        runCatching { ComicCompressor.scan(a) }.getOrNull()
+                    }
+                    scan = s
+                    a.runOnUiThread {
+                        if (a.isDestroyed || a.isFinishing) return@runOnUiThread
+                        runCatching {
+                            // 「正在统计…」那个副标题是第 3 个子 View（icon / title / value）
+                            (row as? android.view.ViewGroup)?.getChildAt(2)
+                                ?.let { it as? android.widget.TextView }
+                                ?.text = s?.text() ?: "点一下开始"
+                        }
+                    }
+                }
+            }
         }
         // ---------- 离线缓存上限 ----------
         val limitMb = Prefs.cacheLimitMb(a)
-        val usedBytes = ComicCache.bytes(a)
+        // 上限与超限判定同样按可见副本算：锁定态下不把私密副本的占用算进来
+        val usedBytes = PrivateShelf.visibleEntries(a).sumOf { it.bytes }
         val limitBytes = limitMb.toLong() * 1024 * 1024
         val over = limitMb > 0 && usedBytes > limitBytes
         box.addView(
@@ -707,7 +1007,7 @@ object Pages {
             })
         if (over) {
             val plan = CacheTrim.plan(
-                ComicCache.trimItems(a), limitBytes, System.currentTimeMillis(), graceMs = 0
+                ComicCache.trimItems(a, PrivateShelf.visibleEntries(a)), limitBytes, System.currentTimeMillis(), graceMs = 0
             )
             box.addView(
                 UiKit.rowAction(a, R.drawable.ic_download, "清理超出的缓存",
@@ -774,8 +1074,8 @@ object Pages {
             }
         })
         box.addView(UiKit.rowValue(a, R.drawable.ic_cache, "自动清理",
-            CLEAN_LABELS[Prefs.autoClean(a)]) {
-            val n = (Prefs.autoClean(a) + 1) % CLEAN_LABELS.size
+            CLEAN_LABELS.getOrElse(Prefs.autoClean(a)) { CLEAN_LABELS[2] }) {
+            val n = (Prefs.autoClean(a).coerceIn(0, CLEAN_LABELS.size - 1) + 1) % CLEAN_LABELS.size
             Prefs.setAutoClean(a, n); buildCache(a, box)
         })
 
@@ -801,9 +1101,8 @@ object Pages {
         box.addView(UiKit.gap(a))
         box.addView(UiKit.groupTitle(a, "图片缓存"))
         box.addView(UiKit.rowAction(a, R.drawable.ic_cache, "封面缓存",
-            "${CoverLoader.diskCount(a)} 张 · ${fmt(CoverLoader.bytes(a))}") {
-            val n = CoverLoader.diskCount(a)
-            confirmClear(a, "清空封面缓存？", "将删除 $n 张已缓存的封面。\n\n书架会重新解码封面（大库会慢一会儿）；源文件夹不在线时，这些封面暂时显示不出来。", "清空") {
+            a.coverCacheSummary()) {
+            confirmClear(a, "清空封面缓存？", a.coverCacheClearPrompt(), "清空") {
                 CoverLoader.clear(a); buildCache(a, box); a.flash("封面缓存已清空")
             }
         })
@@ -819,17 +1118,17 @@ object Pages {
                 "将清掉 ${a.progressCount()} 本书的阅读位置。\n\n" +
                     "清除后这些书都会从第 1 页开始（漫画文件、合集与标签不受影响）。",
                 "清除"
-            ) { Prefs.clearAllProgress(a); buildCache(a, box); a.refreshShelf(); a.flash("阅读进度已清除") }
+            ) { Prefs.clearAllProgress(a) { key -> !PrivateShelf.isHidden(a, key) }; buildCache(a, box); a.refreshShelf(); a.flash("阅读进度已清除") }
         })
 
         // ---------- 汇总 ----------
         box.addView(UiKit.gap(a))
         box.addView(UiKit.groupTitle(a, "占用汇总"))
         val total = FeedRepository.cacheBytes(a) + ArticleCache.bytes(a) +
-            CoverLoader.bytes(a) + ComicCache.bytes(a)
+            CoverLoader.bytes(a) + PrivateShelf.visibleEntries(a).sumOf { it.bytes }
         a.emptyRow(
             box, "本地共占用 ${fmt(total)}",
-            "漫画 ${fmt(ComicCache.bytes(a))} · 订阅源 ${fmt(FeedRepository.cacheBytes(a))} · " +
+            "漫画 ${fmt(PrivateShelf.visibleEntries(a).sumOf { it.bytes })} · 订阅源 ${fmt(FeedRepository.cacheBytes(a))} · " +
                 "正文 ${fmt(ArticleCache.bytes(a))} · 封面 ${fmt(CoverLoader.bytes(a))} · " +
                 "来源 ${Prefs.enabledSources(a).size}/${Prefs.sources(a).size} 个在用"
         )
@@ -841,11 +1140,8 @@ object Pages {
         return mode == Configuration.UI_MODE_NIGHT_YES
     }
 
-    fun fmt(bytes: Long): String = when {
-        bytes >= 1024 * 1024 -> String.format("%.1f MB", bytes / 1048576.0)
-        bytes >= 1024 -> "${bytes / 1024} KB"
-        else -> "$bytes B"
-    }
+    // 纯格式化逻辑已抽到 [Fmt]（可单测）；这里保留同名转发，避免改动所有调用点。
+    fun fmt(bytes: Long): String = Fmt.bytes(bytes)
 
     private fun dp(a: LibraryActivity, v: Int): Int = (v * a.resources.displayMetrics.density).toInt()
 
@@ -902,6 +1198,7 @@ object Pages {
                     append("⚠ 这台设备系统过旧（低于 Android 6），密码只能明文保存。\n")
                 }
                 append("提示：http:// 是明文传输，账号密码会被同一网络的人看到；能开 https 就用 https。")
+                append("公网地址现在**只允许 https**（局域网/本机的 192.168.x.x、10.x.x.x 仍可用 http）。")
                 append("目录需要你事先在网盘里建好。密码本身在本机是加密存储的，且不会随备份离开本机。")
             }
             textSize = 11f
@@ -913,14 +1210,18 @@ object Pages {
             .setTitle("跨设备进度同步")
             .setView(box)
             .setPositiveButton("保存并同步") { _, _ ->
-                Prefs.setSyncUrl(a, url.text.toString())
+                val u = url.text.toString()
+                CleartextPolicy.hint(u)?.let { Feedback.warn(a, it, 30); return@setPositiveButton }
+                Prefs.setSyncUrl(a, u)
                 Prefs.setSyncUser(a, user.text.toString())
                 Prefs.setSyncPass(a, pass.text.toString())
                 Prefs.setSyncDir(a, dir.text.toString().ifBlank { "miaoyue" })
                 runSync(a)
             }
             .setNeutralButton("测试连接") { _, _ ->
-                Prefs.setSyncUrl(a, url.text.toString())
+                val u = url.text.toString()
+                CleartextPolicy.hint(u)?.let { Feedback.warn(a, it, 30); return@setNeutralButton }
+                Prefs.setSyncUrl(a, u)
                 Prefs.setSyncUser(a, user.text.toString())
                 Prefs.setSyncPass(a, pass.text.toString())
                 Prefs.setSyncDir(a, dir.text.toString().ifBlank { "miaoyue" })
@@ -949,22 +1250,32 @@ object Pages {
      * 所以主体是"有哪些书在盯着"，而不是"加/减关注"。
      */
     fun showOnlineUpdateDialog(a: LibraryActivity) {
-        val items = OnlineBooks.list(a)
+        // 私密库审计（2026-10-17）：锁定态不把私密书的书名列进这个管理页
+        val items = OnlineBooks.list(a).filter { !PrivateShelf.isHidden(a, it.key) }
         val enabled = Prefs.onlineUpdateEnabled(a)
+        val smart = Prefs.onlineSmartUpdate(a)
         val intervals = intArrayOf(6, 12, 24, 48)
         val labels = intervals.map { "${it} 小时" }
         val cur = intervals.indexOf(Prefs.onlineUpdateIntervalHours(a)).coerceAtLeast(0)
         val last = Prefs.onlineLastSummary(a)
-        val followNote = if (Follow.list(a).isNotEmpty()) {
+        val followNote = if (Follow.list(a).any { !PrivateShelf.isHidden(a, it.key) }) {
             "\n\n提示：手动「追更」的书由另一个名单单独管（设置里那行「追更」），互不干扰。"
         } else ""
 
+        val now = System.currentTimeMillis()
         val msg = buildString {
             append("你从在线源下载过章节的书会自动进这个名单，App 定期比对章节数，有新章就通知。\n")
             append("不需要手动添加——下载过一次就算在意这本书。\n\n")
             append(if (items.isEmpty()) "名单还是空的：去「在线漫画」里下载或打开任意一章就会自动登记。"
-            else "正在盯 ${items.size} 部：" + items.take(6).joinToString("、") { "《${it.title}》" } +
-                if (items.size > 6) "…等" else "")
+            else "正在盯 ${items.size} 部：" + items.take(4).joinToString("、") {
+                // P1-4：有足够更新历史的书直接显示预测，用户能看懂"为什么这轮没查"
+                val lb = UpdatePredictor.label(it.updateLog, now)
+                if (lb == null) "《${it.title}》" else "《${it.title}》（$lb）"
+            } + if (items.size > 4) "…等" else "")
+            append(
+                if (smart) "\n\n智能调度：开——学会每本书的更新节奏，没到期就不请求源站（源站按 IP 限速，少打扰更稳）。"
+                else "\n\n智能调度：关——每轮都按时检查，不管你更新得多慢（可在「更多」里打开）。"
+            )
             if (last.isNotEmpty()) append("\n\n上次：$last")
             append(followNote)
         }
@@ -978,28 +1289,119 @@ object Pages {
                 Feedback.ok(a, if (!enabled) "已开启在线书更新检查" else "已关闭在线书更新检查", 20)
             }
             .setNeutralButton("立即检查") { _, _ -> checkOnlineNow(a) }
-            .setNegativeButton("间隔", null)
+            .setNegativeButton("更多", null)
             .create()
         dlg.show()
-        // 间隔用单选项子菜单（和追更一致），点完刷新
+        // 「更多」= 间隔 + 智能调度（点完各自刷新）
         dlg.getButton(androidx.appcompat.app.AlertDialog.BUTTON_NEGATIVE).setOnClickListener {
             dlg.dismiss()
             androidx.appcompat.app.AlertDialog.Builder(a)
-                .setTitle("检查间隔")
-                .setSingleChoiceItems(labels.toTypedArray(), cur) { d2, which ->
-                    Prefs.setOnlineUpdateIntervalHours(a, intervals[which])
-                    OnlineUpdateWorker.reschedule(a)
-                    Feedback.ok(a, "已改为每 ${intervals[which]} 小时检查", 20)
-                    d2.dismiss()
+                .setTitle("检查设置")
+                .setItems(
+                    arrayOf(
+                        "检查间隔：每 ${Prefs.onlineUpdateIntervalHours(a)} 小时",
+                        "智能调度（按更新规律省请求）：${if (Prefs.onlineSmartUpdate(a)) "开" else "关"}",
+                    )
+                ) { _, which ->
+                    if (which == 0) {
+                        androidx.appcompat.app.AlertDialog.Builder(a)
+                            .setTitle("检查间隔")
+                            .setSingleChoiceItems(labels.toTypedArray(), cur) { d2, w ->
+                                Prefs.setOnlineUpdateIntervalHours(a, intervals[w])
+                                OnlineUpdateWorker.reschedule(a)
+                                Feedback.ok(a, "已改为每 ${intervals[w]} 小时检查", 20)
+                                d2.dismiss()
+                            }
+                            .setNegativeButton("取消", null)
+                            .show()
+                    } else {
+                        val on = Prefs.onlineSmartUpdate(a)
+                        Prefs.setOnlineSmartUpdate(a, !on)
+                        Feedback.ok(
+                            a,
+                            if (!on) "已开启智能调度：没到预测更新时间就不查" else "已关闭智能调度：每轮按时检查",
+                            22
+                        )
+                    }
                 }
                 .setNegativeButton("取消", null)
                 .show()
         }
     }
 
+    /**
+     * 「追更日历」行右侧摘要：未来 7 天预计更新数 + 拖更数。
+     */
+    fun followCalendarBrief(ctx: android.content.Context): String {
+        // 私密库审计（2026-10-17）：摘要里的"多少部"同样不把私密书算进去
+        val cal = UpdateCalendar.build(
+            OnlineBooks.list(ctx).filter { !PrivateShelf.isHidden(ctx, it.key) },
+            System.currentTimeMillis()
+        )
+        return when {
+            cal.isEmpty && cal.unpredicted > 0 -> "暂无预测（${cal.unpredicted} 部记录不足）"
+            cal.isEmpty -> "暂无在线书"
+            else -> buildString {
+                append("未来 7 天 ${cal.plannedCount} 部")
+                if (cal.overdue.isNotEmpty()) append(" · 逾期 ${cal.overdue.size}")
+            }
+        }
+    }
+
+    /**
+     * 追更日历（P0-5 缺项）：把在线书的「下次预计更新」按天排开。
+     *
+     * 数据全部来自 [UpdateCalendar]/[UpdatePredictor]，这里只负责排版与文案——
+     * 预测口径（>12 小时地板、30 天兜底、记录不足不进日历）保持单点，不在 UI 里重算。
+     */
+    fun showFollowCalendar(a: LibraryActivity) {
+        val now = System.currentTimeMillis()
+        // 私密库审计（2026-10-17）：锁定态不把私密书的书名排进日历
+        val cal = UpdateCalendar.build(
+            OnlineBooks.list(a).filter { !PrivateShelf.isHidden(a, it.key) }, now
+        )
+        val fmtTime = java.text.SimpleDateFormat("M月d日 HH:mm", java.util.Locale.CHINA)
+        val fmtDay = java.text.SimpleDateFormat("M月d日", java.util.Locale.CHINA)
+        val msg = if (cal.isEmpty && cal.unpredicted == 0) {
+            "名单还是空的：去「在线漫画」里下载或打开任意一章，就会自动登记并开始学习这本书的更新节奏。"
+        } else buildString {
+            val todayStart = UpdateCalendar.dayStart(now)
+            for (d in cal.days) {
+                val label = when (d.startMs) {
+                    todayStart -> "今天"
+                    todayStart + UpdateCalendar.DAY_MS -> "明天"
+                    todayStart + 2 * UpdateCalendar.DAY_MS -> "后天"
+                    else -> fmtDay.format(d.startMs)
+                }
+                append("\n$label\n")
+                for (e in d.items) {
+                    append("　《${e.title}》 ${fmtTime.format(e.expectedAt)} · ${UpdateCalendar.rhythmLabel(e.intervalMs)}\n")
+                }
+            }
+            if (cal.overdue.isNotEmpty()) {
+                append("\n已过预计时间（还没见到新章）\n")
+                for (e in cal.overdue.take(5)) {
+                    append("　《${e.title}》 预计 ${fmtDay.format(e.expectedAt)} · ${UpdateCalendar.rhythmLabel(e.intervalMs)}\n")
+                }
+                if (cal.overdue.size > 5) append("　…还有 ${cal.overdue.size - 5} 部\n")
+            }
+            if (cal.unpredicted > 0) {
+                append("\n另有 ${cal.unpredicted} 部更新记录不足，暂无法预测（仍按时照常检查）。")
+            }
+            append("\n\n预测只是估算：节奏突变或多章连更都会让实际时间偏移。")
+        }.trimStart()
+
+        androidx.appcompat.app.AlertDialog.Builder(a)
+            .setTitle("追更日历 · 未来 7 天")
+            .setMessage(msg)
+            .setNegativeButton("知道了", null)
+            .show()
+    }
+
     /** 立即跑一次在线书更新检查（交给 WorkManager，不占当前页面）。 */
     private fun checkOnlineNow(a: LibraryActivity) {
-        val n = OnlineBooks.list(a).size
+        // 私密库审计（2026-10-17）：锁定态的"登记了多少部"不把私密书算进去
+        val n = OnlineBooks.list(a).count { !PrivateShelf.isHidden(a, it.key) }
         if (n == 0) {
             Feedback.info(a, "名单是空的：去「在线漫画」下载或打开一章就会自动登记", 26)
             return
@@ -1019,12 +1421,18 @@ object Pages {
         }
         val loader = Feedback.loading(a, "正在同步进度…")
         a.lifecycleScope.launch {
-            val r = SyncEngine.sync(a) { key -> key.substringAfterLast('/').substringBeforeLast('.') }
+            // ★ 2026-10-11：这里原来把「key → 标题」的逻辑内联写了一遍
+            //   （`key.substringAfterLast('/').substringBeforeLast('.')`），
+            //   与 SyncEngine.titleResolver 重复 —— 正是第三轮 #1/#7 的 bug 模式
+            //   （同一个东西写两处，改一处漏一处）。现在统一走 titleResolver，
+            //   它会**优先用刮削来的正式书名**，冲突弹窗里才认得出是哪本书。
+            val r = SyncEngine.sync(a, SyncEngine.titleResolver(a))
             loader.dismiss()
             if (!r.ok) {
                 Feedback.err(a, r.error, 30)
             } else {
-                Feedback.ok(a, r.summary(), 28)
+                // 锁定态下不报条数：计数里含私密书（见 SyncEngine.Result.summaryLocked）
+                Feedback.ok(a, if (PrivateShelfLock.isUnlocked()) r.summary() else r.summaryLocked(), 28)
                 // ★ 冲突明细：以前同步是静默的，用户发现"进度被改了"却不知道是哪几本、变成多少页
                 if (r.conflicts.isNotEmpty()) {
                     androidx.appcompat.app.AlertDialog.Builder(a)
@@ -1046,29 +1454,16 @@ object Pages {
     /** 缓存页「下载队列」右侧摘要 */
     fun queueBrief(): String {
         val c = DownloadQueue.counts()
-        val running = c[DownloadQueue.State.RUNNING.ordinal]
-        val queued = c[DownloadQueue.State.QUEUED.ordinal]
-        val failed = c[DownloadQueue.State.FAILED.ordinal]
-        if (running == 0 && queued == 0 && failed == 0) return "空闲"
-        return buildString {
-            if (running > 0) append("进行 $running")
-            if (queued > 0) { if (isNotEmpty()) append(" · "); append("排队 $queued") }
-            if (failed > 0) { if (isNotEmpty()) append(" · "); append("失败 $failed") }
-        }
+        return Fmt.queueBrief(
+            running = c[DownloadQueue.State.RUNNING.ordinal],
+            queued = c[DownloadQueue.State.QUEUED.ordinal],
+            failed = c[DownloadQueue.State.FAILED.ordinal]
+        )
     }
 
-    private fun dayKey(offsetDays: Int = 0): String {
-        val cal = java.util.Calendar.getInstance()
-        cal.add(java.util.Calendar.DAY_OF_YEAR, offsetDays)
-        return java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.US).format(cal.time)
-    }
+    private fun dayKey(offsetDays: Int = 0): String = Fmt.dayKey(offsetDays)
 
-    fun fmtDuration(seconds: Long): String = when {
-        seconds <= 0 -> "0 分钟"
-        seconds < 60 -> "$seconds 秒"
-        seconds < 3600 -> "${seconds / 60} 分钟"
-        else -> "${seconds / 3600} 小时 ${(seconds % 3600) / 60} 分"
-    }
+    fun fmtDuration(seconds: Long): String = Fmt.duration(seconds)
 
     /** 设置页那一行右侧的摘要：今日阅读时长。 */
     fun statsBrief(a: android.content.Context): String {

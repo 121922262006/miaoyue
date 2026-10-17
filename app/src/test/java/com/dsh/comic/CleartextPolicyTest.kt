@@ -1,0 +1,167 @@
+package com.dsh.comic
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+
+/**
+ * 明文流量策略的纯逻辑测试。
+ *
+ * ★ 为什么需要：
+ *   2026-10-11 把 `usesCleartextTraffic="true"`（对所有域名放行明文）收窄成
+ *   `network_security_config` 白名单。这个改动有个**很容易踩的坑**：
+ *   XML 里的 `<domain>` 清单和 [CleartextPolicy.LAN_PREFIXES] 是两份手写数据，
+ *   改了 XML 忘了改 Kotlin（或反过来），就会出现「提示说能用、系统却拦了」——
+ *   用户看到的还是一句"连不上"。
+ *
+ *   所以除了常规分类测试，这里还加了一条 **XML 与代码一致性校验**：
+ *   直接读 `res/xml/network_security_config.xml`，把里面的 `<domain>` 抠出来，
+ *   逐个断言 [CleartextPolicy.isLanHost] 认它是内网。这样两份数据一旦漂移，
+ *   测试立刻红。
+ */
+class CleartextPolicyTest {
+
+    // ---------- 基本分类 ----------
+
+    @Test
+    fun httpsIsAlwaysOk() {
+        assertEquals(CleartextPolicy.Plain.Ok, CleartextPolicy.classify("https://example.com/rss"))
+        assertEquals(CleartextPolicy.Plain.Ok, CleartextPolicy.classify("https://192.168.1.5/dav/"))
+    }
+
+    @Test
+    fun publicHttpIsBlocked() {
+        val p = CleartextPolicy.classify("http://example.com/rss")
+        assertTrue("公网 http 必须被判为拦截", p is CleartextPolicy.Plain.Blocked)
+        assertEquals("example.com", (p as CleartextPolicy.Plain.Blocked).host)
+    }
+
+    @Test
+    fun privateHttpIsAllowed() {
+        for (u in listOf(
+            "http://192.168.1.9:5244/dav/",
+            "http://192.168.31.100/dav/",
+            "http://10.0.0.5/dav/",
+            "http://10.0.5.7/dav/",
+            "http://172.16.3.4/dav/",
+            "http://127.0.0.1:8080/dav/",
+            "http://localhost:5244/dav/",
+            "http://nas.local/dav/",
+        )) {
+            assertEquals("内网/回环应放行：$u", CleartextPolicy.Plain.Ok, CleartextPolicy.classify(u))
+        }
+    }
+
+    @Test
+    fun nonHttpSchemeIsUnknown() {
+        assertEquals(CleartextPolicy.Plain.Unknown, CleartextPolicy.classify("content://media/1"))
+        assertEquals(CleartextPolicy.Plain.Unknown, CleartextPolicy.classify("example.com/rss"))
+        assertEquals(CleartextPolicy.Plain.Unknown, CleartextPolicy.classify(""))
+    }
+
+    /** 大小写与前后空格不该影响判断 */
+    @Test
+    fun caseAndWhitespaceInsensitive() {
+        assertEquals(CleartextPolicy.Plain.Ok, CleartextPolicy.classify("  HTTP://192.168.1.1/dav/  "))
+        assertEquals(CleartextPolicy.Plain.Ok, CleartextPolicy.classify("https://EXAMPLE.com/x"))
+    }
+
+    /**
+     * ★ 关键负例：**看起来像内网、其实不是**的地址要判成拦截。
+     * 前缀匹配最容易在这里写错（比如把 `192.168.` 写成宽松前缀，
+     * 结果 `192.1681.1` 之类也被放行）。
+     */
+    @Test
+    fun lookalikePublicHostsAreBlocked() {
+        for (u in listOf(
+            "http://192.168example.com/dav/",   // 域名以 192.168 开头，但不是 IP
+            "http://10.0.0.1.evil.com/x",       // 只是前缀相同
+            "http://my192.168.1.1.net/x",
+            "http://example.com/192.168.1.1",   // 内网串在路径里
+        )) {
+            assertTrue("伪装成内网的公网地址必须拦截：$u",
+                CleartextPolicy.classify(u) is CleartextPolicy.Plain.Blocked)
+        }
+    }
+
+    @Test
+    fun hintOnlyGivenWhenBlocked() {
+        assertNotNull(CleartextPolicy.hint("http://example.com/x"))
+        assertNull(CleartextPolicy.hint("https://example.com/x"))
+        assertNull(CleartextPolicy.hint("http://192.168.1.9/dav/"))
+        assertNull(CleartextPolicy.hint("not a url"))
+    }
+
+    @Test
+    fun hintMentionsHttpsAndHost() {
+        val h = CleartextPolicy.hint("http://example.com/x")!!
+        assertTrue("提示里要给出具体域名，用户才知道改哪个", h.contains("example.com"))
+        assertTrue("提示要明确说换成 https", h.contains("https"))
+    }
+
+    // ---------- XML / 代码一致性 ----------
+
+    /**
+     * ★ 防漂移：`res/xml/network_security_config.xml` 里白名单放行的每个域，
+     *   [CleartextPolicy] 也必须认为是内网。否则用户会拿到"提示说能用、
+     *   系统实际拦截"的矛盾体验（比直接拦住更糟：用户会以为 App 坏了）。
+     */
+    @Test
+    fun xmlAllowlistAgreesWithPolicy() {
+        val f = findConfigFile()
+        assertNotNull("找不到 network_security_config.xml，测试应随代码一起移动", f)
+        val xml = f!!.readText()
+        val domains = Regex("""<domain[^>]*>\s*([^<\s]+)\s*</domain>""")
+            .findAll(xml).map { it.groupValues[1] }.toList()
+        assertTrue("XML 里应至少声明几个白名单域", domains.size >= 5)
+
+        for (d in domains) {
+            if (d == "::1") continue   // IPv6 字面量由 policy 单独处理
+            assertTrue(
+                "XML 放行了 `$d`，但 CleartextPolicy.isLanHost 不认它 —— 两份清单漂移了",
+                CleartextPolicy.isLanHost(d)
+            )
+        }
+    }
+
+    /** XML 必须真的把默认设成「禁止明文」，否则白名单形同虚设 */
+    @Test
+    fun xmlBaseConfigForbidsCleartext() {
+        val xml = findConfigFile()!!.readText()
+        val base = Regex("""<base-config([^>]*)>""").find(xml)?.groupValues?.get(1) ?: ""
+        assertTrue("base-config 必须 cleartextTrafficPermitted=\"false\"", base.contains("""cleartextTrafficPermitted="false""""))
+    }
+
+    /** 清单里不该再有全局放行明文的属性 */
+    @Test
+    fun manifestNoLongerGloballyAllowsCleartext() {
+        val m = findManifestFile()!!
+        val text = m.readText()
+        assertFalse(
+            "AndroidManifest 不该再有 usesCleartextTraffic=\"true\"（那是对所有域名放行）",
+            text.contains("""usesCleartextTraffic="true"""")
+        )
+        assertTrue(
+            "应改为引用 networkSecurityConfig",
+            text.contains("""android:networkSecurityConfig="@xml/network_security_config"""")
+        )
+    }
+
+    // ---------- 定位资源文件（测试工作目录是 app/） ----------
+
+    private fun findConfigFile(): File? =
+        listOf(
+            File("src/main/res/xml/network_security_config.xml"),
+            File("app/src/main/res/xml/network_security_config.xml"),
+        ).firstOrNull { it.exists() }
+
+    private fun findManifestFile(): File? =
+        listOf(
+            File("src/main/AndroidManifest.xml"),
+            File("app/src/main/AndroidManifest.xml"),
+        ).firstOrNull { it.exists() }
+}

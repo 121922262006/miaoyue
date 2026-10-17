@@ -140,7 +140,21 @@ class RuleAnalyzer(private val source: String) {
             type = "css"
             rest = rest.substring(5)
         } else if (rest.startsWith("@XPath:")) {
-            return listOf(Seg(type = "xpath", value = rest.substring(7)))
+            // ★ 2026-10-11：这里**必须**把 ## 后处理一起带上。
+            //   原来只传 value，`regex`/`replacement` 全丢 —— 于是
+            //   `@XPath://a/@href##/\\d+/##N` 这类「显式 XPath + 正则替换」的规则
+            //   会把后处理**静默吞掉**，直接返回未替换的原始值。
+            //   对照：上面的裸 XPath 分支（第 122 行）和 json 分支都是带上后处理的，
+            //   只有这个显式前缀分支漏了；而它恰恰是最需要后处理的形式
+            //   （用户写 @XPath: 就是明确要用 XPath，再配 ## 做清洗）。
+            return listOf(
+                Seg(
+                    type = "xpath",
+                    value = rest.substring(7),
+                    regex = postRegex,
+                    replacement = postReplacement,
+                )
+            )
         }
 
         // 按 @ 拆步骤；末段若为提取函数则作为 attr 挂到最后一个选择步骤上。

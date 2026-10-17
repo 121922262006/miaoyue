@@ -84,10 +84,56 @@ class DecodeSizingTest {
         assertTrue("必须是合法采样率：$s", s in 1..64 && (s and (s - 1)) == 0)
     }
 
+    // ============ R8：页缓存容量自适应（弱机友好）============
+
+    @Test
+    fun cacheBudget_lowRamShrinksAndIsClamped() {
+        // 低内存机：比例降到 1/10，上限压到 48 MB，下限 8 MB
+        assertEquals("200 MB 堆低内存机 → 20 MB", 20 shl 20, DecodeSizing.cacheBudget(200L shl 20, lowRam = true))
+        assertEquals("1 GB 堆低内存机也封顶 48 MB", 48 shl 20, DecodeSizing.cacheBudget(1024L shl 20, lowRam = true))
+        assertEquals("极小的 64 MB 堆保底 8 MB", 8 shl 20, DecodeSizing.cacheBudget(64L shl 20, lowRam = true))
+    }
+
+    @Test
+    fun cacheBudget_normalKeepsRatioButAddsCeiling() {
+        // 普通机：堆/6，同时新增 96 MB 上限（大堆设备不再无限放大）
+        assertEquals("192 MB 堆 → 32 MB（旧行为）", 32 shl 20, DecodeSizing.cacheBudget(192L shl 20, lowRam = false))
+        assertEquals("512 MB 堆 → 85 MB（旧行为）", (512 shl 20) / 6, DecodeSizing.cacheBudget(512L shl 20, lowRam = false))
+        assertEquals("1 GB 堆封顶 96 MB", 96 shl 20, DecodeSizing.cacheBudget(1024L shl 20, lowRam = false))
+    }
+
+    @Test
+    fun cacheBudget_lowRamNeverExceedsNormal() {
+        // 回归护栏：低内存档在任何堆大小下都不允许比普通档更"贪"
+        for (heapMb in listOf(64L, 128L, 192L, 512L, 1024L, 4096L)) {
+            val h = heapMb shl 20
+            assertTrue("堆 $heapMb MB", DecodeSizing.cacheBudget(h, lowRam = true) <= DecodeSizing.cacheBudget(h, lowRam = false))
+        }
+    }
+
     @Test
     fun neverGoesBeyondThirtyTwo() {
         // 极端输入（超长条漫）也要在有限步内收敛
         val s = DecodeSizing.sampleSize(4000, 200000, 2560, 1440, byteCap = 1)
         assertTrue(s <= 32)
+    }
+
+    // ============ F2：快速滑动时的两段式解码 ============
+
+    @Test
+    fun previewSampleIsNeverFinerThanFull() {
+        val fine = 1   // 小页：正式 sample=1
+        assertEquals("1/4 采样（像素量 1/16）", 4, DecodeSizing.previewSample(fine))
+        assertEquals("正式已是 4 时预览不更细", 4, DecodeSizing.previewSample(4))
+        assertEquals("正式更粗时保持更粗", 8, DecodeSizing.previewSample(8))
+        assertEquals("非法输入按 1 处理", 4, DecodeSizing.previewSample(0))
+    }
+
+    @Test
+    fun shouldPreviewOnlyWhileScrollingAndNotCached() {
+        assertTrue("滚动中 + 未缓存全清 → 值得先给预览", DecodeSizing.shouldPreview(scrolling = true, alreadyFull = false))
+        assertFalse("已缓存全清就不必再预览", DecodeSizing.shouldPreview(scrolling = true, alreadyFull = true))
+        assertFalse("没在滚动就直接解全清", DecodeSizing.shouldPreview(scrolling = false, alreadyFull = false))
+        assertFalse(DecodeSizing.shouldPreview(scrolling = false, alreadyFull = true))
     }
 }

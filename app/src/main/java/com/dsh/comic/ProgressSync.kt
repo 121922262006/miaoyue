@@ -18,6 +18,19 @@ object ProgressSync {
 
     const val VERSION = 1
 
+    /**
+     * 进度键 → 人类可读的**兜底标题**（从文件名末段截出来）。
+     *
+     * 纯函数，独立出来是因为它有**两个调用点**（[SyncEngine.titleResolver] 的兜底、
+     * [Conflict.describe] 的兜底），重复写两遍就是"改一处漏一处"的温床
+     * —— 第三轮 #1（两条扫描路径判定不一致）/#7（一条写路径原子一条不原子）
+     * 都是这个模式。
+     *
+     * 例：`primary%3AComics%2F浪客剑心.cbz` → `浪客剑心`
+     */
+    fun fallbackTitle(key: String): String =
+        key.substringAfterLast('/').substringBeforeLast('.')
+
     /** 页码上限：挡住坏数据撑爆显示（正常漫画不会有 100 万页） */
     const val MAX_PAGE = 1_000_000
 
@@ -73,7 +86,7 @@ object ProgressSync {
         val remoteWon: Boolean,
     ) {
         fun describe(): String {
-            val t = title.ifEmpty { key.substringAfterLast('/').substringBeforeLast('.') }
+            val t = title.ifEmpty { fallbackTitle(key) }
             return "《$t》本地 $localPage 页 / 远端 $remotePage 页 → ${if (remoteWon) "采用远端" else "保留本地"}"
         }
     }

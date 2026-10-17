@@ -9,7 +9,7 @@ import org.junit.Test
  *
  * 这组测试是**为了锁住一个真实犯过的错**：重构时把左右两侧的动作写反了
  * （左→右阅读时，左侧本该「上一页」却成了「下一页」），真机上要按一下看页码才发现。
- * 所以这里把 6 种预设 × 两种阅读方向 × 反转 的矩阵都钉住。
+ * 所以这里把 7 种预设 × 两种阅读方向 × 反转 的矩阵都钉住。
  */
 class TapZonesTest {
 
@@ -102,6 +102,38 @@ class TapZonesTest {
         val inv = TapZones.resolveRaw(Prefs.TAP_ZONE_L, false, true, false, 0.9f, 0.1f)
         assertEquals("正常：顶部是工具栏", Action.MENU, normal)
         assertEquals("上下反转后：顶部变成翻页区", Action.NEXT, inv)
+    }
+
+    // ---------- 上下半区（竖切，与阅读方向无关） ----------
+
+    @Test
+    fun verticalHalfIgnoresReadingDirection() {
+        // 上半屏 = 上一页，下半屏 = 下一页，**与 rtl 无关**——这正是这个方案的意义：
+        // 左手勾不到右半区的人，不用进设置反转也能单手翻页。
+        for (rtl in listOf(false, true)) {
+            assertEquals("rtl=$rtl 上半屏=上一页", Action.PREV,
+                TapZones.resolve(Prefs.TAP_ZONE_VHALF, rtl, 0.5f, 0.2f))
+            assertEquals("rtl=$rtl 下半屏=下一页", Action.NEXT,
+                TapZones.resolve(Prefs.TAP_ZONE_VHALF, rtl, 0.5f, 0.8f))
+            assertEquals("rtl=$rtl 中间窄带弹工具栏", Action.MENU,
+                TapZones.resolve(Prefs.TAP_ZONE_VHALF, rtl, 0.5f, 0.5f))
+        }
+    }
+
+    @Test
+    fun verticalHalfMenuBandStaysNarrow() {
+        assertEquals(Action.PREV, TapZones.resolve(Prefs.TAP_ZONE_VHALF, false, 0.5f, 0.449f))
+        assertEquals(Action.MENU, TapZones.resolve(Prefs.TAP_ZONE_VHALF, false, 0.5f, 0.451f))
+        assertEquals(Action.MENU, TapZones.resolve(Prefs.TAP_ZONE_VHALF, false, 0.5f, 0.549f))
+        assertEquals(Action.NEXT, TapZones.resolve(Prefs.TAP_ZONE_VHALF, false, 0.5f, 0.551f))
+    }
+
+    @Test
+    fun verticalHalfRespectsVerticalInvert() {
+        val normal = TapZones.resolveRaw(Prefs.TAP_ZONE_VHALF, false, false, false, 0.5f, 0.2f)
+        val inv = TapZones.resolveRaw(Prefs.TAP_ZONE_VHALF, false, true, false, 0.5f, 0.2f)
+        assertEquals("正常：顶部=上一页", Action.PREV, normal)
+        assertEquals("上下反转后：顶部=下一页", Action.NEXT, inv)
     }
 
     @Test

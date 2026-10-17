@@ -72,8 +72,12 @@ object DeviceScanner {
      * 而真漫画样本 `E1-漫画B` 也有 12 张 —— 所以阈值卡在 8 张能
      * 「滤掉零散图片、保留真漫画」。（皮皮喵那种一话几页的结构走 ChapterDir 另一条路，
      *   不受这里影响。）
+     *
+     * ⚠ 2026-10-11：阈值已收进 [FolderBookRule.MIN_IMAGES]（**两条扫描路径共用**）。
+     *   这里保留一个别名只为兼容旧引用；**别再直接用它做判定**，否则又会分叉。
      */
-    private const val MIN_IMAGES_FOLDER = 8
+    @Suppress("unused")
+    private const val MIN_IMAGES_FOLDER = FolderBookRule.MIN_IMAGES
 
     /**
      * ★ 2026-10-09（钉子）：**压缩包（zip/cbz）的最小页数**。
@@ -142,11 +146,10 @@ object DeviceScanner {
     }
 
     /**
-     * 子目录里有没有"自己就像一本书"的（直接装着 ≥ [MIN_IMAGES_FOLDER] 张图）。
+     * 子目录里有没有"自己就像一本书"的（直接装着 ≥ [FolderBookRule.MIN_IMAGES] 张图）。
      *
-     * 用来决定"当前目录算一本"还是"让位给子目录"：只看图片数会把整棵子树吞掉，
-     * 只看"有没有子目录"又会把带 `特典/` 的真漫画弄丢。这个判断是两者的折中，
-     * 成本只是对每个子目录列一次目录。
+     * 判据统一在 [FolderBookRule]（与 SAF 那条路径 `LibraryScanner` 共用同一套规则，
+     * 两边曾经各写一份、最后一处分叉出 bug —— 详见 [FolderBookRule] 的注释）。
      */
     private fun hasBookLikeSubdir(subDirs: List<File>): Boolean {
         for (d in subDirs) {
@@ -156,7 +159,7 @@ object DeviceScanner {
                 if (f.isDirectory) continue
                 if (name.startsWith(".")) continue
                 if (LibraryScanner.kindOf(name) == null && ZipArchive.isImage(name)) n++
-                if (n >= MIN_IMAGES_FOLDER) return true
+                if (FolderBookRule.looksLikeBook(n)) return true
             }
         }
         return false
@@ -218,7 +221,7 @@ object DeviceScanner {
             }
         }
 
-        if (images >= MIN_IMAGES_FOLDER && !hasBookLikeSubdir(subDirs)) {
+        if (FolderBookRule.isBookFolder(images, hasBookLikeSubdir(subDirs))) {
             // 直接装着图片 → 算一本，不再往里钻
             //
             // ★ 2026-10-10（钉子）：判定条件里加了 `!hasBookLikeSubdir(subDirs)`。
@@ -228,6 +231,9 @@ object DeviceScanner {
             //   ⚠ 但也不能简单地改成"有子目录就递归"：真漫画目录常常带着一个
             //   `特典/`、`scans/` 之类的小子目录，那样会把整本书弄丢。
             //   所以只在"子目录本身像一本书"时才让位给它。
+            // ★ 2026-10-11：这套判据已抽到 [FolderBookRule]，**与 SAF 路径共用** ——
+            //   因为上面这个 bug 后来在 SAF 路径（`LibraryScanner`）里原样复发了一次，
+            //   根因正是"同一规则写了两遍、只改了一处"。
             if (seen.add(dir.absolutePath)) {
                 onProgress("发现 ${dir.name}")
                 out.add(Found(dir, dir.name, Comic.Kind.FOLDER, 0, images))

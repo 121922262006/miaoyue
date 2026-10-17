@@ -116,12 +116,13 @@ class ComicSession private constructor(
         return s
     }
 
-    /** PDF 渲染成 Bitmap（targetW 一般传屏幕宽度） */
-    fun renderPdf(index: Int, targetW: Int): Bitmap? {
+    /** PDF 渲染成 Bitmap（targetW 一般传屏幕宽度）。[preview]=true 时按半宽快速渲染（F2 低清预览）。 */
+    fun renderPdf(index: Int, targetW: Int, preview: Boolean = false): Bitmap? {
         val r = pdf ?: return null
+        val tw = if (preview) (targetW / 2).coerceAtLeast(1) else targetW
         synchronized(r) {
             r.openPage(index).use { page ->
-                val scale = if (page.width > 0) targetW.toFloat() / page.width else 1f
+                val scale = if (page.width > 0) tw.toFloat() / page.width else 1f
                 val w = (page.width * scale).toInt().coerceAtLeast(1)
                 val h = (page.height * scale).toInt().coerceAtLeast(1)
                 val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)

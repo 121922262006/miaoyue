@@ -72,6 +72,13 @@ object SourceStore {
                 s.lastError = cur[idx].lastError
                 s.lastFailedAt = cur[idx].lastFailedAt
                 s.lastOkAt = cur[idx].lastOkAt
+                // ★ 2026-10-11：**必须一并保留 `locked`**。
+                //   `locked` 是用户主动设的"防误删"保护（书源列表里显示 🔒、
+                //   批量删除会跳过它、单个删除会被拦下）。而重新导入订阅时
+                //   `incoming` 是全新解析出来的对象，`locked` 默认 false ——
+                //   原实现的白名单漏了这个字段，于是"更新一次订阅 = 所有锁全掉"，
+                //   下次批量删除就把用户特意保护的源删掉了（数据丢失）。
+                s.locked = cur[idx].locked
                 cur[idx] = s
             } else {
                 cur.add(s)
@@ -145,7 +152,7 @@ object SourceStore {
      * ⚠ 合规：导出的**只能是用户自己导入/订阅进来的源**，App 不内置也不代发；
      * 分享功能因此只做「把自己设备上的源导出成文本/文件」，不做任何源商店或托管。
      */
-    fun exportJson(ctx: Context, sources: List<ComicSource>): String {
+    fun exportJson(@Suppress("UNUSED_PARAMETER") ctx: Context, sources: List<ComicSource>): String {
         val payload = mapOf<String, Any>(
             "version" to 1,
             "exportedAt" to System.currentTimeMillis(),

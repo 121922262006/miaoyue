@@ -44,6 +44,16 @@ object SyncEngine {
             if (conflicts.isNotEmpty()) append(" · 冲突 ${conflicts.size} 条")
             if (skippedFuture > 0) append(" · 忽略未来时间戳 $skippedFuture 条")
         }
+
+        /**
+         * 锁定态专用摘要：**不报条数**。
+         *
+         * 各项计数都包含私密书的进度条目（同步本来就覆盖全库），
+         * 条数本身会泄露"隐藏书有多少本在同步"——而审计要求锁定态不泄露私密书数量。
+         * 冲突条数可以报：调用方传入的 [conflicts] 已按可见性过滤过。
+         */
+        fun summaryLocked(): String =
+            if (conflicts.isEmpty()) "同步完成" else "同步完成 · 冲突 ${conflicts.size} 条"
     }
 
     private fun cfg(ctx: Context) = WebDav.Config(
@@ -139,10 +149,11 @@ object SyncEngine {
             remoteOnly = merged.remoteOnly,
             localKept = merged.localKept,
             skippedFuture = merged.skippedFuture,
-            conflicts = merged.conflicts,
+            // 冲突行会显示书名 —— 锁定态下先按可见性过滤，弹窗与摘要就都干净了
+            conflicts = PrivateShelf.visibleConflicts(ctx, merged.conflicts),
         )
-        // 记住这次同步的样子：设置页要回答"上次同步发生了什么"
-        Prefs.setSyncLastSummary(ctx, r.summary())
+        // 记住这次同步的样子：设置页要回答"上次同步发生了什么"（锁定态用不报条数的版本）
+        Prefs.setSyncLastSummary(ctx, if (PrivateShelfLock.isUnlocked()) r.summary() else r.summaryLocked())
         r
     }
 
@@ -172,13 +183,26 @@ object SyncEngine {
 
     /** 探活（设置页"测试连接"用）：返回一句人类可读的结论 */
     suspend fun test(ctx: Context): String {
+        // ctx 是必需的：cfg(ctx) 要从 Prefs 读地址/账号/密码
         if (Prefs.syncUrl(ctx).isBlank()) return "先填 WebDAV 地址"
         return WebDav.test(cfg(ctx))
     }
-    /** 书架卡片用的标题查询：优先刮削到的显示标题 */
+    /**
+     * 进度键 → **用于展示的标题**，给同步冲突明细用。
+     *
+     * 优先级：刮削到的显示标题（[ShelfMeta]，用户眼里的正式书名）→ 书架上的原始文件名。
+     *
+     * ⚠ 2026-10-11 修：本函数原来**收着 `ctx` 却从不读它**，直接返回文件名末段 ——
+     *   doc 里写"优先刮削到的显示标题"根本没兑现。后果是同步冲突弹窗里
+     *   明明有正式书名却只显示原始文件名（`sr_small_400x600` 这类），
+     *   用户根本认不出是哪本书。
+     *
+     *   同时 `Pages.runSync` 里把这段逻辑**又内联写了一遍**（同一个东西写两处，
+     *   正是第三轮 #1/#7 的 bug 模式）—— 现在两处都收敛到本函数。
+     */
     fun titleResolver(ctx: Context): (String) -> String = { key ->
-        // 进度键与 Comic.key 一致，但 ShelfMeta 的键是完整的 Comic.key；
-        // 这里直接反查不到 Comic，就退回 key 的末段（够用来在网盘里辨认）
-        key.substringAfterLast('/').substringBeforeLast('.')
+        // ShelfMeta 的键就是完整的 Comic.key，能直接命中（进度键与 Comic.key 同口径）
+        val scraped = runCatching { ShelfMeta.get(ctx, key).title }.getOrNull().orEmpty()
+        scraped.ifEmpty { ProgressSync.fallbackTitle(key) }
     }
 }

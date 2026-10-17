@@ -144,12 +144,15 @@ object Follow {
      * 否则第一次通知要等 12 小时，体验上像没生效。
      */
     fun showSettings(a: android.app.Activity) {
-        val items = list(a)
+        val all = list(a)
+        // 私密库审计（2026-10-17）：标题里「多少部」不把私密书算进去；
+        // 但"最近检查时间"不算隐私，仍按**全部**名单算，免得锁定态下误报"还没检查过"。
+        val items = all.filter { !PrivateShelf.isHidden(a, it.key) }
         val intervals = intArrayOf(6, 12, 24, 48)
         val labels = intervals.map { "${it} 小时" }.toTypedArray()
         val cur = intervals.indexOf(Prefs.followIntervalHours(a)).coerceAtLeast(0)
         val wifi = Prefs.followWifiOnly(a)
-        val lastCheck = items.maxOfOrNull { it.lastCheckAt } ?: 0L
+        val lastCheck = all.maxOfOrNull { it.lastCheckAt } ?: 0L
         val lastText = if (lastCheck == 0L) "还没检查过" else {
             val min = (System.currentTimeMillis() - lastCheck) / 60000
             when {

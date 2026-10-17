@@ -10,7 +10,7 @@ package com.dsh.comic
  * ## 两档（对应 P2-⑱ 的"都做"）
  * | 档 | 名字 | 做法 | 依赖 | 耗电 |
  * |---|---|---|---|---|
- * | [LEVEL_OFF] | 关 | 原样双线性，不做任何处理（默认） | 无 | 无 |
+ * | [LEVEL_OFF] | 关 | 原样双线性，不做任何处理 | 无 | 无 |
  * | [LEVEL_SHARPEN] | 锐化 | GPU 上做「unsharp mask」实时光锐化，放大时边缘变清晰 | 无（用 BitmapShader + Paint） | 低 |
  * | [LEVEL_ENHANCE] | 增强 | Anime4K 风格的**边缘自适应放大**（GPU 后处理） | 无 native、纯 GLSL/RenderScript 思路 | 中 |
  *
@@ -55,7 +55,15 @@ object SuperRes {
 
     /** 设置面板与 Prefs 共用的档位数与默认值。 */
     val LEVELS = intArrayOf(LEVEL_OFF, LEVEL_SHARPEN, LEVEL_ENHANCE, LEVEL_GPU)
-    const val DEFAULT_LEVEL = LEVEL_OFF
+
+    /**
+     * 默认档位：**锐化**（2026-10-16 从「关」改，A2）。
+     *
+     * 原来是关，实测（`docs/research/09`）这是"超分感觉不明显"的直接原因之一：
+     * 新用户/重装后等于没有这个功能。锐化档门槛 0.95（见 [MIN_GAIN]）几乎总触发、
+     * GPU unsharp mask 开销低，至少"有感"。愿意折腾的人仍然可以手动调档。
+     */
+    const val DEFAULT_LEVEL = LEVEL_SHARPEN
 
     /** 文案（设置面板选项行）。顺序与 [LEVELS] 一一对应。 */
     val LABELS = arrayOf("关", "锐化（省电）", "增强（更清晰）", "AI 超分（GPU·最清晰）")
@@ -69,13 +77,28 @@ object SuperRes {
     /**
      * 各档触发超分所需的**最小显示倍率**。
      *
-     * [LEVEL_GPU] 用 1.5 而不是 0.95：Anime4K 的 CNN 是**固定 2× 放大器**，
-     * 倍率只有 1.1 时跑一趟纯属浪费（还会为了 2× 的结果多做一次无谓的显存与带宽开销）。
+     * [LEVEL_GPU] 默认用 [GPU_MIN_GAIN_DEFAULT]（1.2）而不是 1.5：Anime4K 的 CNN 是
+     * **固定 2× 放大器**，但 1.5 这个门槛实测把"中度放大"（0.9~1.35，见 09 文档 §1.2①）
+     * 整档页面挡在 AI 档之外——用户的原话是"开了没感觉"。1.2 救回那一档，
+     * 且 1.2× 放大跑一轮 2× 仍然划算。用户还可在设置里选 1.0（最灵敏）~1.5（最省电）。
+     *
+     * @param gpuMinGain 仅对 [LEVEL_GPU] 生效；会被 [clampGpuMinGain] 夹到合法区间
      */
-    fun minGainFor(level: Int): Float = if (level == LEVEL_GPU) GPU_MIN_GAIN else MIN_GAIN
+    fun minGainFor(level: Int, gpuMinGain: Float = GPU_MIN_GAIN_DEFAULT): Float =
+        if (level == LEVEL_GPU) clampGpuMinGain(gpuMinGain) else MIN_GAIN
 
-    /** GPU 档的最小触发倍率。 */
-    const val GPU_MIN_GAIN = 1.5f
+    /** AI 档最小触发倍率的默认值（A4：1.5 → 1.2，可调）。 */
+    const val GPU_MIN_GAIN_DEFAULT = 1.2f
+
+    /** AI 档最小触发倍率的取值范围（设置面板三个选项：1.0 / 1.2 / 1.5）。 */
+    const val GPU_MIN_GAIN_MIN = 1.0f
+    const val GPU_MIN_GAIN_MAX = 1.5f
+
+    /** 夹到合法区间：低于 1.0 会给"正在缩小的页面"做无用放大，高于 1.5 等于没改。 */
+    fun clampGpuMinGain(v: Float): Float {
+        if (!v.isFinite()) return GPU_MIN_GAIN_DEFAULT
+        return v.coerceIn(GPU_MIN_GAIN_MIN, GPU_MIN_GAIN_MAX)
+    }
 
     /**
      * 锐化强度（0f = 不锐化）。值越大边缘越"硬"，但也越容易起白边（halo）。
@@ -140,18 +163,21 @@ object SuperRes {
      *
      * 倍率取**两个轴的较小者**：漫画页常是"适应宽度"，横向放大但纵向缩小，
      * 用较小者能避免"纵向明明是缩小状态却按放大处理"。取较小者偏保守，宁可不做也不白耗。
+     *
+     * @param gpuMinGain AI 档触发阈值（可调，见 [GPU_MIN_GAIN_DEFAULT]）；其余档忽略
      */
     fun shouldApply(
         bitmapW: Int, bitmapH: Int,
         viewW: Int, viewH: Int,
-        level: Int
+        level: Int,
+        gpuMinGain: Float = GPU_MIN_GAIN_DEFAULT
     ): Boolean {
         if (level == LEVEL_OFF) return false
         if (bitmapW <= 0 || bitmapH <= 0 || viewW <= 0 || viewH <= 0) return false
         val gainX = viewW.toFloat() / bitmapW
         val gainY = viewH.toFloat() / bitmapH
         val gain = minOf(gainX, gainY)
-        return shouldApplyForScale(gain, level)
+        return shouldApplyForScale(gain, level, gpuMinGain)
     }
 
     /**
@@ -161,11 +187,15 @@ object SuperRes {
      * （例如宽页拆分时控件是全屏宽，但画面只画了半张图）。
      *
      * @param gain 显示倍率；非有限值或 ≤0 一律视为"不适用"
+     * @param gpuMinGain AI 档触发阈值（可调）；其余档忽略
      */
-    fun shouldApplyForScale(gain: Float, level: Int): Boolean {
+    fun shouldApplyForScale(
+        gain: Float, level: Int,
+        gpuMinGain: Float = GPU_MIN_GAIN_DEFAULT
+    ): Boolean {
         if (level == LEVEL_OFF) return false
         if (!gain.isFinite() || gain <= 0f) return false
-        return gain >= minGainFor(level)
+        return gain >= minGainFor(level, gpuMinGain)
     }
 
     /**
@@ -281,6 +311,123 @@ object SuperRes {
         // 只放大 2% 以内就别折腾了（重采样开销大于收益）
         return if (k <= 1.02f) 1f else k
     }
+
+    // ================= A1：增强状态反馈（2026-10-16） =================
+    //
+    // 起因（09 文档 §1.2③）：用户无法知道「这一页到底有没有超分、为什么没有」——
+    // HANDOFF 坑 69 的教训（"功能有没有真的跑要看输出差异"）在这里又踩了一遍。
+    // 所以判定/结果都落成一个可展示的状态对象。纯数据 + 纯文案函数，可单测。
+
+    /**
+     * 一页的增强状态。
+     *
+     * @param level 用户选的档位（关 = 用户没开）
+     * @param gain 判定时的显示倍率
+     * @param appliedLevel 实际生效的档位；[LEVEL_OFF] = 这一页没有增强
+     * @param scale 增强图相对源图的放大倍率（1f = 同尺寸）
+     * @param gpuFallback 选了 AI 档但本机跑不了，回落到 CPU 增强档
+     * @param threshold 触发门槛（用于解释"为什么没触发"）
+     */
+    data class EnhanceStatus(
+        val level: Int,
+        val gain: Float,
+        val appliedLevel: Int,
+        val scale: Float,
+        val gpuFallback: Boolean = false,
+        val threshold: Float = 0f,
+    ) {
+        /** 这一页是否真的被增强了。 */
+        val applied: Boolean get() = appliedLevel != LEVEL_OFF
+    }
+
+    /** 「没触发」状态：告诉用户差在哪。 */
+    fun notTriggered(level: Int, gain: Float, gpuMinGain: Float = GPU_MIN_GAIN_DEFAULT) =
+        EnhanceStatus(
+            level = level, gain = gain, appliedLevel = LEVEL_OFF, scale = 1f,
+            threshold = minGainFor(level, gpuMinGain)
+        )
+
+    /** 「增强了」状态。 */
+    fun applied(
+        level: Int, appliedLevel: Int, scale: Float, gain: Float, gpuFallback: Boolean = false,
+    ) = EnhanceStatus(
+        level = level, gain = gain, appliedLevel = appliedLevel, scale = scale,
+        gpuFallback = gpuFallback, threshold = minGainFor(level)
+    )
+
+    /**
+     * 状态的用户可见文案（设置页/阅读器 toast 用）。
+     * 诚实优先：没触发就说清差多少，回落就说清回落了，不糊弄。
+     */
+    fun describe(s: EnhanceStatus): String = when {
+        s.level == LEVEL_OFF -> "画质增强：关"
+        !s.applied -> "未触发：显示 %.2f×，未达门槛 %.2f×".format(s.gain, s.threshold)
+        s.gpuFallback -> "AI 超分不可用，已回退增强档"
+        s.appliedLevel == LEVEL_GPU -> "AI 超分 ×%.1f".format(s.scale)
+        s.appliedLevel == LEVEL_ENHANCE ->
+            if (s.scale > 1.02f) "增强 ×%.1f".format(s.scale) else "已增强（原尺寸）"
+        s.appliedLevel == LEVEL_SHARPEN ->
+            if (s.scale > 1.02f) "锐化 ×%.1f".format(s.scale) else "已锐化（原尺寸）"
+        else -> "未增强"
+    }
+
+    // ================= A3：只增强看得见的区域（2026-10-16） =================
+    //
+    // 起因（09 文档 §1.3）：`upscaleFor` 按**整图**横向倍率放大，但捏到 3× 时
+    // 屏幕只看得见图的一小块 —— 2/3 的算力与显存花在看不见的区域
+    // （实测 400×600 → 1600×2400，峰值显存 62.3 MB）。
+    // 做法：渲染前把源图**裁到可见矩形**再放大。纯判据在这里，可单测。
+
+    /** 可见面积占整图低于这个百分比才值得裁（80% = "基本都看得见"）。 */
+    const val CROP_TRIGGER_PCT = 80
+
+    /** 裁剪后任一边小于这个像素数不裁：裁太小则 CNN 固定开销占比过高。 */
+    const val CROP_MIN_SIDE = 96
+
+    /**
+     * 这一页该不该"只增强可见区域"。
+     *
+     * @param visW / visH 当前视口对应的源图像素尺寸（见 `ZoomImageView.visibleSrcRect`）
+     * @return true = 先裁后增强能省
+     */
+    fun cropForVisible(srcW: Int, srcH: Int, visW: Int, visH: Int): Boolean {
+        if (srcW <= 0 || srcH <= 0 || visW <= 0 || visH <= 0) return false
+        // 可见比源图还大（数据异常/裁切口径不一致）→ 不裁，走整图老路
+        if (visW > srcW || visH > srcH) return false
+        val srcPx = srcW.toLong() * srcH.toLong()
+        val visPx = visW.toLong() * visH.toLong()
+        if (visPx * 100 >= srcPx * CROP_TRIGGER_PCT) return false
+        return visW >= CROP_MIN_SIDE && visH >= CROP_MIN_SIDE
+    }
+
+    // ================= B1：增强结果缓存（2026-10-17） =================
+    //
+    // 起因（09 文档 B1）：翻回去要**重算**一遍超分，白烧算力/显存。
+    // 做法：按「内容 key + 档位 + 倍率分桶」把算好的增强图缓存住。
+    // 键的构造是纯函数（下），缓存的 LRU 与所有权在 [SuperResCache] / ZoomImageView。
+
+    /**
+     * 倍率分桶粒度：0.05 一档。
+     *
+     * 为什么不直接用精确倍率：捏合时 curScale 每帧都在变，精确键等于**永不命中**。
+     * 0.05 以内的倍率差对"先放大再锐化"的结果没有肉眼差异，却能让命中率高很多。
+     */
+    const val CACHE_GAIN_STEP = 0.05f
+
+    /** 倍率 → 分桶编号（纯函数；非法倍率归到 0 桶）。 */
+    fun cacheGainBucket(gain: Float): Int {
+        if (!gain.isFinite() || gain <= 0f) return 0
+        return kotlin.math.round(gain / CACHE_GAIN_STEP).toInt()
+    }
+
+    /**
+     * 缓存键：`内容key|档位|倍率分桶`。
+     *
+     * [contentKey] 由宿主给（`PageAdapter` 用「阅读会话命名空间 # 页号」构造），
+     * 保证不同书、不同页互不串味；同一页即使被重新解码（得到新的 Bitmap 对象）也能命中。
+     */
+    fun cacheKey(contentKey: String, level: Int, gain: Float): String =
+        "$contentKey|$level|${cacheGainBucket(gain)}"
 }
 
 /**
@@ -296,7 +443,7 @@ object SuperRes {
  *
  * 用法：
  * ```
- * if (gate.canSubmit(level, gain, hasResult)) {
+ * if (gate.canSubmit(level, gain, hasResult, gpuMinGain)) {
  *     gate.markSubmitted()
  *     ...异步算...
  *     post { gate.markFinished(sameLevel = 档位没变) }
@@ -322,9 +469,10 @@ class SuperResGate {
      *
      * @param hasResult 已经算好增强图了（不必再算）
      * @param gain 当前显示倍率（见 [SuperRes.shouldApplyForScale]）
+     * @param gpuMinGain AI 档触发阈值（可调，见 [SuperRes.GPU_MIN_GAIN_DEFAULT]）
      */
-    fun canSubmit(level: Int, gain: Float, hasResult: Boolean): Boolean =
-        !hasResult && !pending && !attempted && SuperRes.shouldApplyForScale(gain, level)
+    fun canSubmit(level: Int, gain: Float, hasResult: Boolean, gpuMinGain: Float = SuperRes.GPU_MIN_GAIN_DEFAULT): Boolean =
+        !hasResult && !pending && !attempted && SuperRes.shouldApplyForScale(gain, level, gpuMinGain)
 
     /** 已提交，进入「正在算」。 */
     fun markSubmitted() {

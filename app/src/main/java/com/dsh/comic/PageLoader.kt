@@ -13,7 +13,8 @@ import java.io.IOException
  * 漫画页往往 2000~4000px 宽，直接整页解码极易 OOM。做法：
  *   ① inJustDecodeBounds 先只读尺寸
  *   ② 算 inSampleSize，让解码结果接近「屏幕宽 × 缩放余量」，留一点放大余量
- *   ③ 用**按字节数**计的 LruCache 缓存已解码页，内存上限取堆的 1/6
+ *   ③ 用**按字节数**计的 LruCache 缓存已解码页，内存上限自适应：
+ *      普通机 堆/6（上限 96 MB）、低内存机 堆/10（上限 48 MB），见 [DecodeSizing.cacheBudget]
  */
 class PageLoader(
     private val session: ComicSession,
@@ -23,6 +24,8 @@ class PageLoader(
     scale: Int = 2,
     /** 初始的自动裁边状态（运行时可改，见 [setCropBorders]）。 */
     cropBorders: Boolean = false,
+    /** 低内存设备（R8）：缓存容量减档，见 [DecodeSizing.cacheBudget]。 */
+    private val lowRam: Boolean = false,
 ) {
     /** 自动裁边（裁掉扫描件四周的白边/黑边）。 */
     var cropBorders: Boolean = cropBorders
@@ -50,8 +53,34 @@ class PageLoader(
      */
     private val byteCap = DecodeSizing.budget(Runtime.getRuntime().maxMemory())
 
+    private fun maxSize(): Int = DecodeSizing.cacheBudget(Runtime.getRuntime().maxMemory(), lowRam)
+
     private val cache = object : LruCache<Int, Bitmap>(maxSize()) {
         override fun sizeOf(key: Int, value: Bitmap): Int = value.byteCount
+    }
+
+    /**
+     * 低清预览缓存（F2）：**与正式缓存分开**。
+     *
+     * 预览图很小（1/16 像素量），如果和正式图共用按页号索引的 LruCache，
+     * 同一页号的"预览"会覆盖"全清"，用户会看到图突然变糊——所以必须分池。
+     * 容量给得很小（堆/32，上限 8 MB），它只是"滚动过程中的短暂占位"。
+     */
+    private val previewCache = object : LruCache<Int, Bitmap>(previewMaxSize()) {
+        override fun sizeOf(key: Int, value: Bitmap): Int = value.byteCount.coerceAtLeast(1)
+    }
+
+    private fun previewMaxSize(): Int =
+        (Runtime.getRuntime().maxMemory() / 32).coerceIn(2L * 1024 * 1024, 8L * 1024 * 1024).toInt()
+
+    /** 该页的**全清**是否已在内存缓存里（F2 决定要不要再走预览）。 */
+    fun isCachedFull(index: Int): Boolean {
+        val b = cache.get(index) ?: return false
+        if (b.isRecycled) {
+            cache.remove(index)
+            return false
+        }
+        return true
     }
 
     @Throws(IOException::class)
@@ -59,6 +88,18 @@ class PageLoader(
         cache.get(index)?.let { if (!it.isRecycled) return it }
         val bmp = decode(index) ?: return null
         cache.put(index, bmp)
+        return bmp
+    }
+
+    /**
+     * 低清预览（F2）：只为"滚动时先看得见"，不进正式缓存。
+     * 失败/不支持时返回 null，调用方直接退回正式解码即可。
+     */
+    fun preview(index: Int): Bitmap? {
+        if (index < 0 || index >= session.pageCount) return null
+        previewCache.get(index)?.let { if (!it.isRecycled) return it }
+        val bmp = runCatching { decode(index, preview = true) }.getOrNull() ?: return null
+        previewCache.put(index, bmp)
         return bmp
     }
 
@@ -77,12 +118,38 @@ class PageLoader(
      */
     fun pageSizeCached(index: Int): ImageSize.Size? = session.pageSizeCached(index)
 
+    // ---------------- C1：离线预增强结果的读取 ----------------
+
+    /** 本书的书架 key（C1 用它定位离线预增强目录）。 */
+    val comicKey: String get() = session.comic.key
+
+    /**
+     * 解码一张**已落盘的预增强页**（C1）。
+     *
+     * 两点与实时解码不同，都是刻意的：
+     * - **不裁边**：落盘图在生成时已经裁过边（[OfflineEnhanceWorker] 用 [get] 取图），
+     *   再裁一次等于二次处理；且裁边检测本身有耗时。
+     * - **仍然按屏幕预算采样**：落盘图可能比屏幕大（按增益放大的），
+     *   不采样会解出比实时路径更大的位图 —— 内存守卫必须继续生效。
+     */
+    fun decodeStored(file: File): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.path, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        val sample = DecodeSizing.sampleSize(bounds.outWidth, bounds.outHeight, targetW, targetH, byteCap)
+        val opts = BitmapFactory.Options().apply {
+            inSampleSize = sample
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        return BitmapFactory.decodeFile(file.path, opts)
+    }
+
     fun evictAll() = cache.evictAll()
 
-    private fun decode(index: Int): Bitmap? {
+    private fun decode(index: Int, preview: Boolean = false): Bitmap? {
         if (session.isPdf) {
-            val bmp = session.renderPdf(index, targetW) ?: return null
-            return if (cropBorders) applyCrop(bmp) else bmp
+            val bmp = session.renderPdf(index, targetW, preview) ?: return null
+            return if (cropBorders && !preview) applyCrop(bmp) else bmp
         }
 
         val bytes = session.imageBytes(index)
@@ -93,9 +160,10 @@ class PageLoader(
 
         // ② 算采样率：先满足屏幕预算，再受**单页内存上限**约束
         //    （压测实测：8000×12000 的扫描页在「原图」档会解出 384 MB → 真机必被杀）
-        val sample = DecodeSizing.sampleSize(
+        val sample0 = DecodeSizing.sampleSize(
             bounds.outWidth, bounds.outHeight, targetW, targetH, byteCap
         )
+        val sample = if (preview) DecodeSizing.previewSample(sample0) else sample0
         if (sample > 1 && DecodeSizing.guarded(bounds.outWidth, bounds.outHeight, targetW, targetH, byteCap)) {
             android.util.Log.i(
                 TAG,
@@ -108,7 +176,9 @@ class PageLoader(
             inPreferredConfig = Bitmap.Config.ARGB_8888
         }
         val bmp = BitmapFactory.decodeStream(ByteArrayInputStream(bytes), null, opts) ?: return null
-        return if (cropBorders) applyCrop(bmp) else bmp
+        // 预览**不裁边**：裁边本身有耗时（要在缩略图上跑列/行检测），而预览只是滚动中的
+        // 短暂占位，快比准更重要；几何差异也只存在一瞬间，全清到达就修正了。
+        return if (cropBorders && !preview) applyCrop(bmp) else bmp
     }
 
     /**
@@ -163,19 +233,25 @@ class PageLoader(
 
         /** 裁边检测用的缩略图最长边（越大越准、越慢；256 足够找白边）。 */
         const val CROP_SAMPLE_MAX = 256
-
-        fun maxSize(): Int {
-            val heap = Runtime.getRuntime().maxMemory()
-            return (heap / 6).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
-        }
     }
 }
 
 /** 书架封面：只解第一页的小图 */
 object CoverLoader {
-    private val cache = object : LruCache<String, Bitmap>(64) {
-        override fun sizeOf(key: String, value: Bitmap): Int = 1
+    /**
+     * 内存缓存：按**字节数**上限，不再是"条目数 64"。
+     *
+     * ★ 2026-10-11：原来 `LruCache<String, Bitmap>(64) { sizeOf = 1 }` ——
+     *   一张 2000×3000 的 sidecar 封面（`copySidecarCover` 会按**原尺寸**落盘）
+     *   解出来是 24 MB，64 张就是 1.5 GB。按条目计数完全挡不住这种量级。
+     */
+    private val cache = object : LruCache<String, Bitmap>(cacheLimitBytes()) {
+        override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount.coerceAtLeast(1)
     }
+
+    /** 内存封面缓存上限：堆的 1/8（与页解码的 1/6 分开算，别互相挤）。 */
+    private fun cacheLimitBytes(): Int =
+        (Runtime.getRuntime().maxMemory() / 8).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
 
     // ---------------- 磁盘封面缓存 ----------------
     // 封面以前只在内存里缓存，每次冷启动都要重新打开压缩包解码。
@@ -184,20 +260,68 @@ object CoverLoader {
     private fun dir(ctx: android.content.Context): File =
         File(ctx.filesDir, "covers").apply { if (!exists()) mkdirs() }
 
-    private fun fileOf(ctx: android.content.Context, key: String): File {
+    /**
+     * 磁盘封面文件名 —— **带上尺寸档**。
+     *
+     * ★ 2026-10-11：原来名字只由 `comic.key` 决定，而调用方有三档尺寸需求：
+     *   指纹计算要 96（`Dedup.firstPageHash`）、书架网格要 320（`LibraryAdapter`）、
+     *   大横幅要 480（`LibraryActivity`）。而 96 那次是**自动**跑的
+     *   （`ComicCache.import` → `ComicMeta.enrichCache`），于是导入一本离线副本就会
+     *   先把一张 96px 的 PNG 钉在磁盘上 —— 书架封面从此永远是 96px 拉伸的糊图，
+     *   **重启也不会自愈**（磁盘那份就是 96px）。
+     *   把尺寸编进键之后，各档各存各的，谁先跑都不会污染别人。
+     */
+    /**
+     * 磁盘封面文件名（**internal**：私密库审计的单测要按 key 反查文件是否在，见 [diskStatsFor]）。
+     */
+    internal fun fileOf(ctx: android.content.Context, key: String, sizePx: Int): File {
         val h = java.security.MessageDigest.getInstance("MD5")
-            .digest(key.toByteArray()).joinToString("") { "%02x".format(it) }
+            .digest("$key@$sizePx".toByteArray()).joinToString("") { "%02x".format(it) }
         return File(dir(ctx), "$h.png")
     }
 
-    fun cached(key: String): Bitmap? = cache.get(key)
-    /** 丢掉某本书的内存封面（刮削换了新封面后要让它重新从磁盘读） */
+    /**
+     * 取内存封面 —— **必须带上调用方的尺寸档**。
+     *
+     * ★ 2026-10-11：内存键已改为 `key@sizePx`（见 [cacheKey]），所以调用方
+     *   如果还用旧的无尺寸签名，就会拿到 null 并白白回源一次。
+     *
+     * [sizePx] 默认值只是给「不关心清晰度、仅做占位判断」的场景兜底，
+     * 正式取图请显式传 [GRID_COVER_SIZE] / [BANNER_COVER_SIZE]。
+     */
+    fun cached(key: String, sizePx: Int = BANNER_COVER_SIZE): Bitmap? = cache.get(cacheKey(key, sizePx))
+
+    /** 丢掉某本书**所有尺寸档**的内存封面（刮削换了新封面后要让它重新从磁盘读） */
     fun invalidate(key: String) {
-        cache.remove(key)
+        for (s in SIZE_TIERS) cache.remove(cacheKey(key, s))
     }
 
     fun diskCount(ctx: android.content.Context): Int =
         dir(ctx).listFiles()?.count { it.name.endsWith(".png") } ?: 0
+
+    /**
+     * 只按给定 key 集合统计磁盘封面（张数 / 字节）。
+     *
+     * 私密库审计（2026-10-17 残留②）用：锁定态界面若全量统计，「封面缓存 N 张」
+     * 会比可见书架多出来——用户数一数书就知道"还有看不见的书"，等于从侧面报数。
+     * 磁盘文件名 = `md5(key@size)`，所以可以**正向枚举**（拿可见书的 key 算文件名查存在性），
+     * 不需要任何反向映射，也不碰未在集合里的 key。
+     *
+     * 注意：解锁态界面仍用全量 [diskCount] / [bytes]——清空动作两种状态都清**全部**
+     * （删封面是安全动作：会重新解码，且对隐私更有利；没必要留"删不掉的隐藏封面"）。
+     */
+    fun diskStatsFor(ctx: android.content.Context, keys: Collection<String>): Pair<Int, Long> {
+        var n = 0
+        var bytes = 0L
+        for (k in keys) for (s in SIZE_TIERS) {
+            val f = fileOf(ctx, k, s)
+            if (f.isFile) {
+                n++
+                bytes += f.length()
+            }
+        }
+        return n to bytes
+    }
 
     /** 内存 + 磁盘的总占用 */
     fun bytes(ctx: android.content.Context? = null): Long {
@@ -234,18 +358,20 @@ object CoverLoader {
     }
 
     /**
-     * 直接放一张现成的封面进磁盘缓存。
-     * 用在导入场景：与其拿第一页顶替，不如用来源自带的那张封面图。
-     * （存成 .png 名字，内容可以是 JPEG，BitmapFactory 按内容识别格式）
+     * 直接放一张现成的封面进磁盘缓存（导入场景）。
+     *
+     * 存的是**原尺寸**（来源自带的那张封面图），按 `sizePx` 分档存放——
+     * 见 [fileOf] 的说明：不带尺寸档会互相污染。
      */
-    fun putDisk(ctx: android.content.Context, key: String, src: File): Boolean {
+    fun putDisk(ctx: android.content.Context, key: String, src: File, sizePx: Int = DEFAULT_PUT_SIZE): Boolean {
         if (!src.exists() || src.length() == 0L) return false
         return runCatching {
-            val f = fileOf(ctx, key)
+            val f = fileOf(ctx, key, sizePx)
             src.inputStream().use { ins ->
                 f.outputStream().use { outs -> ins.copyTo(outs, 128 * 1024) }
             }
-            cache.remove(key)
+            // 各档都要失效：磁盘换了新封面图，之前缓存的糊图不能再命中
+            for (s in SIZE_TIERS) cache.remove(cacheKey(key, s))
             true
         }.getOrDefault(false)
     }
@@ -301,13 +427,16 @@ object CoverLoader {
 
     @Throws(IOException::class)
     fun load(context: android.content.Context, comic: Comic, sizePx: Int): Bitmap? {
-        cache.get(comic.key)?.let { if (!it.isRecycled) return it }
+        // ★ 缓存键带上尺寸档（见 fileOf 的长注释）：不同调用方要不同清晰度，
+        //   共用一个键会让"先跑的小图"把"后要的大图"顶掉，且磁盘上也永久是糊的。
+        val ck = cacheKey(comic.key, sizePx)
+        cache.get(ck)?.let { if (!it.isRecycled) return it }
 
         // 1) 磁盘命中（离线也能出封面）
-        val f = fileOf(context, comic.key)
+        val f = fileOf(context, comic.key, sizePx)
         if (f.exists() && f.length() > 0) {
-            val b = runCatching { BitmapFactory.decodeFile(f.absolutePath) }.getOrNull()
-            if (b != null) { cache.put(comic.key, b); return b }
+            val b = runCatching { decodeSampled(f, sizePx) }.getOrNull()
+            if (b != null) { cache.put(ck, b); return b }
             f.delete()
         }
 
@@ -338,7 +467,7 @@ object CoverLoader {
             null
         }
         bmp?.let {
-            cache.put(comic.key, it)
+            cache.put(ck, it)
             runCatching {
                 java.io.FileOutputStream(f).use { os ->
                     it.compress(Bitmap.CompressFormat.PNG, 90, os)
@@ -347,6 +476,40 @@ object CoverLoader {
         }
         return bmp
     }
+
+    /** 缓存键 = `key@sizePx`（与磁盘文件名同一套口径）。 */
+    private fun cacheKey(key: String, sizePx: Int): String = "$key@$sizePx"
+
+    /**
+     * 读盘时按目标尺寸采样 —— 补上"磁盘里的图比要的尺寸大"的情况
+     * （例如 sidecar 原图落盘、而调用方只要 320）。用 `inSampleSize` 而不是整张解出来再缩，
+     * 免得为了一张缩略图在堆里放一张 2000×3000 的位图。
+     */
+    private fun decodeSampled(f: File, target: Int): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(f.absolutePath, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        val opts = BitmapFactory.Options().apply {
+            inSampleSize = coverSample(bounds.outWidth, bounds.outHeight, target)
+            inPreferredConfig = Bitmap.Config.RGB_565
+        }
+        return BitmapFactory.decodeFile(f.absolutePath, opts)
+    }
+
+    /** 导入侧写盘用的尺寸档（sidecar / 皮皮猫自带 Cover 走这一档）。 */
+    const val DEFAULT_PUT_SIZE = 480
+
+    /** 书架网格封面档（`LibraryAdapter`）。 */
+    const val GRID_COVER_SIZE = 320
+
+    /** 书架大横幅封面档（`LibraryActivity` 继续阅读卡）。 */
+    const val BANNER_COVER_SIZE = 480
+
+    /** 指纹计算用的极小档（`Dedup.firstPageHash`）。 */
+    const val HASH_COVER_SIZE = 96
+
+    /** 各尺寸档（失效时要把这几档都清掉）。 */
+    private val SIZE_TIERS = intArrayOf(HASH_COVER_SIZE, GRID_COVER_SIZE, BANNER_COVER_SIZE)
 
     private fun coverSample(w: Int, h: Int, target: Int): Int {
         var s = 1

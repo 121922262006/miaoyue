@@ -69,7 +69,8 @@ object FeedRepository {
 
             try {
                 val bytes = httpGet(url)
-                f.writeBytes(bytes)
+                // 原子写：中途被杀/断电会留下截断的坏 XML，下次 TTL 内命中 fresh 分支再 parse 就炸
+                AtomicWrite.writeBytes(f, bytes)
                 AtomicWrite.write(timeFile(ctx, url), System.currentTimeMillis().toString())
                 val feed = bytes.inputStream().use { RssParser.parse(it) }
                 Loaded(feed, false, System.currentTimeMillis())

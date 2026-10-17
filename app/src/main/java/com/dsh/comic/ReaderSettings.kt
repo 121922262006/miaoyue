@@ -143,6 +143,11 @@ object ReaderSettings {
             Prefs.setFitMode(ctx, idx)
             notify()
         })
+        // 适宽"不裁内容"：页面比屏幕细长时，宽度撑满会把顶部/底部的对话框裁出屏幕。
+        // 默认开 = 自动退为完整显示，不用手动拖动也能看全（用户明确要求）。
+        box.addView(rowSwitch(ctx, "适宽不裁内容（超出时完整显示）", Prefs.fitWidthNoCrop(ctx)) { v ->
+            Prefs.setFitWidthNoCrop(ctx, v); notify()
+        })
         box.addView(rowChoice(ctx, "纵切", sliceLabel(ctx), arrayOf(
             "不切割", "切 2 段", "切 3 段", "切 4 段"
         )) { idx ->
@@ -151,6 +156,14 @@ object ReaderSettings {
         })
         box.addView(rowSwitch(ctx, "宽页拆分（双页扫描图横拆）", Prefs.wideSplit(ctx)) { v ->
             Prefs.setWideSplit(ctx, v); notify()
+        })
+        // P1-10：宽图自动放大 + 起始位置对齐阅读起点（见 WideZoom 的类注释）。
+        // 两者配合才是完整体验：只放大不对齐 → 停在两页接缝上，每次还要自己拖。
+        box.addView(rowSwitch(ctx, "宽图自动放大（高度撑满，左右拖动看）", Prefs.autoZoomWide(ctx)) { v ->
+            Prefs.setAutoZoomWide(ctx, v); notify()
+        })
+        box.addView(rowSwitch(ctx, "放大从阅读起点开始（而非居中）", Prefs.zoomStartEdge(ctx)) { v ->
+            Prefs.setZoomStartEdge(ctx, v); notify()
         })
         box.addView(rowChoice(ctx, "预载", preloadLabel(ctx), arrayOf(
             "关", "预加载 1 页", "预加载 3 页", "预加载 5 页", "预加载 10 页"
@@ -167,6 +180,14 @@ object ReaderSettings {
         // 画质增强（超分）：修「放大发虚」。只在画面被放得比原图还大时才真正跑（见 SuperRes）
         box.addView(rowChoice(ctx, "画质增强（超分）", superResLabel(ctx), SuperRes.LABELS) { idx ->
             Prefs.setSuperResLevel(ctx, SuperRes.LEVELS[idx])
+            notify()
+        })
+        // AI 档触发倍率（A4）：1.5 会把"中度放大"整档页面挡在 AI 档外（09 文档 §1.2①）。
+        // 默认 1.2；选了 1.0 最灵敏（也更耗电），1.5 最省电。
+        box.addView(rowChoice(
+            ctx, "AI 超分触发倍率", gpuMinGainLabel(ctx), GPU_MIN_GAIN_LABELS
+        ) { idx ->
+            Prefs.setGpuMinGainTenths(ctx, GPU_MIN_GAIN_TENTHS[idx])
             notify()
         })
 
@@ -187,6 +208,20 @@ object ReaderSettings {
         box.addView(rowSwitch(ctx, "点击区上下反转", Prefs.tapInvertV(ctx)) { v ->
             Prefs.setTapInvertV(ctx, v); notify()
         })
+        // 菜单自动收起（P0-7 残余「菜单隐藏灵敏度」）：工具栏显示后 N 秒自动隐藏，0=不自动收
+        box.addView(rowChoice(
+            ctx, "菜单自动收起",
+            MENU_HIDE_LABELS[menuHideIndex(ctx)], MENU_HIDE_LABELS
+        ) { idx ->
+            Prefs.setMenuAutoHideSec(ctx, MENU_HIDE_VALUES[idx]); notify()
+        })
+        // 屏幕方向锁定：躺着/侧卧看时别让手机跟着重力乱翻（只锁本阅读页，不动系统旋转）
+        box.addView(rowChoice(
+            ctx, "屏幕方向",
+            OrientationLock.label(Prefs.readerOrientation(ctx)), ORIENTS
+        ) { idx ->
+            Prefs.setReaderOrientation(ctx, idx); notify()
+        })
         box.addView(rowChoice(ctx, "夜间调光", dimLabel(ctx), DIMS) { idx ->
             Prefs.setDimLevel(ctx, idx); notify()
         })
@@ -199,6 +234,11 @@ object ReaderSettings {
         box.addView(rowSwitch(ctx, "双页时封面独占一页", Prefs.dualCoverAlone(ctx)) { v ->
             Prefs.setDualCoverAlone(ctx, v); notify()
         })
+        // 双页交换左右（P0-2）：扫描顺序与阅读方向相反时对调每对的两页；
+        // 只影响一屏内的摆放，不改翻页方向（那是「阅读方向」开关的事）
+        box.addView(rowSwitch(ctx, "双页时交换左右", Prefs.dualSwap(ctx)) { v ->
+            Prefs.setDualSwap(ctx, v); notify()
+        })
         box.addView(rowSwitch(ctx, "自动裁边（白边/黑边）", Prefs.cropBorders(ctx)) { v ->
             Prefs.setCropBorders(ctx, v); notify()
         })
@@ -206,15 +246,33 @@ object ReaderSettings {
         box.addView(rowChoice(ctx, "自动滚动速度", AutoScroll.labelOf(Prefs.autoScrollLevel(ctx)), AutoScroll.LABELS) { idx ->
             Prefs.setAutoScrollLevel(ctx, idx); notify()
         })
+        // 页间贴合：连续滚动时所有页都按宽度撑高、页页首尾相接（消除页与页之间的黑幕）。
+        // 默认开 —— 4 格漫画这类"高宽比不到 2.2"的页，不开就会在页与页之间露出一大段底色。
+        box.addView(rowSwitch(ctx, "页间贴合（连续滚动不留黑幕）", Prefs.seamlessScroll(ctx)) { v ->
+            Prefs.setSeamlessScroll(ctx, v); notify()
+        })
         // 条漫自动识别：识别到长条内容就切「连续滚动 + 适应宽度」，只对没被用户调过的书生效
         box.addView(rowSwitch(ctx, "自动识别条漫（长条内容）", Prefs.autoWebtoon(ctx)) { v ->
             Prefs.setAutoWebtoon(ctx, v); notify()
         })
+        // 长条两侧留白（P0-7③）：连续滚动时左右各留一点，贴边阅读太累
+        box.addView(rowChoice(ctx, "长条两侧留白", longStripPadLabel(ctx), LONGSTRIP_PAD_LABELS) { idx ->
+            Prefs.setLongStripPadDp(ctx, LONGSTRIP_PAD_DP[idx])
+            notify()
+        })
         box.addView(rowSwitch(ctx, "音量键翻页", Prefs.volKeyPage(ctx)) { v ->
             Prefs.setVolKeyPage(ctx, v); notify()
         })
+        // 到章末时音量键顺势跳上/下一章（依据 venera#250：按键不易误触，跨章最顺手）
+        box.addView(rowSwitch(ctx, "音量键到章末跳章", Prefs.volKeyChapter(ctx)) { v ->
+            Prefs.setVolKeyChapter(ctx, v); notify()
+        })
         box.addView(rowSwitch(ctx, "左缘滑动调亮度", Prefs.slideBrightness(ctx)) { v ->
             Prefs.setSlideBrightness(ctx, v); notify()
+        })
+        // 屏幕常亮（P0-7①）：原来写死常亮、没有开关；默认开保持既有行为
+        box.addView(rowSwitch(ctx, "阅读时保持屏幕常亮", Prefs.keepScreenOn(ctx)) { v ->
+            Prefs.setKeepScreenOn(ctx, v); notify()
         })
         box.addView(rowSwitch(ctx, "显示状态栏", Prefs.showStatusBar(ctx)) { v ->
             Prefs.setShowStatusBar(ctx, v); notify()
@@ -222,8 +280,26 @@ object ReaderSettings {
         box.addView(rowSwitch(ctx, "显示指示栏", Prefs.showIndicator(ctx)) { v ->
             Prefs.setShowIndicator(ctx, v); notify()
         })
-        box.addView(rowSwitch(ctx, "暗色阅读背景", Prefs.darkMode(ctx) == 1) { v ->
-            Prefs.setDarkMode(ctx, if (v) 1 else 0); notify()
+        // ★ 2026-10-11：原来是 rowSwitch —— 开关只有开/关，**丢掉「跟随系统」(-1) 态**：
+        //   读端 `darkMode(ctx) == 1` 在 -1 时显示为「关」，用户一拨就写成 0（强制浅色），
+        //   静默把「跟随系统」改掉了；而且这里普遍不调 setDefaultNightMode，界面也不立刻变。
+        //   改用三态值行（与 设置页「暗黑模式」同一套语义）：
+        //   -1 = 跟随系统 / 0 = 关 / 1 = 开，并同步 AppCompatDelegate 让主题立刻生效。
+        box.addView(rowChoice(
+            ctx, "暗色阅读背景",
+            DARK_MODE_LABELS.getOrElse(Prefs.darkMode(ctx) + 1) { DARK_MODE_LABELS[0] },
+            DARK_MODE_LABELS,
+        ) { idx ->
+            val v = idx - 1                       // 0→-1 跟随系统 / 1→0 关 / 2→1 开
+            Prefs.setDarkMode(ctx, v)
+            androidx.appcompat.app.AppCompatDelegate.setDefaultNightMode(
+                when (v) {
+                    1 -> androidx.appcompat.app.AppCompatDelegate.MODE_NIGHT_YES
+                    0 -> androidx.appcompat.app.AppCompatDelegate.MODE_NIGHT_NO
+                    else -> androidx.appcompat.app.AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
+                }
+            )
+            notify()
         })
 
         box.addView(View(ctx).apply {
@@ -243,9 +319,17 @@ object ReaderSettings {
         "仅边缘（12%，中间不弹栏）",
         "左右各半",
         "关闭",
+        "上下半区（下半屏下一页）",
     )
 
     fun tapZoneLabel(ctx: Activity) = TAP_ZONES.getOrElse(Prefs.tapZone(ctx)) { TAP_ZONES[0] }
+
+    /** 屏幕方向选项（索引即 [OrientationLock] 的取值）。 */
+    private val ORIENTS = arrayOf(
+        OrientationLock.label(OrientationLock.FOLLOW),
+        OrientationLock.label(OrientationLock.PORTRAIT),
+        OrientationLock.label(OrientationLock.LANDSCAPE),
+    )
 
     /** 夜间调光：只压 App 画面，不动系统亮度。 */
     private val DIMS = arrayOf("关", "20%", "35%", "50%", "65%", "80%")
@@ -279,6 +363,12 @@ object ReaderSettings {
     fun resLabel(ctx: Activity) = RES.getOrElse(Prefs.resolution(ctx)) { "默认" }
 
     /**
+     * 暗黑模式三态文案（与 设置页 `Pages.DARK_LABELS` 同一套）。
+     * 下标 = `Prefs.darkMode` 的值 + 1（-1 跟随系统 / 0 关 / 1 开）。
+     */
+    private val DARK_MODE_LABELS = arrayOf("跟随系统", "关", "开")
+
+    /**
      * 超分档位的当前值文案。
      *
      * 选了 GPU 档但本机不支持时要说清楚 —— 否则用户会以为"开了没效果"。
@@ -297,6 +387,33 @@ object ReaderSettings {
         val p = Prefs.preloadPages(ctx)
         return if (p <= 0) "关" else "预加载 $p 页"
     }
+
+    /** AI 档触发倍率选项（十分之一整数 ↔ 文案，与 Prefs.setGpuMinGainTenths 对应）。 */
+    private val GPU_MIN_GAIN_TENTHS = intArrayOf(10, 12, 15)
+    private val GPU_MIN_GAIN_LABELS = arrayOf("1.0×（最灵敏）", "1.2×（默认）", "1.5×（最省电）")
+
+    fun gpuMinGainLabel(ctx: Activity): String {
+        val cur = Prefs.gpuMinGainTenths(ctx)
+        val i = GPU_MIN_GAIN_TENTHS.indexOf(cur)
+        return if (i >= 0) GPU_MIN_GAIN_LABELS[i] else "%.1f×".format(cur / 10f)
+    }
+
+    /** 长条两侧留白档位（dp ↔ 文案，与 Prefs.setLongStripPadDp 对应）。 */
+    private val LONGSTRIP_PAD_DP = intArrayOf(0, 8, 16, 24)
+    private val LONGSTRIP_PAD_LABELS = arrayOf("不留", "8 dp", "16 dp", "24 dp")
+
+    fun longStripPadLabel(ctx: Activity): String {
+        val cur = Prefs.longStripPadDp(ctx)
+        val i = LONGSTRIP_PAD_DP.indexOf(cur)
+        return if (i >= 0) LONGSTRIP_PAD_LABELS[i] else "$cur dp"
+    }
+
+    /** 菜单自动收起档位（秒 ↔ 文案）；0 = 不自动收（保持旧行为）。 */
+    private val MENU_HIDE_VALUES = intArrayOf(0, 2, 4, 8)
+    private val MENU_HIDE_LABELS = arrayOf("不自动收", "2 秒", "4 秒", "8 秒")
+
+    private fun menuHideIndex(ctx: Activity): Int =
+        MENU_HIDE_VALUES.indexOf(Prefs.menuAutoHideSec(ctx)).coerceAtLeast(0)
 
     // ================= 构件 =================
 

@@ -11,8 +11,8 @@ android {
         applicationId "com.dsh.comic"
         minSdk 21
         targetSdk 34
-        versionCode 27
-        versionName "0.13.3"
+        versionCode 28
+        versionName "0.13.4"
         vectorDrawables { useSupportLibrary true }
     }
 
@@ -33,6 +33,16 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = '17' }
+
+    // ★ Robolectric 要读合并后的资源表（arsc）与 manifest，否则 @Config 找不到资源。
+    //   `returnDefaultValues` 保持关闭 —— 那是"把所有 Android 方法变成返回默认值"的
+    //   老做法，会让测试**假装通过**（拿到的全是 0/null），与引 Robolectric 的初衷相反。
+    testOptions {
+        unitTests {
+            includeAndroidResources = true
+        }
+    }
+
     buildFeatures {
         viewBinding true
         // 打开 BuildConfig：设置页的「版本」直接读 BuildConfig.VERSION_NAME，
@@ -77,4 +87,49 @@ dependencies {
     testImplementation 'junit:junit:4.13.2'
     // Android 自带 org.json 但 JVM 单测没有，补一个（仅测试期）
     testImplementation 'org.json:json:20240303'
+
+    // ★ 2026-10-11：Robolectric —— 让依赖 Context 的类也能进 JVM 单测。
+    //   背景：`Prefs`/`ComicCache`/`ShelfMeta` 这三个类**历史 bug 高发**
+    //   （键口径不一致、删除静默失效、双 id 口径等），但纯 JVM 单测跑不了
+    //   `getSharedPreferences`/`Context.openFileOutput` → 它们一直零覆盖，
+    //   于是 bug 能在"测试全绿"的情况下存活。
+    //   为什么选 4.14.1：官方支持 SDK 34（compileSdk 34 对齐），且兼容 JDK 17。
+    testImplementation 'org.robolectric:robolectric:4.14.1'
+    testImplementation 'androidx.test:core:1.6.1'
+}
+
+// ★ Robolectric 需要把 AndroidManifest / 资源 / SDK 版本喂给它，
+//   否则 `@Config` 不写 sdk 时会去猜，容易跑出一堆环境错。
+tasks.withType(Test).configureEach {
+    systemProperty 'robolectric.logging.enabled', 'false'
+    // 单测时统一用 SDK 34（与 compileSdk 一致，避免用老 SDK 测出"假通过"）
+    systemProperty 'robolectric.enabledSdks', '34'
+    // 让 Robolectric 能找到 AGP 生成的资源（离线也能跑，不用它自己去下 android-all）
+    systemProperty 'android.merged.manifest', file("$buildDir/intermediates/merged_manifest/debug/AndroidManifest.xml").absolutePath
+    // 诊断输出：把测试里的诊断行（带 [xxx] 前缀的 println）打到控制台。
+    // 默认只在失败时输出，这里放开是为了在排查"真假通过"时能直接看到实际异常类型。
+    testLogging {
+        showStandardStreams = (System.getenv('MIAOYUE_SHOW_TEST_STDOUT') == '1')
+        events 'passed', 'failed', 'skipped'
+    }
+}
+
+// ★ 真 TLS 集成测试需要"干净 JVM"（2026-10-17）
+//   `RemoteTlsIntegrationTest` 在 JVM 内拉起真 TLS 服务做真握手。实测它与 900+ 条单测
+//   **同 JVM** 全量跑时，Windows 回环上偶发"连接被中止 / 服务端零字节（`EOF ... limit=0`）"，
+//   而单独跑必过 —— 即失败来自同 JVM 的环境累积状态，不是被测逻辑。故从主单测任务里排除，
+//   另起一个同配置的 Test 任务**只跑它**（各自独立 JVM）。门禁 = 两个任务都绿（见 scripts/gate.ps1）。
+tasks.matching { it.name == 'testDebugUnitTest' }.configureEach {
+    filter { excludeTestsMatching 'com.dsh.comic.RemoteTlsIntegrationTest' }
+}
+
+tasks.register('tlsIntegrationTest', Test) {
+    group = 'verification'
+    description = '真 TLS 握手集成测试（独立 JVM，避免与全量单测互相干扰）'
+    def mainUnitTest = tasks.named('testDebugUnitTest')
+    dependsOn mainUnitTest
+    testClassesDirs = mainUnitTest.get().testClassesDirs
+    classpath = mainUnitTest.get().classpath
+    include 'com/dsh/comic/RemoteTlsIntegrationTest.class'
+    // Robolectric/SDK/日志等公共配置由上面的 tasks.withType(Test).configureEach 统一注入
 }

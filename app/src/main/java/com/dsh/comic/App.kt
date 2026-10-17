@@ -20,6 +20,13 @@ class App : Application() {
         runCatching {
             if (Follow.list(this).isNotEmpty()) UpdateWorker.reschedule(this)
         }
+        // 自动备份（P0-8）：排期虽然会被 WorkManager 持久化，但用户可能在系统里
+        // 清过 App 数据、或刚在设置里开过开关 —— 启动时按当前偏好重排一次最稳妥（幂等）。
+        runCatching { AutoBackupWorker.reschedule(this) }
+        // C1 离线预增强：同上，启动时按开关补排一次（内部会自查开关，关了就是空操作）。
+        // 加这一句是因为"排期丢失"在这类 oneTime work 上更常见：跑完一轮就没了，
+        // 单靠开关那一下点击排期，重启后新导入的书永远不会被预增强。
+        runCatching { OfflineEnhanceWorker.enqueueForLibrary(this) }
         // 在线书更新：名单非空且开关打开时才排（关了就不会自己冒出来）
         runCatching {
             if (Prefs.onlineUpdateEnabled(this) && OnlineBooks.list(this).isNotEmpty()) {
@@ -53,6 +60,8 @@ class App : Application() {
         if (level == ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN ||
             level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW
         ) {
+            // 低内存时只清图片缓存；仅整个 UI 退到后台（UI_HIDDEN）才锁私密书架。
+            if (level == ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) PrivateShelfLock.lock()
             runCatching { CoverLoader.clear(null) }
         }
     }

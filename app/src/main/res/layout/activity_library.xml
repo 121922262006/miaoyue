@@ -341,9 +341,10 @@
             android:visibility="gone">
 
             <ImageView
+                android:id="@+id/shelf_search_icon"
                 android:layout_width="18dp"
                 android:layout_height="18dp"
-                android:contentDescription="@null"
+                android:contentDescription="长按：保存/管理搜索"
                 android:src="@drawable/ic_search"
                 android:tint="@color/icon_tint" />
 
@@ -353,7 +354,7 @@
                 android:layout_height="match_parent"
                 android:layout_weight="1"
                 android:background="@null"
-                android:hint="搜索书名 / 标签"
+                android:hint="搜索书名 / 标签（&quot;精确&quot;  -排除）"
                 android:imeOptions="actionSearch"
                 android:inputType="text"
                 android:maxLines="1"
@@ -373,6 +374,25 @@
                 android:tint="@color/icon_tint"
                 android:visibility="gone" />
         </LinearLayout>
+
+        <!--
+          已保存的搜索（P1-6）：搜索框收起时也可见，点一下直接套用；
+          长按搜索框保存当前查询。没有保存项时整行隐藏。
+        -->
+        <HorizontalScrollView
+            android:id="@+id/saved_search_scroll"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="6dp"
+            android:scrollbars="none"
+            android:visibility="gone">
+
+            <LinearLayout
+                android:id="@+id/saved_search_row"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal" />
+        </HorizontalScrollView>
 
         <HorizontalScrollView
             android:id="@+id/collection_scroll"
