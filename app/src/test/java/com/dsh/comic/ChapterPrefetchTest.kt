@@ -1,0 +1,93 @@
+package com.dsh.comic
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * 跨章预取决策（P0-9 S3 纯逻辑）。
+ *
+ * 钉住的是"滑到章末会不会卡/会不会重复抓章"这类只有真机才暴露、但边界能穷举的问题：
+ * 章末边界、章首边界、零页章、分隔条槽位、无邻居章、已有任务在跑。
+ */
+class ChapterPrefetchTest {
+
+    @Test
+    fun nearEnd_withNext_prefetchesForward() {
+        val d = ChapterPrefetch.decide(pageIndex = 18, pageCount = 20, hasNext = true, hasPrev = true, busy = false)
+        assertTrue(d.needNext)
+        assertFalse(d.needPrev)
+    }
+
+    @Test
+    fun exactBoundary_isInclusive() {
+        // 第 (pageCount - EDGE_PAGES) 页正好在边界上，必须触发（差一页就来不及）
+        val d = ChapterPrefetch.decide(
+            pageIndex = 20 - ChapterPrefetch.EDGE_PAGES, pageCount = 20,
+            hasNext = true, hasPrev = false, busy = false,
+        )
+        assertTrue("边界页必须触发预取", d.needNext)
+    }
+
+    @Test
+    fun oneBeforeBoundary_doesNotPrefetch() {
+        val d = ChapterPrefetch.decide(
+            pageIndex = 20 - ChapterPrefetch.EDGE_PAGES - 1, pageCount = 20,
+            hasNext = true, hasPrev = false, busy = false,
+        )
+        assertFalse(d.needNext)
+    }
+
+    @Test
+    fun lastPage_ofLastChapter_doesNothing() {
+        // 全书最后一章的最后页：没有下一章可抓，不能反复空转
+        val d = ChapterPrefetch.decide(pageIndex = 19, pageCount = 20, hasNext = false, hasPrev = true, busy = false)
+        assertFalse(d.any)
+    }
+
+    @Test
+    fun nearStart_withPrev_prefetchesBackward() {
+        val d = ChapterPrefetch.decide(pageIndex = 1, pageCount = 30, hasNext = true, hasPrev = true, busy = false)
+        assertTrue(d.needPrev)
+        assertFalse(d.needNext)
+    }
+
+    @Test
+    fun shortChapter_isBothNearStartAndEnd_endWins() {
+        // 一章只有 3 页时两头都算"边界区"——往下读的概率更高，所以往后预取优先
+        val d = ChapterPrefetch.decide(pageIndex = 1, pageCount = 3, hasNext = true, hasPrev = true, busy = false)
+        assertTrue(d.needNext)
+        assertFalse("同一次只做一个方向，避免并发抓两章", d.needPrev)
+    }
+
+    @Test
+    fun busy_blocksEverything() {
+        val d = ChapterPrefetch.decide(pageIndex = 19, pageCount = 20, hasNext = true, hasPrev = true, busy = true)
+        assertFalse("已有任务在跑时绝不重复触发", d.any)
+    }
+
+    @Test
+    fun zeroPageChapter_doesNothing() {
+        val d = ChapterPrefetch.decide(pageIndex = 0, pageCount = 0, hasNext = true, hasPrev = true, busy = false)
+        assertFalse(d.any)
+    }
+
+    @Test
+    fun headerSlot_doesNothing() {
+        // 分隔条槽位传 pageIndex = -1：不该触发预取
+        val d = ChapterPrefetch.decide(
+            pageIndex = ChapterWindow.HEADER, pageCount = 20,
+            hasNext = true, hasPrev = true, busy = false,
+        )
+        assertFalse(d.any)
+    }
+
+    @Test
+    fun keepSet_containsCurrentAndNeighbors() {
+        assertEquals(setOf(3), ChapterPrefetch.keepSet(3, hasNext = false, hasPrev = false))
+        assertEquals(setOf(3, 4), ChapterPrefetch.keepSet(3, hasNext = true, hasPrev = false))
+        assertEquals(setOf(3, 4, 2), ChapterPrefetch.keepSet(3, hasNext = true, hasPrev = true))
+        assertEquals(setOf(3, 2), ChapterPrefetch.keepSet(3, hasNext = false, hasPrev = true))
+    }
+}
