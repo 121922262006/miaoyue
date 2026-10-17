@@ -87,8 +87,6 @@ class LibraryActivity : AppCompatActivity() {
 
     // ---- 书架搜索 / 合集筛选（2026-10-09 P1）----
     private var searchQuery: String = ""
-    /** 冷启动时只尝试弹一次 PIN；取消后留在普通书架，不反复打扰。 */
-    private var privatePromptShown = false
 
     /** 当前选中的合集；空串 = 不按合集过滤 */
     private var shelfCollection: String = ""
@@ -536,10 +534,13 @@ class LibraryActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        if (!privatePromptShown && PrivateShelfLock.isConfigured(this)) {
-            privatePromptShown = true
-            if (!PrivateShelfLock.isUnlocked()) requestPrivateUnlock()
-        }
+        // 2026-10-17 改：**不再冷启动主动弹 PIN**。
+        // 原来这里是"配了 PIN 且未解锁就 requestPrivateUnlock()"，而 privatePromptShown 是
+        // Activity 字段、进程重建即归零 → 每次冷启动都盖一个 PIN 输入框，
+        // 哪怕用户这次只想看普通书（MuMu 实测：启动第一屏就是弹窗）。
+        // 解锁改为**按需**：点「设置 → 私密库（PIN）」→「解锁私密库」，或打开私密书时提示。
+        // 安全上无变化：不输入 PIN，私密书始终是隐藏态。
+        //
         // 后台 UI_HIDDEN 时进程解锁态已清空；回来刷新书架，先把私密书从显示/搜索/计数中移走。
         if (tab == TAB_SHELF && all.isNotEmpty()) applyFilter()
     }
