@@ -85,6 +85,12 @@ class ReaderActivity : AppCompatActivity() {
     /** 会话池：容量按设备内存档位（低内存 2，普通 3）。 */
     private var chapterPool: ChapterSessionPool? = null
 
+    /**
+     * 视口当前落在**哪一章**（窗口模式下会随滚动变化；非窗口模式恒等于 [chIndex]）。
+     * 页码分母与进度写入都按它走 —— 用 [chIndex] 会把别章的页号写进本章进度。
+     */
+    private var currentChapter = -1
+
     private var rtl = true
     private var continuous = false
     private var barsShown = false
@@ -240,9 +246,20 @@ class ReaderActivity : AppCompatActivity() {
         vscroll.addOnScrollListener(object : RecyclerView.OnScrollListener() {
             override fun onScrolled(rv: RecyclerView, dx: Int, dy: Int) {
                 val lm = rv.layoutManager as LinearLayoutManager
-                // P0-9 S3：窗口模式下槽位 ≠ 页号（每章前面多一个分隔条槽位），必须反解
-                current = pageOfSlot(lm.findFirstVisibleItemPosition().coerceAtLeast(0))
+                // P0-9 S3：窗口模式下槽位 ≠ 页号（每章前面多一个分隔条槽位），必须反解。
+                // 同时记下"视口现在落在哪一章"——页码分母与进度写入都要用它，
+                // 否则跨章后会把第 2 章的页号写进第 1 章的进度里（进度串章）。
+                val slot = lm.findFirstVisibleItemPosition().coerceAtLeast(0)
+                val loc = pageWindow?.locate(slot)
+                if (loc != null) {
+                    currentChapter = loc.chIndex
+                    current = if (loc.pageIndex == ChapterWindow.HEADER) 0 else loc.pageIndex
+                } else {
+                    currentChapter = chIndex
+                    current = slot
+                }
                 onPositionChanged()
+                maybePrefetch()
                 // 条漫页内进度：一页 800×6000 等于 8 屏，只记页号会让"读到一半退出"回到页首
                 savePageOffset(lm)
             }
@@ -454,8 +471,175 @@ class ReaderActivity : AppCompatActivity() {
         return if (loc.pageIndex == ChapterWindow.HEADER) 0 else loc.pageIndex
     }
 
+    // ================= 跨章预取（P0-9 S3 第 2 步）=================
+
+    /** 当前正在跑的预取任务；非 null 且 active 时不重复触发（并发抓章最耗内存）。 */
+    private var prefetchJob: Job? = null
+
+    /**
+     * 失败冷却：抓不到时不能每滚一帧就重试一次（会打爆网络/日志）。
+     * 30 秒内不再尝试，用户滑到章末会看到过渡卡（仍可手动点「下一章」）。
+     */
+    private var prefetchCooldownUntil = 0L
+
+    /**
+     * 滚动时问一次"该不该预取"。决策全在 [ChapterPrefetch]（纯逻辑、有单测），
+     * 这里只负责把结果翻译成动作。
+     */
+    private fun maybePrefetch() {
+        if (pageWindow == null) return
+        val nav = ChapterNav.nav(chList, chIndex)
+        val busy = prefetchJob?.isActive == true || SystemClock.uptimeMillis() < prefetchCooldownUntil
+        val d = ChapterPrefetch.decide(
+            pageIndex = current,
+            pageCount = pageCount,
+            hasNext = nav.next != null,
+            hasPrev = nav.prev != null,
+            busy = busy,
+        )
+        if (d.needNext) prefetchChapter(true) else if (d.needPrev) prefetchChapter(false)
+    }
+
+    /**
+     * 预取一章：先找缓存，没有就抓，成功后**追加到槽位空间**。
+     *
+     * 关键约束（见设计文档 §3.3）：
+     * - 只往末尾追加（[ChapterWindow.append]）或开头前插（[ChapterWindow.prepend]）；
+     * - 前插必须 `notifyItemRangeInserted(0, n)`，让 RecyclerView 自动补偿滚动位置，
+     *   否则用户眼前的画面会跳；
+     * - 槽位只增不减 —— 关 session 不删槽位（删了列表长度会缩，位置同样会跳）。
+     */
+    private fun prefetchChapter(forward: Boolean) {
+        val w = pageWindow ?: return
+        if (prefetchJob?.isActive == true) return
+        if (SystemClock.uptimeMillis() < prefetchCooldownUntil) return
+
+        val nav = ChapterNav.nav(chList, chIndex)
+        val target = if (forward) nav.next else nav.prev
+        val targetIdx = if (forward) nav.index + 1 else nav.index - 1
+        if (target == null || targetIdx < 0) return
+        if (w.contains(targetIdx)) return
+
+        prefetchJob = lifecycleScope.launch {
+            val src = chSourceId?.let { id ->
+                withContext(Dispatchers.IO) {
+                    SourceStore.list(this@ReaderActivity).firstOrNull { it.id == id }
+                }
+            }
+            if (src == null) {
+                // 本地书（单文件）没有书源，也就没有"下一章"可抓 —— 静默退出，
+                // 别打扰用户（章末过渡卡仍然在，只是点了也没得跳）。
+                //
+                // 调试专用：本地书没有多章，跨章链路在设备上就无法验证。
+                // DEBUG 包下用书库里**另一本页数不同的书**冒充下一章，
+                // 走的是与真实路径完全相同的 attachChapter（追加/前插 + 通知列表）。
+                if (BuildConfig.DEBUG) {
+                    val fake = withContext(Dispatchers.IO) {
+                        runCatching {
+                            ComicCache.list(this@ReaderActivity)
+                                .firstOrNull { it.pageCount != pageCount && it.pageCount > 0 }
+                        }.getOrNull()
+                    }
+                    if (fake != null) {
+                        android.util.Log.i("ChapterWindow", "DEBUG 冒充下一章：${fake.title}")
+                        attachChapter(fake, targetIdx, forward)
+                        return@launch
+                    }
+                }
+                prefetchCooldownUntil = SystemClock.uptimeMillis() + 30_000
+                return@launch
+            }
+            // 1) 先看缓存：已下载过的章直接开，不联网
+            val cached = withContext(Dispatchers.IO) {
+                runCatching {
+                    ComicCache.list(this@ReaderActivity).firstOrNull {
+                        it.originUri == SourceEngine.originOf(src, target.url)
+                    }
+                }.getOrNull()
+            }
+            if (cached != null) {
+                attachChapter(cached, targetIdx, forward)
+                return@launch
+            }
+            // 2) 没缓存 → 抓。只在**连续滚动且确实快到底**时才会走到这里，
+            //    所以这一次网络请求是用户预期内的（他要往下读）。
+            val tip = Feedback.loading(
+                this@ReaderActivity,
+                "正在加载${if (forward) "下一" else "上一"}章：${ChapterNav.ellipsis(target.title, 10)}…"
+            )
+            val r = runCatching {
+                withContext(Dispatchers.IO) {
+                    SourceEngine.fetchChapter(
+                        this@ReaderActivity, src, chBookName,
+                        com.dsh.comic.source.Chapter(title = target.title, url = target.url)
+                    ) { msg -> runOnUiThread { tip.setText(msg) } }
+                }
+            }
+            tip.dismiss()
+            val entry = r.getOrNull()
+            if (entry == null) {
+                prefetchCooldownUntil = SystemClock.uptimeMillis() + 30_000
+                android.util.Log.w(
+                    "ChapterWindow",
+                    "预取失败 ch=$targetIdx: ${r.exceptionOrNull()?.message}"
+                )
+                return@launch
+            }
+            attachChapter(entry, targetIdx, forward)
+        }
+    }
+
+    /** 把一章接进槽位空间（追加或前插），并登记 session/loader。 */
+    private fun attachChapter(entry: ComicCache.Entry, idx: Int, forward: Boolean) {
+        val w = pageWindow ?: return
+        if (w.contains(idx)) return
+        val c = ComicCache.toComic(this, entry)
+        val s = runCatching { ComicSession.open(this, c) }.getOrNull() ?: return
+        val dm = resources.displayMetrics
+        val l = PageLoader(
+            s, dm.widthPixels, dm.heightPixels,
+            Prefs.resolutionScale(this), Prefs.cropBorders(this),
+            lowRam = UiKit.isLowRam(this),
+        )
+        val seg = ChapterWindow.Seg(idx, s.comic.key, s.pageCount)
+        if (forward) {
+            val old = w.totalSlots()
+            w.append(seg)
+            adapter.notifyItemRangeInserted(old, seg.slots)
+        } else {
+            // 前插：所有旧槽位整体后移，必须让列表补偿（否则画面跳走）
+            val n = w.prepend(seg)
+            adapter.notifyItemRangeInserted(0, n)
+        }
+        chapterSessions[idx] = s
+        chapterLoaders[idx] = l
+        chapterPool?.markOpen(idx)
+        android.util.Log.i(
+            "ChapterWindow",
+            "attach ch=$idx pages=${s.pageCount} forward=$forward total=${w.totalSlots()}"
+        )
+        evictChapters()
+    }
+
+    /** 关掉窗口里"用不到"的章（**只关 session，不删槽位**）。 */
+    private fun evictChapters() {
+        val w = pageWindow ?: return
+        val keep = ChapterPrefetch.keepSet(
+            chIndex,
+            w.nextCh(chIndex) != null,
+            w.prevCh(chIndex) != null,
+        )
+        chapterPool?.evict(keep)?.forEach { victim ->
+            chapterLoaders.remove(victim)?.evictAll()
+            chapterSessions.remove(victim)?.let { runCatching { it.close() } }
+            android.util.Log.i("ChapterWindow", "evict ch=$victim（槽位保留）")
+        }
+    }
+
     private fun goTo(pos: Int, ratio: Float = 0f) {
         current = pos.coerceIn(0, (pageCount - 1).coerceAtLeast(0))
+        // 显式跳页只在当前章内（进度条/跳页对话框都是章内页号）
+        currentChapter = chIndex
         if (continuous) {
             // 显式跳页（进度条/目录）传 ratio=0：顺手清掉存储里的旧偏移，
             // 否则下次打开会拿"上一页的比例"去定位新页，落在中间而不是页首
@@ -598,15 +782,25 @@ class ReaderActivity : AppCompatActivity() {
         if (pageCount <= 0) return
         val changed = current != lastCountedPage
         lastCountedPage = current
+        // 页码分母：窗口模式下要用**视口所在章**的页数，否则跨章后显示 "6/12"（其实是 6/6）
+        val displayTotal = pageWindow?.let { w ->
+            if (currentChapter >= 0 && w.contains(currentChapter)) w.pagesOf(currentChapter) else pageCount
+        } ?: pageCount
         seek.progress = current
-        pageInfo.text = "${current + 1} / $pageCount"
-        pageOverlay.text = "${current + 1} / $pageCount"
+        pageInfo.text = "${current + 1} / $displayTotal"
+        pageOverlay.text = "${current + 1} / $displayTotal"
         updateBookmarkLabel()
         // 翻页即"最后阅读时间"：跨设备同步按这个时间戳比谁新，
         // 只在打开书时写的话，"在 A 机读到 50 页"会被"在 B 机刚打开"比下去（P2-⑯）
-        session?.let {
-            Prefs.setLastPage(this, it.comic.key, current)
-            Prefs.setOpenedAt(this, it.comic.key, System.currentTimeMillis())
+        //
+        // P0-9 S3：**按视口所在章**的 key 写，不能用 session.comic.key ——
+        // 跨章滚到第 2 章时 session 仍指向第 1 章，写下去就是"第 1 章的进度变成第 2 章的页号"。
+        val progressKey = if (pageWindow != null && currentChapter >= 0) {
+            pageWindow?.keyOf(currentChapter)
+        } else session?.comic?.key
+        progressKey?.let {
+            Prefs.setLastPage(this, it, current)
+            Prefs.setOpenedAt(this, it, System.currentTimeMillis())
         }
         if (changed) {
             countPageRead()
@@ -1050,8 +1244,14 @@ class ReaderActivity : AppCompatActivity() {
         if (!enable) {
             if (pageWindow != null) {
                 pageWindow = null
+                chapterLoaders.values.forEach { runCatching { it.evictAll() } }
                 chapterLoaders.clear()
+                // ⚠ 当前章的 session 正被阅读器用着，关掉就是黑屏；只关"多出来的"那些
+                chapterSessions.forEach { (k, cs) ->
+                    if (k != chIndex) runCatching { cs.close() }
+                }
                 chapterSessions.clear()
+                chapterPool?.clear()
                 chapterPool = null
             }
             return
@@ -1067,6 +1267,7 @@ class ReaderActivity : AppCompatActivity() {
         chapterLoaders[chIndex] = l
         chapterSessions[chIndex] = s
         chapterPool = ChapterSessionPool.forDevice(UiKit.isLowRam(this)).also { it.markOpen(chIndex) }
+        currentChapter = chIndex
     }
 
     /**

@@ -20,11 +20,16 @@ android {
         release {
             minifyEnabled false
             signingConfig signingConfigs.debug   // 便于直接 adb install 验证
+            // 正式包：阅读器不可被外部应用拉起（防别的 App 直接塞 uri 进来读私密内容）
+            manifestPlaceholders["readerExported"] = "false"
         }
         debug {
             // 单测覆盖率：跑 `gradle createDebugUnitTestCoverageReport` 出报告。
             // **刻意不进提交前门禁**——门禁要保持 2~6 秒，覆盖率是"想知道哪里没测到"时才看。
             enableUnitTestCoverage true
+            // 调试包放开 ReaderActivity，才能用 `am start -e ch_json ... --ei ch_index 0`
+            // 注入"多章目录"来验证跨章连续滚动（本地书没有多章，否则这条链路没法在设备上验）。
+            manifestPlaceholders["readerExported"] = "true"
         }
     }
 

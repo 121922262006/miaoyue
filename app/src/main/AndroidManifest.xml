@@ -41,7 +41,7 @@
 
         <activity
             android:name=".ReaderActivity"
-            android:exported="false"
+            android:exported="${readerExported}"
             android:configChanges="orientation|screenSize|keyboardHidden|uiMode"
             android:theme="@style/Theme.Comic.Reader" />
 
