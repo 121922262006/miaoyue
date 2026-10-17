@@ -37,6 +37,10 @@ class OfflineEnhanceWorker(ctx: Context, params: WorkerParameters) : CoroutineWo
         if (level == SuperRes.LEVEL_OFF) return Result.success()
 
         val comic = ComicCache.comics(ctx).firstOrNull { it.key == key } ?: return Result.success()
+        // 后端在这里定一次：**落盘与阅读端读取必须用同一个 id**，
+        // 否则会出现"任务明明跑了、阅读时却读不到"（写进了 A 目录、读的是 B 目录）。
+        val backend = EnhanceBackends.current(ctx)
+        val backendId = backend.id
 
         return runCatching {
             ComicSession.open(ctx, comic).use { s ->
@@ -51,13 +55,13 @@ class OfflineEnhanceWorker(ctx: Context, params: WorkerParameters) : CoroutineWo
                     Prefs.resolutionScale(ctx), Prefs.cropBorders(ctx),
                     lowRam = UiKit.isLowRam(ctx),
                 )
-                android.util.Log.i("OfflineEnhance", "start key=$key level=$level 页数=${s.pageCount}")
+                android.util.Log.i("OfflineEnhance", "start key=$key level=$level backend=$backendId 页数=${s.pageCount}")
                 var done = 0
                 var saved = 0
                 for (i in 0 until s.pageCount) {
                     if (isStopped) return Result.retry()      // 被打断：下次接着来
                     if (done >= MAX_PAGES_PER_RUN) return Result.retry()
-                    if (OfflineEnhanceStore.has(ctx, key, level, i)) { done++; continue }
+                    if (OfflineEnhanceStore.has(ctx, key, level, i, backendId)) { done++; continue }
                     // 读尺寸可能抛（坏页/截断的压缩包）——不能让它把整本任务打成 retry 循环
                     val size = runCatching { s.pageSize(i) }.getOrNull() ?: continue
                     if (!OfflineEnhance.shouldStore(
@@ -67,11 +71,11 @@ class OfflineEnhanceWorker(ctx: Context, params: WorkerParameters) : CoroutineWo
                     val bmp = runCatching { loader.get(i) }.getOrNull() ?: continue
                     val gain = OfflineEnhance.estimateGain(size.width, size.height, viewW, viewH, fitWidth)
                     val r = runCatching {
-                        SuperResRenderer.enhance(ctx, bmp, level, gain, visible = null)
+                        backend.enhance(ctx, bmp, EnhanceRequest(level, gain, cap, visible = null))
                     }.getOrNull() ?: continue
                     // 只有"真的做了增强"才落盘：原样返回的存下来等于把没增强的图当增强版
                     if (r.bitmap !== bmp && r.appliedLevel != SuperRes.LEVEL_OFF) {
-                        if (OfflineEnhanceStore.save(ctx, key, level, i, r.bitmap)) {
+                        if (OfflineEnhanceStore.save(ctx, key, level, i, r.bitmap, backendId)) {
                             done++
                             saved++
                             setProgress(

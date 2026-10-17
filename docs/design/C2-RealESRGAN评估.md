@@ -73,6 +73,10 @@ CNN 是**学出来的重建**（慢、要模型、对老图/压缩图明显更�
    **如果差距不明显，C2 直接不做** —— 这比先写 500 行 native 胶水便宜得多。
 2. 差距明显才做**后端抽象**：`OfflineEnhance` 现在写死走 `SuperResRenderer`，
    抽成 `EnhanceBackend` 接口（现有 CPU 实现 + 未来 CNN 实现），单测钉住"选择逻辑"。
+   > ✅ **已于 2026-10-17 落地**：`EnhanceBackend` / `EnhanceBackends` / `SuperResBackend`。
+   > 离线管线与阅读端只认 `EnhanceBackends.current(ctx)`，接新后端 = 写一个类并注册。
+   > 落盘路径带后端 id（`<后端>_L<档位>/`），默认后端沿用旧路径 `L<档位>/`，
+   > 已在 MuMu 上验证"旧离线结果升级后仍可读"。
 3. 再接 ncnn（模型走"用户手动放入"或"首次使用时下载"，不进 APK）。
 4. 最后才考虑 ABI 裁剪与低端机回落。
 

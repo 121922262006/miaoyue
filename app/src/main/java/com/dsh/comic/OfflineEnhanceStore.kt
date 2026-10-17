@@ -7,8 +7,13 @@ import java.io.File
 /**
  * C1 离线预增强结果的**磁盘存储**（Android 胶水层）。
  *
- * 目录：`filesDir/offline/<md5(comicKey)>/L<档位>/<页号>.jpg`
+ * 目录：`filesDir/offline/<md5(comicKey)>/<后端>_L<档位>/<页号>.jpg`
+ * （默认后端 [OfflineEnhance.DEFAULT_BACKEND] 沿用旧路径 `L<档位>`，保证升级后已有结果继续有效）
  * 取名规则由 [OfflineEnhance] 的纯函数给出（有单测），这里只负责读写与清理。
+ *
+ * **后端 id 与档位都要进路径**：同页在「锐化 / CNN 超分 / 上色」下是三张完全不同的图，
+ * 混在一个目录会互相覆盖。读写两端必须用**同一个后端 id**（都用 `EnhanceBackends.currentId`），
+ * 否则表现为"离线预增强写了但读不到"。
  *
  * 格式选 **JPEG(q92)**：漫画线稿用 PNG 会膨胀到原图的数倍（磁盘吃不消），
  * 而 q92 的 JPEG 在阅读距离下与无损几乎无差。落盘走 `临时文件 → rename`
@@ -21,25 +26,49 @@ object OfflineEnhanceStore {
 
     private fun root(ctx: Context): File = File(ctx.filesDir, OfflineEnhance.DIR)
 
-    /** 某本书某档位的目录（不保证存在）。 */
-    fun dirFor(ctx: Context, comicKey: String, level: Int): File =
-        File(File(root(ctx), OfflineEnhance.dirName(comicKey)), OfflineEnhance.levelDir(level))
+    /** 某本书某后端某档位的目录（不保证存在）。 */
+    fun dirFor(
+        ctx: Context,
+        comicKey: String,
+        level: Int,
+        backendId: String = OfflineEnhance.DEFAULT_BACKEND,
+    ): File = File(
+        File(root(ctx), OfflineEnhance.dirName(comicKey)),
+        OfflineEnhance.levelDir(backendId, level),
+    )
 
     /** 某页的落盘文件（不保证存在）。 */
-    fun fileFor(ctx: Context, comicKey: String, level: Int, index: Int): File =
-        File(dirFor(ctx, comicKey, level), OfflineEnhance.fileName(index))
+    fun fileFor(
+        ctx: Context,
+        comicKey: String,
+        level: Int,
+        index: Int,
+        backendId: String = OfflineEnhance.DEFAULT_BACKEND,
+    ): File = File(dirFor(ctx, comicKey, level, backendId), OfflineEnhance.fileName(index))
 
     /** 这一页有没有已落盘的预增强结果。 */
-    fun has(ctx: Context, comicKey: String, level: Int, index: Int): Boolean =
-        fileFor(ctx, comicKey, level, index).isFile
+    fun has(
+        ctx: Context,
+        comicKey: String,
+        level: Int,
+        index: Int,
+        backendId: String = OfflineEnhance.DEFAULT_BACKEND,
+    ): Boolean = fileFor(ctx, comicKey, level, index, backendId).isFile
 
     /**
      * 写入一页。**原子写**：先写 `.tmp` 再 rename，避免半截文件被当成有效结果读出来。
      *
      * @return 是否成功（失败不影响阅读——读不到就退回实时解码）
      */
-    fun save(ctx: Context, comicKey: String, level: Int, index: Int, bmp: Bitmap): Boolean {
-        val dir = dirFor(ctx, comicKey, level).apply { if (!exists() && !mkdirs()) return false }
+    fun save(
+        ctx: Context,
+        comicKey: String,
+        level: Int,
+        index: Int,
+        bmp: Bitmap,
+        backendId: String = OfflineEnhance.DEFAULT_BACKEND,
+    ): Boolean {
+        val dir = dirFor(ctx, comicKey, level, backendId).apply { if (!exists() && !mkdirs()) return false }
         val dst = File(dir, OfflineEnhance.fileName(index))
         val tmp = File(dir, OfflineEnhance.fileName(index) + ".tmp")
         return try {
@@ -60,12 +89,22 @@ object OfflineEnhanceStore {
     }
 
     /** 读一页的落盘文件（不解码，交给调用方；不存在返回 null）。 */
-    fun fileOrNull(ctx: Context, comicKey: String, level: Int, index: Int): File? =
-        fileFor(ctx, comicKey, level, index).takeIf { it.isFile }
+    fun fileOrNull(
+        ctx: Context,
+        comicKey: String,
+        level: Int,
+        index: Int,
+        backendId: String = OfflineEnhance.DEFAULT_BACKEND,
+    ): File? = fileFor(ctx, comicKey, level, index, backendId).takeIf { it.isFile }
 
-    /** 已落盘的页数（某档位）。 */
-    fun countFor(ctx: Context, comicKey: String, level: Int): Int =
-        dirFor(ctx, comicKey, level).listFiles()?.count { it.name.endsWith(".jpg") } ?: 0
+    /** 已落盘的页数（某后端某档位）。 */
+    fun countFor(
+        ctx: Context,
+        comicKey: String,
+        level: Int,
+        backendId: String = OfflineEnhance.DEFAULT_BACKEND,
+    ): Int = dirFor(ctx, comicKey, level, backendId)
+        .listFiles()?.count { it.name.endsWith(".jpg") } ?: 0
 
     /** 某本书**全部档位**的占用字节。 */
     fun bytesFor(ctx: Context, comicKey: String): Long {

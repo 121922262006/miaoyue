@@ -22,6 +22,14 @@ object OfflineEnhance {
     /** App 私有目录下的子目录名。 */
     const val DIR = "offline"
 
+    /**
+     * 默认增强后端的 id。
+     *
+     * 定义在这里而不是 [EnhanceBackends]，是为了让**纯逻辑层**（本文件）不依赖 Android：
+     * 路径计算要用到它，而路径计算必须能单测。
+     */
+    const val DEFAULT_BACKEND = "cpu"
+
     /** 估算阅读时的**显示倍率**（与 `ZoomImageView.resetToFit` 同口径，纯函数）。 */
     fun estimateGain(pageW: Int, pageH: Int, viewW: Int, viewH: Int, fitWidth: Boolean): Float {
         if (pageW <= 0 || pageH <= 0 || viewW <= 0 || viewH <= 0) return 0f
@@ -65,12 +73,25 @@ object OfflineEnhance {
             .joinToString("") { "%02x".format(it) }
 
     /**
-     * 档位子目录名。
+     * 档位子目录名（**默认后端**专用，路径保持 `L<档位>` 不变）。
      *
      * ★ 档位必须编进路径：同一本书在「锐化」和「AI 超分」下的结果是**两张不同的图**，
      * 混在一个目录里会互相覆盖/串味（同 `CoverLoader.fileOf` 把尺寸编进文件名的教训）。
+     *
+     * 默认后端（[DEFAULT_BACKEND]）刻意**沿用旧路径**：C1 已经落盘的结果在升级后继续有效，
+     * 不会因为"抽了后端接口"就让用户设备上的离线数据白算一遍。
      */
     fun levelDir(level: Int): String = "L$level"
+
+    /**
+     * 档位子目录名（**指定后端**）。
+     *
+     * 默认后端仍走 [levelDir] 的旧路径；其他后端（将来的 CNN 超分 / 上色）用
+     * `<后端id>_L<档位>`，与默认后端的结果**物理隔离** —— 同页不同后端是两张不同的图，
+     * 混放会互相覆盖。
+     */
+    fun levelDir(backendId: String, level: Int): String =
+        if (backendId == DEFAULT_BACKEND) levelDir(level) else "${backendId}_L$level"
 
     /** 页文件名。JPEG 后缀（落盘用 `Bitmap.compress(JPEG)`）。 */
     fun fileName(index: Int): String = "$index.jpg"

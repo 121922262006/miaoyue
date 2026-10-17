@@ -124,6 +124,29 @@ class OfflineEnhanceTest {
     }
 
     @Test
+    fun levelDir_defaultBackend_keepsLegacyPath() {
+        // ★ 抽后端接口不能改变默认后端的落盘路径：
+        //   C1 已经落盘的结果在升级后必须继续有效（否则用户设备上白算一遍）
+        assertEquals(
+            OfflineEnhance.levelDir(SuperRes.LEVEL_ENHANCE),
+            OfflineEnhance.levelDir(OfflineEnhance.DEFAULT_BACKEND, SuperRes.LEVEL_ENHANCE),
+        )
+        assertEquals("L2", OfflineEnhance.levelDir(OfflineEnhance.DEFAULT_BACKEND, SuperRes.LEVEL_ENHANCE))
+    }
+
+    @Test
+    fun levelDir_otherBackend_isIsolatedFromDefault() {
+        // 同页在不同后端下是两张不同的图 → 目录必须物理隔离，且不能等于默认后端的路径
+        val cpu = OfflineEnhance.levelDir(OfflineEnhance.DEFAULT_BACKEND, SuperRes.LEVEL_ENHANCE)
+        val cnn = OfflineEnhance.levelDir("esrgan", SuperRes.LEVEL_ENHANCE)
+        assertTrue("非默认后端不能落进默认目录", cnn != cpu)
+        assertTrue("后端 id 要能看出来", cnn.contains("esrgan"))
+        assertTrue("档位也要能看出来", cnn.contains("2"))
+        // 两个非默认后端之间也不能撞
+        assertTrue(OfflineEnhance.levelDir("esrgan", 2) != OfflineEnhance.levelDir("colorize", 2))
+    }
+
+    @Test
     fun fileName_isIndexedJpeg() {
         assertEquals("7.jpg", OfflineEnhance.fileName(7))
         assertEquals("0.jpg", OfflineEnhance.fileName(0))

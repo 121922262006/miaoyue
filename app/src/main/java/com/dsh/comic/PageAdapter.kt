@@ -229,7 +229,10 @@ class PageAdapter(
             // 比实时解码+实时超分更清晰（已按阅读增益增强），也省掉一次算力。
             val lvl = Prefs.superResLevel(activity)
             val stored = if (lvl != SuperRes.LEVEL_OFF) {
-                OfflineEnhanceStore.fileOrNull(activity, l.comicKey, lvl, shown)
+                // 后端 id 必须与离线任务写入时一致（EnhanceBackends.currentId 是唯一来源）
+                OfflineEnhanceStore.fileOrNull(
+                    activity, l.comicKey, lvl, shown, EnhanceBackends.currentId(activity)
+                )
             } else null
             if (stored != null) {
                 val ob = withContext(DECODE_DISPATCHER) {
@@ -324,7 +327,10 @@ class PageAdapter(
         if (!SuperRes.shouldApplyForScale(gain, level, gpuMinGain())) return
         val ns = "$superResNamespace#$idx"
         // C1：这一页若已有离线预增强结果，阅读时会直接读它 —— 再预热在线结果是白算
-        if (OfflineEnhanceStore.has(activity, l.comicKey, level, idx)) return
+        if (OfflineEnhanceStore.has(
+                activity, l.comicKey, level, idx, EnhanceBackends.currentId(activity)
+            )
+        ) return
         if (SuperResCache.get(ns, level, gain) != null) return   // 已经热过
         val nb = withContext(DECODE_DISPATCHER) {
             runCatching { l.get(idx) }.getOrNull()
