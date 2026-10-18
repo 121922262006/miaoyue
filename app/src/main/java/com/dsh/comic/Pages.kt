@@ -22,6 +22,8 @@ import com.dsh.comic.source.Book
 import com.dsh.comic.source.ComicSource
 import com.dsh.comic.source.Json
 import com.google.android.material.button.MaterialButton
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -49,6 +51,8 @@ object Pages {
     private const val SEARCH_TIMEOUT_MS = 15_000L
     /** 结果最多渲染这么多条（再多没人翻，且封面是并发网络请求）。 */
     private const val MAX_RESULTS = 60
+    /** 发现页「推荐」补充来源：explore 拉不到内容时，用这些热门词轮换着去各源搜索。 */
+    private val HOT_WORDS = arrayOf("海贼王", "火影忍者", "进击的巨人", "鬼灭之刃", "咒术回战", "间谍过家家")
 
     // ==================================================================
     //  设置页
@@ -231,6 +235,38 @@ object Pages {
             buildSettings(a, box)
             a.flash(if (v) "已排期：充电时预增强书库" else "离线预增强已关闭")
         })
+        // 增强方式（后端）：锐化/放大 vs AI 上色。
+        // 选择与离线任务/阅读端共用同一份（Prefs → EnhanceBackends.currentId），
+        // 切换后**已有结果按后端分目录**，互不覆盖，不用重算也不会串。
+        val curBackendId = EnhanceBackends.currentId(a)
+        val colorOk = runCatching { ColorizeBackend.available(a) }.getOrDefault(false)
+        box.addView(UiKit.rowChevron(a, R.drawable.ic_recent, "预增强方式",
+            listOf(
+                OfflineEnhance.DEFAULT_BACKEND to "锐化 / 放大（快，不改内容）",
+                ColorizeBackend.id to (if (colorOk) "AI 上色（黑白页变彩，慢）" else "AI 上色（模型不可用）"),
+            ).first { it.first == curBackendId }.second
+        ) {
+            val opts = listOf(OfflineEnhance.DEFAULT_BACKEND, ColorizeBackend.id)
+            val labels = arrayOf(
+                "锐化 / 放大（快，不改内容）",
+                if (colorOk) "AI 上色（黑白页变彩，慢）" else "AI 上色（模型不可用）",
+            )
+            android.app.AlertDialog.Builder(a)
+                .setTitle("预增强方式")
+                .setSingleChoiceItems(labels, opts.indexOf(curBackendId)) { d, which ->
+                    val picked = opts[which]
+                    if (picked == ColorizeBackend.id && !colorOk) {
+                        a.flash("模型没装上，AI 上色不可用")
+                    } else {
+                        Prefs.setEnhanceBackend(a, picked)
+                        a.flash("已切换：$picked（下次充电时生效，已有结果不受影响）")
+                    }
+                    d.dismiss()
+                    buildSettings(a, box)
+                }
+                .setNegativeButton(android.R.string.cancel, null)
+                .show()
+        })
         val offlineMb = OfflineEnhanceStore.totalBytes(a) / (1024.0 * 1024.0)
         box.addView(UiKit.rowChevron(a, R.drawable.ic_recent, "清除离线预增强",
             "当前占用 %.1f MB".format(offlineMb)) {
@@ -241,6 +277,72 @@ object Pages {
             val freed = OfflineEnhanceStore.clearAll(a)
             buildSettings(a, box)
             a.flash("已清除 %.1f MB".format(freed / (1024.0 * 1024.0)) + if (off) "（预增强已关）" else "")
+        })
+        // 生肉翻译：在线译文走彩云小译（国内直连）。默认官方测试 Token，可换自己的。
+        box.addView(UiKit.rowChevron(a, R.drawable.ic_recent, "翻译 API Token",
+            if (Prefs.caiyunToken(a) == PageTranslator.PUBLIC_TOKEN)
+                "默认测试 Token（建议换成自己的）"
+            else
+                "已使用自定义 Token"
+        ) {
+            val et = EditText(a).apply {
+                hint = "彩云小译 Token"
+                setText(Prefs.caiyunToken(a)); maxLines = 1
+                inputType = android.text.InputType.TYPE_CLASS_TEXT
+            }
+            val box2 = LinearLayout(a).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(a, 20), dp(a, 8), dp(a, 20), 0)
+            }
+            box2.addView(et)
+            box2.addView(TextView(a).apply {
+                text = "阅读器「翻译本页」用它在线上把日文译成中文（OCR 在本地，译文走网络）。\n" +
+                    "去 platform.caiyunapp.com 注册可申请自己的 Token（免费 100 万字/月，测试 Token 不保证可用）；\n" +
+                    "彩云不可用时自动尝试 Google 翻译（仅海外网络可达）。同一条译文只翻一次，之后走本机缓存。"
+                textSize = 11f
+                setPadding(0, dp(a, 8), 0, 0)
+                setTextColor(androidx.core.content.ContextCompat.getColor(a, R.color.text_value))
+            })
+            androidx.appcompat.app.AlertDialog.Builder(a)
+                .setTitle("翻译 API Token")
+                .setView(box2)
+                .setPositiveButton("保存") { _, _ ->
+                    Prefs.setCaiyunToken(a, et.text.toString())
+                    buildSettings(a, box)
+                    a.flash("翻译 Token 已保存")
+                }
+                .setNegativeButton(android.R.string.cancel, null)
+                .show()
+        })
+        // 术语表入口：设置页没有「当前书」概念，列出已有表让用户挑（文件名=sanitize 后的 bookKey）
+        box.addView(UiKit.rowChevron(a, R.drawable.ic_info, "术语表",
+            "管理全书译法的固定用词") {
+            val dir = java.io.File(a.filesDir, "glossary")
+            val keys = runCatching {
+                dir.listFiles { f -> f.isFile && f.name.endsWith(".json") }
+                    ?.map { it.name.removeSuffix(".json") }
+                    ?.sorted()
+                    .orEmpty()
+            }.getOrDefault(emptyList())
+            if (keys.isEmpty()) {
+                androidx.appcompat.app.AlertDialog.Builder(a)
+                    .setTitle("术语表")
+                    .setMessage("还没有任何书的术语表，先在阅读器里翻译几页")
+                    .setPositiveButton(android.R.string.ok, null)
+                    .show()
+            } else {
+                androidx.appcompat.app.AlertDialog.Builder(a)
+                    .setTitle("选择要管理术语表的书")
+                    .setItems(keys.toTypedArray()) { _, which ->
+                        a.startActivity(
+                            android.content.Intent(a, GlossaryActivity::class.java)
+                                .putExtra(GlossaryActivity.EXTRA_BOOK_KEY, keys[which])
+                                .putExtra(GlossaryActivity.EXTRA_BOOK_TITLE, keys[which])
+                        )
+                    }
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .show()
+            }
         })
         box.addView(UiKit.rowAction(a, R.drawable.ic_settings, "清除全部阅读进度") {
             confirmClear(
@@ -409,6 +511,8 @@ object Pages {
                 }.joinAll()
                 a.comicSearching = false
                 a.comicResults = out.toList()
+                // 发现页热度：搜索命中的书各 +1（作为「搜索数当热度」的本地信号）
+                out.forEach { (_, b) -> if (b.name.isNotBlank()) HotStats.hit(a, b.name) }
                 renderResults()
             }
         }
@@ -484,6 +588,8 @@ object Pages {
 
     /** 点结果 → 打开在线漫画的详情页（带书源 id + 书的 JSON，见 [OnlineIntent]）。 */
     private fun openOnlineDetail(a: LibraryActivity, s: ComicSource, b: Book) {
+        // 点开详情 = 比搜索更强的兴趣信号，热度 +2
+        HotStats.hit(a, b.name, HotStats.openWeight())
         a.startActivity(android.content.Intent(a, OnlineActivity::class.java).apply {
             putExtra(OnlineIntent.EXTRA_SOURCE_ID, s.id)
             putExtra(OnlineIntent.EXTRA_BOOK_JSON, Json.encode(b.toJson()))
@@ -496,9 +602,22 @@ object Pages {
     fun buildDiscover(a: LibraryActivity, box: LinearLayout) {
         box.removeAllViews()
 
+        // ---------- 顶部：常用书源 ----------
+        buildSourceQuickBar(a, box)
+
         // ---------- 搜漫画（用已导入的书源）----------
         buildComicSearch(a, box)
         box.addView(UiKit.gap(a))
+
+        // ---------- 推荐流：未在书架 / 未缓存的新书 ----------
+        buildRecommendFeed(a, box)
+        box.addView(UiKit.gap(a))
+
+        // 订阅源管理默认收起，避免发现页被十几个源的长列表撑爆（点「我的订阅源」再展开）
+        val manageBox = LinearLayout(a).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+        }
 
         // ---------- 顶部操作条 ----------
         val bar = LinearLayout(a).apply {
@@ -605,16 +724,16 @@ object Pages {
             for (s in list) listBox.addView(sourceCard(a, s) { rebuildList() })
         }
 
-        // ---------- 按顺序装配 ----------
-        box.addView(bar)
-        box.addView(searchWrap)
+        // ---------- 按顺序装配（全部进 manageBox，默认收起）----------
+        manageBox.addView(bar)
+        manageBox.addView(searchWrap)
 
         val hsv = android.widget.HorizontalScrollView(a).apply {
             isHorizontalScrollBarEnabled = false
             setPadding(UiKit.dp(a, 12), 0, UiKit.dp(a, 12), UiKit.dp(a, 6))
             addView(chips)
         }
-        box.addView(hsv)
+        manageBox.addView(hsv)
         for (c in cats) {
             val tv = TextView(a).apply {
                 text = c
@@ -633,7 +752,7 @@ object Pages {
             chips.addView(tv)
         }
 
-        box.addView(listBox)
+        manageBox.addView(listBox)
         styleChips()
         rebuildList()
 
@@ -646,18 +765,228 @@ object Pages {
             }
         })
 
-        // ---------- 说明 ----------
-        box.addView(UiKit.gap(a))
-        val tip = UiKit.text(
-            a,
-            "OPML 是各家 RSS 阅读器通用的订阅清单格式——一个文件一次导入一批源。\n" +
-            "批量操作：长按任意条目进入多选，再用底部「全选 / 启用 / 禁用 / 删除」。\n" +
-            "这些都是站点自己公开发布的 RSS/Atom 地址，不含抓取规则，也不指向盗版站点。",
-            12f, UiKit.cValue(a)
+        // ---------- 我的订阅源（默认收起，点开才看长列表）----------
+        box.addView(UiKit.rowChevron(
+            a, R.drawable.ic_discover, "我的订阅源", "${Prefs.sources(a).size} 个 · 点击展开"
+        ) {
+            manageBox.visibility =
+                if (manageBox.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+        })
+        box.addView(manageBox)
+    }
+
+    // ==================================================================
+    //  发现页 v4：常用书源 + 推荐流（未在书架/未缓存的新书）
+    // ==================================================================
+
+    /** 顶部「常用书源」横向条：按源健康分排序，点一下直接进该源的发现浏览。 */
+    private fun buildSourceQuickBar(a: LibraryActivity, box: LinearLayout) {
+        val srcs = SourceStore.enabled(a).sortedByDescending { it.healthScore }.take(8)
+        if (srcs.isEmpty()) return
+        box.addView(UiKit.text(a, "常用书源", 13f, UiKit.cValue(a)).apply {
+            setPadding(UiKit.dp(a, 16), UiKit.dp(a, 4), UiKit.dp(a, 16), UiKit.dp(a, 4))
+        })
+        val row = LinearLayout(a).apply { orientation = LinearLayout.HORIZONTAL }
+        for (s in srcs) {
+            row.addView(TextView(a).apply {
+                text = s.name
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                setTextColor(UiKit.cTitle(a))
+                setPadding(UiKit.dp(a, 12), UiKit.dp(a, 7), UiKit.dp(a, 12), UiKit.dp(a, 7))
+                background = chipBg(a, false)
+                setOnClickListener {
+                    a.startActivity(android.content.Intent(a, OnlineActivity::class.java).apply {
+                        putExtra(OnlineIntent.EXTRA_SOURCE_ID, s.id)
+                    })
+                }
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { rightMargin = UiKit.dp(a, 8) }
+            })
+        }
+        box.addView(android.widget.HorizontalScrollView(a).apply {
+            isHorizontalScrollBarEnabled = false
+            setPadding(UiKit.dp(a, 12), 0, UiKit.dp(a, 12), UiKit.dp(a, 6))
+            addView(row)
+        })
+    }
+
+    /** 推荐流：并发从各源发现页拉一页，过滤「已在书架 / 已缓存」，按热度+更新时间排序。 */
+    private fun buildRecommendFeed(a: LibraryActivity, box: LinearLayout) {
+        box.addView(UiKit.text(a, "为你推荐", 15f, UiKit.cTitle(a), true).apply {
+            setPadding(UiKit.dp(a, 16), UiKit.dp(a, 8), UiKit.dp(a, 16), UiKit.dp(a, 2))
+        })
+        val feed = LinearLayout(a).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(UiKit.dp(a, 16), 0, UiKit.dp(a, 16), 0)
+        }
+        box.addView(feed)
+        feed.addView(UiKit.text(a, "正在从书源加载推荐…", 12f, UiKit.cValue(a)).apply {
+            setPadding(0, UiKit.dp(a, 8), 0, UiKit.dp(a, 8))
+        })
+
+        a.lifecycleScope.launch {
+            val list = runCatching { loadRecommended(a) }.getOrNull().orEmpty()
+            if (a.isDestroyed || a.isFinishing) return@launch
+            feed.removeAllViews()
+            if (list.isEmpty()) {
+                feed.addView(UiKit.text(a, "暂时没有推荐（先确认有启用的书源）", 12f, UiKit.cValue(a)).apply {
+                    setPadding(0, UiKit.dp(a, 8), 0, UiKit.dp(a, 8))
+                })
+            } else {
+                for ((s, b) in list.take(10)) feed.addView(recommendCard(a, s, b))
+            }
+        }
+    }
+
+    private suspend fun loadRecommended(a: LibraryActivity): List<Pair<ComicSource, Book>> =
+        kotlinx.coroutines.coroutineScope {
+            val allSrc = SourceStore.enabled(a)
+            // 用户指定：优先用「拷贝」源（内容全）——排到最前，再按健康分补足
+            val srcs = (allSrc.filter { it.name.contains("拷贝") } + allSrc.sortedByDescending { it.healthScore })
+                .distinctBy { it.id }
+                .take(16)
+            if (srcs.isEmpty()) return@coroutineScope emptyList()
+            val shelf = a.shelfTitles()
+            val cached = ComicCache.list(a).map { it.title }.toHashSet()
+            val gate = Semaphore(4)
+            srcs.mapIndexed { idx, s ->
+                async(Dispatchers.IO) {
+                    gate.withPermit {
+                        // 先搜索（每个源都有 searchUrl，比"只取 explore 第一个入口"可靠得多）；
+                        // 搜不到再退回 explore 的第一个入口
+                        var items = runCatching {
+                            withTimeout(10_000) { SourceEngine.search(s, HOT_WORDS[idx % HOT_WORDS.size]) }
+                        }.getOrNull().orEmpty()
+                        if (items.isEmpty()) {
+                            // 搜索为空 → 遍历该源的分类入口（跳过「排序」类：它们常需要参数/拉不到书），
+                            // 取第一个能出书的分类。168漫画 这类"搜索坏、分类好"的源靠这条兜底。
+                            val entries = runCatching { SourceEngine.exploreEntries(s) }.getOrDefault(emptyList())
+                            val (cats, sorts) = entries.partition { !it.first.contains("排序") }
+                            for (e in (cats + sorts).take(2)) {
+                                val got = runCatching {
+                                    withTimeout(10_000) { SourceEngine.explore(s, e.second, 1) }.items
+                                }.getOrNull().orEmpty()
+                                if (got.isNotEmpty()) {
+                                    items = got
+                                    break
+                                }
+                            }
+                        }
+                        // 3) 可用性校验只当**排序权重**（不剔除）：可用源的书排前，失效源排后，
+                        //    避免 detail 超时/误判把可用源也一起清空。
+                        val available = items.firstOrNull()?.let { b ->
+                            runCatching {
+                                withTimeout(10_000) { SourceEngine.detail(s, b).second.isNotEmpty() }
+                            }.getOrDefault(false)
+                        } ?: false
+                        items.map { Triple(s, it, available) }
+                    }
+                }
+            }.awaitAll().flatten()
+                .filter { (_, b, _) -> b.name.isNotBlank() && b.name !in shelf && b.name !in cached }
+                .distinctBy { it.second.name }
+                // 每个源最多 3 本：避免一个源的书霸满推荐位，强制多源混合
+                .groupBy { it.first.id }
+                .values
+                .flatMap { list ->
+                    // 拷贝源内容全 → 最多 6 本；其他源最多 3 本
+                    val isCopy = list.first().first.name.contains("拷贝")
+                    list.sortedByDescending { it.third }.take(if (isCopy) 6 else 3)
+                }
+                .sortedWith(
+                    // 拷贝源的书优先，其次可用性，再热度/更新时间
+                    compareByDescending<Triple<ComicSource, Book, Boolean>> { it.first.name.contains("拷贝") }
+                        .thenByDescending { it.third }
+                        .thenByDescending {
+                            HotStats.hits(a, it.second.name) * 10.0 +
+                                SourceResolver.parseTimeMs(it.second.updateTime) / 1e10
+                        }
+                )
+                .map { it.first to it.second }
+        }
+
+    private fun recommendCard(a: LibraryActivity, s: ComicSource, b: Book): View {
+        val card = LinearLayout(a).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, UiKit.dp(a, 8), 0, UiKit.dp(a, 8))
+            setOnClickListener { resolveAndOpen(a, s, b) }
+        }
+        val cover = ImageView(a).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            setBackgroundColor(ContextCompat.getColor(a, R.color.bg_cover_ph))
+        }
+        card.addView(cover, LinearLayout.LayoutParams(UiKit.dp(a, 52), UiKit.dp(a, 70)))
+        val info = LinearLayout(a).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(UiKit.dp(a, 10), 0, 0, 0)
+        }
+        info.addView(UiKit.text(a, b.name.ifEmpty { "（无标题）" }, 13f, UiKit.cTitle(a), true))
+        val tags = b.kind.split(',', '，', '/', '|', ' ').filter { it.isNotBlank() }.take(3)
+        if (tags.isNotEmpty()) {
+            val tr = LinearLayout(a).apply { orientation = LinearLayout.HORIZONTAL }
+            for (t in tags) tr.addView(UiKit.text(a, t, 9f, UiKit.cValue(a)).apply {
+                setPadding(UiKit.dp(a, 5), UiKit.dp(a, 1), UiKit.dp(a, 5), UiKit.dp(a, 1))
+                setBackgroundColor(0xFFFFE8E0.toInt())
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { rightMargin = UiKit.dp(a, 4) }
+            })
+            info.addView(tr)
+        }
+        if (b.introduce.isNotBlank()) {
+            info.addView(UiKit.text(a, b.introduce.replace('\n', ' ').take(40), 10f, UiKit.cValue(a)).apply {
+                setPadding(0, UiKit.dp(a, 2), 0, 0)
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+            })
+        }
+        info.addView(
+            UiKit.text(a, "热度 ${HotStats.hits(a, b.name)} · ${b.updateTime.ifBlank { s.name }}", 9f, UiKit.cValue(a))
         )
-        tip.setPadding(UiKit.dp(a, 18), UiKit.dp(a, 6), UiKit.dp(a, 18), UiKit.dp(a, 12))
-        tip.setLineSpacing(UiKit.dp(a, 4).toFloat(), 1f)
-        box.addView(tip)
+        card.addView(info, LinearLayout.LayoutParams(
+            0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
+        ))
+        if (b.coverUrl.isNotEmpty()) {
+            a.lifecycleScope.launch {
+                val bmp = OnlineCover.load(b.coverUrl)
+                if (bmp != null && !a.isDestroyed) cover.setImageBitmap(bmp)
+            }
+        }
+        return card
+    }
+
+    /** 点推荐书：优先用它的来源源打开（快、准），来源源失效再多源降级。 */
+    private fun resolveAndOpen(a: LibraryActivity, from: ComicSource, b: Book) {
+        val loading = Feedback.loading(a, "正在打开「${b.name}」…")
+        a.lifecycleScope.launch {
+            // 1) 来源源能搜到同名书 → 直接打开（推荐书本来就来自它，最可靠）
+            // 推荐书本来就来自 from 源的列表，bookUrl 有效：直接用这本书校验章节，
+            // 不要再拿书名去搜索（很多源 explore/详情能用、但 search 规则失效）。
+            val selfOk = runCatching {
+                withTimeout(10_000) { SourceEngine.detail(from, b).second.isNotEmpty() }
+            }.getOrDefault(false)
+            if (selfOk) {
+                runCatching { loading.dismiss() }
+                if (!a.isDestroyed && !a.isFinishing) openOnlineDetail(a, from, b)
+                return@launch
+            }
+            // 2) 来源源搜不到/失效 → 只搜最健康的 12 个源做降级（159 全搜太慢）
+            val cands = runCatching {
+                SourceResolver.resolve(
+                    a, b.name,
+                    SourceStore.enabled(a).sortedByDescending { it.healthScore }.take(12)
+                )
+            }.getOrNull().orEmpty()
+            runCatching { loading.dismiss() }
+            if (a.isDestroyed || a.isFinishing) return@launch
+            val best = cands.firstOrNull()
+            if (best == null) {
+                Feedback.warn(a, "没找到可用的书源", 20)
+            } else {
+                openOnlineDetail(a, best.source, best.book)
+            }
+        }
     }
 
     private fun chipBg(a: LibraryActivity, on: Boolean) =
@@ -908,6 +1237,66 @@ object Pages {
                 a.flash("已清空漫画离线副本，释放 ${fmt(freed)}")
             }
         })
+        // ---------- 已下载副本：逐本管理（可删单本）----------
+        // ★ 之前只有上面那条「清空全部」，用户没法删其中某一本。
+        //   这里补逐本列表：书名 + 页数/大小 + 单个删除。删除只动这一本，
+        //   不影响其它副本；私密书靠 visibleEntries 过滤（锁定态不露出）。
+        val cachedBooks = PrivateShelf.visibleEntries(a).sortedByDescending { it.addedAt }
+        if (cachedBooks.isNotEmpty()) {
+            box.addView(UiKit.text(a, "已下载的漫画 · 点右侧可删单本", 12f, UiKit.cValue(a)).apply {
+                setPadding(UiKit.dp(a, 18), UiKit.dp(a, 6), UiKit.dp(a, 18), UiKit.dp(a, 2))
+            })
+            for (e in cachedBooks) {
+                val row = LinearLayout(a).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(UiKit.dp(a, 18), UiKit.dp(a, 6), UiKit.dp(a, 12), UiKit.dp(a, 6))
+                }
+                row.addView(View(a).apply {
+                    setBackgroundColor(ContextCompat.getColor(a, R.color.bg_cover_ph))
+                }, LinearLayout.LayoutParams(UiKit.dp(a, 34), UiKit.dp(a, 46)).apply {
+                    marginEnd = UiKit.dp(a, 10)
+                })
+                val info = LinearLayout(a).apply {
+                    orientation = LinearLayout.VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(
+                        0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
+                    )
+                }
+                info.addView(UiKit.text(a, e.title.ifEmpty { "（未命名）" }, 13f, UiKit.cTitle(a), true))
+                info.addView(
+                    UiKit.text(a, "${e.pageCount} 页 · ${fmt(e.bytes)}", 11f, UiKit.cValue(a)).apply {
+                        setPadding(0, UiKit.dp(a, 2), 0, 0)
+                    }
+                )
+                row.addView(info)
+                row.addView(ImageView(a).apply {
+                    setImageResource(R.drawable.ic_delete)
+                    setColorFilter(ContextCompat.getColor(a, R.color.text_value))
+                    layoutParams = LinearLayout.LayoutParams(UiKit.dp(a, 20), UiKit.dp(a, 20)).apply {
+                        marginStart = UiKit.dp(a, 10)
+                    }
+                    setOnClickListener {
+                        confirmClear(
+                            a, "删除「${e.title}」的缓存？",
+                            "将删除这本的离线副本（${fmt(e.bytes)}）。\n\n" +
+                                "原漫画文件不受影响，之后可重新「缓存到本地」。",
+                            "删除"
+                        ) {
+                            val ok = ComicCache.remove(a, e.id)
+                            buildCache(a, box)
+                            a.refreshShelf()
+                            a.flash(
+                                if (ok) "已删除「${e.title}」，释放 ${fmt(e.bytes)}"
+                                else "删除失败（可能已被清理）"
+                            )
+                        }
+                    }
+                })
+                box.addView(row)
+            }
+            box.addView(UiKit.gap(a))
+        }
         // ---------- 压缩离线副本（转 WebP，省空间）----------
         //  为什么放在手机上做：弱机（4GB/Android 9）不支持 USB 调试，电脑压好也推不进去；
         //  而这些页本来就在手机上。判据与安全约定见 ComicCompress / ComicCompressor。
