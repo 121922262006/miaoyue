@@ -10,6 +10,10 @@ tools/ocr_models/*.onnx
 # AI 上色模型（61.65 MB）：随 APK 打包，但体积太大不入库。
 # 本机保留即可构建；重新获取见 docs/design/AI上色效果验证-20261018.md
 app/src/main/assets/models/*.onnx
+# vendored llama.cpp 源码（约 100MB，含 .git）：不进版本库。
+# 构建 app/src/main/cpp 前先 `scripts/fetch_llama.sh` 克隆；
+# 上游固定用克隆时的 master 快照（见 docs/交接-20261019-高配llamaJNI.md）。
+app/src/main/cpp/llama.cpp/
 # C2 A/B 用的超分模型（按需重新下载）与输出图
 tools/enhance_models/*.onnx
 # AI 上色模型（61.65 MB，按需下载）与输出图
@@ -38,3 +42,6 @@ app/build/
 # 零散产物
 *.log
 *.tmp
+
+# AGP native 构建中间产物（CMake/Ninja 工作目录）
+app/.cxx/

@@ -1,0 +1,237 @@
+// llama_jni.cpp — com.dsh.comic.llm.LlamaCppNative 的 native 实现。
+//
+// 设计原则（与 Java 侧契约一一对应）：
+// - 所有入口都拿全局互斥锁：llama_context 非线程安全，Kotlin 侧 prepare/translate
+//   虽然各自有锁，但这里再兜一层，native 崩溃没有任何回旋余地。
+// - 任何失败路径返回 false/null，**绝不抛 JNI 异常、绝不崩溃** ——
+//   上层 Kotlin 拿到失败就走在线降级（彩云 → gtx），用户无感。
+// - 输出用 UTF-8 → UTF-16 手工转换后 NewString：NewStringUTF 吃不下
+//   4 字节 UTF-8（emoji/扩展汉字），模型译文里出现就崩，不能赌。
+
+#include <jni.h>
+#include <android/log.h>
+
+#include <algorithm>
+#include <cstring>
+#include <mutex>
+#include <string>
+#include <vector>
+
+#include "llama.h"
+
+#define LOG_TAG "llama_jni"
+#define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
+#define LOGW(...) __android_log_print(ANDROID_LOG_WARN, LOG_TAG, __VA_ARGS__)
+
+namespace {
+
+struct State {
+    llama_model * model = nullptr;
+    llama_context * ctx = nullptr;
+    int n_ctx = 0;
+};
+
+State g_state;
+std::mutex g_mutex;
+
+std::string to_str(JNIEnv * env, jstring js) {
+    if (!js) return {};
+    const char * p = env->GetStringUTFChars(js, nullptr);
+    std::string s = p ? p : "";
+    if (p) env->ReleaseStringUTFChars(js, p);
+    return s;
+}
+
+jstring to_jstring(JNIEnv * env, const std::string & utf8) {
+    // UTF-8 -> UTF-16（含代理对）。非法字节按 U+FFFD 跳过，不崩。
+    std::vector<jchar> out;
+    out.reserve(utf8.size());
+    size_t i = 0;
+    const size_t n = utf8.size();
+    while (i < n) {
+        const unsigned char c = (unsigned char) utf8[i];
+        uint32_t cp = 0;
+        size_t len = 0;
+        if (c < 0x80) { cp = c; len = 1; }
+        else if ((c & 0xE0) == 0xC0) { cp = c & 0x1F; len = 2; }
+        else if ((c & 0xF0) == 0xE0) { cp = c & 0x0F; len = 3; }
+        else if ((c & 0xF8) == 0xF0) { cp = c & 0x07; len = 4; }
+        else { ++i; continue; }
+        if (i + len > n) { ++i; continue; }
+        bool ok = true;
+        for (size_t k = 1; k < len; ++k) {
+            const unsigned char cc = (unsigned char) utf8[i + k];
+            if ((cc & 0xC0) != 0x80) { ok = false; break; }
+            cp = (cp << 6) | (cc & 0x3F);
+        }
+        if (!ok || (len == 2 && cp < 0x80) || (len == 3 && cp < 0x800) ||
+            (len == 4 && cp < 0x10000) || cp > 0x10FFFF) { i += len; continue; }
+        if (cp >= 0xD800 && cp <= 0xDFFF) { i += len; continue; }  // 半个代理对，丢弃
+        i += len;
+        if (cp < 0x10000) {
+            out.push_back((jchar) cp);
+        } else {
+            cp -= 0x10000;
+            out.push_back((jchar) (0xD800 + (cp >> 10)));
+            out.push_back((jchar) (0xDC00 + (cp & 0x3FF)));
+        }
+    }
+    return env->NewString(out.data(), (jsize) out.size());
+}
+
+// 用模型自带的 chat template 把 system/user 包成完整 prompt。
+// 失败时退化为裸拼接：小模板库没覆盖的模型至少还能跑（质量差一点好过没有）。
+bool format_prompt(const std::string & system, const std::string & user, std::string & out) {
+    const char * tmpl = llama_model_chat_template(g_state.model, nullptr);
+    if (tmpl && *tmpl) {
+        std::vector<llama_chat_message> msgs = {
+            {"system", system.c_str()},
+            {"user",   user.c_str()},
+        };
+        std::vector<char> buf(2 * (system.size() + user.size()) + 2048, 0);
+        int32_t n = llama_chat_apply_template(tmpl, msgs.data(), msgs.size(), true,
+                                              buf.data(), (int32_t) buf.size());
+        if (n > (int32_t) buf.size()) {          // 预估不够，按返回值扩一次
+            buf.resize((size_t) n + 1, 0);
+            n = llama_chat_apply_template(tmpl, msgs.data(), msgs.size(), true,
+                                          buf.data(), (int32_t) buf.size());
+        }
+        if (n > 0) {
+            out.assign(buf.data(), std::min((size_t) n, std::strlen(buf.data())));
+            return true;
+        }
+        LOGW("chat_apply_template failed, fallback to raw concat");
+    }
+    out = system + "\n\n" + user;
+    return true;
+}
+
+}  // namespace
+
+extern "C" {
+
+JNIEXPORT jboolean JNICALL
+Java_com_dsh_comic_llm_LlamaCppNative_load(JNIEnv * env, jobject, jstring jPath,
+                                           jint contextSize, jint threads) {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    if (g_state.model && g_state.ctx) return JNI_TRUE;   // 幂等
+
+    const std::string path = to_str(env, jPath);
+    if (path.empty()) return JNI_FALSE;
+
+    llama_backend_init();
+
+    auto mparams = llama_model_default_params();
+    mparams.n_gpu_layers = 0;          // 纯 CPU：不编译 GPU 后端，包体省 20MB+
+    llama_model * model = llama_model_load_from_file(path.c_str(), mparams);
+    if (!model) {
+        LOGW("model load failed: %s", path.c_str());
+        return JNI_FALSE;
+    }
+
+    auto cparams = llama_context_default_params();
+    cparams.n_ctx           = (uint32_t) std::max(512, (int) contextSize);
+    cparams.n_threads       = std::max(1, (int) threads);
+    cparams.n_threads_batch = std::max(1, (int) threads);
+    llama_context * ctx = llama_init_from_model(model, cparams);
+    if (!ctx) {
+        LOGW("context init failed");
+        llama_model_free(model);
+        return JNI_FALSE;
+    }
+
+    g_state.model  = model;
+    g_state.ctx    = ctx;
+    g_state.n_ctx  = (int) cparams.n_ctx;
+    LOGI("model loaded: %s ctx=%d threads=%d", path.c_str(), g_state.n_ctx, threads);
+    return JNI_TRUE;
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_dsh_comic_llm_LlamaCppNative_complete(JNIEnv * env, jobject, jstring jSystem,
+                                               jstring jUser, jint maxTokens) {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    if (!g_state.model || !g_state.ctx) return nullptr;
+
+    const std::string system = to_str(env, jSystem);
+    const std::string user   = to_str(env, jUser);
+    if (user.empty()) return nullptr;
+
+    std::string prompt;
+    format_prompt(system, user, prompt);
+
+    const llama_vocab * vocab = llama_model_get_vocab(g_state.model);
+    if (!vocab) return nullptr;
+
+    // 掩码后的对白 prompt 一般几百 token；预分配一次，不够再扩。
+    std::vector<llama_token> tokens(prompt.size() + 16);
+    int32_t n_tok = llama_tokenize(vocab, prompt.c_str(), (int32_t) prompt.size(),
+                                   tokens.data(), (int32_t) tokens.size(),
+                                   /* add_special */ false, /* parse_special */ true);
+    if (n_tok < 0) {
+        tokens.resize((size_t) (-n_tok));
+        n_tok = llama_tokenize(vocab, prompt.c_str(), (int32_t) prompt.size(),
+                               tokens.data(), (int32_t) tokens.size(),
+                               false, true);
+    }
+    if (n_tok <= 0) {
+        LOGW("tokenize failed");
+        return nullptr;
+    }
+    if (n_tok + 32 >= g_state.n_ctx) {
+        LOGW("prompt too long: %d tokens, ctx=%d", n_tok, g_state.n_ctx);
+        return nullptr;
+    }
+
+    // 每次翻译都是独立对话：先清 KV cache，位置从 0 重新数。
+    llama_memory_clear(llama_get_memory(g_state.ctx), true);
+
+    auto batch = llama_batch_get_one(tokens.data(), n_tok);
+    if (llama_decode(g_state.ctx, batch) != 0) {
+        LOGW("prompt decode failed");
+        return nullptr;
+    }
+
+    auto sparams = llama_sampler_chain_default_params();
+    llama_sampler * smpl = llama_sampler_chain_init(sparams);
+    // 翻译要稳定：低温 + 截断采样。贪心（greedy）在长译文上容易复读，
+    // 0.2 的温度实测在「稳定」和「不死板」之间比较平衡。
+    llama_sampler_chain_add(smpl, llama_sampler_init_top_k(40));
+    llama_sampler_chain_add(smpl, llama_sampler_init_top_p(0.95f, 1));
+    llama_sampler_chain_add(smpl, llama_sampler_init_temp(0.2f));
+    llama_sampler_chain_add(smpl, llama_sampler_init_dist(LLAMA_DEFAULT_SEED));
+
+    const llama_token eos = llama_vocab_eos(vocab);
+    std::string out;
+    llama_token tok = 0;
+    for (int32_t i = 0; i < maxTokens; ++i) {
+        tok = llama_sampler_sample(smpl, g_state.ctx, -1);
+        llama_sampler_accept(smpl, tok);
+        if (tok == eos || llama_vocab_is_eog(vocab, tok)) break;
+
+        char piece[256];
+        int32_t np = llama_token_to_piece(vocab, tok, piece, sizeof(piece), 0, false);
+        if (np > 0) out.append(piece, (size_t) np);
+
+        auto one = llama_batch_get_one(&tok, 1);
+        const int32_t rc = llama_decode(g_state.ctx, one);
+        if (rc != 0) { LOGW("decode token %d failed rc=%d", i, rc); break; }
+    }
+    llama_sampler_free(smpl);
+
+    // 常见尾巴清理：某些模型 EOS 前会吐模板残余。
+    while (!out.empty() && (out.back() == '\n' || out.back() == '\r' || out.back() == ' ')) out.pop_back();
+    if (out.empty()) return nullptr;
+
+    return to_jstring(env, out);
+}
+
+JNIEXPORT void JNICALL
+Java_com_dsh_comic_llm_LlamaCppNative_free(JNIEnv *, jobject) {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    if (g_state.ctx) { llama_free(g_state.ctx); g_state.ctx = nullptr; }
+    if (g_state.model) { llama_model_free(g_state.model); g_state.model = nullptr; }
+    g_state.n_ctx = 0;
+}
+
+}  // extern "C"

@@ -383,6 +383,13 @@ object PageTranslator {
         // 通道优先级：本地 LLM（完全离线）→ 彩云 → gtx 兜底。
         // LlmBackends.active() 在 native 后端没装时恒为 null，行为与之前完全一致；
         // 装上之后这里就是零成本生效的第一入口。
+        // 兜底加载：App 启动预热失败/被杀后，第一次翻译就地补加载（幂等，几秒）；
+        // 没下载模型时 prepare 内部 selectedModel 为 null 直接 false，无额外开销。
+        runCatching {
+            com.dsh.comic.llm.LlmBackends.get(com.dsh.comic.llm.LlamaCppTranslator.id)
+                ?.takeIf { !it.isReady() }
+                ?.prepare()
+        }
         val fromLocal = LlmBackends.active()?.let { local ->
             runCatching { translateViaLocal(local, glossary, masked, missing, legend) }.getOrNull()
         }

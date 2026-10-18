@@ -17,7 +17,7 @@ import org.junit.Test
  */
 class LlmPromptTest {
 
-    private val TOKEN0 = "\uE0000\uE001"   // TermMasker 给第 0 个术语生成的占位符
+    private val TOKEN0 = "__T0__"   // TermMasker 给第 0 个术语生成的占位符（ASCII 标识符，见 TermMasker.tokenFor）
 
     // ---------- 1. 空术语表 + 单行 ----------
 
@@ -154,7 +154,8 @@ class LlmPromptTest {
         assertEquals(legend, b.legend)
         // 系统指令必须覆盖三条硬要求：只输出译文 / 保留占位符 / 行数一一对应
         assertTrue(b.system.contains("只输出译文"))
-        assertTrue(b.system.contains("\uE000"))
+        // 占位符形态必须与 TermMasker 实际生成的一致（__T0__，不是旧 PUA 字符）
+        assertTrue(b.system.contains("__T0__"))
         assertTrue(b.system.contains("行数"))
     }
 }

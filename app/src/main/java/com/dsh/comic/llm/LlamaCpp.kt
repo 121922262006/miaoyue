@@ -1,0 +1,163 @@
+package com.dsh.comic.llm
+
+import android.content.Context
+import com.dsh.comic.Prefs
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.GlobalScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import java.io.File
+
+/**
+ * JNI 桥：native 实现在 `app/src/main/cpp/llama_jni.cpp`（链接 vendored llama.cpp）。
+ *
+ * ## 为什么单独一个纯桥对象
+ * [System.loadLibrary] 放在 companion/object 的 init 里，单元测试（JVM）一碰这个类
+ * 就会 UnsatisfiedLinkError。所以加载动作收进 [lib]，由 [LlamaCppTranslator.prepare]
+ * 在真机路径上才调用 —— 接口层保持「纯 Kotlin 可单测」的既有边界。
+ */
+object LlamaCppNative {
+
+    @Volatile
+    private var libLoaded = false
+
+    /** 幂等加载 libllama_jni.so。失败（.so 缺失/ABI 不符）返回 false，不抛异常。 */
+    fun lib(): Boolean {
+        if (libLoaded) return true
+        return runCatching {
+            System.loadLibrary("llama_jni")
+            libLoaded = true
+        }.isSuccess
+    }
+
+    /**
+     * 加载 GGUF 模型。幂等：重复调用且已加载时直接返回 true。
+     *
+     * @param modelPath  GGUF 文件绝对路径
+     * @param contextSize 上下文长度（token）。prompt + 译文必须放得下
+     * @param threads    推理线程数
+     */
+    external fun load(modelPath: String, contextSize: Int, threads: Int): Boolean
+
+    /**
+     * 一次对话式补全：native 侧用模型的 chat template 包 system/user，
+     * 贪心+轻采祥生成到 EOS 或 [maxTokens] 止。
+     * @return 生成的文本；native 失败返回 null
+     */
+    external fun complete(system: String, user: String, maxTokens: Int): String?
+
+    /** 释放模型与上下文。未加载时调用是空操作。 */
+    external fun free()
+}
+
+/**
+ * llama.cpp 本地翻译后端 —— [LlmTranslator] 的真实现。
+ *
+ * 注册：`App.onCreate` 里 `LlmBackends.register(LlamaCppTranslator)`。
+ * 注册≠可用：[isReady] 只有模型真的加载进内存才为 true，
+ * 没就绪时 [LlmBackends.active] 返回 null，上层自然走在线降级 ——
+ * 与 NoopTranslator 的行为完全一致，上层零感知。
+ *
+ * ## 生命周期
+ * - 加载：[prepare]（幂等、可并发，内部互斥）。触发点有两处：
+ *   App 启动时后台预热（已下载模型就绪）＋ 首次翻译前的兜底加载（见 MangaOcr）。
+ * - 释放：进程退出由系统回收；设置里删除/换模型时走 [close] 后重新 [prepare]。
+ */
+object LlamaCppTranslator : LlmTranslator {
+
+    override val id: String = "llama_cpp"
+
+    /** 上下文长度。prompt 含术语表+前文窗口，一页对白 ~几百 token，4096 留足余量。 */
+    private const val CONTEXT_SIZE = 4096
+
+    /** 单次生成的上限。一页对白译文撑死几百 token；给 768 防跑飞时白烧电。 */
+    private const val MAX_TOKENS = 768
+
+    private val loadMutex = Mutex()
+
+    @Volatile
+    private var ready = false
+
+    override fun isReady(): Boolean = ready
+
+    override suspend fun prepare(): Boolean = loadMutex.withLock {
+        if (ready) return@withLock true
+        val ctx = LlmRuntime.appContext ?: return@withLock false
+        val model = LlmRuntime.selectedModel(ctx) ?: return@withLock false
+        val file = LlmModelManager.file(ctx, model)
+        if (!LlmModelManager.isDownloaded(ctx, model)) return@withLock false
+        if (!LlamaCppNative.lib()) return@withLock false
+
+        // 线程数：预留 2 个核给 UI/解码，夹在 2..6。小模型吃不满更多线程，
+        // 而全核跑会把翻页时的解码饿死（这个 App 一边翻页一边推理）。
+        val threads = Runtime.getRuntime().availableProcessors().coerceIn(2, 6)
+        val ok = withContext(Dispatchers.IO) {
+            runCatching { LlamaCppNative.load(file.absolutePath, CONTEXT_SIZE, threads) }
+                .getOrDefault(false)
+        }
+        ready = ok
+        android.util.Log.i("LlamaCpp", "load ${model.id} -> $ok")
+        ok
+    }
+
+    override suspend fun translate(lines: List<String>, prompt: LlmPrompt.Bundle): List<String>? =
+        withContext(Dispatchers.IO) {
+            if (!ready) return@withContext null
+            val raw = runCatching {
+                LlamaCppNative.complete(prompt.system, prompt.user, MAX_TOKENS)
+            }.getOrNull() ?: return@withContext null
+            // 行数校验在这里做：错位的译文不能进缓存（LlmPrompt.parseOutput 的契约）
+            LlmPrompt.parseOutput(raw, lines.size)
+        }
+
+    override fun close() {
+        runCatching { LlamaCppNative.free() }
+        ready = false
+    }
+}
+
+/**
+ * 本地 LLM 的运行时粘合：进程级 Context、当前选中的模型、启动预热。
+ *
+ * 为什么不用单例 Context 以外的东西：[LlmModelManager]/[Prefs] 都是
+ * `Context` 入参风格，这里持有 application context（不持 Activity，不泄漏）。
+ */
+object LlmRuntime {
+
+    @Volatile
+    var appContext: Context? = null
+        private set
+
+    /** App 启动时调用一次。只挂 context，加载动作走 [warmUp]。 */
+    fun attach(ctx: Context) {
+        appContext = ctx.applicationContext
+    }
+
+    /** 用户当前选中的模型（Prefs），且文件确实下载完整；没选/没下完返回 null。 */
+    fun selectedModel(ctx: Context): LlmModelManager.Model? {
+        val id = Prefs.llmModelId(ctx).takeIf { it.isNotEmpty() } ?: return null
+        val m = LlmModelManager.bundledModels().firstOrNull { it.id == id } ?: return null
+        return if (LlmModelManager.isDownloaded(ctx, m)) m else null
+    }
+
+    /**
+     * 启动预热：已选且已下载的模型在后台线程加载。
+     * 失败静默 —— 翻译时 [LlmBackends.active] 返回 null 走在线，用户无感。
+     */
+    fun warmUp() {
+        val ctx = appContext ?: return
+        if (selectedModel(ctx) == null) return
+        GlobalScope.launch(Dispatchers.IO) { runCatching { LlamaCppTranslator.prepare() } }
+    }
+
+    /** 换模型/删除模型后调用：先放掉旧模型再按新选择重新加载。 */
+    suspend fun reload() {
+        LlamaCppTranslator.close()
+        LlamaCppTranslator.prepare()
+    }
+
+    /** 模型文件落盘位置（设置页显示占用用）。 */
+    fun dir(ctx: Context): File = LlmModelManager.dir(ctx)
+}

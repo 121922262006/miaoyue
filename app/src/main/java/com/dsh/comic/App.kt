@@ -43,6 +43,16 @@ class App : Application() {
         runCatching {
             if (SuperRes.isGpuLevel(Prefs.superResLevel(this))) Anime4kGl.warmUp()
         }
+        // 本地 LLM（llama.cpp）：注册后端 + 已下载模型的后台预热。
+        // 注册是零成本的（只是往 registry 放一个对象）；预热只在用户已选中
+        // 且模型文件完整时才真的加载，否则立即返回 —— 没用本地翻译的用户
+        // 不为此付出任何内存/时间。加载失败也静默：翻译时 active() 为 null
+        // 走在线降级，行为与没装 native 时完全一致。
+        runCatching {
+            com.dsh.comic.llm.LlmRuntime.attach(this)
+            com.dsh.comic.llm.LlmBackends.register(com.dsh.comic.llm.LlamaCppTranslator)
+            com.dsh.comic.llm.LlmRuntime.warmUp()
+        }
     }
 
     /**

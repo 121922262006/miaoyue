@@ -21,6 +21,10 @@ import androidx.core.content.ContextCompat
 import com.dsh.comic.source.Book
 import com.dsh.comic.source.ComicSource
 import com.dsh.comic.source.Json
+import com.dsh.comic.color.PaletteStore
+import com.dsh.comic.llm.LlamaCppTranslator
+import com.dsh.comic.llm.LlmModelManager
+import com.dsh.comic.llm.LlmRuntime
 import com.google.android.material.button.MaterialButton
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -314,6 +318,13 @@ object Pages {
                 .setNegativeButton(android.R.string.cancel, null)
                 .show()
         })
+        // 本地翻译模型（llama.cpp JNI，完全离线）：下载/启用/删除 GGUF。
+        // 选中 ≠ 生效：还要文件下载完整 + native 加载成功，任一失败翻译自动走在线降级，
+        // 所以这里的状态展示按「未下载 / 已下载 / 已就绪」三档，跟 isReady 对齐。
+        box.addView(UiKit.rowChevron(a, R.drawable.ic_recent, "本地翻译模型",
+            llmModelSummary(a)) {
+            showLlmModelDialog(a, box)
+        })
         // 术语表入口：设置页没有「当前书」概念，弹列表让用户挑。
         // 不能只列「已存在的术语表文件」——那样第一条永远建不出来（目录是空的就进不去，
         // 进不去就建不了，死循环）。所以改为以**书库里的书**为主，已有的打个勾。
@@ -358,6 +369,73 @@ object Pages {
                                 .putExtra(GlossaryActivity.EXTRA_BOOK_KEY, items[which].second)
                                 .putExtra(GlossaryActivity.EXTRA_BOOK_TITLE, items[which].first.removePrefix("✓ "))
                         )
+                    }
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .show()
+            }
+        })
+        // 上色调色板：ColorizeBackend 建板后刻意不逐页更新（防基准漂移，见 paletteSnap 注释）。
+        // 换了风格对不上的书，在这里清掉色板，下一次上色会用那一页重新建板。
+        box.addView(UiKit.rowChevron(a, R.drawable.ic_recent, "上色调色板",
+            "清掉某本书的色板，下次上色重建") {
+            val existing = runCatching {
+                java.io.File(a.filesDir, "palette")
+                    .listFiles { f -> f.isFile && f.name.endsWith(".json") }
+                    ?.map { it.name.removeSuffix(".json") }
+                    .orEmpty()
+            }.getOrDefault(emptyList()).toSet()
+            // 书库 key 与术语表同一口径：originUri 的 lastPathSegment
+            val books = runCatching {
+                val f = java.io.File(a.filesDir, "comics/index.json")
+                if (!f.exists()) return@runCatching emptyList<Pair<String, String>>()
+                val arr = org.json.JSONArray(f.readText())
+                (0 until arr.length()).mapNotNull { i ->
+                    val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                    val title = o.optString("title").ifBlank { "未命名" }
+                    val uri = o.optString("originUri")
+                    val key = android.net.Uri.parse(uri).lastPathSegment ?: return@mapNotNull null
+                    title to key
+                }
+            }.getOrDefault(emptyList())
+            val items = ArrayList<Pair<String, String>>()
+            books.forEach { (t, k) -> items += (if (k in existing) "✓ $t" else t) to k }
+            // 色板还在但书已不在书库里的，也列出来，否则清不掉
+            existing.filter { k -> books.none { it.second == k } }
+                .forEach { items += "✓ $it" to it }
+            if (items.isEmpty()) {
+                androidx.appcompat.app.AlertDialog.Builder(a)
+                    .setTitle("上色调色板")
+                    .setMessage("书库是空的。先用 AI 上色处理一页，之后这里就能管理色板。")
+                    .setPositiveButton(android.R.string.ok, null)
+                    .show()
+            } else {
+                androidx.appcompat.app.AlertDialog.Builder(a)
+                    .setTitle("选择要管理色板的书")
+                    .setItems(items.map { it.first }.toTypedArray()) { _, which ->
+                        val key = items[which].second
+                        val title = items[which].first.removePrefix("✓ ")
+                        if (key !in existing) {
+                            a.flash("这本书还没有色板（上色一页后会自动建板）")
+                        } else {
+                            androidx.appcompat.app.AlertDialog.Builder(a)
+                                .setTitle(title)
+                                .setItems(arrayOf("查看 / 钉色板（改全书主色）", "清除色板（下次上色重建）")) { _, which2 ->
+                                    when (which2) {
+                                        0 -> showPaletteEditor(a, key, title)
+                                        else -> androidx.appcompat.app.AlertDialog.Builder(a)
+                                            .setTitle("清除色板？")
+                                            .setMessage("清掉后这本书的跨页色彩基准会丢失；下次上色会用那一页重新建板，之前各页的颜色不会再统一到新基准。")
+                                            .setPositiveButton("清除") { _, _ ->
+                                                PaletteStore.clear(a, key)
+                                                a.flash("色板已清除，下次上色将重建")
+                                            }
+                                            .setNegativeButton(android.R.string.cancel, null)
+                                            .show()
+                                    }
+                                }
+                                .setNegativeButton(android.R.string.cancel, null)
+                                .show()
+                        }
                     }
                     .setNegativeButton(android.R.string.cancel, null)
                     .show()
@@ -432,6 +510,238 @@ object Pages {
     private fun showReaderSettings(a: LibraryActivity) {
         // 复用阅读器里那套抽屉面板（同一份 UI，设置页/阅读中改都是一致的）
         ReaderSettings.show(a) { a.flash("阅读设置已更新") }
+    }
+
+    // ==================================================================
+    //  本地翻译模型（llama.cpp）管理
+    // ==================================================================
+
+    /** 「本地翻译模型」那行的摘要文案。 */
+    private fun llmModelSummary(a: LibraryActivity): String {
+        val id = Prefs.llmModelId(a)
+        if (id.isEmpty()) return "未启用（走在线翻译）"
+        val m = LlmModelManager.bundledModels().firstOrNull { it.id == id }
+            ?: return "未启用（走在线翻译）"
+        return when {
+            LlamaCppTranslator.isReady() -> "${m.name} · 已就绪"
+            LlmModelManager.isDownloaded(a, m) -> "${m.name} · 已下载，待加载"
+            else -> "${m.name} · 未下载"
+        }
+    }
+
+    private fun showLlmModelDialog(a: LibraryActivity, box: LinearLayout) {
+        val models = LlmModelManager.bundledModels()
+        val cur = Prefs.llmModelId(a)
+        val items = ArrayList<Pair<String, Runnable>>()
+        items += (
+            if (cur.isEmpty()) "✓ 不使用（走在线翻译）" else "不使用（走在线翻译）"
+            ) to Runnable {
+            Prefs.setLlmModelId(a, "")
+            a.lifecycleScope.launch { LlmRuntime.reload() }
+            a.flash("已停用本地模型，翻译走在线")
+            buildSettings(a, box)
+        }
+        models.forEach { m ->
+            val label = when {
+                LlmModelManager.isDownloaded(a, m) && LlamaCppTranslator.isReady() && cur == m.id ->
+                    "✓ ${m.name}（已就绪）"
+                LlmModelManager.isDownloaded(a, m) -> "${m.name}（已下载，点按启用）"
+                else -> "${m.name}（未下载 · 约 %.1f GB）".format(m.approxBytes / 1073741824.0)
+            }
+            items += label to Runnable { onLlmModelPicked(a, m, box) }
+        }
+        androidx.appcompat.app.AlertDialog.Builder(a)
+            .setTitle("本地翻译模型")
+            .setMessage("下载后翻译完全离线、零外传；首次翻页会多等几秒（模型加载）。" +
+                "体量约 1~2 GB，弱机选 1.5B、强机选 3B。")
+            .setItems(items.map { it.first }.toTypedArray()) { _, which -> items[which].second.run() }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun onLlmModelPicked(a: LibraryActivity, m: LlmModelManager.Model, box: LinearLayout) {
+        if (LlmModelManager.isDownloaded(a, m)) {
+            // 已下载：给「启用 / 删除」两个动作，长按在标准列表里做不了
+            val opts = arrayOf("启用（翻译优先走本地）", "删除模型文件（释放空间）")
+            androidx.appcompat.app.AlertDialog.Builder(a)
+                .setTitle(m.name)
+                .setItems(opts) { _, which ->
+                    when (which) {
+                        0 -> {
+                            Prefs.setLlmModelId(a, m.id)
+                            a.flash("正在加载模型…")
+                            a.lifecycleScope.launch {
+                                LlmRuntime.reload()
+                                a.flash(if (LlamaCppTranslator.isReady()) "模型已就绪，翻译将优先走本地"
+                                    else "模型加载失败（内存不足或文件损坏），翻译走在线")
+                                buildSettings(a, box)
+                            }
+                        }
+                        else -> {
+                            val wasSelected = Prefs.llmModelId(a) == m.id
+                            if (wasSelected) Prefs.setLlmModelId(a, "")
+                            a.lifecycleScope.launch {
+                                if (wasSelected) LlamaCppTranslator.close()
+                                val ok = LlmModelManager.delete(a, m)
+                                a.flash(if (ok) "已删除，空间已释放" else "删除失败（文件被占用？）")
+                                buildSettings(a, box)
+                            }
+                        }
+                    }
+                }
+                .setNegativeButton(android.R.string.cancel, null)
+                .show()
+            return
+        }
+        // 未下载：空间预检 → 确认 → 带进度下载（断点由 LlmModelManager 自己续）
+        if (a.filesDir.usableSpace < m.approxBytes + 500L * 1024 * 1024) {
+            a.flash("存储空间不足：需要约 %.1f GB，请先清理".format(m.approxBytes / 1073741824.0))
+            return
+        }
+        androidx.appcompat.app.AlertDialog.Builder(a)
+            .setTitle("下载 ${m.name}")
+            .setMessage("约 %.1f GB，走当前网络直连 HuggingFace（国内可能需自行换源）。" +
+                "下载支持断点续传，中途取消不丢进度。".format(m.approxBytes / 1073741824.0))
+            .setPositiveButton("下载") { _, _ -> startLlmDownload(a, m, box) }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun startLlmDownload(a: LibraryActivity, m: LlmModelManager.Model, box: LinearLayout) {
+        val prog = androidx.appcompat.app.AlertDialog.Builder(a)
+            .setTitle("下载 ${m.name}")
+            .setMessage("连接中…")
+            .setCancelable(false)
+            .setNegativeButton("取消", null)
+            .show()
+        val job = a.lifecycleScope.launch {
+            val ok = LlmModelManager.download(a, m) { got, total ->
+                a.runOnUiThread {
+                    prog.setMessage(
+                        if (total > 0) "%d%%（%.0f / %.0f MB）".format(
+                            got * 100 / total, got / 1048576.0, total / 1048576.0)
+                        else "%.0f MB（总大小未知）".format(got / 1048576.0)
+                    )
+                }
+            }
+            prog.dismiss()
+            if (ok) {
+                Prefs.setLlmModelId(a, m.id)
+                a.flash("下载完成，正在加载模型…")
+                LlmRuntime.reload()
+                a.flash(if (LlamaCppTranslator.isReady()) "模型已就绪，翻译将优先走本地"
+                    else "模型加载失败，翻译走在线（文件已保留）")
+            } else {
+                a.flash("下载失败（已保留进度，重试自动续传）")
+            }
+            buildSettings(a, box)
+        }
+        prog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_NEGATIVE).setOnClickListener {
+            job.cancel()
+            prog.dismiss()
+        }
+    }
+
+    // ==================================================================
+    //  钉色板（AI 上色跨页一致性的手动修正）
+    // ==================================================================
+
+    /**
+     * 查看并编辑一本书的调色板。
+     *
+     * 交互设计（刻意最小化）：色板以色块横排展示；点色块弹「移除」，底部可手动
+     * 添加 #RRGGBB。不做完整取色器 —— 钉色的真实需求是"把模型吸歪的某个主色
+     * 拿掉"或"补一个固定的角色色"，移除+补色就够；要精调色值的专业场景很少。
+     *
+     * 改动直接生效于之后的上色：已上色落盘的结果不会重算（与预增强的目录
+     * 约定一致），重翻那一页会得到新色板吸附后的效果。
+     */
+    private fun showPaletteEditor(a: LibraryActivity, bookKey: String, title: String) {
+        val pal = PaletteStore.load(a, bookKey) ?: run {
+            a.flash("色板不存在（可能刚被清除）")
+            return
+        }
+        val box = LinearLayout(a).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(a, 20), dp(a, 16), dp(a, 20), 0)
+        }
+        val swatchRow = LinearLayout(a).apply { orientation = LinearLayout.HORIZONTAL }
+        fun renderSwatches(colors: List<Int>) {
+            swatchRow.removeAllViews()
+            colors.forEachIndexed { idx, c ->
+                val sw = View(a)
+                sw.layoutParams = LinearLayout.LayoutParams(dp(a, 28), dp(a, 28)).apply {
+                    marginEnd = dp(a, 6)
+                }
+                sw.setBackgroundColor(c)
+                sw.setOnClickListener {
+                    androidx.appcompat.app.AlertDialog.Builder(a)
+                        .setTitle("移除第 ${idx + 1} 个颜色？")
+                        .setMessage("移除后这本书上色时不再吸附到这个颜色。")
+                        .setPositiveButton("移除") { _, _ ->
+                            val next = colors.toMutableList().also { it.removeAt(idx) }
+                            if (next.isEmpty()) {
+                                a.flash("至少要留一个颜色（全删等于没有色板）")
+                                return@setPositiveButton
+                            }
+                            savePalette(a, bookKey, pal.samplePages, next)
+                            renderSwatches(next)
+                            a.flash("已移除，下次上色生效")
+                        }
+                        .setNegativeButton(android.R.string.cancel, null)
+                        .show()
+                }
+                swatchRow.addView(sw)
+            }
+        }
+        renderSwatches(pal.colors)
+        box.addView(TextView(a).apply {
+            text = "当前 ${pal.colors.size} 色（采样 ${pal.samplePages} 页）。点色块可移除："
+            textSize = 13f
+        })
+        box.addView(swatchRow, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(a, 10)
+        })
+        val et = EditText(a).apply {
+            hint = "#RRGGBB，如 8B5A2B（发色/瞳色补钉用）"
+            maxLines = 1
+            inputType = android.text.InputType.TYPE_CLASS_TEXT
+        }
+        box.addView(et, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(a, 14)
+        })
+        androidx.appcompat.app.AlertDialog.Builder(a)
+            .setTitle("色板 · $title")
+            .setView(box)
+            .setPositiveButton("添加颜色") { _, _ ->
+                val hex = et.text.toString().trim().removePrefix("#")
+                val c = runCatching {
+                    0xFF000000.toInt() or hex.toLong(16).toInt()
+                }.getOrNull()
+                if (c == null || hex.length !in 6..8) {
+                    a.flash("颜色格式不对（要 #RRGGBB 六位十六进制）")
+                } else {
+                    savePalette(a, bookKey, pal.samplePages, pal.colors + c)
+                    a.flash("已添加，下次上色生效")
+                }
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    /** 按 PaletteStore 的 schema 写回色板（保持原采样页数，只换颜色列表）。 */
+    private fun savePalette(a: LibraryActivity, bookKey: String, samplePages: Int, colors: List<Int>) {
+        PaletteStore.save(
+            a, bookKey,
+            PaletteStore.BookPalette(
+                bookKey = bookKey,
+                colors = colors,
+                samplePages = samplePages,
+                updatedAt = System.currentTimeMillis(),
+            )
+        )
     }
 
     // ==================================================================

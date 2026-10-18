@@ -24,6 +24,26 @@ android {
         //   x86_64   = mumu / 模拟器上能验证（32 位 x86 的老模拟器放弃）。
         // ★ 不再写 ndk.abiFilters —— 它和下面的 splits.abi 冲突（Gradle 直接报
         //   "Conflicting configuration"）。ABI 集合由 splits.include 统一声明。
+        ndkVersion '26.3.11579264'
+        // llama.cpp 本地翻译（JNI）：只编 splits 里声明的两个 ABI。
+        // 注意是 externalNativeBuild 的 abiFilters，不是 defaultConfig.ndk.abiFilters
+        // —— 后者与 splits.abi 冲突（§7.7 教训）。源码在 src/main/cpp/llama.cpp/
+        // （不入库，先跑 scripts/fetch_llama.sh）。
+        externalNativeBuild {
+            cmake {
+                abiFilters 'arm64-v8a', 'x86_64'
+                cppFlags '-O2'
+                arguments '-DANDROID_STL=c++_static'
+            }
+        }
+    }
+
+    // native 构建入口：CMakeLists 自己关掉了 llama.cpp 的 examples/tools/server。
+    externalNativeBuild {
+        cmake {
+            path file('src/main/cpp/CMakeLists.txt')
+            version '3.22.1'
+        }
     }
 
     // 按 ABI 拆包：ORT 和 ML Kit bundled 的 native 库每 ABI 30~40MB，两个一起打就是 177MB。
