@@ -9,6 +9,7 @@ import android.graphics.Paint
 import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
+import com.dsh.comic.color.PaletteStore
 import java.io.File
 import java.nio.FloatBuffer
 import java.util.Collections
@@ -41,6 +42,12 @@ import java.util.Collections
 object ColorizeBackend : EnhanceBackend {
 
     override val id: String = "color"
+
+    /** 调色板色数：10 色够覆盖一部漫画的主要配色，再多会互相抢。 */
+    private const val PALETTE_K = 10
+
+    /** 吸附强度：0.35 是「看得出统一、又不至于把渐变压平成色块」的折中。 */
+    private const val PALETTE_STRENGTH = 0.35f
 
     /**
      * 模型（assets 路径 → 私有目录文件名）。
@@ -272,13 +279,51 @@ object ColorizeBackend : EnhanceBackend {
         // ④ [1,3,H,W] → Bitmap
         val colored = buildBitmap(chw, tw, th)
         // ⑤ 拉回原尺寸（与 Python 端 `im.resize(gray_img.size, LANCZOS)` 一致）
-        if (colored.width == src.width && colored.height == src.height) {
-            return EnhanceOutput(colored, SuperRes.LEVEL_ENHANCE, 1f)
+        val full = if (colored.width == src.width && colored.height == src.height) {
+            colored
+        } else {
+            val scaled = Bitmap.createScaledBitmap(colored, src.width, src.height, true)
+            colored.recycle()
+            scaled
         }
-        val scaled = Bitmap.createScaledBitmap(colored, src.width, src.height, true)
-        colored.recycle()
-        return EnhanceOutput(scaled, SuperRes.LEVEL_ENHANCE, 1f)
+
+        // ⑥ 跨页色彩一致性：把本页颜色吸附到「这本书」的调色板。
+        //    模型是逐页独立推理的，没有跨页记忆 —— 同一角色在第 3 页和第 12 页
+        //    可能变成两种颜色，用户一眼就看出「不是一个人」。
+        //    bookKey 为 null（单页临时上色）时跳过，不引入额外开销。
+        val out = req.bookKey?.let { paletteSnap(ctx, it, full) } ?: full
+        return EnhanceOutput(out, SuperRes.LEVEL_ENHANCE, 1f)
     }
+
+    /**
+     * 把一页的颜色吸附到本书调色板。
+     *
+     * 首次遇到这本书时用这一页**建板**（10 色），之后所有页都吸附过去 ——
+     * **刻意不逐页更新色板**：更新会让基准随内容漂移，「全书统一」就名存实亡了。
+     * 想重建就在设置里清掉这本书的色板。
+     *
+     * @return 吸附后的新位图；没有色板/失败时返回 null（调用方用原图）
+     */
+    private fun paletteSnap(ctx: Context, bookKey: String, bmp: Bitmap): Bitmap? = runCatching {
+        val pal = PaletteStore.load(ctx, bookKey)
+        if (pal == null) {
+            // 首次：本页建板。本页自己没基准可依，原样返回。
+            val colors = PaletteStore.extractFrom(listOf(bmp), PALETTE_K)
+            if (colors.isEmpty()) return@runCatching null
+            PaletteStore.save(
+                ctx, bookKey,
+                PaletteStore.BookPalette(
+                    bookKey = bookKey,
+                    colors = colors,
+                    samplePages = 1,
+                    updatedAt = System.currentTimeMillis(),
+                )
+            )
+            android.util.Log.i("Colorize", "建板 $bookKey：${colors.size} 色")
+            return@runCatching null
+        }
+        PaletteStore.applyTo(bmp, pal.colors, PALETTE_STRENGTH)
+    }.getOrNull()
 
     // ------------------------------------------------------------------
     //  排障：touch filesDir/colorize_debug 后会把「输入灰度 / 输入张量首通道 /

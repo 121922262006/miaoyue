@@ -64,6 +64,15 @@ object LlmBackends {
     fun get(id: String): LlmTranslator? = registry[id]
 
     fun all(): List<LlmTranslator> = registry.values.toList()
+
+    /**
+     * 当前可用的本地后端：跳过占位实现，且要求模型已加载（[isReady]）。
+     *
+     * 返回 null 表示「没有本地能力」，调用方据此走在线通道 —— 这正是
+     * [NoopTranslator] 存在的意义：native 后端没装时，行为就是一路降级。
+     */
+    fun active(): LlmTranslator? =
+        registry.values.firstOrNull { it.id != NoopTranslator.id && it.isReady() }
 }
 
 /**

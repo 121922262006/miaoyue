@@ -74,6 +74,14 @@ data class EnhanceRequest(
     val gain: Float,
     val maxPixels: Int,
     val visible: Rect? = null,
+    /**
+     * 这本书的 key（跨页一致性用）。
+     *
+     * 上色后端要按书维护调色板 —— 模型是逐页独立推理的，同一角色在第 3 页和第 12 页
+     * 可能是两种颜色，用户一眼就看出「不是一个人」。有了这个 key 才能把颜色吸附到
+     * 全书共用的色板上。为 null 时后端应跳过一致性处理（例如单页临时上色）。
+     */
+    val bookKey: String? = null,
 )
 
 /**

@@ -3,7 +3,11 @@ package com.dsh.comic
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Rect
+import com.dsh.comic.llm.LlmBackends
+import com.dsh.comic.llm.LlmPrompt
+import com.dsh.comic.llm.LlmTranslator
 import com.dsh.comic.translate.Bubble
+import com.dsh.comic.translate.GlossaryEntry
 import com.dsh.comic.translate.GlossaryStore
 import com.dsh.comic.translate.JapaneseText
 import com.dsh.comic.translate.TermMasker
@@ -376,9 +380,15 @@ object PageTranslator {
         val glossary = bookKey?.let { GlossaryStore.load(ctx, it) }.orEmpty()
         val (masked, legend) = TermMasker.mask(missing, glossary)
 
-        val fromCaiyun = caiyun(ctx, masked, missing, legend)
-        val fromGoogle = if (fromCaiyun == null) googleGtx(missing) else null
-        val fresh = fromCaiyun ?: fromGoogle ?: emptyMap()
+        // 通道优先级：本地 LLM（完全离线）→ 彩云 → gtx 兜底。
+        // LlmBackends.active() 在 native 后端没装时恒为 null，行为与之前完全一致；
+        // 装上之后这里就是零成本生效的第一入口。
+        val fromLocal = LlmBackends.active()?.let { local ->
+            runCatching { translateViaLocal(local, glossary, masked, missing, legend) }.getOrNull()
+        }
+        val fromCaiyun = if (fromLocal == null) caiyun(ctx, masked, missing, legend) else null
+        val fromGoogle = if (fromLocal == null && fromCaiyun == null) googleGtx(missing) else null
+        val fresh = fromLocal ?: fromCaiyun ?: fromGoogle ?: emptyMap()
 
         if (fresh.isNotEmpty()) {
             // 写回必须在锁内（cached 是共享裸 map）；fresh 的 key 是原句，
@@ -409,6 +419,33 @@ object PageTranslator {
      * 判失败，而国内 gtx 兜底本来就不通，等于这一页全空。保守按 20 条分批。
      */
     private const val MAX_BATCH = 20
+
+    /**
+     * 走本地 LLM 翻一批。失败返回 null（调用方降级到在线通道）。
+     *
+     * [originals] 是原句、[masked] 是掩码后的句子，同索引对应 ——
+     * 缓存与返回值都用**原句**当 key，与 [caiyun] 的口径完全一致
+     * （掩码句当 key 的教训见 [translateBatch] 的注释）。
+     */
+    private suspend fun translateViaLocal(
+        local: LlmTranslator,
+        glossary: List<GlossaryEntry>,
+        masked: List<String>,
+        originals: List<String>,
+        legend: Map<String, String>,
+    ): Map<String, String>? = withContext(Dispatchers.IO) {
+        if (!local.prepare()) return@withContext null
+        // 前文窗口：本地推理按批独立做，暂不传历史 —— 等 TranslateRunner 接入后再补跨页记忆
+        val bundle = LlmPrompt.build(glossary, emptyList(), masked, legend)
+        val out = local.translate(masked, bundle) ?: return@withContext null
+        if (out.size != masked.size) return@withContext null
+        val m = LinkedHashMap<String, String>()
+        for (i in masked.indices) {
+            val zh = TermMasker.unmask(out[i].trim(), legend)
+            if (zh.isNotEmpty()) m[originals[i]] = zh
+        }
+        m.takeIf { it.isNotEmpty() }
+    }
 
     /**
      * 彩云小译：带术语掩码与瞬时错误重试；超过 [MAX_BATCH] 时自动分批。

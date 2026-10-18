@@ -73,7 +73,11 @@ class OfflineEnhanceWorker(ctx: Context, params: WorkerParameters) : CoroutineWo
                     val bmp = runCatching { loader.get(i) }.getOrNull() ?: continue
                     val gain = OfflineEnhance.estimateGain(size.width, size.height, viewW, viewH, fitWidth)
                     val r = runCatching {
-                        backend.enhance(ctx, bmp, EnhanceRequest(level, gain, cap, visible = null))
+                        backend.enhance(
+                            ctx, bmp,
+                            // bookKey 给上色后端做跨页色彩一致性（同一角色全书同色）
+                            EnhanceRequest(level, gain, cap, visible = null, bookKey = key)
+                        )
                     }.getOrNull() ?: continue
                     // 只有"真的做了增强"才落盘：原样返回的存下来等于把没增强的图当增强版
                     if (r.bitmap !== bmp && r.appliedLevel != SuperRes.LEVEL_OFF) {
