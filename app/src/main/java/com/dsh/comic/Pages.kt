@@ -551,9 +551,9 @@ object Pages {
             items += label to Runnable { onLlmModelPicked(a, m, box) }
         }
         androidx.appcompat.app.AlertDialog.Builder(a)
-            .setTitle("本地翻译模型")
-            .setMessage("下载后翻译完全离线、零外传；首次翻页会多等几秒（模型加载）。" +
-                "体量约 1~2 GB，弱机选 1.5B、强机选 3B。")
+            .setTitle("本地翻译模型（下载后完全离线、零外传）")
+            // ★ 不能 setMessage + setItems 同用：appcompat 1.7 上列表会被吞掉
+            //   （真机实测只剩 message + 取消）。说明文字并进条目里的 1.5B 标签。
             .setItems(items.map { it.first }.toTypedArray()) { _, which -> items[which].second.run() }
             .setNegativeButton(android.R.string.cancel, null)
             .show()

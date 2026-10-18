@@ -200,17 +200,19 @@ object LlmModelManager {
      * 选型原则：Qwen 官方 GGUF 仓库（HuggingFace），日中能力在同体积里可用，
      * Q4_K_M 量化是"质量/体积"的常见折中（弱机 1.5B，强机 3B）。
      *
-     * URL 已实测存在（2026-10-19 经 hf-mirror.com 探测返回 200，直连 HF 在国内
-     * 网络常不通——下载失败时用户可自行换镜像前缀）。
+     * URL 走 **hf-mirror.com**（HF 国内镜像，API 兼容直链）：2026-10-19 真机实测
+     * PC 端 10 MB/s 拉满；直连 huggingface.co 在国内网络大多不通，原直链注释保留。
      *
      * sha256 一律留空：官方 README 未给出单文件哈希，本地也没下过这几个 GB 的文件
      * 来自算——宁可暂不校验也不写编造值（错的哈希会让下载永远失败）。
+     * 1.5B 的 approxBytes 已实测核对：官方文件 1_117_320_736 字节，一字不差。
      */
     fun bundledModels(): List<Model> = listOf(
         Model(
             id = "qwen2.5-1.5b-q4",
             name = "Qwen2.5 1.5B (Q4) · 弱机",
-            url = "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf",
+            url = "https://hf-mirror.com/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf",
+            // url = "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf",
             sha256 = "",            // 待填：拿到官方/自核哈希后填入即自动启用校验
             approxBytes = 1_117_320_736L,  // 实测 Content-Length（1.04 GiB）
             minRamMb = 4096,
@@ -218,7 +220,8 @@ object LlmModelManager {
         Model(
             id = "qwen2.5-3b-q4",
             name = "Qwen2.5 3B (Q4) · 强机",
-            url = "https://huggingface.co/Qwen/Qwen2.5-3B-Instruct-GGUF/resolve/main/qwen2.5-3b-instruct-q4_k_m.gguf",
+            url = "https://hf-mirror.com/Qwen/Qwen2.5-3B-Instruct-GGUF/resolve/main/qwen2.5-3b-instruct-q4_k_m.gguf",
+            // url = "https://huggingface.co/Qwen/Qwen2.5-3B-Instruct-GGUF/resolve/main/qwen2.5-3b-instruct-q4_k_m.gguf",
             sha256 = "",            // 待填
             approxBytes = 2_104_932_768L,  // 实测 Content-Length（1.96 GiB）
             minRamMb = 6144,

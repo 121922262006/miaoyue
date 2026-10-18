@@ -45,3 +45,6 @@ app/build/
 
 # AGP native 构建中间产物（CMake/Ninja 工作目录）
 app/.cxx/
+
+# 本地 LLM 模型（真机验证用，不入库）
+tools/llm_models/

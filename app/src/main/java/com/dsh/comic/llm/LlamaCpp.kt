@@ -50,6 +50,9 @@ object LlamaCppNative {
 
     /** 释放模型与上下文。未加载时调用是空操作。 */
     external fun free()
+
+    /** 最近一次 complete 的统计（token 数/是否 EOG/耗时/输出头部）。部分 EMUI 真机吞应用 logcat，落文件是唯一观测通道。 */
+    external fun lastStats(): String?
 }
 
 /**
@@ -72,8 +75,9 @@ object LlamaCppTranslator : LlmTranslator {
     /** 上下文长度。prompt 含术语表+前文窗口，一页对白 ~几百 token，4096 留足余量。 */
     private const val CONTEXT_SIZE = 4096
 
-    /** 单次生成的上限。一页对白译文撑死几百 token；给 768 防跑飞时白烧电。 */
-    private const val MAX_TOKENS = 768
+    /** 单次生成的上限。一页对白译文 ~几十 token；320 是「没吐 EOS 也不会等太久」的止损线。
+     *  真机教训：768 上限 × 没吐 EOS × Kirin 960 ≈ 烧 14 分钟才走降级。 */
+    private const val MAX_TOKENS = 320
 
     private val loadMutex = Mutex()
 
@@ -90,9 +94,10 @@ object LlamaCppTranslator : LlmTranslator {
         if (!LlmModelManager.isDownloaded(ctx, model)) return@withLock false
         if (!LlamaCppNative.lib()) return@withLock false
 
-        // 线程数：预留 2 个核给 UI/解码，夹在 2..6。小模型吃不满更多线程，
-        // 而全核跑会把翻页时的解码饿死（这个 App 一边翻页一边推理）。
-        val threads = Runtime.getRuntime().availableProcessors().coerceIn(2, 6)
+        // 线程数：**钳到 4**。主流 SoC 是 4 大核 + 4 小核（A73/A55、A78/A55），
+        // 6 线程会把一半压到小核上——真机实测（Mate9SE/Kirin960）过订阅反而更慢。
+        // 剩下 2 个核留给 UI/解码（这个 App 一边翻页一边推理）。
+        val threads = Runtime.getRuntime().availableProcessors().coerceIn(2, 4)
         val ok = withContext(Dispatchers.IO) {
             runCatching { LlamaCppNative.load(file.absolutePath, CONTEXT_SIZE, threads) }
                 .getOrDefault(false)
@@ -107,7 +112,17 @@ object LlamaCppTranslator : LlmTranslator {
             if (!ready) return@withContext null
             val raw = runCatching {
                 LlamaCppNative.complete(prompt.system, prompt.user, MAX_TOKENS)
-            }.getOrNull() ?: return@withContext null
+            }.getOrNull()
+            // 推理统计落盘（files/llm/last_infer.txt）：EMUI 真机吞应用 logcat，
+            // 排障只能看文件。覆盖写，只留最近一次；complete 失败也要记录。
+            runCatching {
+                LlamaCppNative.lastStats()?.let { stats ->
+                    java.io.File(LlmRuntime.modelDir(), "last_infer.txt").writeText(
+                        "${System.currentTimeMillis()}\n$stats\npromptChars=${prompt.user.length}\n"
+                    )
+                }
+            }
+            if (raw == null) return@withContext null
             // 行数校验在这里做：错位的译文不能进缓存（LlmPrompt.parseOutput 的契约）
             LlmPrompt.parseOutput(raw, lines.size)
         }
@@ -160,4 +175,8 @@ object LlmRuntime {
 
     /** 模型文件落盘位置（设置页显示占用用）。 */
     fun dir(ctx: Context): File = LlmModelManager.dir(ctx)
+
+    /** 无 Context 场景（translate 内部）取模型目录；未初始化时退到 /data/local/tmp（写不进就算了，调用方 runCatching）。 */
+    internal fun modelDir(): File =
+        appContext?.let { LlmModelManager.dir(it) } ?: File("/data/local/tmp")
 }

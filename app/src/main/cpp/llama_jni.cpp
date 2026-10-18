@@ -29,6 +29,9 @@ struct State {
     llama_model * model = nullptr;
     llama_context * ctx = nullptr;
     int n_ctx = 0;
+    // 最近一次 complete 的统计（Kotlin 侧取走写到文件 —— 这台 EMUI 真机
+    // 把应用 logcat 全吞了，文件是唯一可观测通道）
+    char last_stats[1024] = {0};
 };
 
 State g_state;
@@ -123,6 +126,12 @@ Java_com_dsh_comic_llm_LlamaCppNative_load(JNIEnv * env, jobject, jstring jPath,
 
     auto mparams = llama_model_default_params();
     mparams.n_gpu_layers = 0;          // 纯 CPU：不编译 GPU 后端，包体省 20MB+
+    // MMAP_MLOCK：mmap 加载 + 把模型页锁进内存。
+    // 真机教训（Mate9SE/8GB，内存吃紧在 swap）：不锁的话模型页被换出，
+    // **首次推理**要按页故障从闪存换入 1.1GB，实测 6~10 分钟；锁住后
+    // 换页成本集中在加载阶段（启动预热，用户无感），推理稳定 70~80s。
+    // 设备拒绝 mlock 时 llama.cpp 会告警并继续（不锁），行为退回原样。
+    mparams.load_mode = LLAMA_LOAD_MODE_MMAP_MLOCK;
     llama_model * model = llama_model_load_from_file(path.c_str(), mparams);
     if (!model) {
         LOGW("model load failed: %s", path.c_str());
@@ -204,10 +213,12 @@ Java_com_dsh_comic_llm_LlamaCppNative_complete(JNIEnv * env, jobject, jstring jS
     const llama_token eos = llama_vocab_eos(vocab);
     std::string out;
     llama_token tok = 0;
+    bool hit_eog = false;
+    const int64_t t0 = ggml_time_ms();
     for (int32_t i = 0; i < maxTokens; ++i) {
         tok = llama_sampler_sample(smpl, g_state.ctx, -1);
         llama_sampler_accept(smpl, tok);
-        if (tok == eos || llama_vocab_is_eog(vocab, tok)) break;
+        if (tok == eos || llama_vocab_is_eog(vocab, tok)) { hit_eog = true; break; }
 
         char piece[256];
         int32_t np = llama_token_to_piece(vocab, tok, piece, sizeof(piece), 0, false);
@@ -221,9 +232,23 @@ Java_com_dsh_comic_llm_LlamaCppNative_complete(JNIEnv * env, jobject, jstring jS
 
     // 常见尾巴清理：某些模型 EOS 前会吐模板残余。
     while (!out.empty() && (out.back() == '\n' || out.back() == '\r' || out.back() == ' ')) out.pop_back();
+
+    snprintf(g_state.last_stats, sizeof(g_state.last_stats),
+             "tokens=%d eog=%d ms=%lld chars=%zu head=%.120s",
+             maxTokens, hit_eog ? 1 : 0,
+             (long long)(ggml_time_ms() - t0), out.size(),
+             out.c_str());
+    LOGI("complete: %s", g_state.last_stats);
+
     if (out.empty()) return nullptr;
 
     return to_jstring(env, out);
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_dsh_comic_llm_LlamaCppNative_lastStats(JNIEnv * env, jobject) {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    return env->NewStringUTF(g_state.last_stats);
 }
 
 JNIEXPORT void JNICALL
