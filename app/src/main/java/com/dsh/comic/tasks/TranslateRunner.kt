@@ -1,0 +1,307 @@
+package com.dsh.comic.tasks
+
+import android.content.Context
+import com.dsh.comic.AtomicWrite
+import com.dsh.comic.MangaOcr
+import com.dsh.comic.PageLoader
+import com.dsh.comic.PageTranslator
+import com.dsh.comic.translate.BubbleRenderer
+import com.dsh.comic.translate.TranslateStore
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import java.io.File
+
+/**
+ * 整章翻译的进度回调。
+ *
+ * ## 线程约定（调用方必读）
+ * 回调发生在 **Dispatchers.IO 工作线程**上（执行器全程跑在 IO），**不是主线程**。
+ * 调用方若要更新 UI（进度条/按钮），必须自行切主线程，例如：
+ * ```
+ * runner.run(task) { t -> runOnUiThread { bind(t) } }
+ * ```
+ * 每页结束（done/skipped/failed 三种都算）后回调一次，另在状态切换（开始/暂停/恢复/收尾）时也会回调。
+ */
+fun interface ProgressListener {
+    fun onUpdate(t: TranslateTask)
+}
+
+/**
+ * 任务状态机的**纯逻辑**：输入输出都是数据，不碰 Android、不碰协程 —— 单测直接测它。
+ *
+ * 「下一页该干什么」的所有规则收在这里；[TranslateRunner] 只负责取图→OCR→翻译→渲染→落盘的编排。
+ *
+ * 终态（CANCELLED/DONE/FAILED）之后一切操作都是 no-op：防止被杀进程后落盘的终态档
+ * 被残留回调"复活"，产生计数对不上的脏数据。
+ */
+class TranslateProgress(task: TranslateTask) {
+
+    var state: TranslateTask = task
+        private set
+
+    private fun update(t: TranslateTask): TranslateTask {
+        state = t.copy(updatedAt = System.currentTimeMillis())
+        return state
+    }
+
+    /** 可以处理页的判据：非终态且 cursor 还没越界。 */
+    private fun canProcess(): Boolean = !state.status.isTerminal && state.cursor <= state.end
+
+    /** QUEUED → RUNNING。 */
+    fun start(): TranslateTask =
+        if (state.status == TaskStatus.QUEUED) update(state.copy(status = TaskStatus.RUNNING)) else state
+
+    /** 一页成功：done+1，cursor 前进。允许从 QUEUED 直接进入（首页即成功时不必先显式 start）。 */
+    fun onPageDone(): TranslateTask =
+        if (!canProcess()) state
+        else update(state.copy(status = TaskStatus.RUNNING, done = state.done + 1, cursor = state.cursor + 1, message = null))
+
+    /** 一页跳过（没日文/译文全空）：正常结果，不算失败。 */
+    fun onPageSkipped(): TranslateTask =
+        if (!canProcess()) state
+        else update(state.copy(status = TaskStatus.RUNNING, skipped = state.skipped + 1, cursor = state.cursor + 1, message = null))
+
+    /** 一页失败：failed+1 并记原因，**任务不终止**，下一页继续。 */
+    fun onPageFailed(msg: String?): TranslateTask =
+        if (!canProcess()) state
+        else update(state.copy(status = TaskStatus.RUNNING, failed = state.failed + 1, cursor = state.cursor + 1, message = msg))
+
+    /** RUNNING → PAUSED。QUEUED/终态时暂停无意义，原样返回。 */
+    fun pause(): TranslateTask =
+        if (state.status == TaskStatus.RUNNING) update(state.copy(status = TaskStatus.PAUSED)) else state
+
+    /** PAUSED → RUNNING。 */
+    fun resume(): TranslateTask =
+        if (state.status == TaskStatus.PAUSED) update(state.copy(status = TaskStatus.RUNNING)) else state
+
+    /** → CANCELLED（终态），从任何非终态都可达。 */
+    fun cancel(): TranslateTask =
+        if (!state.status.isTerminal) update(state.copy(status = TaskStatus.CANCELLED)) else state
+
+    /** 所有页处理完 → DONE（终态）。只在 RUNNING 且 cursor 越界时生效。 */
+    fun finish(): TranslateTask =
+        if (state.status == TaskStatus.RUNNING && isFinished()) update(state.copy(status = TaskStatus.DONE)) else state
+
+    /**
+     * 断点快进：把 cursor 直接推到 [to]（不重计 done/skipped）。
+     * 用在「task.json 丢了、但 TranslateStore 里译文还在」的场景 —— 那些页是上一轮任务
+     * 处理过的，重翻一遍既浪费 OCR/网络，也会把计数灌水。
+     */
+    fun fastForward(to: Int): TranslateTask =
+        if (state.status == TaskStatus.RUNNING && to > state.cursor && to <= state.end + 1) {
+            update(state.copy(cursor = to))
+        } else state
+
+    /** 终态，或 cursor 已越过末页，都算完成。 */
+    fun isFinished(): Boolean = state.status.isTerminal || state.cursor > state.end
+}
+
+/**
+ * 整章翻译执行器（T4）：把 [TranslateTask] 状态机真正跑起来。
+ *
+ * ## 范围：只做单章
+ * `start..end` 是**章内页号**，直接复用调用方传入的 [loader]（重建整本书的
+ * [com.dsh.comic.ComicSession] 代价大且易错）。跨章批量留给后续任务，这里刻意不做。
+ *
+ * ## 两个 key 必须分开（传反会互相污染）
+ * - [glossaryBookKey]：**书级**，给 `PageTranslator.translateBubbles` 查术语表 ——
+ *   译法统一是全书维度的需求；
+ * - [storeKey]：**章级**，给 `TranslateStore.savePage` 落盘 —— savePage 的 index 是
+ *   章内页号，用书级 key 会让不同章的同号页互相覆盖。
+ *
+ * ## 生命周期
+ * ```
+ * val runner = TranslateRunner(ctx, loader, storeKey = "book/ch03", glossaryBookKey = "book")
+ * val deferred = scope.launch { runner.run(savedTask ?: newTask) { updateUi(it) } }
+ * runner.pause() / runner.resume() / runner.cancel()
+ * ```
+ * 断点档在 `<files>/translate/<storeKey>/task.json`，每页结束立刻原子写；
+ * 启动时用 [loadSaved] 恢复。
+ *
+ * ## 位图所有权
+ * [PageLoader.get] 返回的位图在 LruCache 里，**本类绝不 recycle**（回收了后续翻页直接崩）；
+ * 渲染产物由 [TranslateStore.savePage] 落盘后交给 GC。
+ */
+class TranslateRunner(
+    private val ctx: Context,
+    private val loader: PageLoader,
+    /** 章级 key：译文与 task.json 落盘 */
+    private val storeKey: String,
+    /** 书级 key：术语表；可空 */
+    private val glossaryBookKey: String?,
+) {
+
+    @Volatile private var paused = false
+    @Volatile private var cancelRequested = false
+
+    /** run() 执行期间持有，用于外部作用域取消时协作检查（见 run 的 KDoc）。 */
+    @Volatile private var job: Job? = null
+
+    /** 请求暂停：当前页处理完即暂停并落盘，线程不空转（轮询 delay 等待）。 */
+    fun pause() { paused = true }
+
+    /** 解除暂停，从断点继续。 */
+    fun resume() { paused = false }
+
+    /**
+     * 请求取消：协作式 —— 当前页处理完即停，置 CANCELLED 落盘后**正常返回**。
+     * 刻意不调 `job.cancel()` 去打断页内挂起调用：那会让取消路径也抛
+     * CancellationException，与「单页异常不拖垮任务」的语义搅在一起。
+     */
+    fun cancel() { cancelRequested = true }
+
+    /**
+     * 执行任务，返回最终状态的 [TranslateTask]。
+     *
+     * ## 线程与取消
+     * 全程在 `Dispatchers.IO`（磁盘 IO / OCR / 渲染都在这）。[listener] 因此也在
+     * IO 线程被调，见 [ProgressListener] 的线程约定。
+     *
+     * 本执行器自身的 [cancel] **不会**抛 CancellationException —— 协程正常结束、正常返回。
+     * 唯一会向外抛 CancellationException 的情形是**外部作用域**取消（协程惯例，
+     * 上层 `launch` 天然接得住）；即便如此也会先把 CANCELLED 状态落盘再抛。
+     *
+     * 终态任务直接原样返回，不做任何事。
+     */
+    suspend fun run(task: TranslateTask, listener: ProgressListener? = null): TranslateTask =
+        withContext(Dispatchers.IO) {
+            job = coroutineContext[Job]
+            val progress = TranslateProgress(task)
+            try {
+                if (progress.state.status.isTerminal) return@withContext progress.state
+
+                // 恢复入口：QUEUED 开跑；上次 PAUSED 的直接续上
+                when (progress.state.status) {
+                    TaskStatus.QUEUED -> progress.start()
+                    TaskStatus.PAUSED -> progress.resume()
+                    else -> {}
+                }
+                persist(progress.state)
+                listener?.onUpdate(progress.state)
+
+                // 译文已在 store 里的页直接快进：task.json 丢了也能不重复 OCR
+                val stored = TranslateStore.load(ctx, storeKey).keys
+                var c = progress.state.cursor
+                while (c <= progress.state.end && c in stored) c++
+                if (c > progress.state.cursor) {
+                    progress.fastForward(c)
+                    persist(progress.state)
+                    listener?.onUpdate(progress.state)
+                }
+
+                while (!progress.isFinished()) {
+                    // 每页开始前：协作式取消检查
+                    if (cancelRequested || job?.isActive == false) {
+                        progress.cancel()
+                        break
+                    }
+                    // 暂停：轮询等待，不占 CPU；暂停状态先落盘，被杀也能停在 PAUSED
+                    if (paused) {
+                        progress.pause()
+                        persist(progress.state)
+                        listener?.onUpdate(progress.state)
+                        while (paused && !cancelRequested && job?.isActive != false) delay(200)
+                        if (cancelRequested || job?.isActive == false) { progress.cancel(); break }
+                        progress.resume()
+                        listener?.onUpdate(progress.state)
+                    }
+
+                    processPage(progress.state.cursor, progress)
+
+                    // 每页结束（done/skipped/failed 都算）立刻原子落盘断点
+                    persist(progress.state)
+                    listener?.onUpdate(progress.state)
+                }
+
+                if (!progress.state.status.isTerminal) progress.finish()
+                persist(progress.state)
+                listener?.onUpdate(progress.state)
+                progress.state
+            } catch (e: CancellationException) {
+                // 外部作用域取消：状态照常收尾落盘（NonCancellable —— 已取消的协程里
+                // 再调挂起/检查点会立刻再抛），然后把取消按惯例传播给上层
+                progress.cancel()
+                withContext(NonCancellable) {
+                    persist(progress.state)
+                    listener?.onUpdate(progress.state)
+                }
+                throw e
+            }
+        }
+
+    /**
+     * 单页处理：取图 → OCR+翻译 → 渲染 → 落盘 → 计数。
+     *
+     * 五种结果与计数（skipped 和 failed 必须分清，见任务卡 §5）：
+     * | 情况 | 判据 | 计数 |
+     * | 位图取不到 | loader.get == null | failed |
+     * | OCR 失败 | translateBubbles == null | failed（message 取 MangaOcr.lastError） |
+     * | 没认到日文 | bubbles.isEmpty | skipped |
+     * | 译文全空 | zh 全空 | skipped |
+     * | 渲染无产出 | renderPage == null | 仍 done，savePage(bitmap=null) 只落文本 |
+     *
+     * 任何单页异常都不拖垮整个任务：异常计入 failed，继续下一页。
+     * 只有 CancellationException 照常上抛 —— 那是取消语义，不是页面失败。
+     */
+    private suspend fun processPage(index: Int, progress: TranslateProgress) {
+        try {
+            val bmp = loader.get(index)
+            if (bmp == null) {
+                // 章内页号从 0 计，报给用户按 1 计更自然
+                progress.onPageFailed("第 ${index + 1} 页读取失败")
+                return
+            }
+            val res = PageTranslator.translateBubbles(ctx, bmp, glossaryBookKey)
+            when {
+                res == null ->
+                    progress.onPageFailed(MangaOcr.lastError() ?: "OCR 失败")
+
+                res.first.isEmpty() -> {
+                    // 没日文是正常结果。落一条空记录：断点快进靠 store 判"已处理"，
+                    // 不落的话 task.json 一丢这页就得重 OCR 一遍
+                    TranslateStore.savePage(ctx, storeKey, index, emptyList(), emptyMap())
+                    progress.onPageSkipped()
+                }
+
+                else -> {
+                    val (bubbles, zh) = res
+                    // 渲染只是锦上添花：失败/无可渲染内容都返回 null，文本照样落盘，
+                    // 之后想重渲可从 manifest 的 bubbles + zh 重来
+                    val rendered = BubbleRenderer.renderPage(bmp, bubbles, zh)
+                    TranslateStore.savePage(ctx, storeKey, index, bubbles, zh, rendered)
+                    if (zh.values.all { it.isBlank() }) progress.onPageSkipped()
+                    else progress.onPageDone()
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            progress.onPageFailed(t.message ?: t.javaClass.simpleName)
+        }
+    }
+
+    /** 断点档原子落盘。写失败不炸任务：断点只是优化，最坏多翻一轮。 */
+    private fun persist(t: TranslateTask) {
+        runCatching { AtomicWrite.write(taskFile(ctx, storeKey), t.toJson()) }
+    }
+
+    companion object {
+        /** 断点档路径：与 TranslateStore 同目录（复用同一套 key 清洗，不会分叉）。 */
+        fun taskFile(ctx: Context, storeKey: String): File =
+            File(TranslateStore.dir(ctx, storeKey), "task.json")
+
+        /**
+         * 启动时恢复断点档；不存在/损坏返回 null（上层建新任务即可）。
+         * 恢复后 [run] 会自动从 cursor 继续，store 里已有的页不再重复处理。
+         */
+        fun loadSaved(ctx: Context, storeKey: String): TranslateTask? =
+            taskFile(ctx, storeKey)
+                .takeIf { it.isFile }
+                ?.let { f -> runCatching { f.readText() }.getOrNull() }
+                ?.let { s -> runCatching { TranslateTask.fromJson(s) }.getOrNull() }
+    }
+}

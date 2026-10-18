@@ -1,0 +1,196 @@
+package com.dsh.comic.translate
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Rect
+import com.dsh.comic.AtomicWrite
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+
+/** 单页译文记录。 */
+data class PageTranslation(
+    val index: Int,
+    val bubbles: List<Bubble>,
+    /** 原文 → 译文 */
+    val zh: Map<String, String>,
+    /** 渲染页文件名；null = 只存了文本、没渲染 */
+    val rendered: String?,
+    val updatedAt: Long,
+)
+
+/**
+ * 译文持久化：**原文与译文一起存**，渲染页单独落盘。
+ *
+ * ## 目录约定
+ * ```
+ * <files>/translate/<bookKey>/
+ *     manifest.json       每页的气泡几何 + 原文 + 译文
+ *     12.jpg              第 12 页的渲染结果（覆盖了译文）
+ * ```
+ *
+ * ## 为什么源书永不改写
+ * 漫画文件是用户的原始资产。译文只写到独立目录，阅读器按开关决定读哪一份 ——
+ * "撤销"就是删掉渲染文件，原始页一个字节都没动过。
+ *
+ * ## 为什么要存原文
+ * 用户要求"保留原文以便回退"。manifest 里逐气泡存了 [Bubble.text]，
+ * 所以即使渲染页删了，原文和译文对照仍在，可以随时重新渲染。
+ */
+object TranslateStore {
+
+    private const val SCHEMA_VERSION = 1
+
+    fun dir(ctx: Context, bookKey: String): File =
+        File(File(ctx.filesDir, "translate"), sanitize(bookKey))
+
+    fun manifest(ctx: Context, bookKey: String): File = File(dir(ctx, bookKey), "manifest.json")
+
+    fun renderedFile(ctx: Context, bookKey: String, index: Int): File =
+        File(dir(ctx, bookKey), "$index.jpg")
+
+    private fun sanitize(key: String): String =
+        key.replace(Regex("[^A-Za-z0-9._-]"), "_").take(80)
+
+    /** 读出全书已翻译页（只读 manifest，不碰图片）。 */
+    fun load(ctx: Context, bookKey: String): Map<Int, PageTranslation> {
+        val f = manifest(ctx, bookKey)
+        if (!f.exists()) return emptyMap()
+        val txt = runCatching { f.readText() }.getOrNull() ?: return emptyMap()
+        return runCatching {
+            val root = JSONObject(txt)
+            val pages = root.optJSONObject("pages") ?: return@runCatching emptyMap()
+            val out = HashMap<Int, PageTranslation>()
+            val keys = pages.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                val idx = k.toIntOrNull() ?: continue
+                val obj = pages.optJSONObject(k) ?: continue
+                out[idx] = PageTranslation(
+                    index = idx,
+                    bubbles = parseBubbles(obj.optJSONArray("bubbles")),
+                    zh = parseMap(obj.optJSONObject("zh")),
+                    rendered = obj.optString("rendered").takeIf { it.isNotEmpty() },
+                    updatedAt = obj.optLong("updatedAt"),
+                )
+            }
+            out
+        }.getOrDefault(emptyMap())
+    }
+
+    /**
+     * 写入一页结果（**原子写**：临时文件 + rename，避免断电/被杀导致 manifest 半截）。
+     *
+     * @param bitmap 传入则同时落盘渲染页（JPEG q=90）
+     */
+    @Synchronized
+    fun savePage(
+        ctx: Context,
+        bookKey: String,
+        index: Int,
+        bubbles: List<Bubble>,
+        zh: Map<String, String>,
+        bitmap: Bitmap? = null,
+    ) {
+        runCatching {
+            val d = dir(ctx, bookKey)
+            d.mkdirs()
+
+            var renderedName: String? = null
+            if (bitmap != null) {
+                val out = renderedFile(ctx, bookKey, index)
+                val tmp = File(out.path + ".tmp")
+                tmp.outputStream().use { os ->
+                    // q=90：文字边缘要清晰，压太狠会糊；体积与质量的折中
+                    bitmap.compress(Bitmap.CompressFormat.JPEG, 90, os)
+                }
+                if (!tmp.renameTo(out)) {
+                    tmp.copyTo(out, overwrite = true)
+                    tmp.delete()
+                }
+                renderedName = out.name
+            }
+
+            val all = load(ctx, bookKey).toMutableMap()
+            all[index] = PageTranslation(
+                index = index,
+                bubbles = bubbles,
+                zh = zh,
+                rendered = renderedName ?: all[index]?.rendered,
+                updatedAt = System.currentTimeMillis(),
+            )
+            writeManifest(ctx, bookKey, all)
+        }
+    }
+
+    private fun writeManifest(ctx: Context, bookKey: String, pages: Map<Int, PageTranslation>) {
+        val root = JSONObject().apply { put("schemaVersion", SCHEMA_VERSION); put("bookKey", bookKey) }
+        val pageObj = JSONObject()
+        for ((idx, p) in pages) {
+            val arr = JSONArray()
+            for (b in p.bubbles) {
+                arr.put(JSONObject().apply {
+                    put("l", b.rect.left); put("t", b.rect.top)
+                    put("r", b.rect.right); put("b", b.rect.bottom)
+                    put("v", b.vertical)
+                    put("ja", b.text)
+                })
+            }
+            val zhObj = JSONObject()
+            for ((k, v) in p.zh) zhObj.put(k, v)
+            pageObj.put(
+                idx.toString(),
+                JSONObject().apply {
+                    put("bubbles", arr)
+                    put("zh", zhObj)
+                    put("rendered", p.rendered.orEmpty())
+                    put("updatedAt", p.updatedAt)
+                }
+            )
+        }
+        root.put("pages", pageObj)
+        runCatching { AtomicWrite.write(manifest(ctx, bookKey), root.toString()) }
+    }
+
+    private fun parseBubbles(arr: JSONArray?): List<Bubble> {
+        if (arr == null) return emptyList()
+        val out = ArrayList<Bubble>(arr.length())
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val ja = o.optString("ja")
+            if (ja.isEmpty()) continue
+            out += Bubble(
+                rect = Rect(o.optInt("l"), o.optInt("t"), o.optInt("r"), o.optInt("b")),
+                text = ja,
+                lines = listOf(ja),
+                vertical = o.optBoolean("v"),
+            )
+        }
+        return out
+    }
+
+    private fun parseMap(obj: JSONObject?): Map<String, String> {
+        if (obj == null) return emptyMap()
+        val out = HashMap<String, String>()
+        val keys = obj.keys()
+        while (keys.hasNext()) {
+            val k = keys.next()
+            out[k] = obj.optString(k)
+        }
+        return out
+    }
+
+    /** 该书已渲染的页数（设置页展示用）。 */
+    fun renderedCount(ctx: Context, bookKey: String): Int =
+        load(ctx, bookKey).values.count { !it.rendered.isNullOrEmpty() }
+
+    /** 清空一本书的译文（**只删我们自己的目录**，不碰源书）。 */
+    fun clear(ctx: Context, bookKey: String): Int {
+        val d = dir(ctx, bookKey)
+        if (!d.exists()) return 0
+        var freed = 0L
+        d.listFiles()?.forEach { f -> freed += f.length(); f.delete() }
+        d.delete()
+        return (freed / 1024).toInt()
+    }
+}

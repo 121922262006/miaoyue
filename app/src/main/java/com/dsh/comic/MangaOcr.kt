@@ -1,0 +1,513 @@
+package com.dsh.comic
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Rect
+import com.dsh.comic.translate.Bubble
+import com.dsh.comic.translate.GlossaryStore
+import com.dsh.comic.translate.JapaneseText
+import com.dsh.comic.translate.TermMasker
+import com.dsh.comic.translate.TermExtractor
+import com.google.android.gms.tasks.Tasks
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.Text
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.TextRecognizer
+import com.google.mlkit.vision.text.japanese.JapaneseTextRecognizerOptions
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import java.io.File
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.SocketTimeoutException
+import java.net.URL
+import java.net.URLEncoder
+import kotlin.math.abs
+
+/**
+ * 「生肉翻译」的文字侧：OCR 出日文 → 译中文 → 落缓存。
+ *
+ * ## OCR 引擎：ML Kit **bundled** 日文识别（2026-10-18 接入）
+ * 依赖 `com.google.mlkit:text-recognition-japanese:16.0.1`。
+ *
+ * **为什么推翻了「ML Kit 不能用」的旧判断**：那条结论只对
+ * `com.google.android.gms:play-services-mlkit-text-recognition-*`（非 bundled 变体）
+ * 成立 —— 它走 Google Play 服务按需下载模型。**bundled 变体**则是：
+ * - 识别模型（taser/gocr/aksara 系列）打在 AAR 的 assets 里，随 APK 安装；
+ * - native 库 `libmlkit_google_ocr_pipeline.so` 在
+ *   `text-recognition-bundled-common:17.0.0`，实测**四 ABI 齐全（含 x86_64）**
+ *   → 无 GMS 的机器照样跑。
+ *
+ * 试过并放弃的：`com.rmtheis:tess-two:9.1.0`（Tesseract 4.1.1）—— 在 mumu
+ * （houdini 转译）上 `TessBaseAPI.init()` 在 **native 层直接崩进程**，
+ * Java 层 try/catch 抓不到；换 datapath、换 tessdata_fast / 标准版均无效。
+ *
+ * ## 输出粒度
+ * 取 **TextBlock**（≈一个气泡）而不是整页或单行：整页一句太长，翻译质量差；
+ * 单行会把同一句竖排日文切断。相邻气泡被并成一个 block 时整体翻译，语义反而更稳。
+ */
+object MangaOcr {
+
+    @Volatile
+    private var recognizer: TextRecognizer? = null
+
+    @Volatile
+    private var lastErr: String? = null
+
+    /** 引擎是否已接入。bundled ML Kit 随包发布，恒可用。 */
+    fun available(): Boolean = true
+
+    /** 引擎描述（设置/排查信息用）。 */
+    fun reason(): String = "ML Kit bundled 日文识别（模型随包，无需 GMS）"
+
+    /** 最近一次失败原因（阅读器失败提示用）。 */
+    fun lastError(): String? = lastErr
+
+    private fun client(): TextRecognizer {
+        recognizer?.let { return it }
+        synchronized(this) {
+            recognizer?.let { return it }
+            // 首次 getClient 会触发模型从 assets 装载（几秒），之后复用同一实例。
+            // getClient 若抛异常（如 native 库缺失），由 recognize 里的 try 兜住，不崩。
+            val r = TextRecognition.getClient(
+                JapaneseTextRecognizerOptions.Builder().build()
+            )
+            recognizer = r
+            return r
+        }
+    }
+
+    /**
+     * 识别一页日文，返回按气泡结构化后的结果。
+     * 失败返回 null（上层提示 [lastError]）；没认到文字返回空 list。
+     */
+    suspend fun recognize(ctx: Context, page: Bitmap): List<Bubble>? = withContext(Dispatchers.IO) {
+        lastErr = null
+        if (page.isRecycled) {
+            lastErr = "页面位图已回收"
+            return@withContext null
+        }
+        // 整体兜底：downscaleIfHuge / InputImage.fromBitmap 原先都在 try 之外，而
+        // 低内存时 createScaledBitmap 抛 OutOfMemoryError 并不罕见；调用方是
+        // lifecycleScope.launch，异常没人接 → 崩进程、loading 遮罩永不消失。
+        // 任何 Throwable 都转成 lastErr + null，让上层走降级提示而不是崩溃。
+        try {
+            // 输入尺寸控制：大图直喂检测+识别两个模型又慢又吃内存；日漫小字需要一定分辨率保精度。
+            val bmp = downscaleIfHuge(page)
+            try {
+                // 识别在缩小图上做，但下游按原页擦除排字，坐标得换回原图。
+                val scale = bmp.width.toFloat() / page.width
+                val image = InputImage.fromBitmap(bmp, 0)
+                val text: Text = Tasks.await(client().process(image))
+
+                val out = ArrayList<Bubble>(text.textBlocks.size)
+                for (block in text.textBlocks) {
+                    val rect: Rect = block.boundingBox ?: continue
+                    val all = block.text.trim().replace(WHITESPACE, " ")
+                    if (all.isEmpty()) continue
+                    // 关键：只认含假名的文本。纯汉字块多半是中文（双语页的译文层），
+                    // 送去日→中翻译只会得到音译式乱码。
+                    if (!isJapanese(all)) continue
+                    val lines = block.lines.mapNotNull { ln -> ln.text.trim().takeIf { s -> s.isNotEmpty() } }
+                    out += Bubble(rect = toPageRect(rect, scale), text = all, lines = lines, vertical = isVertical(block))
+                }
+                out
+            } finally {
+                // 缩放副本是一次性的（ARGB_8888 下约 24MB），不回收的话每次翻译
+                // 都额外常驻一份，低内存机直接 OOM。回收必须放在 Tasks.await
+                // 返回之后：InputImage 一直持有位图引用，await 前回收可能让
+                // 识别管线用到半途的 native 崩溃。finally 保证异常路径也回收。
+                // page 来自 PageLoader 的缓存，无论走到哪条路径都绝不能回收 ——
+                // 所以判断条件是 bmp !== page 而不是无脑 recycle。
+                if (bmp !== page) bmp.recycle()
+            }
+        } catch (t: Throwable) {
+            // 协程取消会以 InterruptedException 冒出来，恢复中断标志，
+            // 让上层"取消翻译"的语义不丢（原逻辑，保留）。
+            if (t is InterruptedException) Thread.currentThread().interrupt()
+            lastErr = t.cause?.message ?: t.message ?: t.javaClass.simpleName
+            null
+        }
+    }
+
+    private val WHITESPACE = Regex("\\s+")
+
+    /**
+     * 是否日文 —— 交给 [JapaneseText.looksJapanese]（按假名占比判定）。
+     *
+     * 这里刻意不在本类里内联实现：判据本身要能被单测覆盖，
+     * 而 MangaOcr 依赖 ML Kit，JVM 单测跑不起来。
+     */
+    private fun isJapanese(s: String): Boolean = JapaneseText.looksJapanese(s)
+
+    /**
+     * 判断一个文本块是不是竖排。
+     *
+     * 做法：看每个 line 内部相邻 element 中心的位移 —— 竖排时字符是**上下叠**的
+     * （|Δy| 明显大于 |Δx|），横排时是左右排列的。取多数投票，避免个别
+     * 异常 element 带偏结果。
+     *
+     * 为什么不用"整块宽高比"：一个气泡里既有竖排多列、又有单行横排时，
+     * 整块宽高比会互相抵消，判不出来。
+     */
+    private fun isVertical(block: Text.TextBlock): Boolean {
+        var votes = 0
+        var total = 0
+        for (line in block.lines) {
+            val boxes = line.elements.mapNotNull { el -> el.boundingBox }
+            if (boxes.size < 2) continue
+            var dy = 0
+            var dx = 0
+            for (i in 1 until boxes.size) {
+                dy += abs(boxes[i].centerY() - boxes[i - 1].centerY())
+                dx += abs(boxes[i].centerX() - boxes[i - 1].centerX())
+            }
+            total++
+            if (dy > dx) votes++
+        }
+        return total > 0 && votes * 2 >= total
+    }
+
+    /** 长边超上限时等比缩小；否则原样返回（不复制）。 */
+    private fun downscaleIfHuge(src: Bitmap): Bitmap {
+        val longSide = maxOf(src.width, src.height)
+        if (longSide <= MAX_LONG_SIDE) return src
+        val scale = MAX_LONG_SIDE.toFloat() / longSide
+        val w = (src.width * scale).toInt().coerceAtLeast(1)
+        val h = (src.height * scale).toInt().coerceAtLeast(1)
+        return Bitmap.createScaledBitmap(src, w, h, true)
+    }
+
+    /** ML Kit 的框是缩小图坐标系，渲染却按原页擦除，不换算就会整体偏移。 */
+    private fun toPageRect(r: Rect, scale: Float): Rect {
+        if (scale == 1f) return r
+        val inv = 1f / scale
+        return Rect(
+            (r.left * inv).toInt(),
+            (r.top * inv).toInt(),
+            (r.right * inv).toInt(),
+            (r.bottom * inv).toInt(),
+        )
+    }
+
+    /**
+     * OCR 输入长边上限。
+     * 2048 是"精度 vs 内存/耗时"的折中：再高对小字帮助有限，却会让
+     * 检测+识别两个模型的耗时与内存成倍上涨（ARGB_8888 下 2048×2900 ≈ 24MB 起）。
+     */
+    private const val MAX_LONG_SIDE = 2048
+}
+
+/**
+ * 译文获取 + 缓存。
+ *
+ * ## 为什么是在线（以及它的死穴）
+ * 离线日→中翻译模型（几十 MB 起）比上色模型还大，且质量差；在线翻译命中一次就
+ * 缓存到磁盘，同一句第二次起不再联网 —— 漫画对白重复度高，缓存命中率其实不错。
+ *
+ * **实测发现的关键缺陷**：Google 公开 `client=gtx` 端点在**国内网络直接超时**
+ * （mumu 与用户同网实测；同期百度 0.13s、阿里云 0.18s 正常）。也就是说旧版
+ * "只依赖 gtx" 的设计在用户真实环境里 100% 失败 —— 这是必须换本地后端的根因。
+ *
+ * ## 后端与一致性
+ * 1. **彩云小译**（主）：国内直连可用；`source` 收**数组**，一页气泡一次请求翻完。
+ *    方向用 `auto2zh` + `detect`。
+ * 2. **Google gtx**（兜底）：海外网络可用；国内超时即失败，不无脑重试。
+ * 3. **术语一致性**：翻译前把术语表里的日文形式替换成**私用区占位符**，
+ *    译完再换回规范译法 —— 引擎"看不到"这些词，也就没机会乱翻。
+ *
+ * 失败一律降级（返回空译文由上层显示原文），**不弹错误框、不崩**。
+ */
+object PageTranslator {
+
+    /** 彩云小译官方文档公开的测试 Token（不保证可用，仅作兜底默认值）。 */
+    const val PUBLIC_TOKEN = "3975l6lr5pcbvidl6jl2"
+
+    private const val CAIYUN_ENDPOINT = "https://api.interpreter.caiyunai.com/v1/translator"
+    private const val GOOGLE_ENDPOINT = "https://translate.googleapis.com/translate_a/single"
+
+    private const val MAX_ATTEMPTS = 3
+    private val BACKOFF_MS = longArrayOf(500L, 2_000L, 5_000L)
+
+    /**
+     * 缓存专用锁。不用 PageTranslator 自身当锁：手动点翻译和后台批量任务
+     * 并发时都在抢这把锁，拿对象自身当锁容易和以后加的其它同步块互相牵连。
+     * cache 的实例恒为 LinkedHashMap —— 它保留插入序，缓存修剪（留最新
+     * 2000 条）依赖这个性质，HashMap 的迭代序无意义，修剪等于乱删。
+     */
+    private val cacheLock = Any()
+
+    @Volatile
+    private var cache: MutableMap<String, String>? = null
+
+    private fun cacheFile(ctx: Context) = File(ctx.filesDir, "translate_cache.json")
+
+    private fun load(ctx: Context): MutableMap<String, String> {
+        // 快路径：已初始化直接返回。volatile 只保证"读到非 null 引用"，
+        // 对 map 内容的任何读写仍必须进 synchronized(cacheLock)。
+        cache?.let { return it }
+        // 文件读取放在锁外：持锁做磁盘 IO 会拖慢所有并发翻译请求。
+        // 冷启动竞争时两个线程可能各读一遍文件，只是浪费一次 IO ——
+        // 下面锁内的双重检查保证最终只提升一份实例，不会各用各的各写各的。
+        val m = runCatching {
+            val txt = cacheFile(ctx).takeIf { it.exists() }?.readText().orEmpty()
+            if (txt.isBlank()) return@runCatching LinkedHashMap<String, String>()
+            val obj = org.json.JSONObject(txt)
+            val out = LinkedHashMap<String, String>()
+            val it = obj.keys()
+            while (it.hasNext()) { val k = it.next(); out[k] = obj.optString(k) }
+            out
+        }.getOrDefault(LinkedHashMap())
+        synchronized(cacheLock) {
+            // 双重检查：等锁期间别的线程可能已经放好了
+            cache?.let { return it }
+            cache = m
+            return m
+        }
+    }
+
+    private fun save(ctx: Context) {
+        // 锁内只做内存操作（修剪 + 拷快照），磁盘写入移到锁外，
+        // 不阻塞并发的翻译请求。
+        val snapshot: List<Pair<String, String>> = synchronized(cacheLock) {
+            val c = cache ?: return
+            if (c.isEmpty()) return
+            // LinkedHashMap 的迭代序就是插入序，从头删最旧的才真正是
+            // 「只留最近 2000 条」；HashMap 时代 entries 顺序无意义，
+            // takeLast(2000) 其实从未按"最新"修剪过。
+            val kit = c.keys.iterator()
+            while (c.size > 2000) {
+                kit.next()
+                kit.remove()
+            }
+            c.map { it.key to it.value }
+        }
+        val obj = org.json.JSONObject()
+        for ((k, v) in snapshot) obj.put(k, v)
+        runCatching { AtomicWrite.write(cacheFile(ctx), obj.toString()) }
+    }
+
+    /** 译一句；失败返回 null（调用方显示原文 + 提示）。 */
+    suspend fun translate(ctx: Context, ja: String): String? {
+        val key = ja.trim()
+        if (key.isEmpty()) return null
+        // 单句路径 bookKey 传 null → 版本恒为 0，前缀固定 "v0|"。
+        // 前缀形式必须与 translateBatch 的写回一致，否则这条快速路径
+        // 会"存了但查不到"，永远落到网络重翻。
+        synchronized(cacheLock) { load(ctx)["v0|$key"] }?.let { return it }
+        return translateBatch(ctx, listOf(key), null)[key]
+    }
+
+    /**
+     * 批量译一批句子，返回「原句 → 译文」。缓存命中的直接跳过不发请求。
+     * 彩云整批失败才逐句走 Google gtx 兜底。
+     *
+     * 缓存 key 带 `v<术语表版本>|` 前缀：术语表一改旧译文自动失效 ——
+     * 不带版本的话，用户改了译法仍命中旧缓存，且完全看不出为什么没生效。
+     * **前缀只在内部存储用，返回给调用方的 Map 的 key 永远是原句**；
+     * 这一点搞错，整条翻译链路会静默失效（上层全按原句取译文）。
+     */
+    private suspend fun translateBatch(
+        ctx: Context,
+        lines: List<String>,
+        bookKey: String?,
+    ): Map<String, String> {
+        // 版本号每批次只取一次：它要读术语表文件，逐句读就太浪费了。
+        // bookKey 为 null 时按版本 0 处理，与单句路径行为一致。
+        val ver = bookKey?.let { GlossaryStore.version(ctx, it) } ?: 0
+        fun keyOf(s: String) = "v$ver|$s"
+
+        // 命中检测放进锁内：裸 map 并发读写会 CME 或丢条目。
+        // 按调用顺序逐句判断，天然对 lines 里的重复句去重。
+        val hits: LinkedHashMap<String, String>
+        val missing: List<String>
+        synchronized(cacheLock) {
+            val cached = load(ctx)
+            hits = LinkedHashMap()
+            val ms = ArrayList<String>()
+            for (line in lines) {
+                val v = cached[keyOf(line)]
+                if (v != null) hits[line] = v
+                else if (line !in ms) ms.add(line)
+            }
+            missing = ms
+        }
+        if (missing.isEmpty()) return hits
+
+        val glossary = bookKey?.let { GlossaryStore.load(ctx, it) }.orEmpty()
+        val (masked, legend) = TermMasker.mask(missing, glossary)
+
+        val fromCaiyun = caiyun(ctx, masked, missing, legend)
+        val fromGoogle = if (fromCaiyun == null) googleGtx(missing) else null
+        val fresh = fromCaiyun ?: fromGoogle ?: emptyMap()
+
+        if (fresh.isNotEmpty()) {
+            // 写回必须在锁内（cached 是共享裸 map）；fresh 的 key 是原句，
+            // 落缓存时换成带版本前缀的内部 key。锁内只做内存写，
+            // 磁盘落盘由 save() 在锁外完成。
+            synchronized(cacheLock) {
+                val cached = load(ctx)
+                for ((orig, zh) in fresh) cached[keyOf(orig)] = zh
+            }
+            save(ctx)
+        }
+        // 最终返回必须先按前缀拼出内部 key 再逐句取值，对外 key 用原句 ——
+        // 旧的 filterKeys { it in lines } 是拿原句去比带前缀的 key，
+        // 加了前缀后会永远返回空 map。
+        return synchronized(cacheLock) {
+            val cached = load(ctx)
+            val out = LinkedHashMap<String, String>()
+            for (line in lines) cached[keyOf(line)]?.let { out[line] = it }
+            out
+        }
+    }
+
+    /**
+     * 彩云小译：一次请求整批；带术语掩码与瞬时错误重试。
+     *
+     * [originals] 与 [masked] 同索引对应：请求发的是掩码句，但缓存与调用方都按原句
+     * 查，所以回填时必须用原句当 key，否则带术语的句子永远命中不到。
+     */
+    private suspend fun caiyun(
+        ctx: Context,
+        masked: List<String>,
+        originals: List<String>,
+        legend: Map<String, String>,
+    ): Map<String, String>? = withContext(Dispatchers.IO) {
+        val token = Prefs.caiyunToken(ctx)
+        for (attempt in 0 until MAX_ATTEMPTS) {
+            var conn: HttpURLConnection? = null
+            try {
+                val body = org.json.JSONObject().apply {
+                    put("source", JSONArray(masked))
+                    put("trans_type", "auto2zh")
+                    put("detect", true)
+                    put("media", "text")
+                }
+                conn = (URL(CAIYUN_ENDPOINT).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = 8_000
+                    readTimeout = 15_000
+                    setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                    setRequestProperty("X-Authorization", "token $token")
+                    doOutput = true
+                }
+                conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+                val code = conn.responseCode
+                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                val text = stream?.use { it.readBytes() }?.toString(Charsets.UTF_8).orEmpty()
+
+                // 永久错误：Token 无效/无权限 —— 重试没意义，直接交兜底
+                if (code == 401 || code == 403) return@withContext null
+                if (code !in 200..299) {
+                    // 瞬时错误（服务端/限流）才退避重试
+                    if ((code in 500..599 || code == 429) && attempt < MAX_ATTEMPTS - 1) {
+                        backoff(attempt)
+                        continue
+                    }
+                    return@withContext null
+                }
+                val obj = org.json.JSONObject(text)
+                if (obj.optInt("rc", -1) != 0) return@withContext null
+                val target = obj.optJSONArray("target") ?: return@withContext null
+                if (target.length() != masked.size) return@withContext null
+                val m = LinkedHashMap<String, String>()
+                for (i in 0 until target.length()) {
+                    val zh = TermMasker.unmask(target.optString(i).trim(), legend)
+                    if (zh.isNotEmpty()) m[originals[i]] = zh
+                }
+                return@withContext m
+            } catch (t: SocketTimeoutException) {
+                if (attempt == MAX_ATTEMPTS - 1) return@withContext null
+                backoff(attempt)
+            } catch (t: IOException) {
+                if (attempt == MAX_ATTEMPTS - 1) return@withContext null
+                backoff(attempt)
+            } catch (t: Throwable) {
+                return@withContext null
+            } finally {
+                conn?.disconnect()
+            }
+        }
+        null
+    }
+
+    /** Google 公开 gtx 端点逐句翻（无 key）。国内超时即失败，由上层降级。 */
+    private suspend fun googleGtx(lines: List<String>): Map<String, String>? =
+        withContext(Dispatchers.IO) {
+            val m = LinkedHashMap<String, String>()
+            for (key in lines) {
+                val url = "$GOOGLE_ENDPOINT?client=gtx&sl=ja&tl=zh-CN&dt=t&q=" +
+                    URLEncoder.encode(key, "UTF-8")
+                for (attempt in 0 until MAX_ATTEMPTS) {
+                    try {
+                        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                            requestMethod = "GET"
+                            connectTimeout = 8_000
+                            readTimeout = 8_000
+                            setRequestProperty("User-Agent", "Mozilla/5.0")
+                        }
+                        val out = conn.inputStream.use { it.readBytes() }.toString(Charsets.UTF_8)
+                        val sb = StringBuilder()
+                        runCatching {
+                            val arr = JSONArray(out)
+                            val sentences = arr.optJSONArray(0)
+                            if (sentences != null) {
+                                for (i in 0 until sentences.length()) {
+                                    sb.append(sentences.optJSONArray(i)?.optString(0).orEmpty())
+                                }
+                            }
+                        }
+                        val zh = sb.toString().trim()
+                        if (zh.isNotEmpty()) m[key] = zh
+                        break
+                    } catch (t: IOException) {
+                        if (attempt == MAX_ATTEMPTS - 1) break
+                        backoff(attempt)
+                    } catch (t: Throwable) {
+                        break
+                    }
+                }
+            }
+            m.takeIf { it.isNotEmpty() }
+        }
+
+    private suspend fun backoff(attempt: Int) {
+        val base = BACKOFF_MS.getOrElse(attempt) { BACKOFF_MS.last() }
+        // ±20% 抖动，避免多任务同时重试撞在一起
+        val jitter = (base * 0.2 * (Math.random() - 0.5)).toLong()
+        delay((base + jitter).coerceAtLeast(0))
+    }
+
+    /** 一页：OCR + 批量翻译。OCR 不可用时返回 null（上层据此提示）。 */
+    suspend fun translatePage(
+        ctx: Context,
+        page: Bitmap,
+        bookKey: String? = null,
+    ): List<Pair<String, String>>? {
+        val (bubbles, zh) = translateBubbles(ctx, page, bookKey) ?: return null
+        return bubbles.map { it.text to (zh[it.text] ?: "") }
+    }
+
+    /**
+     * 一页：OCR + 批量翻译，**返回结构化气泡与译文映射**。
+     *
+     * 覆盖排版需要几何信息，光有 `原文 → 译文` 的字符串对没法排版，
+     * 所以单独暴露这个入口给渲染与后台任务用。
+     *
+     * @return 第一项 = 气泡（含 rect / 竖排标记）；第二项 = 原文 → 译文
+     */
+    suspend fun translateBubbles(
+        ctx: Context,
+        page: Bitmap,
+        bookKey: String? = null,
+    ): Pair<List<Bubble>, Map<String, String>>? {
+        val bubbles = MangaOcr.recognize(ctx, page) ?: return null
+        if (bubbles.isEmpty()) return emptyList<Bubble>() to emptyMap()
+        val texts = bubbles.map { it.text }
+        val got = translateBatch(ctx, texts, bookKey)
+        return bubbles to got
+    }
+}
