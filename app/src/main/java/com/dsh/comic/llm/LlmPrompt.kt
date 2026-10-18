@@ -1,0 +1,166 @@
+package com.dsh.comic.llm
+
+import com.dsh.comic.translate.GlossaryEntry
+
+/**
+ * 本地 LLM 翻译的 **Prompt 组装**（任务卡 T5 的核心）。
+ *
+ * ## 为什么单独一个纯函数对象
+ * 翻译质量的大头在 prompt 措辞；措辞必须能脱离 Android / 模型 / 网络单独单测，
+ * 否则每次调 prompt 都得真机跑模型，迭代成本不可接受。
+ * 所以本文件：纯字符串逻辑，不碰 Context、不碰文件、不碰网络。
+ *
+ * ## 与 TermMasker 的分工（重要）
+ * - [TermMasker.mask] 译前把术语换成 \uE000…\uE001 占位符，返回 legend；
+ * - 本文件把 legend 塞进 prompt，**只是提示模型"这些符号要原样搬运"**；
+ * - 最终还原**仍然由 [TermMasker.unmask] 做**——不能指望小模型守规矩，
+ *   它可能把占位符翻掉、加空格、丢字。unmask 不依赖模型正确，模型输出里
+ *   占位符坏了最多丢一个术语的统一性，不会崩。
+ */
+object LlmPrompt {
+
+    /**
+     * 一次推理需要的全部输入。
+     *
+     * @param system 系统指令（写死中文，见 [SYSTEM_PROMPT]）
+     * @param user   组装好的用户消息（术语表 + 前文窗口 + 待译内容）。
+     *               ★ 相比任务卡示例多出这个字段：任务卡的 Bundle 只有 system/lines/legend，
+     *               但术语表与前文窗口只存在于 [build] 入参里，如果不随 Bundle 一起交给
+     *               推理层，native 侧就得反解或重新拼装，两端容易拼出不同结果——
+     *               所以拼好的最终文本直接随 Bundle 走，`lines`/`legend` 仍保留，
+     *               供实现方做行数校验与后处理（unmask）。
+     * @param lines  掩码后的原文行，顺序与 [user] 末尾的待译段落一一对应
+     * @param legend 占位符 → 锁定译法（来自 TermMasker.mask）
+     */
+    data class Bundle(
+        val system: String,
+        val user: String,
+        val lines: List<String>,
+        val legend: Map<String, String>,
+    )
+
+    /**
+     * 系统指令。措辞可以调，但三条硬要求不能丢：
+     * ① 只输出译文本身；② 占位符原样保留；③ 多行按行一一对应。
+     */
+    private const val SYSTEM_PROMPT =
+        "你是日文漫画对白的翻译器，把输入的日文对白翻译成简体中文。\n" +
+            "要求：\n" +
+            "1. 只输出译文本身。不要解释、不要注释、不要加引号、不要加「译文：」之类的前缀。\n" +
+            "2. 对白要口语化、简短，符合漫画气泡的篇幅；不要润色成书面语。\n" +
+            "3. 文本中形如 \uE000…\uE001（私用区符号夹住内容）的占位符必须原样保留：" +
+            "不要翻译、不要改写、不要在两侧加空格或引号。\n" +
+            "4. 待译内容可能有多行，必须逐行翻译，输出行数与输入行数完全相同，" +
+            "不要合并行、不要拆分行、不要输出行号。"
+
+    // ---------- 段落标记 ----------
+    // 用方括号标题给每个段落起头，模型（和排查时的肉眼）都好认；
+    // parseOutput 不依赖这些标记，只按行拆，所以标记措辞可改。
+    private const val SEC_GLOSSARY = "【术语表】以下译法已锁定，请照此使用："
+    private const val SEC_HISTORY = "【上文】（仅供理解语境，不要翻译、不要复述）："
+    private const val SEC_LEGEND = "【占位符对照】文本中出现的占位符必须原样保留，译文含义如下："
+    private const val SEC_TASK = "【待译】逐行翻译，输出相同行数的简体中文："
+
+    /**
+     * 组装一次翻译的 prompt。
+     *
+     * @param glossary    术语表（可为空）。空表时不输出术语表段落
+     *                    ——空段落既浪费 token 又容易让小模型学着输出标题行。
+     * @param history     前文窗口：最近若干句的「原文→译文」，已格式化成一行一条。
+     *                    为空时不输出上文段落。
+     * @param maskedLines 掩码后的原文（TermMasker.mask 的第一返回值）
+     * @param legend      占位符对照（TermMasker.mask 的第二返回值）
+     */
+    fun build(
+        glossary: List<GlossaryEntry>,
+        history: List<String>,
+        maskedLines: List<String>,
+        legend: Map<String, String>,
+    ): Bundle {
+        val sb = StringBuilder()
+
+        // 1) 术语表：一行一条「日文」→「中文」。只收 ja/zh 都非空的条目——
+        //    与 TermMasker 的口径一致（没填译法的条目本来就不会进 legend）。
+        val usable = glossary.filter { it.ja.isNotBlank() && it.zh.isNotBlank() }
+        if (usable.isNotEmpty()) {
+            sb.append(SEC_GLOSSARY).append('\n')
+            for (e in usable) {
+                sb.append("「").append(e.ja).append("」→「").append(e.zh).append("」").append('\n')
+            }
+        }
+
+        // 2) 前文窗口：翻译是逐句无记忆的，给几句上文能显著改善指代/语气衔接；
+        //    但窗口内容明确标注"不要翻译"，防止小模型把上下文也输出一遍。
+        if (history.isNotEmpty()) {
+            sb.append(SEC_HISTORY).append('\n')
+            for (h in history) {
+                sb.append("上文：").append(h).append('\n')
+            }
+        }
+
+        // 3) 占位符对照：让模型知道这些符号"不是乱码"。还原靠 unmask，不靠它。
+        if (legend.isNotEmpty()) {
+            sb.append(SEC_LEGEND).append('\n')
+            for ((token, zh) in legend) {
+                sb.append(token).append(" → ").append(zh).append('\n')
+            }
+        }
+
+        // 4) 待译内容：每行一条、纯换行分隔（不加行号）——
+        //    行号对输出对齐的帮助很小（输出行号还要 parseOutput 剥掉），
+        //    反而多一种被模型复述出来的噪声；一一对齐主要靠系统指令第 4 条 + 行数校验兜底。
+        sb.append(SEC_TASK).append('\n')
+        for (line in maskedLines) {
+            sb.append(line).append('\n')
+        }
+
+        // 末尾多出的那个换行无伤大雅（模型看到的分隔更清晰），parseOutput 不依赖它。
+        return Bundle(
+            system = SYSTEM_PROMPT,
+            user = sb.toString(),
+            lines = maskedLines,
+            legend = legend,
+        )
+    }
+
+    /**
+     * 把模型输出按行拆回来。
+     *
+     * 行数必须恰好等于 [expected]（与 [Bundle.lines] 一一对应），**不等就返回 null**：
+     * 错位的译文比没有译文更糟——它会被当成正确结果写进缓存，用户看到的是
+     * "每句都翻对了但张冠李戴"的页面。宁可走降级。
+     *
+     * 剥前缀：小模型偏爱输出 `1. xxx` / `- xxx` / `译文：xxx`，即使系统指令禁止。
+     * 这里剥掉常见形式；剥不干净的（比如译文本身以「1.」开头的情况极罕见）
+     * 由行数校验兜底，不会错位。
+     *
+     * 空行会被丢弃：模型常在行间或结尾多吐空行，若按原样计数，正常输出也会被判为行数不符。
+     * 代价是"译文本身是空行"无法表达——对白不会是空的，可接受。
+     */
+    fun parseOutput(raw: String, expected: Int): List<String>? {
+        if (expected <= 0) return null
+        if (raw.isBlank()) return null
+
+        val out = ArrayList<String>(expected)
+        for (line in raw.lines()) {
+            val s = stripPrefix(line.trim())
+            if (s.isEmpty()) continue
+            out += s
+        }
+        if (out.size != expected) return null
+        return out
+    }
+
+    /** 剥掉模型可能加的编号/列表/「译文：」前缀（可能叠加，循环剥到剥不动为止）。 */
+    private fun stripPrefix(s: String): String {
+        var cur = s
+        while (true) {
+            val next = cur
+                .replaceFirst(Regex("^\\d{1,3}\\s*[.、)．：:]\\s*"), "")
+                .replaceFirst(Regex("^[-•*]\\s+"), "")
+                .replaceFirst(Regex("^译文[:：]\\s*"), "")
+            if (next == cur) return cur
+            cur = next.trim()
+        }
+    }
+}

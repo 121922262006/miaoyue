@@ -1,0 +1,160 @@
+package com.dsh.comic.llm
+
+import com.dsh.comic.translate.GlossaryEntry
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * LlmPrompt 的纯 JVM 测试。
+ *
+ * 刻意不依赖 Robolectric / Android 框架：LlmPrompt 是纯字符串逻辑，
+ * 一旦测试需要 Context，就说明实现被污染了——测试本身就是这道防线。
+ * prompt 措辞是翻译质量的第一变量，每次调措辞都跑这组测试，
+ * 保证「术语表 / 占位符 / 行数对应」这三条硬要求没被无意间调丢。
+ */
+class LlmPromptTest {
+
+    private val TOKEN0 = "\uE0000\uE001"   // TermMasker 给第 0 个术语生成的占位符
+
+    // ---------- 1. 空术语表 + 单行 ----------
+
+    @Test
+    fun `空术语表时 prompt 不含术语表段落`() {
+        val b = LlmPrompt.build(
+            glossary = emptyList(),
+            history = emptyList(),
+            maskedLines = listOf("おはよう"),
+            legend = emptyMap(),
+        )
+        assertFalse("不该出现术语表标题", b.user.contains("【术语表】"))
+        // 单行原文必须出现在待译段落里
+        assertTrue(b.user.contains("おはよう"))
+    }
+
+    // ---------- 2. 有术语表 ----------
+
+    @Test
+    fun `术语表条目以日文到中文的形式全部出现在 prompt 里`() {
+        val glossary = listOf(
+            GlossaryEntry(ja = "ナルト", zh = "鸣人"),
+            GlossaryEntry(ja = "うちはイタチ", zh = "宇智波鼬"),
+        )
+        val b = LlmPrompt.build(glossary, emptyList(), listOf("おはよう"), emptyMap())
+        assertTrue(b.user.contains("「ナルト」→「鸣人」"))
+        assertTrue(b.user.contains("「うちはイタチ」→「宇智波鼬」"))
+    }
+
+    // ---------- 3. 占位符原样保留 ----------
+
+    @Test
+    fun `掩码行里的占位符在 prompt 中原样保留`() {
+        val token = TOKEN0
+        val legend = mapOf(token to "鸣人")
+        val b = LlmPrompt.build(
+            glossary = emptyList(),
+            history = emptyList(),
+            maskedLines = listOf("${token}が来る"),
+            legend = legend,
+        )
+        // 待译行里必须原样出现占位符（不能被吞、被转义、被加空格）
+        assertTrue(b.user.contains("${token}が来る"))
+        // 对照段里也要出现「占位符 → 锁定译法」，提示模型原样搬运
+        assertTrue(b.user.contains(token))
+        assertTrue(b.user.contains("鸣人"))
+        // 系统指令里要有"占位符必须原样保留"的硬要求
+        assertTrue(b.system.contains("原样保留"))
+    }
+
+    // ---------- 4. parseOutput 剥编号前缀 ----------
+
+    @Test
+    fun `parseOutput 能剥掉编号前缀`() {
+        val got = LlmPrompt.parseOutput(
+            "1. 早上好\n2. 你要去哪\n3. 别这样",
+            expected = 3,
+        )
+        assertEquals(listOf("早上好", "你要去哪", "别这样"), got)
+    }
+
+    @Test
+    fun `parseOutput 能剥掉列表符与译文前缀`() {
+        val got = LlmPrompt.parseOutput(
+            "- 早上好\n译文：你要去哪",
+            expected = 2,
+        )
+        assertEquals(listOf("早上好", "你要去哪"), got)
+    }
+
+    @Test
+    fun `parseOutput 忽略行间与结尾的空行`() {
+        val got = LlmPrompt.parseOutput("早上好\n\n\n你要去哪\n\n", expected = 2)
+        assertEquals(listOf("早上好", "你要去哪"), got)
+    }
+
+    // ---------- 5. 行数不匹配 ----------
+
+    @Test
+    fun `parseOutput 行数不符时返回 null`() {
+        // 少一行：模型合并了行 —— 错位输出比没有输出更糟，必须 null 让上层降级
+        assertNull(LlmPrompt.parseOutput("早上好\n你要去哪", expected = 3))
+        // 多一行：模型自作说明
+        assertNull(LlmPrompt.parseOutput("早上好\n你要去哪\n以上是译文", expected = 2))
+        // 空输出
+        assertNull(LlmPrompt.parseOutput("", expected = 1))
+        assertNull(LlmPrompt.parseOutput("   \n\n", expected = 1))
+        // 非法 expected
+        assertNull(LlmPrompt.parseOutput("早上好", expected = 0))
+    }
+
+    // ---------- 6. 前文窗口 ----------
+
+    @Test
+    fun `前文为空时不产生上文段落`() {
+        val b = LlmPrompt.build(
+            glossary = emptyList(),
+            history = emptyList(),
+            maskedLines = listOf("おはよう"),
+            legend = emptyMap(),
+        )
+        assertFalse("不该出现上文标题", b.user.contains("【上文】"))
+        assertFalse("不该出现上文：前缀", b.user.contains("上文："))
+    }
+
+    @Test
+    fun `有前文时逐条带上文前缀出现`() {
+        val b = LlmPrompt.build(
+            glossary = emptyList(),
+            history = listOf("肚子饿了→肚子饿了", "去吃饭吧→去吃饭吧"),
+            maskedLines = listOf("おはよう"),
+            legend = emptyMap(),
+        )
+        assertTrue(b.user.contains("上文：肚子饿了→肚子饿了"))
+        assertTrue(b.user.contains("上文：去吃饭吧→去吃饭吧"))
+        // 上文在待译段落之前（组装顺序：术语表 → 上文 → 待译）
+        val atHistory = b.user.indexOf("上文：")
+        val atTask = b.user.indexOf("【待译】")
+        assertTrue(atHistory in 0 until atTask)
+    }
+
+    // ---------- 结构一致性 ----------
+
+    @Test
+    fun `Bundle 携带的 lines 与 legend 原样透传`() {
+        val legend = mapOf(TOKEN0 to "鸣人")
+        val b = LlmPrompt.build(
+            glossary = emptyList(),
+            history = emptyList(),
+            maskedLines = listOf("${TOKEN0}が来る", "おはよう"),
+            legend = legend,
+        )
+        assertEquals(listOf("${TOKEN0}が来る", "おはよう"), b.lines)
+        assertEquals(legend, b.legend)
+        // 系统指令必须覆盖三条硬要求：只输出译文 / 保留占位符 / 行数一一对应
+        assertTrue(b.system.contains("只输出译文"))
+        assertTrue(b.system.contains("\uE000"))
+        assertTrue(b.system.contains("行数"))
+    }
+}
