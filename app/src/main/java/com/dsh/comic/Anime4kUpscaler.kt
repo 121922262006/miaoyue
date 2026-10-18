@@ -18,11 +18,11 @@ import android.graphics.Bitmap
  * 18 KB 的 Anime4K CNN **26.57 dB**，反超 8 MB 的 Swin2SR transformer（24.96 dB）**1.6 dB**，
  * 且 GPU 实时。**专用性 > 参数量**。
  *
- * ## 两档：M（更清晰）与 S（更省显存）
+ * ## 三档：UL（最清晰）/ M（更清晰）/ S（更省显存）
  * 同一张图 2× 放大，**M 档 27.84 dB vs S 档 26.57 dB（+1.27 dB）**，代价只是多 19 KB 着色器；
  * 但它多一层卷积、且**稠密层要同时读 7 张中间纹理** —— 峰值显存约 68 字节/源像素，
  * 是大页面上跑不动的那一档。所以：
- * - **装得下就用 M，装不下就用 S**（[Anime4kPlan.pick] + [SuperRes.gpuTextureBudget]）；
+ * - **装得下就用 UL，退而 M，再退 S**（[Anime4kPlan.pick] + [SuperRes.gpuTextureBudget]）；
  * - 一个都不装不下也照样跑 S：那是加 M 之前的既有行为，不能因为新档位反而变差。
  *
  * ## 失败即回落
@@ -33,8 +33,19 @@ object Anime4kUpscaler {
     /**
      * 档位表：**按清晰度从高到低**（[Anime4kPlan.pick] 依赖这个顺序）。
      * 都是 MIT 许可，见同目录 `LICENSE.txt`。
+     *
+     * **UL 于 2026-10-18 加入并置于首档**（Anime4K v4.x 的「大」档：25 层卷积，末层卷积
+     * 直接渲染到 2× 网格，不再是 v3.2 的 Depth-to-Space）。真实 8 张 640px 页 ×2 对照
+     * （`tools/enhance_real_eval.py`，指标 = 边缘能量 / 平坦区噪声σ / OCR 置信）：
+     * M 为 29.33 / 0.80 / 0.239，UL 为 29.56 / **0.62** / **0.274**；合成线稿上 UL 27.93 dB
+     * 也胜过 M 的 27.17 dB —— **对我们的每一项测量都严格不劣**，故直接取代 M 成为首档，
+     * M 仅作为装不下 UL 时的退档保留。
+     *
+     * （同批实验里的 GAN 档在**干净源**上更强，但会把**退化源**的噪声放大到比双三次还差
+     *  —— 它需要一个「源是否退化」的判定，故暂未纳入。）
      */
     private val TIERS = listOf(
+        "UL" to "anime4k/Anime4K_Upscale_CNN_x2_UL.glsl",
         "M" to "anime4k/Anime4K_Upscale_CNN_x2_M.glsl",
         "S" to "anime4k/Anime4K_Upscale_CNN_x2_S.glsl",
     )
