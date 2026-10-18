@@ -26,6 +26,10 @@ import com.dsh.comic.translate.Bubble
 import com.dsh.comic.translate.BubbleRenderer
 import com.dsh.comic.translate.TranslateStore
 import com.google.android.material.button.MaterialButton
+import com.dsh.comic.tasks.TaskStatus
+import com.dsh.comic.tasks.TranslateRunner
+import com.dsh.comic.tasks.TranslateTask
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -71,6 +75,9 @@ class ReaderActivity : AppCompatActivity() {
     private lateinit var btnBookmark: MaterialButton
     private lateinit var btnTranslate: MaterialButton
     private lateinit var loading: View
+
+    /** 整章翻译的协程；非 null 表示有任务在跑（防重复触发）。 */
+    private var chapterJob: Job? = null
 
     private var session: ComicSession? = null
     private var loader: PageLoader? = null
@@ -309,6 +316,12 @@ class ReaderActivity : AppCompatActivity() {
         btnTranslate = findViewById(R.id.btn_translate)
         btnTranslate.visibility = if (MangaOcr.available()) android.view.View.VISIBLE else android.view.View.GONE
         btnTranslate.setOnClickListener { translateCurrentPage() }
+        // 长按「翻译本页」= 翻译整章。工具栏已经排满，不再加第九个按钮；
+        // 一页页手点是当前最痛的体验（整章几十页，每页 3~6 秒）。
+        btnTranslate.setOnLongClickListener {
+            confirmTranslateChapter()
+            true
+        }
         // 手指一碰就暂停（"手势暂停"）：用户随时接管，重新点「自动」继续
         vscroll.setOnTouchListener { _, e ->
             if (e.actionMasked == android.view.MotionEvent.ACTION_DOWN) {
@@ -1013,6 +1026,115 @@ class ReaderActivity : AppCompatActivity() {
                 // 兜底：任何一步抛异常都不能让 loading 遮罩卡死在屏幕上
                 runCatching { dlg.dismiss() }
                 Feedback.err(this@ReaderActivity, "翻译失败（${e.message ?: "未知原因"}）", 30)
+            }
+        }
+    }
+
+    /**
+     * 「翻译整章」：从当前页开始往后翻完本章。
+     *
+     * 入口是长按「翻译本页」—— 工具栏已经排满 8 个按钮，加不下第九个。
+     * 断点由 [TranslateRunner] 自己落盘（每页原子写 task.json），中途退出再进来能续。
+     */
+    private fun confirmTranslateChapter() {
+        if (chapterJob != null) {
+            Feedback.ok(this, "已有翻译任务在跑", 24)
+            return
+        }
+        val pages = chapterPagesOf()
+        if (pages <= 0) return
+        val l = chapterLoaders[currentChapter] ?: loader
+        if (l == null) return
+        val storeKey = chapterKeyOf() ?: return
+        val bookKey = bookKeyOf()
+        val start = current
+        val rest = pages - start
+        if (rest <= 0) return
+        android.app.AlertDialog.Builder(this)
+            .setTitle("翻译整章")
+            .setMessage(
+                "从第 ${start + 1} 页翻到第 $pages 页，共 $rest 页。\n" +
+                    "每页约 3~6 秒，可随时取消；中途退出后再长按会从断点继续。"
+            )
+            .setPositiveButton("开始") { _, _ ->
+                startChapterTranslate(l, storeKey, bookKey, start, pages - 1)
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    /**
+     * 跑整章翻译。
+     *
+     * 进度框自己建而不用 [Feedback.loading]：后者是全屏遮罩且吃掉点击，
+     * 而整章可能跑几分钟，用户必须能取消。
+     */
+    private fun startChapterTranslate(
+        l: PageLoader,
+        storeKey: String,
+        bookKey: String?,
+        start: Int,
+        end: Int,
+    ) {
+        val task = TranslateTask(
+            id = "ch_${System.currentTimeMillis()}",
+            bookKey = storeKey,
+            start = start,
+            end = end,
+        )
+        val runner = TranslateRunner(this, l, storeKey, bookKey)
+        val tv = TextView(this).apply {
+            setPadding(
+                UiKit.dp(this@ReaderActivity, 20), UiKit.dp(this@ReaderActivity, 12),
+                UiKit.dp(this@ReaderActivity, 20), UiKit.dp(this@ReaderActivity, 4)
+            )
+            text = "准备中…"
+        }
+        val dlg = android.app.AlertDialog.Builder(this)
+            .setTitle("翻译整章")
+            .setView(tv)
+            // 点击行为在 onShow 里接管：默认的 negative 会直接把对话框关掉，
+            // 但任务还在跑，关掉框就没地方看进度、也没地方再点取消
+            .setNegativeButton("取消", null)
+            .setCancelable(false)
+            .create()
+        dlg.setOnShowListener {
+            dlg.getButton(android.app.AlertDialog.BUTTON_NEGATIVE).setOnClickListener {
+                runner.cancel()
+                tv.text = "正在停止…（当前页处理完就停）"
+            }
+        }
+        dlg.show()
+
+        chapterJob = lifecycleScope.launch {
+            try {
+                // listener 在 IO 线程回调，UI 更新必须切主线程
+                val done = runner.run(task) { t ->
+                    runOnUiThread {
+                        tv.text = "已完成 ${t.processed}/${t.total}\n" +
+                            "成功 ${t.done} · 跳过 ${t.skipped} · 失败 ${t.failed}"
+                    }
+                }
+                dlg.dismiss()
+                if (done.status == TaskStatus.CANCELLED) {
+                    Feedback.ok(
+                        this@ReaderActivity,
+                        "已停止：完成 ${done.done} 页，下次长按可从断点继续", 30
+                    )
+                } else {
+                    Feedback.ok(
+                        this@ReaderActivity,
+                        "整章翻译完成：成功 ${done.done} · 跳过 ${done.skipped} · 失败 ${done.failed}", 30
+                    )
+                }
+            } catch (e: CancellationException) {
+                dlg.dismiss()
+                throw e
+            } catch (e: Exception) {
+                dlg.dismiss()
+                Feedback.err(this@ReaderActivity, "整章翻译中断：${e.message ?: "未知原因"}", 30)
+            } finally {
+                chapterJob = null
             }
         }
     }
