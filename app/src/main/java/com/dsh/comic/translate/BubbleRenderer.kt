@@ -34,8 +34,15 @@ object BubbleRenderer {
     /** 最大字号相对页面短边的比例。 */
     private const val MAX_FONT_RATIO = 0.075f
 
-    /** 擦除阈值：低于底色的这个比例就视为墨迹。 */
-    private const val INK_RATIO = 0.72f
+    /**
+     * 擦除阈值：低于底色的这个比例就视为墨迹。
+     *
+     * 从 0.72 提到 0.85 —— 0.72 只擦掉了墨迹主体，**抗锯齿边缘**（文字与背景的混合像素，
+     * 亮度约在底色的 0.75~0.9）留在原处，白气泡上能看见日文浅灰残影（真机实测）。
+     * 提到 0.85 能把边缘一并吃掉。代价是极浅的网点可能被一起抹掉，但气泡内部
+     * 基本是纯底色 + 文字，网点主要在气泡外的背景上，不受影响。
+     */
+    private const val INK_RATIO = 0.85f
 
     /**
      * 渲染一页。
@@ -296,11 +303,34 @@ object BubbleRenderer {
         }
     }
 
-    /** 竖排切列：每列最多 [perCol] 个字（由框高除字号得出），换行符强制换列。 */
+    /**
+     * 竖排切列：每列最多 [perCol] 个字（由框高除字号得出），换行符强制换列。
+     *
+     * 带**禁则**处理：句号、逗号、问号等不能出现在列首（中文竖排的硬规矩）。
+     * 做法是把落在列首的标点拉回上一列末尾，允许该列略微超出一个字 ——
+     * 宁可挤一点，也不要让「。」孤零零站在最上面（真机实测过这个错位）。
+     */
     private fun verticalColumns(text: String, perCol: Int): List<String> {
         val n = max(1, perCol)
-        return text.split('\n').flatMap { seg ->
-            if (seg.isEmpty()) listOf("") else seg.chunked(n)
+        val out = ArrayList<String>()
+        for (seg in text.split('\n')) {
+            if (seg.isEmpty()) {
+                out += ""
+                continue
+            }
+            var i = 0
+            while (i < seg.length) {
+                var end = minOf(i + n, seg.length)
+                // 列尾后紧跟的标点一并拉进本列，避免它成为下一列的开头
+                while (end < seg.length && isNoColumnStart(seg[end])) end++
+                out += seg.substring(i, end)
+                i = end
+            }
         }
+        return out
     }
+
+    /** 不能出现在竖排列首的标点。 */
+    private fun isNoColumnStart(c: Char): Boolean =
+        c in "。、，．！？：；）〕】》」』”’·…—ー"
 }

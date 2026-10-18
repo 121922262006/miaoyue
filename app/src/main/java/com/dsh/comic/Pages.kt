@@ -314,30 +314,49 @@ object Pages {
                 .setNegativeButton(android.R.string.cancel, null)
                 .show()
         })
-        // 术语表入口：设置页没有「当前书」概念，列出已有表让用户挑（文件名=sanitize 后的 bookKey）
+        // 术语表入口：设置页没有「当前书」概念，弹列表让用户挑。
+        // 不能只列「已存在的术语表文件」——那样第一条永远建不出来（目录是空的就进不去，
+        // 进不去就建不了，死循环）。所以改为以**书库里的书**为主，已有的打个勾。
         box.addView(UiKit.rowChevron(a, R.drawable.ic_info, "术语表",
             "管理全书译法的固定用词") {
-            val dir = java.io.File(a.filesDir, "glossary")
-            val keys = runCatching {
-                dir.listFiles { f -> f.isFile && f.name.endsWith(".json") }
+            val existing = runCatching {
+                java.io.File(a.filesDir, "glossary")
+                    .listFiles { f -> f.isFile && f.name.endsWith(".json") }
                     ?.map { it.name.removeSuffix(".json") }
-                    ?.sorted()
                     .orEmpty()
+            }.getOrDefault(emptyList()).toSet()
+            // 书库索引里每本书的 key = originUri 的 lastPathSegment（与 Comic.key 同口径）
+            val books = runCatching {
+                val f = java.io.File(a.filesDir, "comics/index.json")
+                if (!f.exists()) return@runCatching emptyList<Pair<String, String>>()
+                val arr = org.json.JSONArray(f.readText())
+                (0 until arr.length()).mapNotNull { i ->
+                    val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                    val title = o.optString("title").ifBlank { "未命名" }
+                    val uri = o.optString("originUri")
+                    val key = android.net.Uri.parse(uri).lastPathSegment ?: return@mapNotNull null
+                    title to key
+                }
             }.getOrDefault(emptyList())
-            if (keys.isEmpty()) {
+            val items = ArrayList<Pair<String, String>>()
+            books.forEach { (t, k) -> items += (if (k in existing) "✓ $t" else t) to k }
+            // 有术语表但书已不在书库里的，也列出来，否则用户看不到它
+            existing.filter { k -> books.none { it.second == k } }
+                .forEach { items += "✓ $it" to it }
+            if (items.isEmpty()) {
                 androidx.appcompat.app.AlertDialog.Builder(a)
                     .setTitle("术语表")
-                    .setMessage("还没有任何书的术语表，先在阅读器里翻译几页")
+                    .setMessage("书库是空的。先导入一本书，翻译几页之后再回来。")
                     .setPositiveButton(android.R.string.ok, null)
                     .show()
             } else {
                 androidx.appcompat.app.AlertDialog.Builder(a)
                     .setTitle("选择要管理术语表的书")
-                    .setItems(keys.toTypedArray()) { _, which ->
+                    .setItems(items.map { it.first }.toTypedArray()) { _, which ->
                         a.startActivity(
                             android.content.Intent(a, GlossaryActivity::class.java)
-                                .putExtra(GlossaryActivity.EXTRA_BOOK_KEY, keys[which])
-                                .putExtra(GlossaryActivity.EXTRA_BOOK_TITLE, keys[which])
+                                .putExtra(GlossaryActivity.EXTRA_BOOK_KEY, items[which].second)
+                                .putExtra(GlossaryActivity.EXTRA_BOOK_TITLE, items[which].first.removePrefix("✓ "))
                         )
                     }
                     .setNegativeButton(android.R.string.cancel, null)

@@ -66,9 +66,15 @@ object GlossaryStore {
     }
 
     @Synchronized
-    fun save(ctx: android.content.Context, bookKey: String, entries: List<GlossaryEntry>) {
+    /**
+     * 写入术语表。
+     *
+     * @return 是否真的写成功。**必须回传**：原先内部 `runCatching` 吞掉所有异常且返回
+     *         Unit，调用方无从判断，写盘失败也会提示「已保存」（真机审查发现）。
+     */
+    fun save(ctx: android.content.Context, bookKey: String, entries: List<GlossaryEntry>): Boolean {
         val f = file(ctx, bookKey)
-        runCatching {
+        return runCatching {
             f.parentFile?.mkdirs()
             // 先备份上一版：自动抽取有误时用户手改的译法还能找回
             if (f.exists()) {
@@ -89,7 +95,8 @@ object GlossaryStore {
                 put(K_ENTRIES, arr)
             }
             AtomicWrite.write(f, obj.toString())
-        }
+            true
+        }.getOrDefault(false)
     }
 
     /** 术语表迁移（目前只有 v1；留作后续字段演进的挂载点）。 */

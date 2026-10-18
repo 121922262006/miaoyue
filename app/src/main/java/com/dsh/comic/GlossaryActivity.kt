@@ -180,7 +180,11 @@ class GlossaryActivity : AppCompatActivity() {
             addTextChangedListener(object : TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
                 override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
-                override fun afterTextChanged(s: Editable?) { dirty = true }
+                override fun afterTextChanged(s: Editable?) {
+                    dirty = true
+                    // 保存后继续编辑时，saved 必须失效，否则返回键会直接退出不弹确认
+                    saved = false
+                }
             })
         }
 
@@ -236,15 +240,19 @@ class GlossaryActivity : AppCompatActivity() {
     private fun doSave() {
         val entries = collectValidEntries()
         lifecycleScope.launch {
-            withContext(Dispatchers.IO) {
+            // save() 返回是否真写成功 —— 它内部 runCatching 过，异常不会抛到这里
+            val ok = withContext(Dispatchers.IO) {
                 runCatching { GlossaryStore.save(this@GlossaryActivity, bookKey, entries) }
-            }.onSuccess {
+                    .getOrDefault(false)
+            }
+            if (ok) {
                 saved = true
                 dirty = false
                 Feedback.ok(this@GlossaryActivity, "术语表已保存（${entries.size} 条）")
                 finish()
-            }.onFailure {
-                Feedback.err(this@GlossaryActivity, "保存失败：${it.message ?: "未知错误"}")
+            } else {
+                // 写盘失败必须让用户知道，不能提示「已保存」然后什么都没写进去
+                Feedback.err(this@GlossaryActivity, "保存失败：术语表文件写入出错")
             }
         }
     }

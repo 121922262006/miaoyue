@@ -402,12 +402,46 @@ object PageTranslator {
     }
 
     /**
-     * 彩云小译：一次请求整批；带术语掩码与瞬时错误重试。
+     * 单次请求的句子上限。
+     *
+     * 彩云的 `target` 数组长度上限没有公开文档。一页气泡通常只有几条，但长页/双页
+     * 可能几十条 —— 一旦被服务端截断，`target.length != masked.size` 会让**整批**
+     * 判失败，而国内 gtx 兜底本来就不通，等于这一页全空。保守按 20 条分批。
+     */
+    private const val MAX_BATCH = 20
+
+    /**
+     * 彩云小译：带术语掩码与瞬时错误重试；超过 [MAX_BATCH] 时自动分批。
+     */
+    private suspend fun caiyun(
+        ctx: Context,
+        masked: List<String>,
+        originals: List<String>,
+        legend: Map<String, String>,
+    ): Map<String, String>? = withContext(Dispatchers.IO) {
+        if (masked.size <= MAX_BATCH) {
+            return@withContext caiyunOnce(ctx, masked, originals, legend)
+        }
+        val out = LinkedHashMap<String, String>()
+        var i = 0
+        while (i < masked.size) {
+            val end = minOf(i + MAX_BATCH, masked.size)
+            // 任一批失败就整批放弃交给兜底：只落一半译文会让缓存状态前后不一致
+            val part = caiyunOnce(ctx, masked.subList(i, end), originals.subList(i, end), legend)
+                ?: return@withContext null
+            out.putAll(part)
+            i = end
+        }
+        out
+    }
+
+    /**
+     * 单批请求（原 caiyun 主体）。
      *
      * [originals] 与 [masked] 同索引对应：请求发的是掩码句，但缓存与调用方都按原句
      * 查，所以回填时必须用原句当 key，否则带术语的句子永远命中不到。
      */
-    private suspend fun caiyun(
+    private suspend fun caiyunOnce(
         ctx: Context,
         masked: List<String>,
         originals: List<String>,
