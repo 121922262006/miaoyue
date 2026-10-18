@@ -30,6 +30,7 @@ class LibraryActivity : AppCompatActivity() {
         private const val FILTER_ALL = 0
         private const val FILTER_RECENT = 1
         private const val FILTER_UNREAD = 2
+        private const val FILTER_PRIVATE = 3
 
         /** 多选模式：无 / 来源 / 漫画 */
         const val MODE_NONE = 0
@@ -390,6 +391,21 @@ class LibraryActivity : AppCompatActivity() {
         findViewById<View>(R.id.tab_all).setOnClickListener { setShelfTab(FILTER_ALL) }
         findViewById<View>(R.id.tab_recent).setOnClickListener { setShelfTab(FILTER_RECENT) }
         findViewById<View>(R.id.tab_unread).setOnClickListener { setShelfTab(FILTER_UNREAD) }
+        // 「私密」入口挂在标签行（头图下方、吸顶固定）：未解锁先要 PIN，解锁后只看私密书
+        findViewById<View>(R.id.tab_private).setOnClickListener {
+            if (PrivateShelfLock.isUnlocked()) {
+                setShelfTab(FILTER_PRIVATE)
+            } else if (!PrivateShelfLock.isConfigured(this)) {
+                Feedback.warn(this, "先到「设置 → 私密库」设置 PIN", 78)
+            } else {
+                requestPin("解锁私密库") { pin ->
+                    if (PrivateShelfLock.verifyAndUnlock(this, pin)) {
+                        setShelfTab(FILTER_PRIVATE)
+                        Feedback.ok(this, "私密库已解锁", 78)
+                    } else Feedback.err(this, "PIN 不正确", 78)
+                }
+            }
+        }
         setupShelfFilter()
 
         navItems = listOf(
@@ -551,7 +567,7 @@ class LibraryActivity : AppCompatActivity() {
         val changed = tab != t
         tab = t
         val isShelf = t == TAB_SHELF
-        // 大黑头图只在第一个页面（书架）显示
+        // 大黑头图只在第一个页面（书架）显示（滚动联动交给 CoordinatorLayout，平滑无抖）
         findViewById<View>(R.id.header).visibility = if (isShelf) View.VISIBLE else View.GONE
         pageShelf.visibility = if (isShelf) View.VISIBLE else View.GONE
         pageScroll.visibility = if (isShelf) View.GONE else View.VISIBLE
@@ -591,6 +607,9 @@ class LibraryActivity : AppCompatActivity() {
     }
 
     /** 供 Pages 调用 */
+    /** 供发现页过滤「已在书架的书」。 */
+    fun shelfTitles(): Set<String> = all.map { it.title }.toHashSet()
+
     fun refreshShelf() {
         rebuildCollectionRow()
         rebuildSearchChips()
@@ -1875,8 +1894,8 @@ class LibraryActivity : AppCompatActivity() {
         }
     }
     private fun setShelfTab(t: Int) {        shelfTab = t
-        val texts = intArrayOf(R.id.tab_all_text, R.id.tab_recent_text, R.id.tab_unread_text)
-        val inds = intArrayOf(R.id.ind_all, R.id.ind_recent, R.id.ind_unread)
+        val texts = intArrayOf(R.id.tab_all_text, R.id.tab_recent_text, R.id.tab_unread_text, R.id.tab_private_text)
+        val inds = intArrayOf(R.id.ind_all, R.id.ind_recent, R.id.ind_unread, R.id.ind_private)
         for (i in texts.indices) {
             // 颜色必须走资源，否则暗黑模式下选中项会变成"深色文字压深色背景"
             findViewById<TextView>(texts[i]).setTextColor(
@@ -1932,6 +1951,7 @@ class LibraryActivity : AppCompatActivity() {
             when (shelfTab) {
                 FILTER_RECENT -> Prefs.openedAt(this, c.key) > 0
                 FILTER_UNREAD -> Prefs.lastPage(this, c.key) == 0
+                FILTER_PRIVATE -> ShelfMeta.isPrivate(this, c.key)
                 else -> true
             }
         }.sortedWith { a, b ->
@@ -1951,6 +1971,7 @@ class LibraryActivity : AppCompatActivity() {
                 shelfCollection.isNotEmpty() -> shelfCollection
                 shelfTab == FILTER_RECENT -> "最近"
                 shelfTab == FILTER_UNREAD -> "未读"
+                shelfTab == FILTER_PRIVATE -> "私密"
                 else -> "全部"
             }
             subtitle.text = "$label ${list.size} 本 / 共 ${shelfTotalVisible()} 本"

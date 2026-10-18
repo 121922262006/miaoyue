@@ -144,7 +144,12 @@ class OnlineActivity : AppCompatActivity() {
         val bjson = intent.getStringExtra(OnlineIntent.EXTRA_BOOK_JSON)
         val src = sid?.let { id -> SourceStore.list(this).find { it.id == id } }
         val book = bjson?.let { Json.decodeMap(it)?.let(Book::fromJson) }
-        if (src != null && book != null) openBook(src, book) else showSources()
+        when {
+            src != null && book != null -> openBook(src, book)
+            // 只带了 sourceId（发现页「常用书源」点进来）：直接进该源的发现浏览
+            src != null -> openExplore(src)
+            else -> showSources()
+        }
     }
 
     /**
@@ -1075,6 +1080,32 @@ class OnlineActivity : AppCompatActivity() {
         emptyBox.visibility = View.GONE
     }
 
+    /**
+     * 「删除特定章节」：只删这一章的离线副本（每章是一条独立 Entry，用 origin 定位）。
+     * 既不是整书删除，也不是删单页。删完重建详情行，「已缓存」标记与计数随之更新。
+     */
+    private fun confirmDeleteChapter(s: ComicSource, c: Chapter) {
+        val origin = SourceEngine.originOf(s, c.url)
+        if (origin !in cachedOrigins) return
+        val title = c.title.ifEmpty { "第 ? 话" }
+        AlertDialog.Builder(this)
+            .setTitle("删除这一章的缓存？")
+            .setMessage("将删除「$title」的离线副本（只删这一章）。\n\n原漫画/书源不受影响，之后可重新下载。")
+            .setPositiveButton("删除") { _, _ ->
+                val freed = ComicCache.removeByOrigin(this, origin)
+                if (freed > 0) {
+                    val b = detailBook
+                    val chs = detailChapters
+                    if (b != null && chs.isNotEmpty()) renderDetail(s, b, chs)
+                    Feedback.ok(this, "已删除「$title」缓存，释放 ${ComicCompress.mb(freed)}", 20)
+                } else {
+                    Feedback.warn(this, "没找到「$title」的离线副本", 20)
+                }
+            }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
     // ================= 批量下载 =================
 
     /**
@@ -1433,10 +1464,14 @@ class OnlineActivity : AppCompatActivity() {
                     val bits = listOfNotNull(
                         r.c.time.takeIf { it.isNotEmpty() },
                         r.c.group.takeIf { it.isNotEmpty() },
-                        "已缓存".takeIf { done },
+                        "已缓存（长按删）".takeIf { done },
                     )
                     h.sub.text = if (bits.isEmpty()) "点击抓取这一章" else bits.joinToString(" · ")
                     h.itemView.setOnClickListener { openChapter(r.s, r.b, r.c) }
+                    // 已缓存章节：长按删除该章的离线副本（只删这一章，不影响其它章/整本）
+                    h.itemView.setOnLongClickListener {
+                        if (done) { confirmDeleteChapter(r.s, r.c); true } else false
+                    }
                 }
                 is Row.Tools -> {
                     val h = holder as ToolsVH
@@ -1499,7 +1534,7 @@ class OnlineActivity : AppCompatActivity() {
                 is Row.Entry -> {
                     val h = holder as EntryVH
                     h.title.text = r.label
-                    h.sub.text = r.url
+                    h.sub.text = "点开浏览"
                     h.itemView.setOnClickListener {
                         loadExplore(r.s, r.label to r.url, page = 1, append = false)
                     }

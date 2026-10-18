@@ -1,5 +1,7 @@
 package com.dsh.comic
 
+import android.app.Dialog
+import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
@@ -20,6 +22,9 @@ import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import androidx.viewpager2.widget.ViewPager2
+import com.dsh.comic.translate.Bubble
+import com.dsh.comic.translate.BubbleRenderer
+import com.dsh.comic.translate.TranslateStore
 import com.google.android.material.button.MaterialButton
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -64,6 +69,7 @@ class ReaderActivity : AppCompatActivity() {
     private lateinit var btnSettings: MaterialButton
     private lateinit var btnAuto: MaterialButton
     private lateinit var btnBookmark: MaterialButton
+    private lateinit var btnTranslate: MaterialButton
     private lateinit var loading: View
 
     private var session: ComicSession? = null
@@ -297,6 +303,12 @@ class ReaderActivity : AppCompatActivity() {
         btnAuto.setOnClickListener { toggleAutoScroll() }
         // 书签快捷按钮：一键加/取消本页书签（原来只能长按页面，太隐蔽）
         btnBookmark.setOnClickListener { toggleCurrentBookmark() }
+        // 生肉翻译：认这一页的日文并给译文对照。
+        // OCR 引擎没接上时**整个按钮隐藏**（见 MangaOcr 注释）：留一个点了就报错的
+        // 入口，比没有入口更糟。
+        btnTranslate = findViewById(R.id.btn_translate)
+        btnTranslate.visibility = if (MangaOcr.available()) android.view.View.VISIBLE else android.view.View.GONE
+        btnTranslate.setOnClickListener { translateCurrentPage() }
         // 手指一碰就暂停（"手势暂停"）：用户随时接管，重新点「自动」继续
         vscroll.setOnTouchListener { _, e ->
             if (e.actionMasked == android.view.MotionEvent.ACTION_DOWN) {
@@ -937,6 +949,184 @@ class ReaderActivity : AppCompatActivity() {
             if (nowBookmarked) "已收藏第 ${current + 1} 页" else "已取消第 ${current + 1} 页书签",
             26
         )
+    }
+
+    /**
+     * 「翻译本页」：OCR 这一页的日文 → 逐句译中文 → 覆盖渲染回气泡 → 全屏预览。
+     *
+     * 重活全在 IO 线程（OCR 一页几秒、翻译要联网），主线程只负责弹窗；
+     * 渲染图与文本经 [TranslateStore] 落盘，跨章 key 用章级、术语表 key 用书级。
+     */
+    private fun translateCurrentPage() {
+        val s = session ?: return
+        if (s.pageCount <= 0) return
+        lifecycleScope.launch {
+            val dlg = Feedback.loading(this@ReaderActivity, "正在识别这一页的文字…")
+            try {
+                // 跨章滚动后 loader 仍指向开书那一章，必须按「视口所在章」取图，取不到再退回旧入口
+                val bmp = withContext(Dispatchers.IO) {
+                    runCatching {
+                        chapterLoaders[currentChapter]?.get(current) ?: loader?.get(current)
+                    }.getOrNull()
+                }
+                if (bmp == null) {
+                    dlg.dismiss()
+                    Feedback.err(this@ReaderActivity, "这一页没能读出来", 26)
+                    return@launch
+                }
+                // 两个 key 分开用：术语表查书级（全书译法统一），落盘用章级
+                // （TranslateStore 的 index 是章内页号，书级 key 会让不同章的同页号互相覆盖）
+                val bookKey = bookKeyOf()
+                val chapterKey = chapterKeyOf()
+                if (bookKey == null || chapterKey == null) {
+                    // 连 key 都取不到说明状态异常，按项目风格静默跳过，不打扰用户
+                    dlg.dismiss()
+                    return@launch
+                }
+                val res = withContext(Dispatchers.IO) {
+                    PageTranslator.translateBubbles(this@ReaderActivity, bmp, bookKey)
+                }
+                if (res == null) {
+                    dlg.dismiss()
+                    Feedback.err(
+                        this@ReaderActivity,
+                        "识别失败（${MangaOcr.lastError() ?: "未知原因"}）", 30
+                    )
+                    return@launch
+                }
+                val (bubbles, zh) = res
+                if (bubbles.isEmpty()) {
+                    dlg.dismiss()
+                    Feedback.ok(this@ReaderActivity, "这一页没认到文字", 26)
+                    return@launch
+                }
+                // 渲染失败不放弃落盘：bitmap 传 null 只存文本，预览退化为显示原图
+                val rendered = withContext(Dispatchers.IO) {
+                    runCatching { BubbleRenderer.renderPage(bmp, bubbles, zh) }.getOrNull()
+                }
+                withContext(Dispatchers.IO) {
+                    TranslateStore.savePage(this@ReaderActivity, chapterKey, current, bubbles, zh, rendered)
+                }
+                dlg.dismiss()
+                showTranslatedPreview(bmp, rendered, bubbles, zh)
+            } catch (e: Exception) {
+                // 兜底：任何一步抛异常都不能让 loading 遮罩卡死在屏幕上
+                runCatching { dlg.dismiss() }
+                Feedback.err(this@ReaderActivity, "翻译失败（${e.message ?: "未知原因"}）", 30)
+            }
+        }
+    }
+
+    /** 译文对照面板：上半日文、下半中文，逐条列出。 */
+    private fun showTranslation(pairs: List<Pair<String, String>>) {
+        val scroll = android.widget.ScrollView(this)
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(UiKit.dp(this@ReaderActivity, 18), UiKit.dp(this@ReaderActivity, 14), UiKit.dp(this@ReaderActivity, 18), UiKit.dp(this@ReaderActivity, 10))
+        }
+        val missed = pairs.count { it.second.isEmpty() }
+        for ((ja, zh) in pairs) {
+            box.addView(TextView(this).apply {
+                text = ja
+                setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12f)
+                setTextColor(0xFF9E9E9E.toInt())
+            })
+            box.addView(TextView(this).apply {
+                text = zh.ifEmpty { "（没译出来）" }
+                setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 15f)
+                setTextColor(if (zh.isEmpty()) 0xFFBDBDBD.toInt() else 0xFFFFFFFF.toInt())
+                setPadding(0, 0, 0, UiKit.dp(this@ReaderActivity, 12))
+                setOnLongClickListener {
+                    val cm = getSystemService(android.content.Context.CLIPBOARD_SERVICE)
+                        as android.content.ClipboardManager
+                    cm.setPrimaryClip(android.content.ClipData.newPlainText("译文", zh))
+                    Feedback.ok(this@ReaderActivity, "已复制译文", 24); true
+                }
+            })
+        }
+        scroll.addView(box)
+        android.app.AlertDialog.Builder(this)
+            .setTitle("本页译文 · ${pairs.size} 条" + if (missed > 0) "（$missed 条没译出）" else "")
+            .setView(scroll)
+            .setPositiveButton(android.R.string.ok, null)
+            .show()
+    }
+
+    /**
+     * 全屏译文预览：初始显示覆盖了译文的渲染图，点一下在「译文 / 原图」间切换，
+     * 长按弹出原有的文本对照面板。渲染失败时没有渲染图，直接以原图起步。
+     * 用代码建 View 不走 xml —— 就一个图加一行提示，单独开布局不值得。
+     */
+    private fun showTranslatedPreview(
+        original: Bitmap,
+        rendered: Bitmap?,
+        bubbles: List<Bubble>,
+        zh: Map<String, String>,
+    ) {
+        var showingZh = rendered != null
+        val iv = android.widget.ImageView(this).apply {
+            scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+            setBackgroundColor(android.graphics.Color.BLACK)
+            setImageBitmap(if (showingZh) rendered else original)
+        }
+        val hint = TextView(this).apply {
+            setTextColor(0xB3FFFFFF.toInt())
+            setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12f)
+            gravity = android.view.Gravity.CENTER
+            setPadding(0, UiKit.dp(this@ReaderActivity, 8), 0, UiKit.dp(this@ReaderActivity, 10))
+        }
+        fun syncHint() {
+            // 渲染失败时没有译文图，必须明说 —— 否则提示「点一下看译文」，用户一点画面就全黑
+            hint.text = when {
+                rendered == null -> "这一页没能渲染，仅显示原文（点这里关闭）"
+                showingZh -> "点一下看原文"
+                else -> "点一下看译文"
+            }
+        }
+        syncHint()
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(android.graphics.Color.BLACK)
+            addView(
+                iv,
+                LinearLayout.LayoutParams(
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
+                )
+            )
+            addView(
+                hint,
+                LinearLayout.LayoutParams(
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                    android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+                )
+            )
+        }
+        val dlg = Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
+        dlg.setContentView(box)
+
+        // 点任意处切换译文/原图；长按进文本对照面板（原有入口，从按钮直达改成这里进）
+        box.setOnClickListener {
+            // 没有渲染图时切换只会把 ImageView 置空（全黑），所以只提示、不切换
+            if (rendered == null) {
+                Feedback.ok(this@ReaderActivity, "这一页没能渲染，只有原文", 24)
+                return@setOnClickListener
+            }
+            showingZh = !showingZh
+            iv.setImageBitmap(if (showingZh) rendered else original)
+            syncHint()
+        }
+        iv.setOnLongClickListener {
+            dlg.dismiss()
+            showTranslation(bubbles.map { it.text to (zh[it.text] ?: "") })
+            true
+        }
+        hint.setOnClickListener { dlg.dismiss() }
+        // 渲染图是本页新分配的整页位图，预览关掉要还给系统 —— 不回收的话每翻一页漏一张
+        dlg.setOnDismissListener {
+            iv.setImageDrawable(null)
+            rendered?.recycle()
+        }
+        dlg.show()
     }
 
     /** 按钮文案跟随当前页是否已加书签（翻页时刷新），让状态一眼可见。 */

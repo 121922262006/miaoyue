@@ -1,23 +1,31 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<androidx.coordinatorlayout.widget.CoordinatorLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@color/bg_page"
-    android:orientation="vertical">
+    android:background="@color/bg_page">
+
+    <com.google.android.material.appbar.AppBarLayout
+        android:id="@+id/appbar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@android:color/transparent"
+        app:elevation="0dp">
 
     <!--
       顶部「继续阅读」：照皮皮猫的做法 —— 整幅封面铺满 + 底部渐变压暗，
       左下叠书名/读到哪/进度，右下叠阅读日期。点整块即续读。
     -->
-    <FrameLayout
+    <com.google.android.material.appbar.CollapsingToolbarLayout
         android:id="@+id/header"
         android:layout_width="match_parent"
         android:layout_height="250dp"
         android:background="@drawable/bg_header"
         android:clickable="true"
         android:focusable="true"
-        android:foreground="?android:attr/selectableItemBackground">
+        android:foreground="?android:attr/selectableItemBackground"
+        app:titleEnabled="false"
+        app:layout_scrollFlags="scroll">
 
         <!-- 整幅封面 -->
         <ImageView
@@ -186,7 +194,7 @@
                 android:textColor="@color/text_on_header_sub"
                 android:textSize="12.5sp" />
         </LinearLayout>
-    </FrameLayout>
+    </com.google.android.material.appbar.CollapsingToolbarLayout>
 
     <!-- ===== 书架专属：标签行 + 排序/视图 ===== -->
     <LinearLayout
@@ -197,7 +205,8 @@
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:paddingStart="10dp"
-        android:paddingEnd="6dp">
+        android:paddingEnd="6dp"
+        app:layout_scrollFlags="noScroll">
 
         <LinearLayout
             android:id="@+id/tab_all"
@@ -273,6 +282,31 @@
                 android:visibility="invisible" />
         </LinearLayout>
 
+        <LinearLayout
+            android:id="@+id/tab_private"
+            android:layout_width="wrap_content"
+            android:layout_height="match_parent"
+            android:gravity="center"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/tab_private_text"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:paddingHorizontal="8dp"
+                android:text="私密"
+                android:textColor="@color/text_value"
+                android:textSize="16sp" />
+
+            <View
+                android:id="@+id/ind_private"
+                android:layout_width="26dp"
+                android:layout_height="3dp"
+                android:layout_marginTop="4dp"
+                android:background="@color/accent"
+                android:visibility="invisible" />
+        </LinearLayout>
+
         <View
             android:layout_width="0dp"
             android:layout_height="1dp"
@@ -326,7 +360,8 @@
         android:layout_height="wrap_content"
         android:orientation="vertical"
         android:paddingStart="12dp"
-        android:paddingEnd="12dp">
+        android:paddingEnd="12dp"
+        app:layout_scrollFlags="noScroll">
 
         <LinearLayout
             android:id="@+id/shelf_search_box"
@@ -409,11 +444,14 @@
         </HorizontalScrollView>
     </LinearLayout>
 
+    </com.google.android.material.appbar.AppBarLayout>
+
     <!-- ===== 内容区：四个页面切换 ===== -->
     <FrameLayout
         android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_weight="1">
+        android:layout_height="match_parent"
+        android:layout_marginBottom="56dp"
+        app:layout_behavior="@string/appbar_scrolling_view_behavior">
 
         <!-- 书架 -->
         <FrameLayout
@@ -460,6 +498,8 @@
         android:id="@+id/batch_bar"
         android:layout_width="match_parent"
         android:layout_height="52dp"
+        android:layout_gravity="bottom"
+        android:layout_marginBottom="56dp"
         android:background="#FF1A1A1A"
         android:gravity="center_vertical"
         android:orientation="horizontal"
@@ -548,6 +588,7 @@
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="56dp"
+        android:layout_gravity="bottom"
         android:background="@color/bg_row"
         android:elevation="8dp"
         android:orientation="horizontal">
@@ -660,4 +701,4 @@
         </LinearLayout>
     </LinearLayout>
 
-</LinearLayout>
+</androidx.coordinatorlayout.widget.CoordinatorLayout>

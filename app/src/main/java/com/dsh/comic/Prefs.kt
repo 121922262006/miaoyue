@@ -364,6 +364,32 @@ object Prefs {
     fun setSuperResLevel(c: Context, v: Int) = setIntSetting(c, K_SUPER_RES, "superres", v)
 
     /**
+     * 「离线预增强」用哪个后端：`cpu` = 锐化/放大，`color` = AI 上色。
+     *
+     * 这里是**唯一来源**：离线任务写、阅读端读都走 [EnhanceBackends.currentId] → 本值。
+     * 存为空字符串表示"没选过"，由 [EnhanceBackends.choose] 兜底到 `cpu`
+     * （老用户升级不该因为多了个选项就换后端）。
+     */
+    fun enhanceBackend(c: Context): String? =
+        sp(c).getString(K_ENHANCE_BACKEND, null)?.takeIf { it.isNotEmpty() }
+
+    fun setEnhanceBackend(c: Context, id: String?) =
+        sp(c).edit().putString(K_ENHANCE_BACKEND, id.orEmpty()).apply()
+
+    /**
+     * 彩云小译 API Token（生肉翻译的在线译文来源，见 [PageTranslator]）。
+     *
+     * 默认 = 彩云官方公开的**测试 Token**，不保证长期可用；用户可在设置里换成自己在
+     * https://platform.caiyunapp.com 申请的 Token（新用户免费 100 万字/月）。
+     * 存空串时按默认 Token 处理（彩云挂了还有 Google gtx 兜底，见 [PageTranslator]）。
+     */
+    fun caiyunToken(c: Context): String =
+        sp(c).getString(K_CAIYUN_TOKEN, "").orEmpty().ifEmpty { PageTranslator.PUBLIC_TOKEN }
+
+    fun setCaiyunToken(c: Context, v: String?) =
+        sp(c).edit().putString(K_CAIYUN_TOKEN, v?.trim().orEmpty()).apply()
+
+    /**
      * AI 超分档的触发倍率阈值（A4，0.10 步进存整数：12 = 1.2）。
      *
      * 为什么可调：固定 1.5 时，"中度放大"（0.9~1.35）的页面永远走不到 AI 档
@@ -643,6 +669,10 @@ object Prefs {
     private const val OVERRIDE_ENABLED = "override_enabled"
     private const val K_CROP = "reader_crop_borders"
     private const val K_SUPER_RES = "reader_super_res"
+    /** 离线预增强后端 id（空 = 未选过，走默认 `cpu`）。 */
+    private const val K_ENHANCE_BACKEND = "enhance_backend"
+    /** 彩云小译 API Token（生肉翻译在线译文；空 = 用默认测试 Token）。 */
+    private const val K_CAIYUN_TOKEN = "caiyun_token"
     /** AI 超分档的触发倍率阈值，按「十分之一」存整数（12 = 1.2）。见 SuperRes.GPU_MIN_GAIN_* */
     private const val K_GPU_MIN_GAIN = "reader_gpu_min_gain"
     private const val K_TAP_ZONE = "reader_tap_zone"

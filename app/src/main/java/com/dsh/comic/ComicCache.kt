@@ -498,6 +498,19 @@ object ComicCache {
     }
 
     /**
+     * 按 origin（章节/来源地址）删除一条离线副本，返回释放的字节数。
+     *
+     * 章节缓存每章是一条独立 Entry，`origin = SourceEngine.originOf(...)`。
+     * 删除章节缓存时调用方手上通常只有 origin、没有 Entry.id，故提供这个入口。
+     */
+    @Synchronized
+    fun removeByOrigin(ctx: Context, origin: String): Long {
+        val e = list(ctx).firstOrNull { it.originUri == origin } ?: return 0L
+        val bytes = e.bytes
+        return if (remove(ctx, e.id)) bytes else 0L
+    }
+
+    /**
      * 按 Comic 删除离线副本 —— **外部调用方应该一律用这个**。
      *
      * ★ 2026-10-11：`remove(ctx, id)` 需要调用方自己把 id 算对，而 id 有两种口径：
