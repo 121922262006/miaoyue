@@ -105,13 +105,33 @@ object MangaOcr {
                 val out = ArrayList<Bubble>(text.textBlocks.size)
                 for (block in text.textBlocks) {
                     val rect: Rect = block.boundingBox ?: continue
-                    val all = block.text.trim().replace(WHITESPACE, " ")
+                    val vertical = isVertical(block)
+                    // 竖排必须按「右→左」重排再拼文本。ML Kit 给的 lines 顺序是按横排
+                    // 习惯（左→右）排的，直接取 block.text 会把最后一列读到最前面：
+                    // 实测「佐藤さん、ちょっと来てくれないか。」→「いか。 佐藤さんちょつと…」。
+                    // 阴险之处是错位后的译文往往依然通顺，用户察觉不到原文被读乱，所以这步不能省。
+                    val ordered = if (vertical) {
+                        // 列间右→左（centerX 降序）；同一列被 ML Kit 拆成多段时，
+                        // 段内必须上→下（top 升序），否则后半句会跑到最前面。
+                        block.lines.sortedWith(
+                            compareByDescending<Text.Line> { it.boundingBox?.centerX() ?: Int.MIN_VALUE }
+                                .thenBy { it.boundingBox?.top ?: Int.MAX_VALUE }
+                        )
+                    } else {
+                        block.lines
+                    }
+                    val all = if (vertical) {
+                        // 竖排逐列拼接，列与列之间不加空格（日文没有词间空格）
+                        ordered.joinToString("") { it.text.trim() }
+                    } else {
+                        block.text
+                    }.trim().replace(WHITESPACE, " ")
                     if (all.isEmpty()) continue
                     // 关键：只认含假名的文本。纯汉字块多半是中文（双语页的译文层），
                     // 送去日→中翻译只会得到音译式乱码。
                     if (!isJapanese(all)) continue
-                    val lines = block.lines.mapNotNull { ln -> ln.text.trim().takeIf { s -> s.isNotEmpty() } }
-                    out += Bubble(rect = toPageRect(rect, scale), text = all, lines = lines, vertical = isVertical(block))
+                    val lines = ordered.mapNotNull { ln -> ln.text.trim().takeIf { s -> s.isNotEmpty() } }
+                    out += Bubble(rect = toPageRect(rect, scale), text = all, lines = lines, vertical = vertical)
                 }
                 out
             } finally {
@@ -167,7 +187,24 @@ object MangaOcr {
             total++
             if (dy > dx) votes++
         }
-        return total > 0 && votes * 2 >= total
+        if (total > 0) return votes * 2 >= total
+        // 退化判据一（单列气泡的唯一可靠判据）：整块宽高比。
+        // 竖排气泡窄而高，横排气泡宽而扁。ML Kit 常把整列识别成**一个** line，
+        // line 内只有一个 element，元素投票和 lines 排列两种判据都会失效 ——
+        // 实测「佐藤さん、ちょっと来てくれないか。」就是这么漏判的。
+        val bb = block.boundingBox
+        if (bb != null && bb.height() > bb.width() * 1.2f) return true
+        // 退化判据二：lines 之间的排列（多列并排时成立）。
+        // 各列水平并排（y 接近、x 递增）→ 竖排；各行垂直堆叠（x 接近、y 递增）→ 横排。
+        val lb = block.lines.mapNotNull { it.boundingBox }
+        if (lb.size < 2) return false
+        var dy2 = 0
+        var dx2 = 0
+        for (i in 1 until lb.size) {
+            dy2 += abs(lb[i].centerY() - lb[i - 1].centerY())
+            dx2 += abs(lb[i].centerX() - lb[i - 1].centerX())
+        }
+        return dx2 > dy2
     }
 
     /** 长边超上限时等比缩小；否则原样返回（不复制）。 */

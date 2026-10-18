@@ -1000,7 +1000,7 @@ class ReaderActivity : AppCompatActivity() {
                     Feedback.ok(this@ReaderActivity, "这一页没认到文字", 26)
                     return@launch
                 }
-                // 渲染失败不放弃落盘：bitmap 传 null 只存文本，预览退化为显示原图
+                // 渲染失败不放弃落盘：bitmap 传 null 只存文本，页面上仍显示原文
                 val rendered = withContext(Dispatchers.IO) {
                     runCatching { BubbleRenderer.renderPage(bmp, bubbles, zh) }.getOrNull()
                 }
@@ -1008,7 +1008,7 @@ class ReaderActivity : AppCompatActivity() {
                     TranslateStore.savePage(this@ReaderActivity, chapterKey, current, bubbles, zh, rendered)
                 }
                 dlg.dismiss()
-                showTranslatedPreview(bmp, rendered, bubbles, zh)
+                showTranslatedOnPage(bmp, rendered, bubbles, zh)
             } catch (e: Exception) {
                 // 兜底：任何一步抛异常都不能让 loading 遮罩卡死在屏幕上
                 runCatching { dlg.dismiss() }
@@ -1053,35 +1053,39 @@ class ReaderActivity : AppCompatActivity() {
     }
 
     /**
-     * 全屏译文预览：初始显示覆盖了译文的渲染图，点一下在「译文 / 原图」间切换，
-     * 长按弹出原有的文本对照面板。渲染失败时没有渲染图，直接以原图起步。
-     * 用代码建 View 不走 xml —— 就一个图加一行提示，单独开布局不值得。
+     * 翻译完成后**整页覆盖显示译文**。
+     *
+     * 为什么用全屏 Dialog 而不是往布局里叠一层 View：页面用的是 [ZoomImageView]
+     * （整页/适宽/适高/原始四种 fit + 缩放平移 + 宽页分片），叠一层普通 ImageView
+     * 复刻不了它的显示逻辑 —— 实测会出现「左半是译文、右半还是原文」的错位。
+     * Dialog 独占窗口，FIT_CENTER 与原页同尺寸等比，视觉上就是「这一页变成了译文」。
+     *
+     * 点一下在译文/原文间切换，长按看逐条对照；渲染失败时不弹（盖上去也只是原图）。
      */
-    private fun showTranslatedPreview(
+    private fun showTranslatedOnPage(
         original: Bitmap,
         rendered: Bitmap?,
         bubbles: List<Bubble>,
         zh: Map<String, String>,
     ) {
-        var showingZh = rendered != null
+        if (rendered == null) {
+            Feedback.ok(this@ReaderActivity, "这一页没能渲染，只存了译文文本", 26)
+            return
+        }
+        var showingZh = true
         val iv = android.widget.ImageView(this).apply {
             scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
             setBackgroundColor(android.graphics.Color.BLACK)
-            setImageBitmap(if (showingZh) rendered else original)
+            setImageBitmap(rendered)
         }
         val hint = TextView(this).apply {
-            setTextColor(0xB3FFFFFF.toInt())
+            setTextColor(0xCCFFFFFF.toInt())
             setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12f)
             gravity = android.view.Gravity.CENTER
             setPadding(0, UiKit.dp(this@ReaderActivity, 8), 0, UiKit.dp(this@ReaderActivity, 10))
         }
         fun syncHint() {
-            // 渲染失败时没有译文图，必须明说 —— 否则提示「点一下看译文」，用户一点画面就全黑
-            hint.text = when {
-                rendered == null -> "这一页没能渲染，仅显示原文（点这里关闭）"
-                showingZh -> "点一下看原文"
-                else -> "点一下看译文"
-            }
+            hint.text = if (showingZh) "译文 · 点一下看原文" else "原文 · 点一下看译文"
         }
         syncHint()
         val box = LinearLayout(this).apply {
@@ -1103,28 +1107,21 @@ class ReaderActivity : AppCompatActivity() {
         }
         val dlg = Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
         dlg.setContentView(box)
-
-        // 点任意处切换译文/原图；长按进文本对照面板（原有入口，从按钮直达改成这里进）
         box.setOnClickListener {
-            // 没有渲染图时切换只会把 ImageView 置空（全黑），所以只提示、不切换
-            if (rendered == null) {
-                Feedback.ok(this@ReaderActivity, "这一页没能渲染，只有原文", 24)
-                return@setOnClickListener
-            }
             showingZh = !showingZh
             iv.setImageBitmap(if (showingZh) rendered else original)
             syncHint()
         }
         iv.setOnLongClickListener {
-            dlg.dismiss()
             showTranslation(bubbles.map { it.text to (zh[it.text] ?: "") })
             true
         }
+        // 点底部提示文字关闭，回到阅读器继续翻页
         hint.setOnClickListener { dlg.dismiss() }
-        // 渲染图是本页新分配的整页位图，预览关掉要还给系统 —— 不回收的话每翻一页漏一张
+        // 渲染图是本页新分配的整页位图，关掉要还给系统 —— 不回收的话每翻译一页漏一张
         dlg.setOnDismissListener {
             iv.setImageDrawable(null)
-            rendered?.recycle()
+            if (!rendered.isRecycled) rendered.recycle()
         }
         dlg.show()
     }
