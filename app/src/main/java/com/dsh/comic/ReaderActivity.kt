@@ -973,6 +973,13 @@ class ReaderActivity : AppCompatActivity() {
     private fun translateCurrentPage() {
         val s = session ?: return
         if (s.pageCount <= 0) return
+        // 当前页正显示译文覆盖时，再点一次就是「切回原文」——
+        // 覆盖模式下没有别的关闭入口，这个点击必须复用。
+        if (::adapter.isInitialized && adapter.hasOverride(current)) {
+            adapter.setOverride(current, null)
+            Feedback.ok(this, "已切回原文", 20)
+            return
+        }
         lifecycleScope.launch {
             val dlg = Feedback.loading(this@ReaderActivity, "正在识别这一页的文字…")
             try {
@@ -1192,6 +1199,14 @@ class ReaderActivity : AppCompatActivity() {
     ) {
         if (rendered == null) {
             Feedback.ok(this@ReaderActivity, "这一页没能渲染，只存了译文文本", 26)
+            return
+        }
+        // 把渲染图交给 Adapter，视觉上就是「这一页变成了译文」，
+        // 而且还能继续翻页、缩放 —— 比弹窗更接近「覆盖原文」的直觉。
+        // 连续滚动模式同样适用：override 判断放在 Adapter 的尺寸计算之后，item 高度照常撑开。
+        if (::adapter.isInitialized) {
+            adapter.setOverride(current, rendered)
+            Feedback.ok(this@ReaderActivity, "译文已覆盖 · 再点「翻译本页」切回原文", 26)
             return
         }
         var showingZh = true

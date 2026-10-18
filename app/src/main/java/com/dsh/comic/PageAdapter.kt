@@ -187,6 +187,31 @@ class PageAdapter(
      * @param chPrefix 超分缓存 key 的章前缀（空串 = 单章旧行为，key 保持 `ns#页号`）
      * @param chPages 该页所属章的页数（B2 预热判边界用；单章时 = [pageCount]）
      */
+    /**
+     * 译文覆盖：翻译完的页直接显示渲染图。
+     *
+     * 为什么在 Adapter 层替换位图，而不是在页面上叠一层 View：页面用的是 [ZoomImageView]
+     * （四种 FitMode + 缩放平移 + 宽页分片），叠 View 复刻不了它的显示逻辑 ——
+     * 实测会出现「左半译文、右半原文」的错位。这里只替换「显示哪张图」，
+     * 缩放/分片/翻页全部沿用原有逻辑。
+     *
+     * 仅用于**单页模式**：连续滚动模式下 item 高度由图片尺寸撑开，覆盖会和占位计算打架。
+     */
+    private var overridePage: Int = -1
+    private var overrideBmp: android.graphics.Bitmap? = null
+
+    /** 该页当前是否显示着译文覆盖。 */
+    fun hasOverride(page: Int): Boolean = overridePage == page && overrideBmp != null
+
+    /** 设置某页的译文覆盖（[page] 是章内页号）；[bmp] 传 null 表示恢复原文。 */
+    fun setOverride(page: Int, bmp: android.graphics.Bitmap?) {
+        if (overridePage == page && overrideBmp === bmp) return
+        overridePage = if (bmp == null) -1 else page
+        overrideBmp = bmp
+        // 只重建可见项，避免整表刷新带来的滚动跳动
+        notifyDataSetChanged()
+    }
+
     private fun bindPage(
         holder: VH,
         position: Int,
@@ -273,6 +298,13 @@ class PageAdapter(
         if (lp.height != ViewGroup.LayoutParams.MATCH_PARENT) {
             lp.height = ViewGroup.LayoutParams.MATCH_PARENT
             iv.layoutParams = lp
+        }
+
+        // 译文覆盖：放在尺寸计算**之后**，两种模式都安全（连续滚动靠 item 高度撑开）。
+        // 只换位图，fit/分片/缩放/手势全部沿用上面刚设好的那套逻辑。
+        if (shown == overridePage && overrideBmp != null) {
+            iv.bitmap = overrideBmp
+            return
         }
 
         loadInto(holder, position, l, shown, chPrefix, chPages)
