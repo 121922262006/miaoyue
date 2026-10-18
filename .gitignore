@@ -7,6 +7,14 @@ local.properties
 
 # 大体积素材：OCR 模型（23 MB，按需重新下载）与压测用大图
 tools/ocr_models/*.onnx
+# AI 上色模型（61.65 MB）：随 APK 打包，但体积太大不入库。
+# 本机保留即可构建；重新获取见 docs/design/AI上色效果验证-20261018.md
+app/src/main/assets/models/*.onnx
+# C2 A/B 用的超分模型（按需重新下载）与输出图
+tools/enhance_models/*.onnx
+# AI 上色模型（61.65 MB，按需下载）与输出图
+tools/colorize_models/*.onnx
+tools/colorize_out/
 # Python 字节码缓存：任何目录下的都不该进版本库（tools/ 下跑脚本就会生成）
 __pycache__/
 *.pyc
@@ -14,6 +22,12 @@ tools/**/*.cbz
 tools/**/*.pdf
 tools/**/*.jpg
 tools/**/*.png
+# 从真实漫画语料挑出的验证样本（含成人内容，只在本机用，不入库）
+tools/real_samples/
+tools/real_samples.json
+# C2 评测输出（跑一次就生成；结论数值已抄进 docs/design/）
+tools/enhance_ab_out/
+tools/enhance_real_eval_out/
 
 # 本地书库/缓存（不该进版本库）
 comics/

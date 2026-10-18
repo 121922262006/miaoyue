@@ -1,0 +1,33 @@
+# 统一行尾为 LF。
+# 背景：早期用 Python 脚本改源码时按 Windows 默认写入 CRLF，导致整文件 diff 噪声
+# （一次 1914 行的改动被显示成 3752 行变更，真实 review 完全没法做）。
+# 这里显式钉死：入库一律 LF，检出也是 LF，与编写平台无关。
+* text=auto eol=lf
+
+# 明确按文本处理、同样归一到 LF 的常见源码/配置后缀
+*.kt text eol=lf
+*.java text eol=lf
+*.xml text eol=lf
+*.gradle text eol=lf
+*.kts text eol=lf
+*.properties text eol=lf
+*.md text eol=lf
+*.glsl text eol=lf
+*.json text eol=lf
+
+# 二进制：不要做任何行尾转换
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.zip binary
+*.cbz binary
+*.cbr binary
+*.pdf binary
+*.onnx binary
+*.aar binary
+*.jar binary
+*.so binary
+*.ttf binary
+*.ttc binary
+*.otf binary
