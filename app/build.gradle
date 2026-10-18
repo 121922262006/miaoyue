@@ -22,7 +22,21 @@ android {
         //   四个 ABI 一起打会让 APK 涨到几百 MB。**只留 64 位**：
         //   arm64-v8a = 现在所有真机（含用户那台 Huawei JLN-AL00），
         //   x86_64   = mumu / 模拟器上能验证（32 位 x86 的老模拟器放弃）。
-        ndk { abiFilters 'arm64-v8a', 'x86_64' }
+        // ★ 不再写 ndk.abiFilters —— 它和下面的 splits.abi 冲突（Gradle 直接报
+        //   "Conflicting configuration"）。ABI 集合由 splits.include 统一声明。
+    }
+
+    // 按 ABI 拆包：ORT 和 ML Kit bundled 的 native 库每 ABI 30~40MB，两个一起打就是 177MB。
+    // 拆开后每个 APK 只含自己 ABI 的 .so（61MB 模型 assets 仍共享，省的是 native 那份）。
+    // adb install 会装错吗？不会 —— 装机脚本按设备 ABI 挑对应的那个即可，
+    // mumu 用 x86_64、真机用 arm64-v8a。universalApk=false 不再出全 ABI 合包。
+    splits {
+        abi {
+            enable true
+            reset()
+            include 'arm64-v8a', 'x86_64'
+            universalApk false
+        }
     }
 
     buildTypes {
