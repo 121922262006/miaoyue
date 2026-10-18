@@ -99,4 +99,26 @@ object CleartextPolicy {
                 "（局域网/本机的自建服务仍然可以用 http，比如 192.168.x.x、10.x.x.x。）"
         else -> null
     }
+
+    /**
+     * 把「公网 http://」静默升级成 https:// 再返回；内网/回环/非 http(s) 原样返回。
+     *
+     * 背景（2026-10-18 诊断用户设备上的 483 条书源）：
+     * 一大批社区书源只写了 `http://`（483 条里 151 条，启用的 159 条里 50 条），
+     * 而 `network_security_config` 对公网一律禁明文 —— 这些源**连都连不上**，
+     * OkHttp 抛 `UnknownServiceException: CLEARTEXT … not permitted`，
+     * 表现为「搜不到书 / 推荐流全空」。实测其中 61 条的站点其实支持 https
+     * （168/250/517/1kkk/dm5/有妖气……），升级后即刻可用；
+     * 不支持的升级后也只是换一种失败方式（连接失败），没有额外损失。
+     *
+     * 与 [classify] 用同一套白名单判定（[isLanHost]），两份数据不会漂移：
+     * 内网/回环没有可信证书，继续允许 http。
+     */
+    fun upgradePublicHttp(url: String): String {
+        val u = url.trim()
+        if (!u.startsWith("http://", true)) return url
+        val host = hostOf(u) ?: return url
+        if (isLanHost(host)) return url
+        return "https://" + u.substring("http://".length)
+    }
 }

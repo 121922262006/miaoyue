@@ -151,6 +151,39 @@ class CleartextPolicyTest {
         )
     }
 
+    // ---------- 公网 http 静默升级（2026-10-18） ----------
+
+    @Test
+    fun publicHttpUpgradesToHttps() {
+        assertEquals("https://www.168manhua.com", CleartextPolicy.upgradePublicHttp("http://www.168manhua.com"))
+        assertEquals(
+            "https://m.manmanapp.com/comic/category-4_1.html",
+            CleartextPolicy.upgradePublicHttp("http://m.manmanapp.com/comic/category-4_1.html")
+        )
+        // 带端口 / 查询串 / 大小写 scheme 都要能升级
+        assertEquals("https://a.com:88/x?y=1", CleartextPolicy.upgradePublicHttp("http://a.com:88/x?y=1"))
+        assertEquals("https://A.com/x", CleartextPolicy.upgradePublicHttp("HTTP://A.com/x"))
+    }
+
+    @Test
+    fun lanHttpStaysUntouched() {
+        // 内网/回环没有可信证书，必须继续允许 http
+        assertEquals("http://192.168.1.5:5244/dav/", CleartextPolicy.upgradePublicHttp("http://192.168.1.5:5244/dav/"))
+        assertEquals("http://10.0.0.2/x", CleartextPolicy.upgradePublicHttp("http://10.0.0.2/x"))
+        assertEquals("http://127.0.0.1:8080/x", CleartextPolicy.upgradePublicHttp("http://127.0.0.1:8080/x"))
+        assertEquals("http://nas.local/x", CleartextPolicy.upgradePublicHttp("http://nas.local/x"))
+        assertEquals("http://localhost/x", CleartextPolicy.upgradePublicHttp("http://localhost/x"))
+    }
+
+    @Test
+    fun httpsAndNonHttpAreUntouched() {
+        assertEquals("https://example.com/x", CleartextPolicy.upgradePublicHttp("https://example.com/x"))
+        // 仿冒私网段的公网域名也必须升级（不能凭前缀放过）
+        assertEquals("https://10.0.0.1.evil.com/x", CleartextPolicy.upgradePublicHttp("http://10.0.0.1.evil.com/x"))
+        // 解析不了 host 的原样返回（由后续流程报错）
+        assertEquals("http://", CleartextPolicy.upgradePublicHttp("http://"))
+    }
+
     // ---------- 定位资源文件（测试工作目录是 app/） ----------
 
     private fun findConfigFile(): File? =

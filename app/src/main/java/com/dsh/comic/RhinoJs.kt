@@ -147,7 +147,10 @@ object RhinoJs : JsRuntime.Evaluator {
     private fun httpGet(url: String): String? {
         if (url.isEmpty()) return null
         return try {
-            val req = Request.Builder().url(url)
+            // 与 HttpFetcher.execute 同一策略：公网 http:// 升级成 https 再发
+            // （书源 JS 规则里的绝对地址同样会被明文策略拦死）。
+            val effectiveUrl = CleartextPolicy.upgradePublicHttp(url)
+            val req = Request.Builder().url(effectiveUrl)
                 .header("User-Agent", USER_AGENT)
                 .build()
             http.newCall(req).execute().use { resp ->

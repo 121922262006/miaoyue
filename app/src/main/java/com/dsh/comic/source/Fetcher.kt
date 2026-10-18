@@ -1,5 +1,6 @@
 package com.dsh.comic.source
 
+import com.dsh.comic.CleartextPolicy
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -135,7 +136,13 @@ class HttpFetcher(
         body: String?,
         noFollow: Boolean = false,
     ): Triple<Int, ByteArray, String?> = withContext(Dispatchers.IO) {
-        val builder = Request.Builder().url(url)
+        // 公网 http:// 会被 network_security_config 拦（CLEARTEXT not permitted，
+        // 请求根本发不出去）—— 这里统一升级成 https 再发：能救回一大批
+        // "只写了 http" 的书源（用户设备 151 条 http 源里 61 条支持 https），
+        // 失败也无损失（原本同样发不出去）。内网/回环地址保持 http（LAN 服务没有证书）。
+        // 详见 CleartextPolicy.upgradePublicHttp。
+        val effectiveUrl = CleartextPolicy.upgradePublicHttp(url)
+        val builder = Request.Builder().url(effectiveUrl)
         headers.forEach { (k, v) -> builder.header(k, v) }
         val requestBody = if (method == "POST") {
             (body ?: "").toRequestBody(null)
@@ -151,7 +158,7 @@ class HttpFetcher(
                 Triple(resp.code, resp.body?.bytes() ?: ByteArray(0), resp.header("Location"))
             }
         } catch (e: IOException) {
-            throw FetchException("${e.javaClass.simpleName}: ${e.message} ($url)")
+            throw FetchException("${e.javaClass.simpleName}: ${e.message} ($effectiveUrl)")
         }
     }
 
