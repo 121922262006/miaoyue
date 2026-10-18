@@ -35,10 +35,30 @@ interface EnhanceBackend {
     /**
      * 算一页。
      *
-     * 返回 null 表示"这次没算成"（后端不可用、页太大、模型缺失等）——
+     * 返回 null 表示"这次没算成"（后端不可用、页太大、模型缺失、**页本身不适合**等）——
      * 调用方应把它当成"跳过这一页"，**不要**当成失败去 retry 整个任务。
      */
     fun enhance(ctx: Context, src: Bitmap, req: EnhanceRequest): EnhanceOutput?
+
+    /**
+     * 这一页要不要为「离线预增强」落盘。
+     *
+     * 默认按**显示倍率**判断（页比屏幕大就不值得存）——这是 2026-10-11 定的口径。
+     * 但这条只对"放大类"后端成立：上色后端与页面尺寸/倍率无关，
+     * 沿用默认会把大部分页直接跳过（等于没跑）。所以判据挂在后端上，由后端自己说。
+     *
+     * 改名/改语义都不要让默认实现漂移 —— 默认实现必须保持与 [OfflineEnhance.shouldStore] 逐参数一致。
+     */
+    fun shouldStore(
+        pageW: Int, pageH: Int,
+        viewW: Int, viewH: Int,
+        fitWidth: Boolean,
+        level: Int,
+        gpuMinGain: Float,
+        maxPixels: Int,
+    ): Boolean = OfflineEnhance.shouldStore(
+        pageW, pageH, viewW, viewH, fitWidth, level, gpuMinGain, maxPixels
+    )
 }
 
 /**
@@ -82,6 +102,8 @@ object EnhanceBackends {
 
     init {
         register(SuperResBackend)
+        // AI 上色（2026-10-18 落地）：注册即可用，离线管线与阅读端不用改一行。
+        register(ColorizeBackend)
     }
 
     fun register(backend: EnhanceBackend) {
@@ -100,7 +122,8 @@ object EnhanceBackends {
      */
     fun current(ctx: Context): EnhanceBackend {
         val id = choose(
-            preferred = null,                       // 尚未做后端选择 UI
+            // 用户偏好（设置页「离线预增强」里的后端选择）；没选过是全 null → 走兜底
+            preferred = Prefs.enhanceBackend(ctx),
             available = registry.filterValues { runCatching { it.available(ctx) }.getOrDefault(false) }.keys,
             fallback = OfflineEnhance.DEFAULT_BACKEND,
         )

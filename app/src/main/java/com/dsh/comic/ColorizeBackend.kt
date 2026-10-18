@@ -1,0 +1,596 @@
+package com.dsh.comic
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.Paint
+import ai.onnxruntime.OnnxTensor
+import ai.onnxruntime.OrtEnvironment
+import ai.onnxruntime.OrtSession
+import java.io.File
+import java.nio.FloatBuffer
+import java.util.Collections
+
+/**
+ * 「AI 上色」增强后端 —— 把黑白漫画页上色。
+ *
+ * ## 模型
+ * `manga-colorization-v2`（`Nyora-Manga/manga-colorization-v2-onnx`，MIT，
+ * 上游 `qweasdd/manga-colorization-v2`）。随包放在 `assets/models/manga-colorize-fp16.onnx`（61 MB）。
+ *
+ * 效果边界已在 `docs/design/AI上色效果验证-20261018.md` 验证过，**这里必须遵守那两条硬结论**：
+ *  1. 它是"自动上色滤镜"，**不是色彩还原** —— 有彩色真值的样本上，色差比"干脆留灰"的基线还大。
+ *     所以对外只能承诺"看着像上了色"，不能承诺还原原作配色。
+ *  2. **已经彩色的页必须跳过**：模型会在原本有彩色的页上**二次上色**（实测源彩度 20~29 的
+ *     条漫被显著改色，饱和比 >1）。因此 [enhance] 先测彩度，超阈值直接返回 null（= 跳过这一页）。
+ *
+ * ## 为什么 id 是 `color`
+ * 后端 id 会**编进离线结果的落盘路径**（见 [OfflineEnhance.levelDir]），
+ * 改它等于让设备上已落盘的上色结果失效；只用小写字母/数字。
+ *
+ * ## 预处理口径（与 `tools/colorize_eval.py` 严格对齐，别擅自改）
+ * 输入 `[1,5,H,W]` float32：ch0 = 灰度 0..1；ch1-3 = 色彩提示 `((c-0.5)/0.5)`；ch4 = 提示掩码。
+ * 无提示时 ch1-4 全 0。H/W 必须是 **32 的倍数**。
+ * 输出 `[1,3,H,W]` float32 RGB 0..1 → HWC → clip → 拉回原尺寸。
+ *
+ * 差一个归一化或转置，结果会变成"彩噪声"或"整页偏紫"，而措辞上完全看不出是预处理错了 ——
+ * 这类 bug 只能靠"与 Python 端口径逐行对齐"提前避免。
+ */
+object ColorizeBackend : EnhanceBackend {
+
+    override val id: String = "color"
+
+    /**
+     * 模型（assets 路径 → 私有目录文件名）。
+     *
+     * ★ 试过量化，没成：这模型是 fp16 图，内有残留 fp16 算子（`Slice` 一路没被转），
+     *   `quantize_dynamic` 直接报 `DynamicQuantizeLinear` 不接受 fp16；
+     *   强转 fp32 又会撞上"节点输出类型与下游期望不符"（图内部还有 Cast 对不上）。
+     *   → 不为此改模型结构，性能改从别处拿（见 [CAP] 与 [MIN_CONTENT_STD]）。
+     */
+    private val CANDIDATES = listOf(
+        "models/manga-colorize-fp16.onnx" to "manga-colorize-fp16.onnx",
+    )
+
+    /** 小于这个字节数就认为没拷成功（模型本体 61 MB）。 */
+    private const val MODEL_MIN_BYTES = 1_000_000L
+
+    /**
+     * 推理长边上限。
+     *
+     * Python 端用 768（`colorize_eval.py --cap`），桌面 CPU 要 3.4~5.1 s/页。
+     * 手机上必须再压一层：这是**性能条款** —— 耗时随像素数线性增长，
+     * 640→512 就是 0.64× 的像素、约 35% 的时间，而肉眼差别很小（上色是"填色块"，
+     * 不是还原细节）。512 也刚好是 32 的倍数，免得再对齐一次。
+     */
+    private const val CAP = 512
+
+    /**
+     * 跳过阈值（源平均彩度，取值 0~255）。
+     *
+     * ★ 30 是**实测定的**，不是拍的。设备上的实测分布：
+     *   · 纯黑白页 —— 源图彩度 0.0，但经"4:2:0 解码 + 放大 + 阅读端暖色滤镜"后
+     *     测出来是 **16~21**（滤镜的色偏是随内容变化的，灰世界归一也只能消掉约 4）；
+     *   · 真正有彩色的页 —— 源图彩度就是 38，设备上只会更高。
+     *   所以阈值必须**高于 21**、低于 38 —— 取 30 落在这段空档中间。
+     *
+     *   用 18（早先按源图口径定的）会把几乎每一页都误判成彩页跳过，
+     *   表现是"离线预增强跑了、却只落盘几页"。
+     */
+    private const val COLORED_CHROMA = 30f
+
+    /** 彩度判定用的缩略图宽（见 [chromaOf]：面积平均才能抵掉解码色度噪声）。 */
+    private const val CHROMA_THUMB_W = 64
+
+    /**
+     * 跳过"没内容"的页：灰度标准差低于这个值（0~1 口径）就认为整页近乎单色。
+     *
+     * 0.03 ≈ 8/255。真实漫画页的标准差普遍在 0.15 以上，
+     * 而白页/纯色页接近 0 —— 阈值留得很宽，误杀风险低，省下的是实打实的推理时间。
+     */
+    private const val MIN_CONTENT_STD = 0.03f
+
+    @Volatile
+    private var session: OrtSession? = null
+
+    @Volatile
+    private var env: OrtEnvironment? = null
+
+    @Volatile
+    private var loadFailed = false
+
+    /** ORT 会话（进程内复用；初始化几百毫秒，不能每页重建）。 */
+    @Synchronized
+    private fun session(ctx: Context): OrtSession? {
+        session?.let { return it }
+        if (loadFailed) return null
+        val s = runCatching {
+            val f = modelFile(ctx)
+            val e = OrtEnvironment.getEnvironment()
+            val opt = OrtSession.SessionOptions().apply {
+                // 图优化全开（常量折叠 / 算子融合）：对这类固定形状的 CNN 收益最直接，
+                // 代价只是一次性的建会话耗时。
+                setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
+                // 固定 2 线程：这模型是逐层串行的小卷积，再多也不会更快，
+                // 反而会和 UI / 解码抢核，让阅读端掉帧。
+                setIntraOpNumThreads(2)
+                setInterOpNumThreads(1)
+            }
+            val created = e.createSession(f.absolutePath, opt)
+            env = e
+            created
+        }.getOrNull()
+        if (s == null) {
+            loadFailed = true
+            android.util.Log.w("Colorize", "ORT 会话创建失败，AI 上色不可用")
+        } else {
+            session = s
+        }
+        return s
+    }
+
+    /**
+     * 模型部署：asset 是 APK 里的压缩块，**不能直接喂给 ORT**，必须先落成文件。
+     *
+     * 拷完常驻私有目录；已存在且大小合理时不重复拷（首次是 61 MB 的 IO，别每页都付）。
+     */
+    private fun modelFile(ctx: Context): File {
+        for ((asset, local) in CANDIDATES) {
+            val f = File(ctx.filesDir, local)
+            if (f.exists() && f.length() > MODEL_MIN_BYTES) return f
+            // assets 里没有这个候选就换下一个（用 open 抛的异常判断，别先 ls）
+            val copied = runCatching {
+                ctx.assets.open(asset).use { input ->
+                    val tmp = File(ctx.filesDir, "$local.tmp")
+                    tmp.outputStream().use { out -> input.copyTo(out, bufferSize = 1 shl 20) }
+                    if (tmp.length() <= MODEL_MIN_BYTES) {
+                        tmp.delete()
+                        throw java.io.IOException("模型拷贝不完整：${tmp.length()}B")
+                    }
+                    if (!tmp.renameTo(f) && !(f.delete() && tmp.renameTo(f))) {
+                        tmp.delete()
+                        throw java.io.IOException("落盘模型失败")
+                    }
+                }
+                true
+            }.getOrDefault(false)
+            if (copied) return f
+        }
+        throw java.io.IOException("assets 里没有可用的上色模型")
+    }
+
+    override fun available(ctx: Context): Boolean = session(ctx) != null
+
+    /**
+     * 上色后端**不看显示倍率**：它是"给页面上色"，与"页面够不够大"无关。
+     *
+     * 沿用 [OfflineEnhance.shouldStore] 的倍率判据会把大量页直接跳过
+     * （本来比屏幕大的页 gain < 1），那样离线预增强等于没跑。
+     * 这里只保留两条**真正适用**的门槛：档位非关、页像素不超上限。
+     */
+    override fun shouldStore(
+        pageW: Int, pageH: Int,
+        viewW: Int, viewH: Int,
+        fitWidth: Boolean,
+        level: Int,
+        gpuMinGain: Float,
+        maxPixels: Int,
+    ): Boolean {
+        if (level == SuperRes.LEVEL_OFF) return false
+        if (pageW <= 0 || pageH <= 0) return false
+        // ★ 刻意**不沿用**入参的 maxPixels：那是给"放大"后端用的（峰值内存随输出尺寸平方增长），
+        //   上色的峰值由 [CAP] 定死，与源页尺寸无关，只多占一份源位图。
+        //   实测后果：沿用它会把 1200×1800 的页整批挡掉（12 页只跑了 4 页）。
+        //   这里用自己的上限兜住"离谱尺寸"（如超长条漫），避免 OOM。
+        if (pageW.toLong() * pageH.toLong() > MAX_SOURCE_PIXELS) return false
+        return true
+    }
+
+    /** 源页像素上限（8 MP）：够覆盖 4K 扫描页，只挡真正离谱的尺寸。 */
+    private const val MAX_SOURCE_PIXELS = 8_000_000L
+
+    override fun enhance(ctx: Context, src: Bitmap, req: EnhanceRequest): EnhanceOutput? {
+        val sess = session(ctx) ?: return null
+
+        // ① 已经是彩色的页：跳过（见类注释结论 2）
+        val ch0 = chromaOf(src)
+        if (debugOn(ctx)) {
+            val m = channelMeans(src)
+            android.util.Log.i(
+                "Colorize",
+                "src ${src.width}x${src.height} 彩度=$ch0 R=${m[0]} G=${m[1]} B=${m[2]}"
+            )
+            // 缩略图本体：拿到 PC 上逐像素看，才知道"彩度"到底从哪来
+            val thumb = progressiveThumb(src, CHROMA_THUMB_W)
+            runCatching {
+                thumb.compress(
+                    Bitmap.CompressFormat.PNG, 100,
+                    File(ctx.filesDir, "colorize_src_thumb.png").outputStream()
+                )
+            }
+            if (thumb !== src) thumb.recycle()
+        }
+        if (ch0 > COLORED_CHROMA) {
+            android.util.Log.i("Colorize", "跳过：已有彩度 $ch0 > $COLORED_CHROMA")
+            return null
+        }
+
+        // ② 先裁掉白边：阅读端给的是"适配屏幕后的位图"（实测 1200×1800，
+        //    比原页 446×640 的比例窄一点 → 上下留了白边），实测把整页的
+        //    灰度均值从 0.68 抬到 0.935、标准差从 0.33 压到 0.14。
+        //    带大白边喂进去，模型看到的是"一张几乎全白的图"，上色结果会淡到看不见。
+        val srcTrimmed = trimWhiteBorders(src)
+        // ③ 灰度化 + 缩到 32 的倍数、长边 ≤ CAP（Python 端 `prep` 同口径）
+        val gray = toGray(srcTrimmed)
+        val (tw, th) = targetSize(src.width, src.height, CAP)
+        val smallW = Bitmap.createScaledBitmap(gray, tw, th, true)
+        val grayF = grayPixels(smallW)
+        smallW.recycle()
+        // ★ 自动色阶：应用自己存的页是"增强后"的（线条被修细，实测灰度均值 0.68→0.92、
+        //   反差 std 0.33→0.20），直接喂模型会得到很淡的结果。
+        //   按 1%/99% 分位把黑白拉回 0..1，等于把页恢复到"模型训练时见过的那种对比度"。
+        autoLevels(grayF)
+        if (gray !== src) gray.recycle()
+
+        // ①′ 近乎空白的页（纯白/纯黑/整页网点底）直接跳过：
+        //   这类页在真实书里不少（封面内页、分部页、纯色页），
+        //   跑一次推理要几秒而结果仍然是"没东西可上色"，纯属浪费电。
+        val std = contrastOf(grayF)
+        if (std < MIN_CONTENT_STD) {
+            android.util.Log.i("Colorize", "跳过：近乎空白 std=$std")
+            return null
+        }
+
+        // ③ 组装 [1,5,H,W]（NCHW）；无提示 → ch1..ch4 保持 0
+        val hw = th * tw
+        val planar = FloatArray(5 * hw)
+        System.arraycopy(grayF, 0, planar, 0, hw)
+
+        val t0 = System.currentTimeMillis()
+        val chw = try {
+            val shape = longArrayOf(1, 5, th.toLong(), tw.toLong())
+            OnnxTensor.createTensor(env, FloatBuffer.wrap(planar), shape).use { tensor ->
+                sess.run(Collections.singletonMap(sess.inputNames.first(), tensor)).use { res ->
+                    val out = res.get(0) as OnnxTensor
+                    val buf = out.floatBuffer
+                    val n = 3 * hw
+                    val arr = FloatArray(n)
+                    buf.get(arr, 0, n)          // 已经是 NCHW 连续布局
+                    arr
+                }
+            }
+        } catch (t: Throwable) {
+            android.util.Log.w("Colorize", "推理失败：${t.message}")
+            return null
+        }
+        // 计时：性能是这个功能能不能用的前提，必须能量化（本机 512 长边 ≈ 4 s/页）
+        android.util.Log.i("Colorize", "推理 ${tw}x${th} 用时 ${System.currentTimeMillis() - t0} ms")
+        dumpDebug(ctx, grayF, planar, chw, tw, th, hw)
+
+        // ④ [1,3,H,W] → Bitmap
+        val colored = buildBitmap(chw, tw, th)
+        // ⑤ 拉回原尺寸（与 Python 端 `im.resize(gray_img.size, LANCZOS)` 一致）
+        if (colored.width == src.width && colored.height == src.height) {
+            return EnhanceOutput(colored, SuperRes.LEVEL_ENHANCE, 1f)
+        }
+        val scaled = Bitmap.createScaledBitmap(colored, src.width, src.height, true)
+        colored.recycle()
+        return EnhanceOutput(scaled, SuperRes.LEVEL_ENHANCE, 1f)
+    }
+
+    // ------------------------------------------------------------------
+    //  排障：touch filesDir/colorize_debug 后会把「输入灰度 / 输入张量首通道 /
+    //  推理结果」写成 PNG + 通道统计日志，与 tools/colorize_eval.py 逐像素对照。
+    //  默认关（文件不存在），常驻路径不影响正常使用。
+    // ------------------------------------------------------------------
+    private fun debugOn(ctx: Context) = File(ctx.filesDir, "colorize_debug").exists()
+
+    private fun dumpDebug(
+        ctx: Context, grayF: FloatArray, planar: FloatArray,
+        chw: FloatArray, tw: Int, th: Int, hw: Int,
+    ) {
+        if (!debugOn(ctx)) return
+        // 通道统计：一眼看出"输入是不是全灰/全白"与"输出是不是被 clamp 压平"
+        val gs = stats(grayF, 0, hw)
+        android.util.Log.i("Colorize", "in gray min=${gs[0]} max=${gs[1]} mean=${gs[2]}")
+        val ch4 = stats(planar, 4 * hw, hw)
+        android.util.Log.i("Colorize", "in ch4(应全0) min=${ch4[0]} max=${ch4[1]}")
+        for (c in 0 until 3) {
+            val s = stats(chw, c * hw, hw)
+            android.util.Log.i("Colorize", "out ch$c min=${s[0]} max=${s[1]} mean=${s[2]}")
+        }
+        // 输入灰度图（与 Python 的 prep() 输出可比）
+        val g = FloatArray(hw)
+        System.arraycopy(planar, 0, g, 0, hw)
+        saveGray(ctx, "colorize_in.png", g, tw, th)
+        saveRgb(ctx, "colorize_out_small.png", chw, tw, th)
+        // 小图自身的彩度：与"落盘后的页"对比，就能定位 bug 在推理前还是推理后
+        var sum = 0.0
+        var cnt = 0
+        var i = 0
+        while (i < hw) {
+            val r = chw[i]
+            val gg = chw[hw + i]
+            val b = chw[2 * hw + i]
+            sum += maxOf(r, gg, b) - minOf(r, gg, b)
+            cnt++
+            i += 7                     // 抽样，够用且快
+        }
+        android.util.Log.i("Colorize", "小图彩度(0~1) = ${(sum / cnt) * 255f}")
+    }
+
+    /**
+     * 逐级折半缩到缩略图。
+     *
+     * ★ 不能一步缩到位：`createScaledBitmap` 在**大比例缩小**时是抽样而不是面积平均
+     *   （一次从 1200 缩到 64 ≈ 19×，双线性只取邻近 4 个像素），解码色度噪声会原样留下
+     *   ——实测黑白页仍被判成彩度 ~20。每次减半后相邻像素真正参与平均，噪声才会抵消
+     *   （等效于 PIL `resize` 的降采样口径，也是 [chromaOf] 判据成立的前提）。
+     */
+    private fun progressiveThumb(src: Bitmap, targetW: Int): Bitmap {
+        var cur = src
+        var cw = cur.width
+        var chh = cur.height
+        while (cw > targetW * 2 && chh > 2) {
+            val nw = (cw / 2).coerceAtLeast(1)
+            val nh = (chh / 2).coerceAtLeast(1)
+            val next = Bitmap.createScaledBitmap(cur, nw, nh, true)
+            if (cur !== src) cur.recycle()
+            cur = next
+            cw = nw
+            chh = nh
+        }
+        if (cw <= targetW) return cur
+        val nh = (chh.toLong() * targetW / cw).toInt().coerceIn(1, 4096)
+        val last = Bitmap.createScaledBitmap(cur, targetW, nh, true)
+        if (cur !== src) cur.recycle()
+        return last
+    }
+
+    /** 逐通道均值（排障用：一眼看出位图是不是被整体染过色）。 */
+    private fun channelMeans(src: Bitmap): FloatArray {
+        val w = src.width
+        val row = IntArray(w)
+        var r = 0.0; var g = 0.0; var b = 0.0; var n = 0
+        var y = 0
+        while (y < src.height) {
+            val ok = runCatching { src.getPixels(row, 0, w, 0, y, w, 1) }.isSuccess
+            if (!ok) break
+            for (x in 0 until w step 4) {
+                val c = row[x]
+                r += (c shr 16) and 0xFF; g += (c shr 8) and 0xFF; b += c and 0xFF
+                n++
+            }
+            y += 8
+        }
+        if (n == 0) return floatArrayOf(0f, 0f, 0f)
+        return floatArrayOf((r / n).toFloat(), (g / n).toFloat(), (b / n).toFloat())
+    }
+
+    /** 灰度对比度（标准差，0~1 口径）：用于跳过"近乎空白"的页。 */
+    fun contrastOf(g: FloatArray): Float {
+        var mean = 0.0
+        for (v in g) mean += v
+        mean /= g.size.coerceAtLeast(1)
+        var s = 0.0
+        for (v in g) { val d = v - mean; s += d * d }
+        return kotlin.math.sqrt((s / g.size.coerceAtLeast(1)).toFloat())
+    }
+
+    private fun stats(src: FloatArray, off: Int, n: Int): FloatArray {
+        var mn = Float.MAX_VALUE
+        var mx = -Float.MAX_VALUE
+        var sum = 0.0
+        for (i in 0 until n) {
+            val v = src[off + i]
+            if (v < mn) mn = v
+            if (v > mx) mx = v
+            sum += v
+        }
+        return floatArrayOf(mn, mx, (sum / n).toFloat())
+    }
+
+    private fun saveGray(ctx: Context, name: String, g: FloatArray, w: Int, h: Int) {
+        val px = IntArray(w * h)
+        for (i in px.indices) {
+            val v = (g[i].coerceIn(0f, 1f) * 255f + 0.5f).toInt().coerceIn(0, 255)
+            px[i] = 0xFF000000.toInt() or (v shl 16) or (v shl 8) or v
+        }
+        Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888)
+            .compress(Bitmap.CompressFormat.PNG, 100, File(ctx.filesDir, name).outputStream())
+    }
+
+    private fun saveRgb(ctx: Context, name: String, chw: FloatArray, w: Int, h: Int) {
+        val n = w * h
+        val px = IntArray(n)
+        for (i in 0 until n) {
+            px[i] = 0xFF000000.toInt() or
+                (clampPixel(chw[i]) shl 16) or (clampPixel(chw[n + i]) shl 8) or clampPixel(chw[2 * n + i])
+        }
+        Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888)
+            .compress(Bitmap.CompressFormat.PNG, 100, File(ctx.filesDir, name).outputStream())
+    }
+
+    /** H/W 缩放到 32 的倍数，长边不超过 cap（Python `_round32` 同口径）。 */
+    fun targetSize(w: Int, h: Int, cap: Int = CAP): Pair<Int, Int> {
+        if (w <= 0 || h <= 0) return 32 to 32
+        val s = minOf(1f, cap.toFloat() / maxOf(w, h))
+        return round32(w * s) to round32(h * s)
+    }
+
+    private fun round32(v: Float): Int = maxOf(32, kotlin.math.round(v / 32f).toInt() * 32)
+
+    /**
+     * 裁掉四周的空白边（留 2% 安全边）。判据用"这一行/列有没有比白明显暗的像素"，
+     * 阈值 0.9 是保守的：漫画底色的网点/浅灰一般在 0.75 以下，不会被当成白边裁掉。
+     *
+     * 只在缩略图上扫（几千个像素），不在原图上逐像素扫 —— 原图 200 万像素扫一遍太亏。
+     */
+    private fun trimWhiteBorders(src: Bitmap): Bitmap {
+        val w = src.width
+        val h = src.height
+        if (w <= 8 || h <= 8) return src
+        val tw = 128
+        val th = (h.toLong() * tw / w).toInt().coerceIn(8, 4096)
+        val small = Bitmap.createScaledBitmap(src, tw, th, true)
+        val px = IntArray(tw * th)
+        val ok = runCatching { small.getPixels(px, 0, tw, 0, 0, tw, th) }.isSuccess
+        small.recycle()
+        if (!ok) return src
+
+        fun dark(x: Int, y: Int): Boolean {
+            val c = px[y * tw + x]
+            val lum = (((c shr 16) and 0xFF) * 0.299f + ((c shr 8) and 0xFF) * 0.587f + (c and 0xFF) * 0.114f) / 255f
+            return lum < 0.9f
+        }
+        var top = 0
+        while (top < th && (0 until tw).none { dark(it, top) }) top++
+        if (top >= th) return src                       // 全白：没内容可裁（后面会被"空白页"判定跳过）
+        var bottom = th - 1
+        while (bottom > top && (0 until tw).none { dark(it, bottom) }) bottom--
+        var left = 0
+        while (left < tw && (top..bottom).none { dark(left, it) }) left++
+        var right = tw - 1
+        while (right > left && (top..bottom).none { dark(right, it) }) right--
+
+        val m = 0.02f                                   // 安全边
+        val x0 = ((left.toFloat() / tw - m) * w).toInt().coerceAtLeast(0)
+        val y0 = ((top.toFloat() / th - m) * h).toInt().coerceAtLeast(0)
+        val x1 = ((right.toFloat() / tw + m) * w).toInt().coerceAtMost(w)
+        val y1 = ((bottom.toFloat() / th + m) * h).toInt().coerceAtMost(h)
+        val cw = x1 - x0
+        val ch2 = y1 - y0
+        if (cw < w * 0.5 || ch2 < h * 0.5) return src   // 裁过头了：不裁
+        val out = Bitmap.createBitmap(src, x0, y0, cw, ch2)
+        android.util.Log.i("Colorize", "裁白边 ${w}x${h} → ${cw}x${ch2}")
+        return out
+    }
+
+    /** 转成灰度图（去饱和，保留原图明暗）。 */
+    private fun toGray(src: Bitmap): Bitmap {
+        val g = Bitmap.createBitmap(src.width, src.height, Bitmap.Config.ARGB_8888)
+        val m = ColorMatrix().apply { setSaturation(0f) }
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { colorFilter = ColorMatrixColorFilter(m) }
+        Canvas(g).drawBitmap(src, 0f, 0f, paint)
+        return g
+    }
+
+    /**
+     * 自动色阶（1% / 99% 分位拉伸到 0..1），**原地**改。
+     *
+     * 为什么需要：见 [enhance] 里的说明 —— 书库里存的页已经被自家管线"修"过一遍，
+     * 灰度集中在很窄的高亮区间，模型认不出内容，上色就淡到看不见。
+     * 分位数而不是 min/max：扫描件常有零星纯黑噪点/纯白边角，用极值会把拉伸毁掉。
+     */
+    fun autoLevels(g: FloatArray) {
+        if (g.isEmpty()) return
+        val hist = IntArray(256)
+        for (v in g) {
+            val i = (v * 255f).toInt().coerceIn(0, 255)
+            hist[i]++
+        }
+        val n = g.size
+        val loTarget = (n * 0.01f).toInt()
+        val hiTarget = (n * 0.99f).toInt()
+        var lo = 0
+        var acc = 0
+        while (lo < 255 && acc < loTarget) { acc += hist[lo]; lo++ }
+        var hi = 255
+        acc = 0
+        while (hi > 0 && acc < (n - hiTarget)) { acc += hist[hi]; hi-- }
+        val loV = lo / 255f
+        val hiV = hi / 255f
+        if (hiV - loV < 0.05f) return             // 本身已经没什么可拉的了
+        val scale = 1f / (hiV - loV)
+        for (i in g.indices) g[i] = ((g[i] - loV) * scale).coerceIn(0f, 1f)
+    }
+
+    /** 灰度图 → 0..1 亮度数组（NCHW 的 ch0）。 */
+    private fun grayPixels(bmp: Bitmap): FloatArray {
+        val n = bmp.width * bmp.height
+        val rgba = IntArray(n)
+        bmp.getPixels(rgba, 0, bmp.width, 0, 0, bmp.width, bmp.height)
+        val out = FloatArray(n)
+        for (i in 0 until n) {
+            val c = rgba[i]
+            val lum = ((c shr 16) and 0xFF) * 0.299f +
+                ((c shr 8) and 0xFF) * 0.587f +
+                (c and 0xFF) * 0.114f
+            out[i] = lum / 255f
+        }
+        return out
+    }
+
+    /**
+     * 平均彩度（0~255，越大越"有颜色"）。
+     *
+     * ★ 必须**先缩到缩略图再测**，不能在原图上逐像素取样：
+     *   真实踩过的坑 —— 页面是灰度 JPEG，但 Android 解码走的是
+     *   **4:2:0 色度抽样 + 放大**，高对比线条处会渗出 ±20 量级的**零均值色度噪声**
+     *   （实测纯黑白页被判成"彩度 18.6~38"，于是几乎每一页都被当成彩页跳过）。
+     *   噪声是高频的，面积平均能抵消；缩到 64px 后同一页降到 ~2.5，
+     *   而真正的彩页仍有 ~36 —— 判据一下就分开了。
+     *
+     * 附带好处：缩略图只有几千个像素，比整页取样**更快**，也不吃大图内存。
+     */
+    fun chromaOf(src: Bitmap): Float {
+        val w = src.width
+        val h = src.height
+        if (w <= 0 || h <= 0) return 0f
+        val small = progressiveThumb(src, CHROMA_THUMB_W)
+        val tw = small.width
+        val th = small.height
+        val px = IntArray(tw * th)
+        runCatching { small.getPixels(px, 0, tw, 0, 0, tw, th) }.getOrElse { small.recycle(); return 0f }
+        small.recycle()
+        if (px.isEmpty()) return 0f
+
+        // ★ 灰世界归一：阅读端会给位图上一层**夜间暖色滤镜**（实测白底是 (255,246,215)
+        //   而不是 (255,255,255)）。这层整体色偏会让"平均彩度"虚高到 ~20，
+        //   于是每一页都被误判成彩页跳过。先把三个通道的均值拉齐再测，
+        //   色偏就被消掉了，剩下的才是**页面真的有颜色**的部分。
+        var mr = 0.0; var mg = 0.0; var mb = 0.0
+        for (c in px) {
+            mr += (c shr 16) and 0xFF
+            mg += (c shr 8) and 0xFF
+            mb += c and 0xFF
+        }
+        val n = px.size.toDouble()
+        mr /= n; mg /= n; mb /= n
+        val gray = (mr + mg + mb) / 3.0
+        if (gray <= 1.0) return 0f                       // 全黑页：没有可判断的信息
+        val sr = (gray / mr.coerceAtLeast(1.0)).toFloat()
+        val sg = (gray / mg.coerceAtLeast(1.0)).toFloat()
+        val sb = (gray / mb.coerceAtLeast(1.0)).toFloat()
+
+        var sum = 0f
+        for (c in px) {
+            val r = ((c shr 16) and 0xFF) * sr
+            val g = ((c shr 8) and 0xFF) * sg
+            val b = (c and 0xFF) * sb
+            sum += (maxOf(r, g, b) - minOf(r, g, b))
+        }
+        return sum / px.size
+    }
+
+    private fun buildBitmap(chw: FloatArray, w: Int, h: Int): Bitmap {
+        val n = w * h
+        val px = IntArray(n)
+        val g0 = n
+        val b0 = 2 * n
+        for (i in 0 until n) {
+            val r = clampPixel(chw[i])
+            val g = clampPixel(chw[g0 + i])
+            val b = clampPixel(chw[b0 + i])
+            px[i] = 0xFF000000.toInt() or (r shl 16) or (g shl 8) or b
+        }
+        return Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888)
+    }
+
+    private fun clampPixel(v: Float): Int {
+        val x = (v.coerceIn(0f, 1f) * 255f + 0.5f).toInt()
+        return x.coerceIn(0, 255)
+    }
+}

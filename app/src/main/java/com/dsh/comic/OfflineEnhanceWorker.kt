@@ -64,7 +64,9 @@ class OfflineEnhanceWorker(ctx: Context, params: WorkerParameters) : CoroutineWo
                     if (OfflineEnhanceStore.has(ctx, key, level, i, backendId)) { done++; continue }
                     // 读尺寸可能抛（坏页/截断的压缩包）——不能让它把整本任务打成 retry 循环
                     val size = runCatching { s.pageSize(i) }.getOrNull() ?: continue
-                    if (!OfflineEnhance.shouldStore(
+                    // 判据挂在**后端**上：上色后端不看显示倍率（它与页面大小无关），
+                    // 沿用倍率判据会让离线预增强等于没跑。见 EnhanceBackend.shouldStore。
+                    if (!backend.shouldStore(
                             size.width, size.height, viewW, viewH, fitWidth, level, gpuMin, cap
                         )
                     ) continue
