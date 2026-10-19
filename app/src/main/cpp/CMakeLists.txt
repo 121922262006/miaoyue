@@ -30,6 +30,24 @@ set(GGML_OPENMP         OFF CACHE BOOL "" FORCE)
 set(GGML_LLAMAFILE      OFF CACHE BOOL "" FORCE)
 set(GGML_CCACHE         OFF CACHE BOOL "" FORCE)
 
+# ★★★ 优化等级：ggml 必须 -O3，否则慢 1~2 个数量级（2026-10-20 真机实测）
+#
+# AGP 的 Debug 构建会把 CMAKE_BUILD_TYPE 设成 Debug，而 CMake 对 Debug 的
+# 默认 flag 是 **只有 -g、没有 -O**（即 -O0）。C++ 侧因为 gradle 的 cppFlags
+# 带了 -O2 侥幸躲过，但 **ggml 的核心 kernel 全是 C**：
+#     ggml/src/ggml-quants.c
+#     ggml/src/ggml-cpu/arch/arm/quants.c   ← Q4_K 反量化的手写 NEON intrinsics
+# 实测它们的编译命令只有 `-g`。手写 intrinsics 在 -O0 下 clang 不做内联、
+# 不做寄存器分配，每个循环变量都溢出到栈 —— 真机上 Sakura-1.5B Q4_K_M
+# 生成只有 0.2 tok/s、prefill 22 秒/token（一次翻译 1000 秒）。
+# 这个跟模型大小、指令集、内存都无关，纯编译配置问题。
+#
+# 用 CMAKE_C_FLAGS 而不是 CMAKE_C_FLAGS_DEBUG：前者对所有 config 生效，
+# 且最终命令行是 `${CMAKE_C_FLAGS} ${CMAKE_C_FLAGS_DEBUG}`，
+# 后追加的 -O3 会盖掉 Debug 的隐式 -O0，-g 仍保留（可调试、可看符号）。
+set(CMAKE_C_FLAGS   "${CMAKE_C_FLAGS} -O3")
+set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -O3")
+
 add_subdirectory(llama.cpp)
 
 add_library(llama_jni SHARED llama_jni.cpp)
