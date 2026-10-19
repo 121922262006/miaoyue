@@ -1072,7 +1072,10 @@ class ReaderActivity : AppCompatActivity() {
             .setTitle("翻译整章")
             .setMessage(
                 "从第 ${start + 1} 页翻到第 $pages 页，共 $rest 页。\n" +
-                    "每页约 3~6 秒，可随时取消；中途退出后再长按会从断点继续。"
+                    // 耗时文案必须跟着后端走：本地 LLM 实测约 20 秒/页（骁龙680 这一档），
+                    // 在线彩云 3~6 秒。写死一个数字会在换后端后直接骗人。
+                    "${if (com.dsh.comic.llm.LlmBackends.active() != null) "每页约 20 秒（本地模型，完全离线）" else "每页约 3~6 秒（在线翻译）"}，" +
+                    "可随时取消；中途退出后再长按会从断点继续。"
             )
             .setPositiveButton("开始") { _, _ ->
                 startChapterTranslate(l, storeKey, bookKey, start, pages - 1)
