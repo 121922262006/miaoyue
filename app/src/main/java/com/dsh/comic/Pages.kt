@@ -555,6 +555,9 @@ object Pages {
             // ★ 不能 setMessage + setItems 同用：appcompat 1.7 上列表会被吞掉
             //   （真机实测只剩 message + 取消）。说明文字并进条目里的 1.5B 标签。
             .setItems(items.map { it.first }.toTypedArray()) { _, which -> items[which].second.run() }
+            // 没有直链的模型（Sakura 自制量化）只能走这条路：
+            // 系统文件选择器挑 .gguf → 按大小匹配清单 → 复制进 files/llm/。
+            .setNeutralButton("从文件导入…") { _, _ -> a.pickModelFile() }
             .setNegativeButton(android.R.string.cancel, null)
             .show()
     }

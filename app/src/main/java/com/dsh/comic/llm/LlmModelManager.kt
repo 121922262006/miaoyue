@@ -1,6 +1,7 @@
 package com.dsh.comic.llm
 
 import android.content.Context
+import android.net.Uri
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -8,6 +9,7 @@ import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
+import kotlin.math.abs
 
 /**
  * GGUF 模型文件的下载 / 校验 / 存储管理（任务卡 T5）。
@@ -58,6 +60,139 @@ object LlmModelManager {
         if (len <= 0) return false
         val slack = maxOf(1L shl 20, m.approxBytes / 10)  // 1MB 或 10%
         return kotlin.math.abs(len - m.approxBytes) <= slack
+    }
+
+    /** 导入结果。 */
+    sealed interface ImportResult {
+        data class Ok(val model: Model) : ImportResult
+        data class Failed(val reason: String) : ImportResult
+    }
+
+    /**
+     * 从用户选中的文件导入模型（SAF 的 `content://` uri）。
+     *
+     * ## 为什么需要这个入口
+     * 清单里的模型原先只有"URL 下载"一条路。而 Sakura-1.5B Q4 是**本地用
+     * llama-quantize 自制的**（官方只发 fp16），没有可下载直链（`url` 留空），
+     * 原本只能靠 `adb push` 进 `files/llm/`。一旦设备上没有 adb
+     * （鸿蒙的 Android 兼容层、或者普通用户根本不会用 adb），这个模型就等于不存在。
+     *
+     * ## 匹配策略：按**文件大小**反查清单
+     * 不按文件名匹配 —— 用户下载下来的名字千奇百怪（`sakura-1.5b-q4_k_m.gguf`、
+     * `模型(1).gguf`、浏览器自动改名的副本…），按名字匹配必然错。
+     * 大小用与 [isDownloaded] 同一口径（±10%），零交互、不会导到错的模型位。
+     *
+     * ## 写入用 .part + rename
+     * 1 GB 级别的复制中途被杀（切后台、锁屏、空间不足）不能留下半截文件冒充
+     * "已下载"——那会让推理层加载崩溃或产出乱码，而用户分不清是模型不行还是文件坏了。
+     *
+     * @param onProgress (已复制字节, 总字节)
+     */
+    suspend fun importFrom(
+        ctx: Context,
+        uri: Uri,
+        onProgress: (Long, Long) -> Unit = { _, _ -> },
+    ): ImportResult = withContext(Dispatchers.IO) {
+        val resolver = ctx.contentResolver
+        val total = runCatching {
+            resolver.openAssetFileDescriptor(uri, "r")?.use { it.length }
+        }.getOrNull() ?: -1L
+        if (total <= 0) return@withContext ImportResult.Failed("读不到文件大小，换个文件试试")
+
+        // 文件名用来消歧（1.5B 的两份 Q4 只差 32 字节，光看大小分不开）
+        val fileName = runCatching {
+            resolver.query(uri, null, null, null, null)?.use { c ->
+                val i = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                if (i >= 0 && c.moveToFirst()) c.getString(i) else null
+            }
+        }.getOrNull()
+
+        val model = matchModel(total, fileName)
+            ?: return@withContext ImportResult.Failed(
+                "认不出这是哪个模型。\n\n" +
+                    "文件大小：${fmtBytes(total)}\n" +
+                    "文件名：${fileName ?: "未知"}\n\n" +
+                    "清单里的模型：\n" +
+                    bundledModels().joinToString("\n") { "· ${it.id}  ${fmtBytes(it.approxBytes)}" } +
+                    "\n\n把文件名改成含模型名的（如 sakura-1.5b-q4_k_m.gguf）再试。"
+            )
+
+        val target = file(ctx, model)
+        val tmp = File(target.parentFile, "${target.name}.part")
+        try {
+            tmp.parentFile?.mkdirs()
+            resolver.openInputStream(uri)?.use { ins ->
+                FileOutputStream(tmp).use { out ->
+                    val buf = ByteArray(1 shl 16)
+                    var done = 0L
+                    while (true) {
+                        val n = ins.read(buf)
+                        if (n <= 0) break
+                        out.write(buf, 0, n)
+                        done += n
+                        onProgress(done, total)
+                    }
+                }
+            } ?: return@withContext ImportResult.Failed("打不开这个文件")
+            if (!tmp.renameTo(target)) {
+                tmp.copyTo(target, overwrite = true)
+                tmp.delete()
+            }
+        } catch (t: Throwable) {
+            tmp.delete()
+            return@withContext ImportResult.Failed(t.message ?: "复制失败")
+        }
+        if (!isDownloaded(ctx, model)) return@withContext ImportResult.Failed("复制后大小校验不通过")
+        ImportResult.Ok(model)
+    }
+
+    /** 人类可读的大小，用于提示文案。 */
+    fun fmtBytes(b: Long): String = when {
+        b >= 1L shl 30 -> "%.2f GB".format(b / (1L shl 30).toDouble())
+        b >= 1L shl 20 -> "%.0f MB".format(b / (1L shl 20).toDouble())
+        else -> "${b / 1024} KB"
+    }
+
+    /**
+     * 按文件大小列出候选模型（导入本地 gguf 用）。
+     *
+     * 口径与 [isDownloaded] 一致（1MB 或 10% 取大者）：
+     * 同一个容差既用于"下载完没有"，也用于"这是哪个模型"，两处不会打架。
+     * 返回**列表**而不是单个：Qwen2.5-1.5B 官方 Q4 是 1_117_320_736 字节，
+     * Sakura 自制 Q4 是 1_117_320_704 —— 只差 32 字节，按大小根本分不开，
+     * 必须交给 [matchModel] 用文件名消歧。
+     */
+    internal fun matchModelsBySize(total: Long, models: List<Model> = bundledModels()): List<Model> {
+        if (total <= 0) return emptyList()
+        val slack = maxOf(1L shl 20, total / 10)
+        return models.filter { abs(total - it.approxBytes) <= slack }
+    }
+
+    /**
+     * 综合「大小 + 文件名」判断用户导入的是哪个模型。
+     *
+     * 为什么要文件名：1.5B 的两份 Q4 只差 32 字节（见 [matchModelsBySize]），
+     * 纯按大小会匹配到列表里排在前面的那个 —— 用户明明选的是 Sakura，
+     * 却被写进 `qwen2.5-1.5b-q4.gguf`，加载后质量莫名变差，极难排查。
+     *
+     * 消歧规则：文件名里含模型的 id 前缀（`sakura-1.5b` / `qwen2.5-1.5b` / `qwen2.5-3b`）。
+     * 消不了歧就返回 null —— **宁可让用户改名重选，也不猜**。
+     */
+    internal fun matchModel(
+        total: Long,
+        fileName: String?,
+        models: List<Model> = bundledModels(),
+    ): Model? {
+        val cands = matchModelsBySize(total, models)
+        if (cands.isEmpty()) return null
+        if (cands.size == 1) return cands[0]
+        val n = fileName?.lowercase().orEmpty()
+        if (n.isBlank()) return null
+        return cands.firstOrNull { m ->
+            // id 形如 "sakura-1.5b-q4"，取 "-q" 之前的部分当关键词
+            val key = m.id.substringBefore("-q").lowercase()
+            n.contains(key) || n.contains(m.id.lowercase())
+        }
     }
 
     /** 删除模型文件。返回是否确认已不存在（本来就没有也算成功）。 */

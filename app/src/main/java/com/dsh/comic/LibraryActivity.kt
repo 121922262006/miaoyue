@@ -107,6 +107,60 @@ class LibraryActivity : AppCompatActivity() {
         if (uri != null) importOpml(uri)
     }
 
+    // ---- 导入本地 GGUF 模型 ----
+    // 清单里只有 URL 下载这条路，而 Sakura-1.5B Q4 是本地自制量化（无直链），
+    // 原本只能 adb push 进 files/llm/。设备上没有 adb（鸿蒙兼容层 / 普通用户）
+    // 时那个模型就等于不存在 —— 这个入口就是补这条路。
+
+    private val pickModel = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) importModel(uri)
+    }
+
+    /** 供 Pages 调用：打开系统文件选择器挑 .gguf。 */
+    fun pickModelFile() = pickModel.launch(arrayOf("*/*"))
+
+    /**
+     * 复制选中的文件到 files/llm/。
+     *
+     * 为什么不用 [Feedback.loading]：它是不可交互的遮罩，而 1 GB 复制要几十秒，
+     * 用户看不到进度会以为卡死。这里用带实时百分比的对话框。
+     */
+    private fun importModel(uri: android.net.Uri) {
+        val dlg = androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("导入模型")
+            .setMessage("正在读取文件…")
+            .setNegativeButton(android.R.string.cancel, null)
+            .create()
+        dlg.show()
+        val job = lifecycleScope.launch {
+            val r = com.dsh.comic.llm.LlmModelManager.importFrom(this@LibraryActivity, uri) { done, total ->
+                runOnUiThread {
+                    val pct = if (total > 0) (done * 100 / total).toInt() else 0
+                    dlg.setMessage(
+                        "正在导入… $pct%\n" +
+                            "${com.dsh.comic.llm.LlmModelManager.fmtBytes(done)} / " +
+                            com.dsh.comic.llm.LlmModelManager.fmtBytes(total)
+                    )
+                }
+            }
+            runCatching { dlg.dismiss() }
+            when (r) {
+                is com.dsh.comic.llm.LlmModelManager.ImportResult.Ok -> {
+                    Feedback.ok(this@LibraryActivity, "已导入：${r.model.name}", 24)
+                    // 刷新设置页的模型摘要（「未下载」→「已下载，待加载」）
+                    Pages.buildSettings(this@LibraryActivity, pageBox)
+                }
+                is com.dsh.comic.llm.LlmModelManager.ImportResult.Failed ->
+                    androidx.appcompat.app.AlertDialog.Builder(this@LibraryActivity)
+                        .setTitle("导入失败")
+                        .setMessage(r.reason)
+                        .setPositiveButton("知道了", null)
+                        .show()
+            }
+        }
+        dlg.setOnCancelListener { job.cancel() }
+    }
+
     // ---- 整库备份 / 恢复（SAF 存/取一个 JSON）----
 
     private val createBackup = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
