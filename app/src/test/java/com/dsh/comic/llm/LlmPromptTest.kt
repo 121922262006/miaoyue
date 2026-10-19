@@ -158,4 +158,28 @@ class LlmPromptTest {
         assertTrue(b.system.contains("__T0__"))
         assertTrue(b.system.contains("行数"))
     }
+
+    @Test
+    fun `模型复述段标题时整行丢掉`() {
+        // 2026-10-20 真机实测：1.5B 模型会把 "【待译】逐行翻译…" 当成正文复述，
+        // 输出变成 4 行（标题 + 3 行译文），行数校验 4≠3 直接失败，
+        // 整页降级到在线通道 —— 离线能力白丢。
+        val raw = "【待译】逐行翻译，输出相同行数的简体中文：\n" +
+            "佐藤同学，能来一下吗？\n" +
+            "早上好。你要去哪里？\n" +
+            "那是秘密哦。"
+        val out = LlmPrompt.parseOutput(raw, 3)
+        assertEquals(
+            listOf("佐藤同学，能来一下吗？", "早上好。你要去哪里？", "那是秘密哦。"),
+            out,
+        )
+    }
+
+    @Test
+    fun `译文自身带方括号时不会被误删`() {
+        // 只丢**已知段标题**，不是无脑丢所有 "【" 开头的行 ——
+        // 对白里出现「【重要】」这种强调是正常的，不能被吃掉。
+        val raw = "【重要】快跑\n再见"
+        assertEquals(listOf("【重要】快跑", "再见"), LlmPrompt.parseOutput(raw, 2))
+    }
 }
