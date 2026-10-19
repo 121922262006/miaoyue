@@ -217,20 +217,30 @@ object BubbleRenderer {
             }
         }
 
+        // 排版区域：默认就是气泡框；下面"塞不下"时会横向撑开
+        var drawRect = rect
         if (best < 0f) {
             // 最小字号都塞不下：**不截断**，改成撑开一块圆角底再排
             best = minSize
             val pad = max(6f, minSize * 0.6f)
-            val bg = RectF(
-                rect.left - pad, rect.top - pad,
-                rect.right + pad, rect.bottom + pad,
-            )
+            // ★ 背景要按**文字实际需要的宽度**撑开，不能只往外扩 6px：
+            //   窄竖条气泡（宽 60px 左右）里 14 个字的译文，只扩 6px 根本放不下，
+            //   文字仍会被 wrap 成每行一两个字、纵向堆成一条线。
+            //   以气泡中心为轴左右扩展 —— 宁可盖住一点画面，也不要排成竖线。
+            val needW = wrap(text, Float.MAX_VALUE, best).maxOfOrNull { measure(it, best) } ?: 0f
+            val halfW = maxOf(rect.width() / 2f, needW / 2f + pad)
+            val cx = rect.exactCenterX()
+            val left = cx - halfW
+            val right = cx + halfW
+            val bg = RectF(left, rect.top - pad, right, rect.bottom + pad)
             val bp = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = fill }
             canvas.drawRoundRect(bg, pad, pad, bp)
+            // 排版也用撑开后的宽度，否则 wrap 仍按原窄框算
+            drawRect = Rect(left.toInt(), rect.top, right.toInt(), rect.bottom)
         }
 
         paint.textSize = best
-        if (useVertical) drawVertical(canvas, paint, text, rect) else drawHorizontal(canvas, paint, text, rect)
+        if (useVertical) drawVertical(canvas, paint, text, drawRect) else drawHorizontal(canvas, paint, text, drawRect)
     }
 
     /** 底色亮的用黑字，底色暗的用白字。 */
@@ -249,6 +259,12 @@ object BubbleRenderer {
             val lines = wrap(text, rect.width().toFloat(), size)
             val height = lines.size * size * 1.25f
             val widest = lines.maxOfOrNull { measure(it, size) } ?: 0f
+            // ★ 每行字数太少 = 气泡是个窄竖条（真机实测：14 个字被 wrap 成每行 1~2 个，
+            //   纵向堆成一条线，看起来像"字间距很大"，其实是行距）。
+            //   这种情况继续缩字号只会更糟，直接判"塞不下"，交给调用方撑开背景。
+            //   阈值 1.6：正常气泡每行至少 2 个字才值得留在框内。
+            val avgPerLine = if (lines.isEmpty()) 0f else text.length.toFloat() / lines.size
+            if (avgPerLine < 1.6f) return false
             height <= rect.height() && widest <= rect.width()
         }
     }
