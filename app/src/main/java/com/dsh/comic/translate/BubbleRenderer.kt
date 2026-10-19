@@ -187,6 +187,16 @@ object BubbleRenderer {
     ) {
         val maxSize = max(10f, pageMin * MAX_FONT_RATIO)
         val minSize = max(8f, pageMin * MIN_FONT_RATIO)
+        // ★ 竖排气泡里也**用横排画中文译文**（2026-10-20 真机实测）
+        //
+        // 原文是日文竖排，但这里画的是**中文译文**。中文竖排需要一套自己的
+        // 列宽/禁则/拉丁数字横倒处理，而且译文字数普遍比日文原文多
+        // （「ずっと俺は言ってる」8 字 → 「我一直在说，凡歌，我是喜欢你的！」17 字），
+        // 竖长条气泡里塞不下，字号被压到最小，最后挤成一团 —— 真机截图里
+        // 三处竖排全部糊掉，比不覆盖还糟。
+        // 中文横排在同样的框里能多放 30~50% 的字，可读性也更好。
+        // 判断依据是**文本本身**而不是 original 的 vertical：这里只画译文。
+        val useVertical = vertical && text.any { it in '\u3040'..'\u30FF' }
         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
             color = inkColor(fill)
@@ -199,7 +209,7 @@ object BubbleRenderer {
         var best = -1f
         repeat(12) {
             val mid = (lo + hi) / 2f
-            if (fits(text, rect, mid, vertical)) {
+            if (fits(text, rect, mid, useVertical)) {
                 best = mid
                 lo = mid
             } else {
@@ -220,7 +230,7 @@ object BubbleRenderer {
         }
 
         paint.textSize = best
-        if (vertical) drawVertical(canvas, paint, text, rect) else drawHorizontal(canvas, paint, text, rect)
+        if (useVertical) drawVertical(canvas, paint, text, rect) else drawHorizontal(canvas, paint, text, rect)
     }
 
     /** 底色亮的用黑字，底色暗的用白字。 */

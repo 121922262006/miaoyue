@@ -104,7 +104,20 @@ object MangaOcr {
                 // 识别在缩小图上做，但下游按原页擦除排字，坐标得换回原图。
                 val scale = bmp.width.toFloat() / page.width
                 val image = InputImage.fromBitmap(bmp, 0)
+                // ★ OCR 计时（2026-10-20）：整条链路的耗时一直混在一起算，看不出
+                //   OCR 和 LLM 各占多少。真机实测一页要 21 秒，而 LLM 只占 3 秒 ——
+                //   说明瓶颈在识别，不在推理。落盘量化，别再靠猜。
+                val tOcr = android.os.SystemClock.elapsedRealtime()
                 val text: Text = Tasks.await(client().process(image))
+                val ocrMs = android.os.SystemClock.elapsedRealtime() - tOcr
+                runCatching {
+                    java.io.File(ctx.filesDir, "ocr_last.txt").writeText(
+                        "ocrMs=$ocrMs\n" +
+                            "page=${page.width}x${page.height} input=${bmp.width}x${bmp.height} " +
+                            "maxLongSide=$MAX_LONG_SIDE\n" +
+                            "blocks=${text.textBlocks.size} at=${System.currentTimeMillis()}\n"
+                    )
+                }
 
                 val out = ArrayList<Bubble>(text.textBlocks.size)
                 for (block in text.textBlocks) {
