@@ -39,6 +39,13 @@ object LlmPrompt {
         val legend: Map<String, String>,
     )
 
+    // ---------- Prompt 风格 ----------
+    // Sakura（SakuraLLM 系列）是 ACGN 语料专调模型，官方人设 prompt 是它发挥
+    // 训练效果的一部分——用我们的通用 prompt 喂它等于浪费它的专项训练。
+    // 硬规则（只输出译文/占位符/行数）两种风格都保留，只是人设与措辞不同。
+    const val STYLE_GENERIC = "generic"
+    const val STYLE_SAKURA = "sakura"
+
     /**
      * 系统指令。措辞可以调，但三条硬要求不能丢：
      * ① 只输出译文本身；② 占位符原样保留；③ 多行按行一一对应。
@@ -48,6 +55,18 @@ object LlmPrompt {
             "要求：\n" +
             "1. 只输出译文本身。不要解释、不要注释、不要加引号、不要加「译文：」之类的前缀。\n" +
             "2. 对白要口语化、简短，符合漫画气泡的篇幅；不要润色成书面语。\n" +
+            "3. 文本中形如 __T0__、__T1__（双下划线夹编号）的占位符必须原样保留：" +
+            "不要翻译、不要改写、不要增删下划线、不要在两侧加空格或引号。\n" +
+            "4. 待译内容可能有多行，必须逐行翻译，输出行数与输入行数完全相同，" +
+            "不要合并行、不要拆分行、不要输出行号。"
+
+    /** Sakura 专用人设：官方 prompt 原文 + 我们的三条硬规则（措辞并入它的语气）。 */
+    private const val SYSTEM_PROMPT_SAKURA =
+        "你是一个轻小说翻译模型，能进行日常到二次元世界的翻译，" +
+            "请严格遵守翻译的准确性、流畅性原则，把输入的日文对白翻译成简体中文。\n" +
+            "要求：\n" +
+            "1. 只输出译文本身。不要解释、不要注释、不要加引号、不要加任何前缀。\n" +
+            "2. 对白要口语化、符合二次元语境，人称代词（僕/俺/私 等）按说话人性别与语气准确处理。\n" +
             "3. 文本中形如 __T0__、__T1__（双下划线夹编号）的占位符必须原样保留：" +
             "不要翻译、不要改写、不要增删下划线、不要在两侧加空格或引号。\n" +
             "4. 待译内容可能有多行，必须逐行翻译，输出行数与输入行数完全相同，" +
@@ -76,6 +95,7 @@ object LlmPrompt {
         history: List<String>,
         maskedLines: List<String>,
         legend: Map<String, String>,
+        style: String = STYLE_GENERIC,
     ): Bundle {
         val sb = StringBuilder()
 
@@ -116,7 +136,7 @@ object LlmPrompt {
 
         // 末尾多出的那个换行无伤大雅（模型看到的分隔更清晰），parseOutput 不依赖它。
         return Bundle(
-            system = SYSTEM_PROMPT,
+            system = if (style == STYLE_SAKURA) SYSTEM_PROMPT_SAKURA else SYSTEM_PROMPT,
             user = sb.toString(),
             lines = maskedLines,
             legend = legend,

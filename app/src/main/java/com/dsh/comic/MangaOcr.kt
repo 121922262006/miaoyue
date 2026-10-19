@@ -443,7 +443,11 @@ object PageTranslator {
     ): Map<String, String>? = withContext(Dispatchers.IO) {
         if (!local.prepare()) return@withContext null
         // 前文窗口：本地推理按批独立做，暂不传历史 —— 等 TranslateRunner 接入后再补跨页记忆
-        val bundle = LlmPrompt.build(glossary, emptyList(), masked, legend)
+        // prompt 风格随当前选中的模型走：Sakura 系模型用它自己的训练人设，其余走通用。
+        val modelId = com.dsh.comic.llm.LlmRuntime.appContext
+            ?.let { com.dsh.comic.llm.LlmRuntime.selectedModel(it)?.id }.orEmpty()
+        val style = if (modelId.startsWith("sakura")) LlmPrompt.STYLE_SAKURA else LlmPrompt.STYLE_GENERIC
+        val bundle = LlmPrompt.build(glossary, emptyList(), masked, legend, style)
         val out = local.translate(masked, bundle) ?: return@withContext null
         if (out.size != masked.size) return@withContext null
         val m = LinkedHashMap<String, String>()
