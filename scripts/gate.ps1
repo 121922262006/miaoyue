@@ -28,7 +28,9 @@ try {
 if ($changed.Count -gt 0) {
     # 脚本也算"代码"：改 gate.ps1 / pre-commit 本身当然要重新验证
     # （之前只认 kt/java/xml，导致"门禁脚本改了但门禁跳过"这种滑稽情况）
-    $code = $changed | Where-Object { $_ -match '\.(kt|java|xml|gradle|pro|ps1|sh|py|json|yml|yaml)$' }
+    # cpp/cc/cxx/h/hpp/c 必须算"代码"：2026-10-20 实测发现改了 llama_jni.cpp
+    # 门禁直接跳过（白名单里只有 kt/java/xml…），native 半边天等于没门禁。
+    $code = $changed | Where-Object { $_ -match '\.(kt|java|xml|gradle|pro|ps1|sh|py|json|yml|yaml|cpp|cc|cxx|h|hpp|c)$' }
     if (-not $code) {
         Write-Host "[gate] 本次只改了文档/资源，跳过编译与单测" -ForegroundColor DarkGray
         exit 0
