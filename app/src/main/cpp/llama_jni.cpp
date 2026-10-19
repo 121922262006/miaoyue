@@ -126,12 +126,24 @@ Java_com_dsh_comic_llm_LlamaCppNative_load(JNIEnv * env, jobject, jstring jPath,
 
     auto mparams = llama_model_default_params();
     mparams.n_gpu_layers = 0;          // 纯 CPU：不编译 GPU 后端，包体省 20MB+
-    // MMAP_MLOCK：mmap 加载 + 把模型页锁进内存。
-    // 真机教训（Mate9SE/8GB，内存吃紧在 swap）：不锁的话模型页被换出，
-    // **首次推理**要按页故障从闪存换入 1.1GB，实测 6~10 分钟；锁住后
-    // 换页成本集中在加载阶段（启动预热，用户无感），推理稳定 70~80s。
-    // 设备拒绝 mlock 时 llama.cpp 会告警并继续（不锁），行为退回原样。
-    mparams.load_mode = LLAMA_LOAD_MODE_MMAP_MLOCK;
+    // **不用 mmap**（2026-10-19 真机实测结论，别改回去）
+    //
+    // 历史：这里原本是 MMAP_MLOCK（mmap + mlock），注释写着"不锁的话首次推理
+    // 要按页故障换入 1.1GB，实测 6~10 分钟"。那是在 Mate9SE 上 mlock 能成功
+    // 的前提下成立的。换到 7.6GB 的 JLN-AL00（EMUI 12）后 mlock 被拒
+    // （llama-mmap.cpp 只打一条 WARN 就继续），于是退化成**纯 mmap**：
+    // 模型 1.1GB 的页落在 page cache 里，系统内存一紧就被内核优先回收。
+    //
+    // 实测症状（可复现）：推理中 RES 从 1.5GB 掉到 247MB，4 个推理线程仍
+    // 满频 2.2GHz、100% CPU，但 17 分钟跑不完一次 320 token 的推理。
+    // 关键判据：VmSwap 只有 17MB（**不是 swap thrashing**），而 iow/sys 飙升
+    // —— 每生成一个 token 都要从闪存重读整个模型。
+    //
+    // 改用 LLAMA_LOAD_MODE_MLOCK：use_mmap=false，模型 read 进**匿名内存**，
+    // 再尝试 mlock。匿名内存的回收优先级低于 page cache，即使 mlock 仍被拒，
+    // 也不会被当成"随时可丢的缓存"清掉。代价：加载时一次性吃掉 1.1GB，
+    // 需要设备有余量（加载前用户得清一清后台）。
+    mparams.load_mode = LLAMA_LOAD_MODE_MLOCK;
     llama_model * model = llama_model_load_from_file(path.c_str(), mparams);
     if (!model) {
         LOGW("model load failed: %s", path.c_str());
@@ -192,6 +204,12 @@ Java_com_dsh_comic_llm_LlamaCppNative_complete(JNIEnv * env, jobject, jstring jS
         return nullptr;
     }
 
+    // 计时起点必须在这里 —— 之前 t0 取在 prompt eval **之后**，把最慢的那一段
+    // 整段吞掉了：真机实测 ms 报 89.6s，实际调用耗时约 1000s，差的 910s
+    // 全在 prompt eval（56 字符的 prompt ≈ 40 token，折合 22 秒/token）。
+    // 不修这个，任何"推理只花 90 秒"的判断都是假的。
+    const int64_t t_all = ggml_time_ms();
+
     // 每次翻译都是独立对话：先清 KV cache，位置从 0 重新数。
     llama_memory_clear(llama_get_memory(g_state.ctx), true);
 
@@ -200,6 +218,7 @@ Java_com_dsh_comic_llm_LlamaCppNative_complete(JNIEnv * env, jobject, jstring jS
         LOGW("prompt decode failed");
         return nullptr;
     }
+    const int64_t t_prefill_done = ggml_time_ms();
 
     auto sparams = llama_sampler_chain_default_params();
     llama_sampler * smpl = llama_sampler_chain_init(sparams);
@@ -234,12 +253,16 @@ Java_com_dsh_comic_llm_LlamaCppNative_complete(JNIEnv * env, jobject, jstring jS
     // 常见尾巴清理：某些模型 EOS 前会吐模板残余。
     while (!out.empty() && (out.back() == '\n' || out.back() == '\r' || out.back() == ' ')) out.pop_back();
 
+    const int64_t t_end = ggml_time_ms();
+    const long long gen_ms     = (long long) (t_end - t0);
+    const long long prefill_ms = (long long) (t_prefill_done - t_all);
+    const double tok_s = gen_ms > 0 ? n_gen * 1000.0 / (double) gen_ms : 0.0;
     snprintf(g_state.last_stats, sizeof(g_state.last_stats),
-             "tokens=%d limit=%d eog=%d ms=%lld chars=%zu tok_per_s=%.1f head=%.120s",
-             n_gen, maxTokens, hit_eog ? 1 : 0,
-             (long long)(ggml_time_ms() - t0), out.size(),
-             out.empty() ? 0.0 : n_gen * 1000.0 / (double)(ggml_time_ms() - t0),
-             out.c_str());
+             "tokens=%d limit=%d eog=%d prompt_tok=%d prefill_ms=%lld gen_ms=%lld ms=%lld "
+             "chars=%zu tok_per_s=%.2f head=%.120s",
+             n_gen, maxTokens, hit_eog ? 1 : 0, n_tok,
+             prefill_ms, gen_ms, (long long) (t_end - t_all),
+             out.size(), tok_s, out.c_str());
     LOGI("complete: %s", g_state.last_stats);
 
     if (out.empty()) return nullptr;

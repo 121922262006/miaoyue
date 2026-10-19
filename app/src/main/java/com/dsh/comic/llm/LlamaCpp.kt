@@ -81,8 +81,16 @@ object LlamaCppTranslator : LlmTranslator {
 
     override val id: String = "llama_cpp"
 
-    /** 上下文长度。prompt 含术语表+前文窗口，一页对白 ~几百 token，4096 留足余量。 */
-    private const val CONTEXT_SIZE = 4096
+    /**
+     * 上下文长度。
+     *
+     * 2026-10-19 从 4096 降到 2048：一页漫画对白的 prompt（系统提示 + 术语表 +
+     * 几个气泡）通常只有几百 token，4096 用不满；而 Sakura-1.5B 的 KV cache
+     * 约 172 KB/token（2 × 28 层 × 12 头 × 128 维 × 2 B），4096 就是 ~700 MB
+     * —— 这正是真机上 native heap 涨到 826 MB 的主因。2048 直接省一半，
+     * 在 7.6 GB 内存的手机上这 350 MB 是"能不能跑起来"的差别。
+     */
+    private const val CONTEXT_SIZE = 2048
 
     /** 单次生成的上限。一页对白译文 ~几十 token；320 是「没吐 EOS 也不会等太久」的止损线。
      *  真机教训：768 上限 × 没吐 EOS × Kirin 960 ≈ 烧 14 分钟才走降级。 */
