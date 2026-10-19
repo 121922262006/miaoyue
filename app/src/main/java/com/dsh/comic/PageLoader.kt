@@ -92,6 +92,35 @@ class PageLoader(
     }
 
     /**
+     * 翻译 / OCR 专用的**高清取图**。
+     *
+     * 为什么要与 [get] 分开：OCR 的识别率与字高直接挂钩 —— ML Kit 对日文假名的
+     * 有效下限约 40px 字高。而 [decode] 的目标尺寸是「屏幕宽 × 档位倍率」：
+     * 720p 设备上 1200×1800 的页会被压到 ~720 宽，64px 的字只剩 ~38px，
+     * 实测误读率飙升（佐藤さん、ちょっと来てくれないか。→ 佐藤さん、ちめっと来さく!）。
+     * 彩云/gtx 的在线通道被这个坑了两年没人发现，因为"翻个大概意思"看不出来；
+     * 本地 LLM 一上，错 30% 的输入就是错 30% 的译文，问题才暴露。
+     *
+     * 与 [get] 的差异：
+     * - 长边目标放到 [OCR_TARGET_LONG_EDGE]（原图更小就用原图）
+     * - 仍受 [byteCap] 兜底 —— 8000×12000 的扫描页不能整页进内存
+     * - **不进正式缓存**：翻译一次性用完就丢，缓存留给翻页路径
+     *   （否则一次整章翻译就能把翻页缓存顶穿）
+     *
+     * ⚠️ 与 [get] 的所有权约定不同：**返回的 Bitmap 归调用方所有，用完必须 recycle()**。
+     * [get] 返回的是 LruCache 里的图，回收它会让翻页崩；这里是每次新建的，
+     * 不回收就是整章翻译每页漏 12~24 MB（2000 长边 ARGB_8888）。
+     */
+    fun getForOcr(index: Int): Bitmap? {
+        if (index < 0 || index >= session.pageCount) return null
+        val bmp = runCatching {
+            decode(index, tw = OCR_TARGET_LONG_EDGE, th = OCR_TARGET_LONG_EDGE)
+        }.getOrNull() ?: return null
+        if (bmp.isRecycled) return null
+        return bmp
+    }
+
+    /**
      * 低清预览（F2）：只为"滚动时先看得见"，不进正式缓存。
      * 失败/不支持时返回 null，调用方直接退回正式解码即可。
      */
@@ -146,9 +175,18 @@ class PageLoader(
 
     fun evictAll() = cache.evictAll()
 
-    private fun decode(index: Int, preview: Boolean = false): Bitmap? {
+    /**
+     * @param tw 解码目标宽（覆盖屏幕预算；OCR 路径传高清目标）
+     * @param th 解码目标高（同上）
+     */
+    private fun decode(
+        index: Int,
+        preview: Boolean = false,
+        tw: Int = targetW,
+        th: Int = targetH,
+    ): Bitmap? {
         if (session.isPdf) {
-            val bmp = session.renderPdf(index, targetW, preview) ?: return null
+            val bmp = session.renderPdf(index, tw, preview) ?: return null
             return if (cropBorders && !preview) applyCrop(bmp) else bmp
         }
 
@@ -158,13 +196,13 @@ class PageLoader(
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
 
-        // ② 算采样率：先满足屏幕预算，再受**单页内存上限**约束
+        // ② 算采样率：先满足目标尺寸，再受**单页内存上限**约束
         //    （压测实测：8000×12000 的扫描页在「原图」档会解出 384 MB → 真机必被杀）
         val sample0 = DecodeSizing.sampleSize(
-            bounds.outWidth, bounds.outHeight, targetW, targetH, byteCap
+            bounds.outWidth, bounds.outHeight, tw, th, byteCap
         )
         val sample = if (preview) DecodeSizing.previewSample(sample0) else sample0
-        if (sample > 1 && DecodeSizing.guarded(bounds.outWidth, bounds.outHeight, targetW, targetH, byteCap)) {
+        if (sample > 1 && DecodeSizing.guarded(bounds.outWidth, bounds.outHeight, tw, th, byteCap)) {
             android.util.Log.i(
                 TAG,
                 "大图降级解码: ${bounds.outWidth}x${bounds.outHeight} sample=$sample " +
@@ -230,6 +268,15 @@ class PageLoader(
 
     private companion object {
         const val TAG = "MiaoyuePageLoader"
+
+        /**
+         * OCR 取图的长边目标（见 [getForOcr]）。
+         *
+         * 取值依据：ML Kit 日文假名的有效下限约 40px 字高，倒推扫描漫画的
+         * 常见字号（原图 1200~1600px 宽的页，假名约 40~60px），
+         * 2000 是「覆盖常见扫描页 + 不至于把内存打爆」的折中。
+         */
+        const val OCR_TARGET_LONG_EDGE = 2000
 
         /** 裁边检测用的缩略图最长边（越大越准、越慢；256 足够找白边）。 */
         const val CROP_SAMPLE_MAX = 256

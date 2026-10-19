@@ -1,6 +1,7 @@
 package com.dsh.comic.tasks
 
 import android.content.Context
+import android.graphics.Bitmap
 import com.dsh.comic.AtomicWrite
 import com.dsh.comic.MangaOcr
 import com.dsh.comic.PageLoader
@@ -248,8 +249,14 @@ class TranslateRunner(
      * 只有 CancellationException 照常上抛 —— 那是取消语义，不是页面失败。
      */
     private suspend fun processPage(index: Int, progress: TranslateProgress) {
+        // getForOcr 返回的是**新建位图**（不进缓存），整章循环里必须自己回收；
+        // get() 返回的是缓存位图，回收了会让翻页直接崩 —— 用 hiRes 只记住"我们自己拥有的那张"。
+        // 高清图按 2000 长边算，一页 ARGB_8888 就是 12~24 MB，不回收等于每页漏一张。
+        var hiRes: Bitmap? = null
         try {
-            val bmp = loader.get(index)
+            // 高清取图（getForOcr）：屏幕预算会把假名压到 ML Kit 的识别下限以下，
+            // 整章翻译的输入质量与「翻译本页」保持一致
+            val bmp = loader.getForOcr(index).also { hiRes = it } ?: loader.get(index)
             if (bmp == null) {
                 // 章内页号从 0 计，报给用户按 1 计更自然
                 progress.onPageFailed("第 ${index + 1} 页读取失败")
@@ -281,6 +288,9 @@ class TranslateRunner(
             throw e
         } catch (t: Throwable) {
             progress.onPageFailed(t.message ?: t.javaClass.simpleName)
+        } finally {
+            // 只回收 getForOcr 自己新建的那张；缓存位图（get 路径）由 LruCache 管，碰不得
+            hiRes?.recycle()
         }
     }
 

@@ -982,11 +982,19 @@ class ReaderActivity : AppCompatActivity() {
         }
         lifecycleScope.launch {
             val dlg = Feedback.loading(this@ReaderActivity, "正在识别这一页的文字…")
+            // getForOcr 返回新建位图（不进缓存），必须自己回收；get() 返回缓存位图，绝不能回收。
+            // hiRes 只记"我们自己拥有的那张"，finally 里按需释放。
+            var hiRes: Bitmap? = null
             try {
                 // 跨章滚动后 loader 仍指向开书那一章，必须按「视口所在章」取图，取不到再退回旧入口
+                // OCR 走高清取图（getForOcr）：屏幕预算解码会把假名压到 40px 以下，
+                // ML Kit 误读率飙升，本地 LLM 再准也救不回来（实测错 1/3）
                 val bmp = withContext(Dispatchers.IO) {
                     runCatching {
-                        chapterLoaders[currentChapter]?.get(current) ?: loader?.get(current)
+                        (chapterLoaders[currentChapter]?.getForOcr(current)
+                            ?: loader?.getForOcr(current))
+                            ?.also { hiRes = it }
+                            ?: loader?.get(current)
                     }.getOrNull()
                 }
                 if (bmp == null) {
@@ -1033,6 +1041,9 @@ class ReaderActivity : AppCompatActivity() {
                 // 兜底：任何一步抛异常都不能让 loading 遮罩卡死在屏幕上
                 runCatching { dlg.dismiss() }
                 Feedback.err(this@ReaderActivity, "翻译失败（${e.message ?: "未知原因"}）", 30)
+            } finally {
+                // 只回收 getForOcr 自己新建的那张（renderPage 已产出独立副本，original 不再被持有）
+                hiRes?.recycle()
             }
         }
     }
