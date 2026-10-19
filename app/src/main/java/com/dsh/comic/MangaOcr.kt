@@ -137,7 +137,7 @@ object MangaOcr {
                     val lines = ordered.mapNotNull { ln -> ln.text.trim().takeIf { s -> s.isNotEmpty() } }
                     out += Bubble(rect = toPageRect(rect, scale), text = all, lines = lines, vertical = vertical)
                 }
-                out
+                mergeFragments(out)
             } finally {
                 // 缩放副本是一次性的（ARGB_8888 下约 24MB），不回收的话每次翻译
                 // 都额外常驻一份，低内存机直接 OOM。回收必须放在 Tasks.await
@@ -157,6 +157,98 @@ object MangaOcr {
     }
 
     private val WHITESPACE = Regex("\\s+")
+
+    /**
+     * 把被 ML Kit 拆散的、**属于同一个气泡**的多个 block 合并回一个语义单元。
+     *
+     * ## 为什么需要这一步（2026-10-20 真机实测）
+     * ML Kit 的 `TextBlock` 不是"气泡"级分组，而是它自己的段落判定。气泡里两行
+     * 文字只要行距稍大，就会被判成两个 block —— 实测 `jp_fit.cbz` 第 1 页：
+     * 3 个气泡返回了 **6 个 Bubble**，于是：
+     * ```
+     * "佐藤さん、 ちょっと" → "佐藤同学，可以"
+     * "来てくれないか。"     → "来一下吗？"      ← 一句被劈成两半
+     * ```
+     * 译文本身没译错，但读起来是断的。这一步把它们粘回一句再送去翻译。
+     *
+     * ## 判据（保守优先，宁可漏合并也不要错合并）
+     * - 方向一致（同横排或同竖排）
+     * - **间距**：`gap` 落在 `[-h/2, 0.9h]`（h = 前一块高度）。上限 0.9h 是"行距"
+     *   与"气泡间距"的分界线 —— 行距通常 < 0.5h，气泡间距通常 > 1.5h。
+     * - **重叠**：垂直于排布方向的重叠长度 / 较窄块尺寸 ≥ 0.6。同一气泡内的行
+     *   几乎完全重叠；不同气泡通常水平错开，这条能挡掉大部分误合并。
+     *
+     * 竖排（`vertical=true`）按"列从右往左"处理，方向相反但逻辑对称。
+     */
+    internal fun mergeFragments(blocks: List<Bubble>): List<Bubble> {
+        if (blocks.size < 2) return blocks
+        // 横排/竖排分开处理：阅读方向不同，排序方向也不同。
+        // 横排按 top 升序（从上往下），竖排按 centerX 降序（从右往左）。
+        // 混在一起排序会让竖排的左右列顺序颠倒，拼出来的句子是反的。
+        val mergedH = mergeSorted(blocks.filter { !it.vertical }.sortedBy { it.rect.top })
+        val mergedV = mergeSorted(
+            blocks.filter { it.vertical }.sortedByDescending { it.rect.centerX() }
+        )
+        return (mergedH + mergedV).sortedWith(compareBy({ it.rect.top }, { it.rect.left }))
+    }
+
+    /** 按给定顺序扫一遍，把相邻且属于同一气泡的块粘起来。 */
+    private fun mergeSorted(sorted: List<Bubble>): List<Bubble> {
+        if (sorted.size < 2) return sorted
+        val out = ArrayList<Bubble>(sorted.size)
+        for (b in sorted) {
+            val prev = out.lastOrNull()
+            if (prev != null && sameBubble(prev, b)) {
+                out[out.size - 1] = mergeTwo(prev, b)
+            } else {
+                out += b
+            }
+        }
+        return out
+    }
+
+    /** 两段的重叠长度（一维区间交集）。 */
+    private fun overlap(a0: Int, a1: Int, b0: Int, b1: Int): Int =
+        (minOf(a1, b1) - maxOf(a0, b0)).coerceAtLeast(0)
+
+    private fun sameBubble(a: Bubble, b: Bubble): Boolean {
+        if (a.vertical != b.vertical) return false
+        return if (a.vertical) {
+            // 竖排：列从右往左，b 应在 a 的左边
+            val h = a.rect.height().toFloat()
+            if (h <= 0f) return false
+            val gap = a.rect.left - b.rect.right
+            val minH = minOf(h, b.rect.height().toFloat())
+            if (minH <= 0f) return false
+            val ov = overlap(a.rect.top, a.rect.bottom, b.rect.top, b.rect.bottom).toFloat()
+            gap >= -h * 0.5f && gap <= h * 0.9f && ov / minH >= 0.6f
+        } else {
+            // 横排：行从上往下，b 应在 a 的下方
+            val h = a.rect.height().toFloat()
+            if (h <= 0f) return false
+            val gap = b.rect.top - a.rect.bottom
+            val minW = minOf(a.rect.width().toFloat(), b.rect.width().toFloat())
+            if (minW <= 0f) return false
+            val ov = overlap(a.rect.left, a.rect.right, b.rect.left, b.rect.right).toFloat()
+            gap >= -h * 0.5f && gap <= h * 0.9f && ov / minW >= 0.6f
+        }
+    }
+
+    private fun mergeTwo(a: Bubble, b: Bubble): Bubble {
+        val r = Rect(
+            minOf(a.rect.left, b.rect.left),
+            minOf(a.rect.top, b.rect.top),
+            maxOf(a.rect.right, b.rect.right),
+            maxOf(a.rect.bottom, b.rect.bottom),
+        )
+        // 日文没有词间空格，直接拼就是正确的句子；只在接缝处去掉多余空白，
+        // 免得出现 "佐藤さん、 ちょっと  来てくれないか。" 这种双空格。
+        return a.copy(
+            rect = r,
+            text = a.text.trimEnd() + b.text.trimStart(),
+            lines = a.lines + b.lines,
+        )
+    }
 
     /**
      * 是否日文 —— 交给 [JapaneseText.looksJapanese]（按假名占比判定）。
