@@ -29,6 +29,8 @@ tools/**/*.png
 # 从真实漫画语料挑出的验证样本（含成人内容，只在本机用，不入库）
 tools/real_samples/
 tools/real_samples.json
+# 真机实测产物（截图 / UI dump / 拉回来的 manifest），只在本机留档
+tools/real_out/
 # C2 评测输出（跑一次就生成；结论数值已抄进 docs/design/）
 tools/enhance_ab_out/
 tools/enhance_real_eval_out/
