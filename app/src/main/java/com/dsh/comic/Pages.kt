@@ -603,8 +603,13 @@ object Pages {
         }
         androidx.appcompat.app.AlertDialog.Builder(a)
             .setTitle("下载 ${m.name}")
-            .setMessage("约 %.1f GB，走当前网络直连 HuggingFace（国内可能需自行换源）。" +
-                "下载支持断点续传，中途取消不丢进度。".format(m.approxBytes / 1073741824.0))
+            // ★ 括号不能省：`.` 的优先级高于 `+`，写成
+            //   "A %.1f" + "B".format(x) 时 format 只作用于 "B"，
+            //   A 里的 %.1f 会原样显示给用户（2026-10-20 真机实测踩到）。
+            .setMessage(
+                ("约 %.1f GB，走当前网络直连 HuggingFace（国内可能需自行换源）。" +
+                    "下载支持断点续传，中途取消不丢进度。").format(m.approxBytes / 1073741824.0)
+            )
             .setPositiveButton("下载") { _, _ -> startLlmDownload(a, m, box) }
             .setNegativeButton(android.R.string.cancel, null)
             .show()
