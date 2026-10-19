@@ -33,6 +33,15 @@ object LlamaCppNative {
     }
 
     /**
+     * native 库是否已加载。
+     *
+     * 调用方用它在 [com.dsh.comic.llm.LlamaCppTranslator.close] 里挡掉
+     * 「没加载就调 free()」——那会抛 UnsatisfiedLinkError，虽然被 runCatching 吞掉，
+     * 但 logcat 里刷一条 "No implementation found for ... free()"，看着像崩了。
+     */
+    fun isLibLoaded(): Boolean = libLoaded
+
+    /**
      * 加载 GGUF 模型。幂等：重复调用且已加载时直接返回 true。
      *
      * @param modelPath  GGUF 文件绝对路径
@@ -128,7 +137,9 @@ object LlamaCppTranslator : LlmTranslator {
         }
 
     override fun close() {
-        runCatching { LlamaCppNative.free() }
+        // 只在库真的加载过时才调 free()：没加载时调它会抛 UnsatisfiedLinkError
+        // （logcat 刷一条 "No implementation found"），runCatching 吞得掉但很难看。
+        if (LlamaCppNative.isLibLoaded()) runCatching { LlamaCppNative.free() }
         ready = false
     }
 }

@@ -214,6 +214,7 @@ Java_com_dsh_comic_llm_LlamaCppNative_complete(JNIEnv * env, jobject, jstring jS
     std::string out;
     llama_token tok = 0;
     bool hit_eog = false;
+    int32_t n_gen = 0;   // 实际生成的 token 数（历史 bug：上报的是 maxTokens 上限）
     const int64_t t0 = ggml_time_ms();
     for (int32_t i = 0; i < maxTokens; ++i) {
         tok = llama_sampler_sample(smpl, g_state.ctx, -1);
@@ -222,7 +223,7 @@ Java_com_dsh_comic_llm_LlamaCppNative_complete(JNIEnv * env, jobject, jstring jS
 
         char piece[256];
         int32_t np = llama_token_to_piece(vocab, tok, piece, sizeof(piece), 0, false);
-        if (np > 0) out.append(piece, (size_t) np);
+        if (np > 0) { out.append(piece, (size_t) np); ++n_gen; }
 
         auto one = llama_batch_get_one(&tok, 1);
         const int32_t rc = llama_decode(g_state.ctx, one);
@@ -234,9 +235,10 @@ Java_com_dsh_comic_llm_LlamaCppNative_complete(JNIEnv * env, jobject, jstring jS
     while (!out.empty() && (out.back() == '\n' || out.back() == '\r' || out.back() == ' ')) out.pop_back();
 
     snprintf(g_state.last_stats, sizeof(g_state.last_stats),
-             "tokens=%d eog=%d ms=%lld chars=%zu head=%.120s",
-             maxTokens, hit_eog ? 1 : 0,
+             "tokens=%d limit=%d eog=%d ms=%lld chars=%zu tok_per_s=%.1f head=%.120s",
+             n_gen, maxTokens, hit_eog ? 1 : 0,
              (long long)(ggml_time_ms() - t0), out.size(),
+             out.empty() ? 0.0 : n_gen * 1000.0 / (double)(ggml_time_ms() - t0),
              out.c_str());
     LOGI("complete: %s", g_state.last_stats);
 
