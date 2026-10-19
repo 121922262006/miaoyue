@@ -37,12 +37,17 @@ object BubbleRenderer {
     /**
      * 擦除阈值：低于底色的这个比例就视为墨迹。
      *
-     * 从 0.72 提到 0.85 —— 0.72 只擦掉了墨迹主体，**抗锯齿边缘**（文字与背景的混合像素，
-     * 亮度约在底色的 0.75~0.9）留在原处，白气泡上能看见日文浅灰残影（真机实测）。
-     * 提到 0.85 能把边缘一并吃掉。代价是极浅的网点可能被一起抹掉，但气泡内部
-     * 基本是纯底色 + 文字，网点主要在气泡外的背景上，不受影响。
+     * 从 0.72 → 0.85 → **0.92**（2026-10-20 第三次调）。
+     * 每一档都是被真机截图逼出来的：
+     * - 0.72：只擦掉墨迹主体，抗锯齿边缘（亮度 0.75~0.9）留着 → 白气泡上有浅灰残影
+     * - 0.85：抹掉大部分边缘，但**细笔画的抗锯齿尾巴**（亮度 0.88~0.95）还在，
+     *   叠加中文之后仍然能隐约看见日文轮廓（jp_fit 截图里「また負けた…」的淡痕）
+     * - 0.92：把这一层也吃掉。日漫气泡内部基本是纯底色 + 文字，网点/渐变主要在
+     *   气泡外的画面上，所以这个阈值不会误伤网点。
+     *
+     * 再往上（>0.95）就没意义了：那是"底色本身"的范围，会把整个气泡抹成纯色。
      */
-    private const val INK_RATIO = 0.85f
+    private const val INK_RATIO = 0.92f
 
     /**
      * 渲染一页。
@@ -124,55 +129,61 @@ object BubbleRenderer {
      * 只擦"墨迹"：亮度低于 底色×[INK_RATIO] 的像素。
      * 这样网点、灰色描边、背景图案都能留下，不会把气泡擦成一块死白。
      */
+    /**
+     * 擦除框内文字。
+     *
+     * ★ 2026-10-20 重写：原来"逐像素按亮度擦 + 3×3 中值滤波"，
+     *   真机截图里**日文残影始终消不掉**（「おはよう。どこへ行くの?」的淡痕
+     *   压在中文译文底下）。提高阈值到 0.92 也没用 —— 因为**残影是中值滤波
+     *   自己造出来的**：它把"已擦白的像素"和"边缘没擦干净的灰像素"平均，
+     *   又生成一片新的浅灰。
+     *
+     *   现在的做法是**墨迹膨胀**：先按亮度标出墨迹，再把墨迹的 8 邻域一起擦掉。
+     *   抗锯齿边缘本来就紧贴笔画，膨胀一圈正好覆盖，不需要后处理平滑。
+     *   气泡内部是纯底色，多擦一圈没有副作用。
+     */
     private fun eraseText(bmp: Bitmap, rect: Rect, fill: Int) {
         val fillLum = luminance(fill)
         val threshold = fillLum * INK_RATIO
-        for (y in rect.top until rect.bottom) {
-            for (x in rect.left until rect.right) {
-                val c = bmp.getPixel(x, y)
-                if (luminance(c) < threshold) bmp.setPixel(x, y, fill)
-            }
-        }
-        // 3×3 中值，抹掉擦除后的锯齿/灰边
-        median3(bmp, rect)
-    }
-
-    /** 对框内做一次 3×3 中值滤波（亮度中值，颜色取中值像素本身）。 */
-    private fun median3(bmp: Bitmap, rect: Rect) {
         val w = rect.width()
         val h = rect.height()
-        if (w < 3 || h < 3) return
+        if (w <= 0 || h <= 0) return
+
+        // 第一步：标记墨迹（整块读入，避免逐像素 getPixel 的开销）
         val src = IntArray(w * h)
         bmp.getPixels(src, 0, w, rect.left, rect.top, w, h)
-        val dst = IntArray(w * h)
-        val win = IntArray(9)
-        for (yy in 0 until h) {
-            for (xx in 0 until w) {
-                var n = 0
-                for (dy in -1..1) {
-                    val ny = yy + dy
-                    if (ny < 0 || ny >= h) continue
-                    for (dx in -1..1) {
-                        val nx = xx + dx
-                        if (nx < 0 || nx >= w) continue
-                        win[n++] = src[ny * w + nx]
-                    }
+
+        // 第一步：归一化"接近底色"的淡色像素。
+        // 它们可能是日文细笔画的抗锯齿尾巴（亮度 0.88~0.95），也可能是中文
+        // 大字在浅灰气泡上的羽化。两者都表现为"淡淡的、扫不净的痕迹"，
+        // 而气泡内部本来就是底色 + 文字，归一化不会误伤什么。
+        // 阈值比 INK_RATIO 松（0.85）：这是"看起来像底色的都统一成底色"，
+        // 不是"是墨迹的都擦掉"，两个方向分开判。
+        val flat = fillLum * 0.85f
+        for (i in 0 until w * h) {
+            if (luminance(src[i]) >= flat) src[i] = fill
+        }
+
+        // 第二步：标记墨迹（剩余里真正比底色暗的），再膨胀 1px 填底色。
+        // 膨胀是为吃掉笔画与底色交界处的抗锯齿像素。
+        val ink = BooleanArray(w * h)
+        for (i in 0 until w * h) {
+            if (luminance(src[i]) < threshold) ink[i] = true
+        }
+        for (y in 0 until h) {
+            for (x in 0 until w) {
+                if (!ink[y * w + x]) continue
+                val y0 = max(0, y - 1)
+                val y1 = min(h - 1, y + 1)
+                val x0 = max(0, x - 1)
+                val x1 = min(w - 1, x + 1)
+                for (ny in y0..y1) {
+                    val base = ny * w
+                    for (nx in x0..x1) src[base + nx] = fill
                 }
-                // 按亮度插入排序取中位（窗口最大 9 个，够快）
-                for (i in 1 until n) {
-                    val v = win[i]
-                    val lv = luminance(v)
-                    var j = i - 1
-                    while (j >= 0 && luminance(win[j]) > lv) {
-                        win[j + 1] = win[j]
-                        j--
-                    }
-                    win[j + 1] = v
-                }
-                dst[yy * w + xx] = win[n / 2]
             }
         }
-        bmp.setPixels(dst, 0, w, rect.left, rect.top, w, h)
+        bmp.setPixels(src, 0, w, rect.left, rect.top, w, h)
     }
 
     // ---------------- 排版 ----------------
