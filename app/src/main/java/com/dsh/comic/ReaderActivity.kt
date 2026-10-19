@@ -1054,7 +1054,7 @@ class ReaderActivity : AppCompatActivity() {
      * 入口是长按「翻译本页」—— 工具栏已经排满 8 个按钮，加不下第九个。
      * 断点由 [TranslateRunner] 自己落盘（每页原子写 task.json），中途退出再进来能续。
      */
-    private fun confirmTranslateChapter() {
+    private fun confirmTranslateChapter(fromPage: Int = current) {
         if (chapterJob != null) {
             Feedback.ok(this, "已有翻译任务在跑", 24)
             return
@@ -1065,7 +1065,9 @@ class ReaderActivity : AppCompatActivity() {
         if (l == null) return
         val storeKey = chapterKeyOf() ?: return
         val bookKey = bookKeyOf()
-        val start = current
+        // 长按「翻译本页」传 current（接着往下翻）；长按页面菜单里的
+        // 「翻译整本」传 0（从头开始）。两者共用同一套断点续传逻辑。
+        val start = fromPage.coerceIn(0, pages - 1)
         val rest = pages - start
         if (rest <= 0) return
         android.app.AlertDialog.Builder(this)
@@ -1776,7 +1778,12 @@ class ReaderActivity : AppCompatActivity() {
             "书签列表（${bookmarks.size}）",
             "保存这一页",
             "跳到第 N 页（共 $total 页）",
-            "检查重复页"
+            "检查重复页",
+            // ★ 2026-10-20：整章翻译原来只藏在「长按翻译本页」里，而且是从**当前页**
+            //   往后翻 —— 想翻整本得先手动回第 1 页，用户根本找不到（真机实测：
+            //   问「整本翻译在哪点」）。这里补一个从第 1 页起的入口，
+            //   放长按菜单里是因为工具栏已经排满 8 个按钮、加不下第九个。
+            "翻译整本（第 1 页起）",
         )
         androidx.appcompat.app.AlertDialog.Builder(this)
             .setTitle("第 ${current + 1} / $total 页")
@@ -1790,6 +1797,7 @@ class ReaderActivity : AppCompatActivity() {
                     2 -> saveCurrentPage()
                     3 -> askJumpToPage(total)
                     4 -> checkDuplicatePages()
+                    5 -> confirmTranslateChapter(fromPage = 0)
                 }
             }
             .setNegativeButton("取消", null)
