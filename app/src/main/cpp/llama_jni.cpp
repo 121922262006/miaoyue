@@ -45,6 +45,28 @@ std::string to_str(JNIEnv * env, jstring js) {
     return s;
 }
 
+/**
+ * 按 **UTF-8 字符边界**截断到最多 maxBytes 字节。
+ *
+ * 为什么不能用 printf 的 `%.120s`：那是**按字节**截，中文一个字 3 字节，
+ * 切在第 120 字节上会切进汉字中间，产生非法 UTF-8。之后
+ * `env->NewStringUTF()` 遇到非法序列直接 `abort()`（不是抛异常，是进程级 abort）：
+ *
+ *     JNI DETECTED ERROR IN APPLICATION: input is not valid Modified UTF-8:
+ *     illegal continuation byte 0
+ *
+ * 2026-10-20 真机实测踩中：chars=144、head 是中文，截断点正好落在汉字中间，
+ * 翻译完成后整个进程 SIGABRT —— 而且**之前几次没崩纯属碰巧对齐**，是个定时炸弹。
+ *
+ * UTF-8 续字节形如 10xxxxxx，遇到就往回退一个字节，直到落在字符起始位置。
+ */
+std::string utf8_truncate(const std::string & s, size_t maxBytes) {
+    if (s.size() <= maxBytes) return s;
+    size_t n = maxBytes;
+    while (n > 0 && (static_cast<unsigned char>(s[n]) & 0xC0) == 0x80) --n;
+    return s.substr(0, n);
+}
+
 jstring to_jstring(JNIEnv * env, const std::string & utf8) {
     // UTF-8 -> UTF-16（含代理对）。非法字节按 U+FFFD 跳过，不崩。
     std::vector<jchar> out;
@@ -257,12 +279,15 @@ Java_com_dsh_comic_llm_LlamaCppNative_complete(JNIEnv * env, jobject, jstring jS
     const long long gen_ms     = (long long) (t_end - t0);
     const long long prefill_ms = (long long) (t_prefill_done - t_all);
     const double tok_s = gen_ms > 0 ? n_gen * 1000.0 / (double) gen_ms : 0.0;
+    // head 必须按 UTF-8 字符边界截断（见 utf8_truncate 的注释）：
+    // 直接用 %.120s 会切进汉字中间，后续 NewStringUTF 直接 abort 整个进程。
+    const std::string head = utf8_truncate(out, 120);
     snprintf(g_state.last_stats, sizeof(g_state.last_stats),
              "tokens=%d limit=%d eog=%d prompt_tok=%d prefill_ms=%lld gen_ms=%lld ms=%lld "
-             "chars=%zu tok_per_s=%.2f head=%.120s",
+             "chars=%zu tok_per_s=%.2f head=%s",
              n_gen, maxTokens, hit_eog ? 1 : 0, n_tok,
              prefill_ms, gen_ms, (long long) (t_end - t_all),
-             out.size(), tok_s, out.c_str());
+             out.size(), tok_s, head.c_str());
     LOGI("complete: %s", g_state.last_stats);
 
     if (out.empty()) return nullptr;
@@ -273,7 +298,11 @@ Java_com_dsh_comic_llm_LlamaCppNative_complete(JNIEnv * env, jobject, jstring jS
 JNIEXPORT jstring JNICALL
 Java_com_dsh_comic_llm_LlamaCppNative_lastStats(JNIEnv * env, jobject) {
     std::lock_guard<std::mutex> lock(g_mutex);
-    return env->NewStringUTF(g_state.last_stats);
+    // 不能用 NewStringUTF：它要求严格的 Modified UTF-8，遇到非法序列是
+    // **进程级 abort**（不是抛异常），整个 app 直接没。to_jstring 会跳过非法字节。
+    // 正常路径下 last_stats 已经是干净的（head 在写入前就按字符边界截过），
+    // 这里只是兜底 —— 万一将来又有人往里塞裸字节。
+    return to_jstring(env, std::string(g_state.last_stats));
 }
 
 JNIEXPORT void JNICALL
