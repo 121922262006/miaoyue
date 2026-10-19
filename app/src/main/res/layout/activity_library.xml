@@ -484,12 +484,17 @@
             android:background="@color/bg_page"
             android:visibility="gone">
 
+            <!-- paddingBottom 必须 ≥ 底部导航栏高度 + 留白。
+                 导航栏是 56dp（见下方 nav 容器），原来这里只给了 24dp，
+                 结果设置页最后两个分组（「关于」的版本/内容来源）永远压在导航栏底下
+                 且滚不上来 —— 2026-10-20 真机反馈「设置里翻译被遮挡」就是这个。
+                 取 88dp = 56（导航栏）+ 24（原留白）+ 8（导航栏 elevation 阴影）。 -->
             <LinearLayout
                 android:id="@+id/page_box"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="vertical"
-                android:paddingBottom="24dp" />
+                android:paddingBottom="88dp" />
         </ScrollView>
     </FrameLayout>
 
