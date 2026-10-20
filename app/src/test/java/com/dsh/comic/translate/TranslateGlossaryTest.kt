@@ -309,4 +309,29 @@ class TranslateGlossaryTest {
         )
         assertEquals(0, GlossaryStore.staleEntries(ok, setOf("ギルド", "ギルド長")).size)
     }
+
+    @Test
+    fun `pruneStale 真落盘：只删失效标记，用户条目和有效停用都留着`() {
+        val ctx = ctx()
+        val key = "prune-e2e"
+        val ok = GlossaryStore.save(
+            ctx, key,
+            listOf(
+                GlossaryEntry(ja = "ガチャ", zh = "", note = "停用内置术语"), // 内置已删 → 失效
+                GlossaryEntry(ja = "ギルド", zh = "", note = "停用内置术语"), // 内置仍在 → 有效停用
+                GlossaryEntry(ja = "お兄ちゃん", zh = "兄长"),               // 用户译法
+            ),
+        )
+        assertTrue("准备数据要写成功", ok)
+
+        assertEquals(1, GlossaryStore.pruneStale(ctx, key))
+
+        val left = GlossaryStore.load(ctx, key).map { it.ja }
+        assertFalse("失效标记应被删掉", left.contains("ガチャ"))
+        assertTrue("内置仍存在的停用标记不能删", left.contains("ギルド"))
+        assertTrue("用户译法不能删", left.contains("お兄ちゃん"))
+
+        // 幂等：再清一次没有失效项，返回 0（不重复写盘）
+        assertEquals(0, GlossaryStore.pruneStale(ctx, key))
+    }
 }
