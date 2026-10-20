@@ -45,8 +45,22 @@ class TranslateKeepAliveService : Service() {
         private const val CHANNEL = "translate_task"
         private const val NOTIF_ID = 0x7A11
 
-        /** 在**任务开始前**由阅读器调用（此时在前台，允许启前台服务）。 */
+        /**
+         * 在**任务开始前**由阅读器调用（此时在前台，允许启前台服务）。
+         *
+         * Android 13+ **通知权限未授时不启服务**：部分 ROM 会在系统权限对话框弹出期间
+         * 推迟前台服务的创建，`startForeground` 的 ~5s 窗口一过直接
+         * `ForegroundServiceDidNotStartInTimeException` 闪退（真机 2026-10-20 17:25 实录）。
+         * 此时降级为纯进程内运行 —— 任务照跑，被杀靠 `task.json` 断点续；
+         * 用户授权过一次之后，后续整章都能享受保活。
+         */
         fun start(ctx: Context) {
+            if (Build.VERSION.SDK_INT >= 33 &&
+                ContextCompat.checkSelfPermission(ctx, android.Manifest.permission.POST_NOTIFICATIONS)
+                != android.content.pm.PackageManager.PERMISSION_GRANTED
+            ) {
+                return
+            }
             runCatching {
                 ContextCompat.startForegroundService(
                     ctx, Intent(ctx, TranslateKeepAliveService::class.java)

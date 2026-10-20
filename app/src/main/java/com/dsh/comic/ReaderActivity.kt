@@ -62,6 +62,14 @@ class ReaderActivity : AppCompatActivity() {
     }
 
     private lateinit var pager: ViewPager2
+
+    /**
+     * 通知权限：整章翻译想用前台保活就得有。结果**不阻塞任务** ——
+     * 未授权时 [TranslateKeepAliveService.start] 会自行降级为进程内运行。
+     * 这里只是顺手申请一次，让用户第二次整章起就能享受保活。
+     */
+    private val notifPermLauncher =
+        registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { }
     private lateinit var vscroll: RecyclerView
     private lateinit var topBar: LinearLayout
     private lateinit var bottomBar: LinearLayout
@@ -1136,7 +1144,16 @@ class ReaderActivity : AppCompatActivity() {
         }
         dlg.show()
 
-        // 前台保活：任务跑在 AppScope（进程级），切走/锁屏也不中断
+        // 前台保活：任务跑在 AppScope（进程级），切走/锁屏也不中断。
+        // Android 13+ 没授过通知权限就顺手申请一次（异步，不阻塞任务启动；
+        // 未授权时服务会自行降级，避免 ROM 在权限对话框期间推迟服务创建导致的闪退）。
+        if (android.os.Build.VERSION.SDK_INT >= 33 &&
+            androidx.core.content.ContextCompat.checkSelfPermission(
+                this, android.Manifest.permission.POST_NOTIFICATIONS
+            ) != android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            runCatching { notifPermLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS) }
+        }
         TranslateKeepAliveService.start(this)
         chapterJob = AppScope.io.launch {
             // 失败页要能定位：状态机只留"最近一条 message"，页号得在回调里自己记。
