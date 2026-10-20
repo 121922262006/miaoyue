@@ -36,7 +36,7 @@ class DefaultGlossaryTest {
     @Test
     fun `内置表能解析且规模够用`() {
         val es = builtin()
-        assertTrue("内置表应覆盖常见题材，实际 ${es.size}", es.size >= 1800)
+        assertTrue("内置表应覆盖常见题材，实际 ${es.size}", es.size >= 2000)
         assertEquals("日文形式不能重复", es.size, es.distinctBy { it.ja }.size)
     }
 
@@ -167,7 +167,9 @@ class DefaultGlossaryTest {
             // 网络/梗
             "マナーモード", "炎上", "リア充", "ネタバレ", "ツッコミ", "壁ドン",
             // 拟声
-            "ドキドキ", "ゴゴゴ", "キラキラ", "ふわふわ",
+            "ドキドキ", "ゴゴゴ", "キラキラ", "ふわふわ", "ニッコリ",
+            // 时间/和製漢語/熟语/惯用句/网络
+            "月曜日", "気持ち", "自業自得", "猫の手も借りたい", "既読スルー",
         ).filter { it.isNotBlank() }
         val missing = must.filter { it !in ja }
         assertTrue("缺 ${missing.size} 条：$missing", missing.isEmpty())
@@ -220,6 +222,20 @@ class DefaultGlossaryTest {
         assertTrue(back[1].contains("魔王城"))
         assertTrue(back[2].contains("内射"))
         for (t in back) assertFalse("译文里不能残留占位符：$t", t.contains("__T"))
+    }
+
+    @Test
+    fun `短流行语不吃掉常用词`() {
+        val glossary = builtin()
+        // 「すこ」若先命中，会把「すこし」切成「喜欢し」；「ぬい」会切碎「ぬいぐるみ」
+        val (m1, l1) = TermMasker.mask(listOf("すこし待って"), glossary)
+        val b1 = TermMasker.unmask(m1[0], l1)
+        assertTrue(b1, b1.contains("一点"))
+        assertFalse("短词吃掉了すこし：$b1", b1.contains("喜欢し"))
+
+        val (m2, l2) = TermMasker.mask(listOf("ぬいぐるみを抱く"), glossary)
+        val b2 = TermMasker.unmask(m2[0], l2)
+        assertTrue(b2, b2.contains("毛绒玩偶"))
     }
 
     @Test
