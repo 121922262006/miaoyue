@@ -529,6 +529,7 @@ object PageTranslator {
         ctx: Context,
         lines: List<String>,
         bookKey: String?,
+        history: List<String> = emptyList(),
     ): Map<String, String> {
         // 版本号每批次只取一次：它要读术语表文件，逐句读就太浪费了。
         // bookKey 为 null 时按版本 0 处理，与单句路径行为一致。
@@ -586,7 +587,7 @@ object PageTranslator {
                 ?.prepare()
         }
         val fromLocal = LlmBackends.active()?.let { local ->
-            runCatching { translateViaLocal(local, usedGlossary, masked, missing, legend) }.getOrNull()
+            runCatching { translateViaLocal(local, usedGlossary, masked, missing, legend, history) }.getOrNull()
         }?.let { sanitize(it) }
         val fromCaiyun = if (fromLocal == null) caiyun(ctx, masked, missing, legend)?.let { sanitize(it) } else null
         val fromGoogle = if (fromLocal == null && fromCaiyun == null) googleGtx(missing)?.let { sanitize(it) } else null
@@ -649,14 +650,15 @@ object PageTranslator {
         masked: List<String>,
         originals: List<String>,
         legend: Map<String, String>,
+        history: List<String> = emptyList(),
     ): Map<String, String>? = withContext(Dispatchers.IO) {
         if (!local.prepare()) return@withContext null
-        // 前文窗口：本地推理按批独立做，暂不传历史 —— 等 TranslateRunner 接入后再补跨页记忆
+        // 跨页上下文：整章执行器逐页累积「上一页末两句 原文→译文」，由调用方按开关决定是否传。
         // prompt 风格随当前选中的模型走：Sakura 系模型用它自己的训练人设，其余走通用。
         val modelId = com.dsh.comic.llm.LlmRuntime.appContext
             ?.let { com.dsh.comic.llm.LlmRuntime.selectedModel(it)?.id }.orEmpty()
         val style = if (modelId.startsWith("sakura")) LlmPrompt.STYLE_SAKURA else LlmPrompt.STYLE_GENERIC
-        val bundle = LlmPrompt.build(glossary, emptyList(), masked, legend, style)
+        val bundle = LlmPrompt.build(glossary, history, masked, legend, style)
         val out = local.translate(masked, bundle) ?: return@withContext null
         if (out.size != masked.size) return@withContext null
         val m = LinkedHashMap<String, String>()
@@ -831,12 +833,15 @@ object PageTranslator {
         ctx: Context,
         page: Bitmap,
         bookKey: String? = null,
+        history: List<String> = emptyList(),
     ): Pair<List<Bubble>, Map<String, String>>? {
         resetStats()
         val bubbles = MangaOcr.recognize(ctx, page) ?: return null
         if (bubbles.isEmpty()) return emptyList<Bubble>() to emptyMap()
         val texts = bubbles.map { it.text }
-        val got = translateBatch(ctx, texts, bookKey)
+        // 跨页上下文开关关着就当没传（避免任何 prefill 开销）
+        val effective = if (Prefs.crossPageContext(ctx)) history else emptyList()
+        val got = translateBatch(ctx, texts, bookKey, effective)
         return bubbles to got
     }
 }

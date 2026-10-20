@@ -194,6 +194,8 @@ class TranslateRunner(
                     listener?.onUpdate(progress.state)
                 }
 
+                // 跨页上下文：逐页累积「上一页末两句 原文→译文」，供下一页 prompt 用
+                var history: List<String> = emptyList()
                 while (!progress.isFinished()) {
                     // 每页开始前：协作式取消检查
                     if (cancelRequested || job?.isActive == false) {
@@ -211,7 +213,7 @@ class TranslateRunner(
                         listener?.onUpdate(progress.state)
                     }
 
-                    processPage(progress.state.cursor, progress)
+                    history = processPage(progress.state.cursor, progress, history)
 
                     // 每页结束（done/skipped/failed 都算）立刻原子落盘断点
                     persist(progress.state)
@@ -248,11 +250,16 @@ class TranslateRunner(
      * 任何单页异常都不拖垮整个任务：异常计入 failed，继续下一页。
      * 只有 CancellationException 照常上抛 —— 那是取消语义，不是页面失败。
      */
-    private suspend fun processPage(index: Int, progress: TranslateProgress) {
+    private suspend fun processPage(
+        index: Int,
+        progress: TranslateProgress,
+        history: List<String>,
+    ): List<String> {
         // getForOcr 返回的是**新建位图**（不进缓存），整章循环里必须自己回收；
         // get() 返回的是缓存位图，回收了会让翻页直接崩 —— 用 hiRes 只记住"我们自己拥有的那张"。
         // 高清图按 2000 长边算，一页 ARGB_8888 就是 12~24 MB，不回收等于每页漏一张。
         var hiRes: Bitmap? = null
+        var nextHistory = history
         try {
             // 高清取图（getForOcr）：屏幕预算会把假名压到 ML Kit 的识别下限以下，
             // 整章翻译的输入质量与「翻译本页」保持一致
@@ -260,28 +267,33 @@ class TranslateRunner(
             if (bmp == null) {
                 // 章内页号从 0 计，报给用户按 1 计更自然
                 progress.onPageFailed("第 ${index + 1} 页读取失败")
-                return
-            }
-            val res = PageTranslator.translateBubbles(ctx, bmp, glossaryBookKey)
-            when {
-                res == null ->
-                    progress.onPageFailed(MangaOcr.lastError() ?: "OCR 失败")
+            } else {
+                // 跨页上下文：把上一页末两句「原文→译文」带进本页 prompt（开关在 translateBubbles 里判）
+                val res = PageTranslator.translateBubbles(ctx, bmp, glossaryBookKey, history)
+                when {
+                    res == null ->
+                        progress.onPageFailed(MangaOcr.lastError() ?: "OCR 失败")
 
-                res.first.isEmpty() -> {
-                    // 没日文是正常结果。落一条空记录：断点快进靠 store 判"已处理"，
-                    // 不落的话 task.json 一丢这页就得重 OCR 一遍
-                    TranslateStore.savePage(ctx, storeKey, index, emptyList(), emptyMap())
-                    progress.onPageSkipped()
-                }
+                    res.first.isEmpty() -> {
+                        // 没日文是正常结果。落一条空记录：断点快进靠 store 判"已处理"，
+                        // 不落的话 task.json 一丢这页就得重 OCR 一遍
+                        TranslateStore.savePage(ctx, storeKey, index, emptyList(), emptyMap())
+                        progress.onPageSkipped()
+                    }
 
-                else -> {
-                    val (bubbles, zh) = res
-                    // 渲染只是锦上添花：失败/无可渲染内容都返回 null，文本照样落盘，
-                    // 之后想重渲可从 manifest 的 bubbles + zh 重来
-                    val rendered = BubbleRenderer.renderPage(bmp, bubbles, zh)
-                    TranslateStore.savePage(ctx, storeKey, index, bubbles, zh, rendered)
-                    if (zh.values.all { it.isBlank() }) progress.onPageSkipped()
-                    else progress.onPageDone()
+                    else -> {
+                        val (bubbles, zh) = res
+                        // 渲染只是锦上添花：失败/无可渲染内容都返回 null，文本照样落盘，
+                        // 之后想重渲可从 manifest 的 bubbles + zh 重来
+                        val rendered = BubbleRenderer.renderPage(bmp, bubbles, zh)
+                        TranslateStore.savePage(ctx, storeKey, index, bubbles, zh, rendered)
+                        if (zh.values.all { it.isBlank() }) progress.onPageSkipped()
+                        else progress.onPageDone()
+                        // 只带最后 2 条，控制 prefill 增量（长窗口对旧机不划算）
+                        nextHistory = bubbles.takeLast(2).mapNotNull { b ->
+                            zh[b.text]?.takeIf { it.isNotBlank() }?.let { "${b.text} → $it" }
+                        }
+                    }
                 }
             }
         } catch (e: CancellationException) {
@@ -292,6 +304,7 @@ class TranslateRunner(
             // 只回收 getForOcr 自己新建的那张；缓存位图（get 路径）由 LruCache 管，碰不得
             hiRes?.recycle()
         }
+        return nextHistory
     }
 
     /** 断点档原子落盘。写失败不炸任务：断点只是优化，最坏多翻一轮。 */

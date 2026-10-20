@@ -167,6 +167,10 @@ object Pages {
             buildSettings(a, box)
             a.flash("搜索并发：$n（越大越快，也越容易被源站限流）")
         })
+        box.addView(UiKit.rowSwitch(a, R.drawable.ic_view, "跨页上下文（翻译）", Prefs.crossPageContext(a)) { on ->
+            Prefs.setCrossPageContext(a, on)
+            a.flash(if (on) "翻译带上一页末两句：更连贯，但更耗 prefill" else "跨页上下文已关")
+        })
         box.addView(UiKit.rowValue(a, R.drawable.ic_view, "分辨率调节",
             RES_LABELS.getOrElse(Prefs.resolution(a)) { RES_LABELS[1] }) {
             val n = (Prefs.resolution(a).coerceIn(0, RES_LABELS.size - 1) + 1) % RES_LABELS.size

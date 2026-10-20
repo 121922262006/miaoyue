@@ -414,6 +414,12 @@ object Prefs {
         sp(c).edit().putInt(K_SEARCH_CONCURRENCY, n.coerceIn(1, 12)).apply()
     }
 
+    /** 跨页上下文：把上一页末两句「原文→译文」喂给本地模型；默认关。 */
+    fun crossPageContext(c: Context): Boolean = sp(c).getBoolean(K_CROSS_PAGE_CONTEXT, false)
+    fun setCrossPageContext(c: Context, v: Boolean) {
+        sp(c).edit().putBoolean(K_CROSS_PAGE_CONTEXT, v).apply()
+    }
+
     // 详情页展示项（默认全显，保持旧行为）
     const val DETAIL_AUTHOR = 0
     const val DETAIL_KIND = 1
@@ -718,6 +724,8 @@ object Prefs {
     private const val K_GLOSSARY_AB_OFF = "glossary_ab_off"
     /** 跨源搜索并发度（3/6/9 档，默认 6）。 */
     private const val K_SEARCH_CONCURRENCY = "search_concurrency"
+    /** 跨页上下文：翻译时带上一页末两句（默认关，便于 A/B 衡量 prefill 代价）。 */
+    private const val K_CROSS_PAGE_CONTEXT = "cross_page_context"
     /** AI 超分档的触发倍率阈值，按「十分之一」存整数（12 = 1.2）。见 SuperRes.GPU_MIN_GAIN_* */
     private const val K_GPU_MIN_GAIN = "reader_gpu_min_gain"
     private const val K_TAP_ZONE = "reader_tap_zone"

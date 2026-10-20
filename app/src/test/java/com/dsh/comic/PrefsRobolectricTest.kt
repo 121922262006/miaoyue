@@ -334,4 +334,11 @@ class PrefsRobolectricTest {
         assertFalse(Prefs.detailFieldVisible(ctx, Prefs.DETAIL_AUTHOR))
         assertTrue("关掉一个字段不影响其它字段", Prefs.detailFieldVisible(ctx, Prefs.DETAIL_KIND))
     }
+
+    @Test
+    fun crossPageContextDefaultsOffAndRoundTrip() {
+        assertFalse("默认关：不额外增加 prefill 开销", Prefs.crossPageContext(ctx))
+        Prefs.setCrossPageContext(ctx, true)
+        assertTrue("打开后必须能读回", Prefs.crossPageContext(ctx))
+    }
 }
