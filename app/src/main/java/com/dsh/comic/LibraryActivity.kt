@@ -2023,7 +2023,7 @@ class LibraryActivity : AppCompatActivity() {
         val q = searchQuery.trim()
         // 查询解析只做一次：过滤循环里每本都 parse 的话，"字 幕" 这种查询会被重复拆几百遍
         val spec = ShelfSearch.parse(q)
-        val list = all.filter { c ->
+        val filtered = all.filter { c ->
             // 锁住时在进入搜索/合集/最近/未读条件前先排除私密项，确保标题、命中数和排序都不泄露。
             if (!PrivateShelfLock.isUnlocked() && ShelfMeta.isPrivate(this, c.key)) return@filter false
             // 标签/合集筛选（先过一遍，避免后面排序白算）
@@ -2038,14 +2038,22 @@ class LibraryActivity : AppCompatActivity() {
                 FILTER_PRIVATE -> ShelfMeta.isPrivate(this, c.key)
                 else -> true
             }
-        }.sortedWith { a, b ->
-            when (sort) {
-                Prefs.SORT_NAME_DESC -> -NaturalOrder.compare(a.title, b.title)
-                Prefs.SORT_RECENT -> Prefs.openedAt(this, b.key).compareTo(Prefs.openedAt(this, a.key))
-                Prefs.SORT_SIZE -> b.sizeBytes.compareTo(a.sizeBytes)
-                else -> NaturalOrder.compare(a.title, b.title)
-            }
         }
+        // 排序键缓存：几百本书的 sortedWith 会做上千次比较，原先每次比较都读一遍
+        // SharedPreferences（`SORT_RECENT` 还读两次），等于几千次磁盘读。缓存后每本只读一次。
+        val openedAtCache = HashMap<String, Long>()
+        val openedAt: (String) -> Long = { k ->
+            openedAtCache.getOrPut(k) { Prefs.openedAt(this, k) }
+        }
+        val list = filtered.sortedWith(
+            ShelfSort.comparator(
+                mode = sort,
+                title = { it.title },
+                size = { it.sizeBytes },
+                key = { it.key },
+                openedAt = openedAt,
+            )
+        )
         visibleList = list
         adapter.submit(list)
         showEmpty(list.isEmpty())
