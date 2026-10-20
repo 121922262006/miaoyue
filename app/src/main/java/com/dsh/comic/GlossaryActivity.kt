@@ -237,6 +237,12 @@ class GlossaryActivity : AppCompatActivity() {
                         textSize = btnTextSize
                         minWidth = 0
                         minimumWidth = 0
+                        // Material3 的 Button 默认带 24dp 左右 padding，三等分后文字可用宽度
+                        // 只剩不到 50dp，7 个汉字会折成两行（真机实测「从本书自/动抽取」）。
+                        // 压到 4dp 后单行放得下；inset 那 6dp 交给控件自己，不再手动改。
+                        setPadding(dp(4), 0, dp(4), 0)
+                        maxLines = 1
+                        ellipsize = android.text.TextUtils.TruncateAt.END
                         layoutParams = LinearLayout.LayoutParams(0, dp(44), 1f).apply {
                             if (i > 0) marginStart = dp(8)
                         }
