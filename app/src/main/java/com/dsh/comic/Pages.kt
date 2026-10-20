@@ -1770,13 +1770,12 @@ object Pages {
         val limitMb = Prefs.cacheLimitMb(a)
         // 上限与超限判定同样按可见副本算：锁定态下不把私密副本的占用算进来
         val usedBytes = PrivateShelf.visibleEntries(a).sumOf { it.bytes }
-        val limitBytes = limitMb.toLong() * 1024 * 1024
-        val over = limitMb > 0 && usedBytes > limitBytes
+        val limitBytes = CacheLimit.limitBytes(limitMb)
+        val over = CacheLimit.isOver(usedBytes, limitMb)
         box.addView(
             UiKit.rowValue(a, R.drawable.ic_cache, "离线缓存上限",
                 if (limitMb <= 0) "不限制（点一下设置）" else "${fmt(limitBytes)}（点一下切换）") {
-                val steps = intArrayOf(0, 512, 1024, 2048, 5120, 10240)
-                val next = steps[(steps.indexOf(limitMb).coerceAtLeast(0) + 1) % steps.size]
+                val next = CacheLimit.nextMb(limitMb)
                 Prefs.setCacheLimitMb(a, next)
                 buildCache(a, box)
                 a.flash(if (next <= 0) "已改为不限制" else "上限已设为 ${next} MB")
