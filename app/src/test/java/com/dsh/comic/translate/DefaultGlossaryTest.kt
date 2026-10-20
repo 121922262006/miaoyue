@@ -451,7 +451,7 @@ class DefaultGlossaryTest {
     @Test
     fun `多义词与语气词留在表外 交给模型按上下文翻`() {
         val byJa = builtin().associateBy { it.ja }
-        for (k in listOf("マジ", "ウソ", "ダメ", "ムリ", "ホント", "タンク", "ヒール")) {
+        for (k in listOf("マジ", "ウソ", "ダメ", "ムリ", "ホント", "タンク", "ヒール", "ガチャ")) {
             assertFalse("「$k」是语气词/多义词，锁死译法会误伤（如 ダメージ、ウソップ）", byJa.containsKey(k))
         }
         assertEquals("长形优先：伤害", "伤害", byJa["ダメージ"]?.zh)
