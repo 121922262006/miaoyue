@@ -82,6 +82,9 @@ class LibraryActivity : AppCompatActivity() {
 
     // ---- 元数据刮削子系统（批量自动匹配 / 单选手动挑 / 换关键词重搜）----
     private lateinit var scrapes: ScrapeController
+
+    // ---- 合集编辑子系统（归入/新建/移出、重命名/解散的对话框流程）----
+    private lateinit var collections: CollectionController
     /** 兼容旧的外部调用点（Pages.kt 等）：语义不变 */
     val selectMode: Boolean get() = batch.selectMode
     val batchMode: Int get() = batch.mode
@@ -756,6 +759,16 @@ class LibraryActivity : AppCompatActivity() {
             override fun books(): List<Comic> = all
             override fun mergeLibrary() = this@LibraryActivity.mergeLibrary(scannedComics)
             override fun refreshShelf() = this@LibraryActivity.refreshShelf()
+            override fun focusInput(input: android.widget.EditText) =
+                this@LibraryActivity.focusInput(input)
+        })
+
+        collections = CollectionController(this, object : CollectionController.Host {
+            override fun collectionsChanged() {
+                rebuildCollectionRow()
+                applyFilter()
+            }
+
             override fun focusInput(input: android.widget.EditText) =
                 this@LibraryActivity.focusInput(input)
         })
@@ -1532,97 +1545,10 @@ class LibraryActivity : AppCompatActivity() {
     }
 
     /** 把选中的书归入合集（1 本或多本都走这里） */
-    fun assignCollection(keys: Collection<String>) {
-        if (keys.isEmpty()) return
-        // 候选合集同样按可见性过滤：不然"把书放进合集"的弹窗会列出私密合集名
-        val cols = PrivateShelf.visibleCollections(this).toMutableList()
-        val input = android.widget.EditText(this).apply {
-            hint = "合集名"
-            setText(if (keys.size == 1) ShelfMeta.get(this@LibraryActivity, keys.first()).collection else "")
-        }
-        val items = (cols + "＋ 新建合集…").toTypedArray()
-        android.app.AlertDialog.Builder(this)
-            .setTitle("把 ${keys.size} 本放进合集")
-            .setItems(items) { _, which ->
-                if (which < cols.size) {
-                    ShelfMeta.assign(this, keys, cols[which])
-                    Feedback.ok(this, "已归入「${cols[which]}」", 20)
-                    rebuildCollectionRow()
-                    applyFilter()
-                } else {
-                    val dlg = android.app.AlertDialog.Builder(this)
-                        .setTitle("新建合集")
-                        .setView(input)
-                        .setPositiveButton("创建") { _, _ ->
-                            val name = input.text.toString().trim()
-                            if (name.isEmpty()) {
-                                // 静默什么都不做最容易被当成「点了没反应」
-                                Feedback.warn(this@LibraryActivity, "合集名不能为空", 20)
-                                return@setPositiveButton
-                            }
-                            ShelfMeta.assign(this, keys, name)
-                            Feedback.ok(this, "已归入「$name」", 20)
-                            rebuildCollectionRow()
-                            applyFilter()
-                        }
-                        .setNegativeButton("取消", null)
-                        .create()
-                    // 输入框自动聚焦 + 弹键盘：不然用户得先点一下才能打字（实测很容易被当成"点不动"）
-                    dlg.setOnShowListener { focusInput(input) }
-                    dlg.show()
-                }
-            }
-            .setNeutralButton("移出合集") { _, _ ->
-                ShelfMeta.assign(this, keys, ShelfMeta.NO_COLLECTION)
-                Feedback.info(this, "已移出合集", 20)
-                rebuildCollectionRow()
-                applyFilter()
-            }
-            .setNegativeButton("取消", null)
-            .show()
-    }
+    fun assignCollection(keys: Collection<String>) = collections.assign(keys)
 
     /** 设置页入口：管理合集（重命名 / 解散） */
-    fun manageCollections() {
-        val cols = PrivateShelf.visibleCollections(this)
-        if (cols.isEmpty()) {
-            Feedback.info(this, "还没有合集：长按书 → 合集，或在多选里点「合集」", 26)
-            return
-        }
-        android.app.AlertDialog.Builder(this)
-            .setTitle("管理合集")
-            .setItems(cols.toTypedArray()) { _, which ->
-                val name = cols[which]
-                val n = PrivateShelf.visibleCountIn(this, name)
-                android.app.AlertDialog.Builder(this)
-                    .setTitle("$name（$n 本）")
-                    .setItems(arrayOf("重命名", "解散合集")) { _, op ->
-                        if (op == 0) {
-                            val input = android.widget.EditText(this).apply { setText(name) }
-                            val dlg = android.app.AlertDialog.Builder(this)
-                                .setTitle("重命名合集")
-                                .setView(input)
-                                .setPositiveButton("保存") { _, _ ->
-                                    ShelfMeta.renameCollection(this, name, input.text.toString())
-                                    rebuildCollectionRow()
-                                    applyFilter()
-                                }
-                                .setNegativeButton("取消", null)
-                                .create()
-                            dlg.setOnShowListener { focusInput(input) }
-                            dlg.show()
-                        } else {
-                            ShelfMeta.deleteCollection(this, name)
-                            Feedback.ok(this, "已解散「$name」（书还在）", 22)
-                            rebuildCollectionRow()
-                            applyFilter()
-                        }
-                    }
-                    .setNegativeButton("返回", null).show()
-            }
-            .setNegativeButton("关闭", null)
-            .show()
-    }
+    fun manageCollections() = collections.manage()
 
     /** 让对话框里的输入框一出现就聚焦并弹键盘 */
     private fun focusInput(input: android.widget.EditText) {
