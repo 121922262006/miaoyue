@@ -523,7 +523,16 @@ object Pages {
         val m = LlmModelManager.bundledModels().firstOrNull { it.id == id }
             ?: return "未启用（走在线翻译）"
         return when {
-            LlamaCppTranslator.isReady() -> "${m.name} · 已就绪"
+            // ★ 用 isReadyFor(选中的 id) 而不是 isReady()：后者只要"加载了随便哪个模型"
+            //   就为真，会把旧模型的状态显示成新模型的（2026-10-20 真机踩过：
+            //   显示「3B 已就绪」实际跑 1.5B，测出一组假数据）。
+            LlamaCppTranslator.isReadyFor(id) -> "${m.name} · 已就绪"
+            LlamaCppTranslator.isReady() ->
+                "${m.name} · 已下载，待加载（当前实际跑的是 ${
+                    LlamaCppTranslator.loadedModelIdOrNull()?.let { lid ->
+                        LlmModelManager.bundledModels().firstOrNull { it.id == lid }?.name ?: lid
+                    } ?: "其他"
+                }）"
             LlmModelManager.isDownloaded(a, m) -> "${m.name} · 已下载，待加载"
             else -> "${m.name} · 未下载"
         }
@@ -542,8 +551,10 @@ object Pages {
             buildSettings(a, box)
         }
         models.forEach { m ->
+            // 勾选条件同样收紧到 isReadyFor：只有"已下载 **且** 实际加载的就是它"
+            // 才打勾。否则切模型失败时会看见两个都打勾、或者新模型打勾但跑旧模型。
             val label = when {
-                LlmModelManager.isDownloaded(a, m) && LlamaCppTranslator.isReady() && cur == m.id ->
+                LlmModelManager.isDownloaded(a, m) && LlamaCppTranslator.isReadyFor(m.id) ->
                     "✓ ${m.name}（已就绪）"
                 LlmModelManager.isDownloaded(a, m) -> "${m.name}（已下载，点按启用）"
                 else -> "${m.name}（未下载 · 约 %.1f GB）".format(m.approxBytes / 1073741824.0)
@@ -575,8 +586,14 @@ object Pages {
                             a.flash("正在加载模型…")
                             a.lifecycleScope.launch {
                                 LlmRuntime.reload()
-                                a.flash(if (LlamaCppTranslator.isReady()) "模型已就绪，翻译将优先走本地"
-                                    else "模型加载失败（内存不足或文件损坏），翻译走在线")
+                                // 用 isReadyFor(m.id) 收尾：reload 之后如果加载的还是
+                                // 别的模型（比如 close 失败、native 还挂着旧的），
+                                // 这里要说"失败"而不是骗人说"已就绪"。
+                                val okNow = LlamaCppTranslator.isReadyFor(m.id)
+                                a.flash(
+                                    if (okNow) "模型已就绪，翻译将优先走本地"
+                                    else "模型加载失败（内存不足或文件损坏），翻译走在线"
+                                )
                                 buildSettings(a, box)
                             }
                         }

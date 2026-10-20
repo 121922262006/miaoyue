@@ -101,12 +101,35 @@ object LlamaCppTranslator : LlmTranslator {
     @Volatile
     private var ready = false
 
-    override fun isReady(): Boolean = ready
+    /**
+     * 当前**实际加载**的模型 id（null = 没加载）。
+     *
+     * ★ 2026-10-20 补。原来只有一个 `ready` 布尔值，不记录加载的是谁，
+     *   于是"设置页显示已就绪"无法自证 —— 真机测试时因此拿过一组假数据：
+     *   切到 3B 后设置页显示「3B · 已就绪」，实际推理跑的仍是 1.5B，
+     *   测出「1.5B 18 秒 / 3B 18 秒」，差点写出"模型大小不影响耗时"的错结论。
+     *   现在 [isReadyFor] 要求"已加载 **且** 是当前选中的那个"才算就绪。
+     */
+    @Volatile
+    private var loadedModelId: String? = null
+
+    override fun isReady(): Boolean = ready && loadedModelId != null
+
+    /** 已加载的模型 id（设置页排查/测试时用）。 */
+    fun loadedModelIdOrNull(): String? = loadedModelId
+
+    /**
+     * 是否已加载 [modelId] 这个模型。
+     * 比 [isReady] 严格：要求"加载的就是它"，而不是"加载了随便哪一个"。
+     */
+    fun isReadyFor(modelId: String): Boolean = ready && loadedModelId == modelId
 
     override suspend fun prepare(): Boolean = loadMutex.withLock {
-        if (ready) return@withLock true
         val ctx = LlmRuntime.appContext ?: return@withLock false
         val model = LlmRuntime.selectedModel(ctx) ?: return@withLock false
+        // 已加载且就是当前选中的模型 → 直接复用；不匹配则走完整重载。
+        // 这一条是防御：即使调用方忘了 close()，也不会拿旧模型冒充新模型。
+        if (ready && loadedModelId == model.id) return@withLock true
         val file = LlmModelManager.file(ctx, model)
         if (!LlmModelManager.isDownloaded(ctx, model)) return@withLock false
         if (!LlamaCppNative.lib()) return@withLock false
@@ -120,6 +143,7 @@ object LlamaCppTranslator : LlmTranslator {
                 .getOrDefault(false)
         }
         ready = ok
+        loadedModelId = if (ok) model.id else null
         android.util.Log.i("LlamaCpp", "load ${model.id} -> $ok")
         ok
     }
@@ -149,6 +173,7 @@ object LlamaCppTranslator : LlmTranslator {
         // （logcat 刷一条 "No implementation found"），runCatching 吞得掉但很难看。
         if (LlamaCppNative.isLibLoaded()) runCatching { LlamaCppNative.free() }
         ready = false
+        loadedModelId = null
     }
 }
 

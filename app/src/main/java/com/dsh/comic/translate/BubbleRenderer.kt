@@ -31,6 +31,16 @@ object BubbleRenderer {
     /** 译文最小字号（px 由调用方按页面缩放，这里用相对值）。 */
     private const val MIN_FONT_RATIO = 0.009f
 
+    /**
+     * 窄气泡的判定：平均每行字数低于这个值，就认为"气泡比文字窄得多"，
+     * 必须走撑开而不是硬塞。
+     *
+     * 1.6 的来处：正常气泡里中文一行至少能放 2 个字（含标点）。
+     * 低于它说明气泡是窄竖条 —— 那种框里横排只会被 wrap 成一列，
+     * 视觉上就是"字间距很大、排成一条线"。
+     */
+    private const val NARROW_LINE_CHARS = 1.6f
+
     /** 最大字号相对页面短边的比例。 */
     private const val MAX_FONT_RATIO = 0.075f
 
@@ -243,11 +253,29 @@ object BubbleRenderer {
             val cx = rect.exactCenterX()
             val left = cx - halfW
             val right = cx + halfW
+            // 撑开后**重新求字号**：直接用 minSize 的话，框是宽了但字还是最小号，
+            // 结果是几行短横线堆在一起，比竖线好不了多少（真机截图「约好东 /
+            // 所以就 去吧!」就是这个）。
+            // 宽度按"不超过撑开范围 + 高度不超气泡高度"二分，和上面的 fits 同一套规则。
+            val wide = Rect(left.toInt(), rect.top, right.toInt(), rect.bottom)
+            var wl = minSize
+            var wh = maxSize
+            var wb = -1f
+            repeat(12) {
+                val mid = (wl + wh) / 2f
+                if (fits(text, wide, mid, useVertical)) {
+                    wb = mid
+                    wl = mid
+                } else {
+                    wh = mid
+                }
+            }
+            best = if (wb > 0f) wb else minSize
             val bg = RectF(left, rect.top - pad, right, rect.bottom + pad)
             val bp = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = fill }
             canvas.drawRoundRect(bg, pad, pad, bp)
             // 排版也用撑开后的宽度，否则 wrap 仍按原窄框算
-            drawRect = Rect(left.toInt(), rect.top, right.toInt(), rect.bottom)
+            drawRect = wide
         }
 
         paint.textSize = best
@@ -270,12 +298,10 @@ object BubbleRenderer {
             val lines = wrap(text, rect.width().toFloat(), size)
             val height = lines.size * size * 1.25f
             val widest = lines.maxOfOrNull { measure(it, size) } ?: 0f
-            // ★ 每行字数太少 = 气泡是个窄竖条（真机实测：14 个字被 wrap 成每行 1~2 个，
-            //   纵向堆成一条线，看起来像"字间距很大"，其实是行距）。
-            //   这种情况继续缩字号只会更糟，直接判"塞不下"，交给调用方撑开背景。
-            //   阈值 1.6：正常气泡每行至少 2 个字才值得留在框内。
+            // ★ 气泡是窄竖条时，"塞得下高度"是假象 —— 高度够是因为行数被 wrap 撑出来的，
+            //   结果就是一列字。这里判"每行平均字数"，不足就交给调用方撑开。
             val avgPerLine = if (lines.isEmpty()) 0f else text.length.toFloat() / lines.size
-            if (avgPerLine < 1.6f) return false
+            if (avgPerLine < NARROW_LINE_CHARS) return false
             height <= rect.height() && widest <= rect.width()
         }
     }
