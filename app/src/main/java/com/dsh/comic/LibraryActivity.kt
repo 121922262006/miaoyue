@@ -14,6 +14,7 @@ import com.dsh.comic.source.ComicSource
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.GridLayoutManager
+import androidx.recyclerview.widget.StaggeredGridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -419,9 +420,11 @@ class LibraryActivity : AppCompatActivity() {
             titleOf = { c -> ShelfMeta.get(this, c.key).title.ifEmpty { c.title } },
             privateOf = { c -> ShelfMeta.isPrivate(this, c.key) },
             queryOf = { searchQuery },
+            waterfall = { Prefs.waterfall(this) },
         )
         grid.layoutManager = GridLayoutManager(this, Prefs.spanCount(this))
         grid.adapter = adapter
+        applySpan()
 
         findViewById<TextView>(R.id.app_title).text = getString(R.string.app_name)
         findViewById<ImageButton>(R.id.btn_scan).setOnClickListener {
@@ -966,8 +969,27 @@ class LibraryActivity : AppCompatActivity() {
     fun toastErr(msg: String) = Feedback.err(this, msg, bottomMarginDp = 78)
 
     fun applySpan() {
-        val span = if (Prefs.waterfall(this)) 2 else Prefs.spanCount(this)
-        (grid.layoutManager as? GridLayoutManager)?.spanCount = span
+        // 瀑布流 = 两列、封面按原图比例错落（StaggeredGrid）；关 = 普通等宽网格。
+        // 换 LayoutManager 后必须 notifyDataSetChanged：复用 View 的高度要在重新 bind 时复位。
+        if (Prefs.waterfall(this)) {
+            if (grid.layoutManager !is StaggeredGridLayoutManager) {
+                grid.layoutManager = StaggeredGridLayoutManager(
+                    2, StaggeredGridLayoutManager.VERTICAL
+                ).apply {
+                    // 不让系统为了填洞把 item 在列间搬来搬去，滚动时更稳
+                    setGapStrategy(StaggeredGridLayoutManager.GAP_HANDLING_NONE)
+                }
+            }
+        } else {
+            val span = Prefs.spanCount(this)
+            val lm = grid.layoutManager
+            if (lm is StaggeredGridLayoutManager) {
+                grid.layoutManager = GridLayoutManager(this, span)
+            } else {
+                (lm as? GridLayoutManager)?.spanCount = span
+            }
+        }
+        if (::adapter.isInitialized) adapter.notifyDataSetChanged()
     }
 
     /** 有阅读位置的书数；锁定态下私密书不计入（设置页「清除进度」的报数口径）。 */
@@ -1982,6 +2004,14 @@ class LibraryActivity : AppCompatActivity() {
     }
 
     private fun cycleSpan() {
+        // 瀑布流开启时列数固定 2；此时点「列数切换」先退出瀑布流，
+        // 否则副标题会显示「每行 3 本」而实际仍是 2 列。
+        if (Prefs.waterfall(this)) {
+            Prefs.setWaterfall(this, false)
+            applySpan()
+            subtitle.text = "每行 ${Prefs.spanCount(this)} 本"
+            return
+        }
         val next = if (Prefs.spanCount(this) == 3) 2 else 3
         Prefs.setSpanCount(this, next)
         applySpan()

@@ -1,5 +1,6 @@
 package com.dsh.comic
 
+import android.graphics.Bitmap
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -26,6 +27,8 @@ class LibraryAdapter(
     private val privateOf: (Comic) -> Boolean = { false },
     /** 当前书架搜索词：用于给书名里的命中片段加高亮（空串=不高亮） */
     private val queryOf: () -> String = { "" },
+    /** 瀑布流：封面按图片原始比例撑高（StaggeredGrid）；关时固定 190dp */
+    private val waterfall: () -> Boolean = { false },
 ) : RecyclerView.Adapter<LibraryAdapter.VH>() {
 
     private val items = ArrayList<Comic>()
@@ -83,12 +86,15 @@ class LibraryAdapter(
 
         holder.cover.tag = comic.key
         holder.cover.setImageBitmap(null)
+        // 先按占位比例撑住高度，避免图片加载完才跳动
+        applyCoverHeight(holder, null)
 
         // ★ 2026-10-11：尺寸档必须与下面 load() 的 320 一致，否则这里永远读不到
         //   内存缓存（内存键 = "key@sizePx"），每次都白跑一趟磁盘/回源。
         val cached = CoverLoader.cached(comic.key, CoverLoader.GRID_COVER_SIZE)
         if (cached != null) {
             holder.cover.setImageBitmap(cached)
+            applyCoverHeight(holder, cached)
         } else {
             activity.lifecycleScope.launch {
                 val bmp = withContext(Dispatchers.IO) {
@@ -96,6 +102,7 @@ class LibraryAdapter(
                 }
                 if (holder.cover.tag == comic.key && bmp != null) {
                     holder.cover.setImageBitmap(bmp)
+                    applyCoverHeight(holder, bmp)
                 }
             }
         }
@@ -128,6 +135,37 @@ class LibraryAdapter(
         }
     }
 
+    /**
+     * 瀑布流：按封面原始宽高比撑开高度；非瀑布流固定 190dp。
+     *
+     * 复用安全：每次 bind 都重设高度（而不是只在瀑布流分支里设），
+     * 所以从瀑布流切回普通网格时，复用的旧 View 不会残留上一次的怪高度。
+     * 比例夹在 [MIN_RATIO, MAX_RATIO]：长条漫封面可能 1:10，不夹会把一行撑成整屏。
+     */
+    private fun applyCoverHeight(holder: VH, bmp: Bitmap?) {
+        val lp = holder.cover.layoutParams ?: return
+        val h = if (!waterfall()) {
+            dp(190)
+        } else {
+            val rv = holder.itemView.parent as? View
+            val parentW = rv?.width?.takeIf { it > 0 }
+                ?: activity.resources.displayMetrics.widthPixels
+            // 两列 + 每列左右各 6dp 边距
+            val colW = (parentW / 2 - dp(12)).coerceAtLeast(dp(80))
+            val ratio = if (bmp != null && bmp.width > 0) {
+                bmp.height.toFloat() / bmp.width
+            } else PLACEHOLDER_RATIO
+            (colW * ratio.coerceIn(MIN_RATIO, MAX_RATIO)).toInt()
+        }
+        if (lp.height != h) {
+            lp.height = h
+            holder.cover.layoutParams = lp
+        }
+    }
+
+    private fun dp(v: Int): Int =
+        (v * activity.resources.displayMetrics.density).toInt()
+
     class VH(v: View) : RecyclerView.ViewHolder(v) {
         val cover: ImageView = v.findViewById(R.id.cover)
         val title: TextView = v.findViewById(R.id.title)
@@ -141,5 +179,10 @@ class LibraryAdapter(
 
         /** 「已读」角标底色：半透明绿，与进行中的黑角标区分开。 */
         const val FINISHED_BG = 0xB3247A4B.toInt()
+
+        /** 瀑布流占位比例（图未加载时），接近常见漫画封面 1.45。 */
+        const val PLACEHOLDER_RATIO = 1.45f
+        const val MIN_RATIO = 0.8f
+        const val MAX_RATIO = 2.4f
     }
 }
