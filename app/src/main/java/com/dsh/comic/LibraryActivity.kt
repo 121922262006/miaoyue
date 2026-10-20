@@ -79,6 +79,9 @@ class LibraryActivity : AppCompatActivity() {
 
     // ---- 导入子系统（扫本机 / 扫文件夹 / 皮皮喵 / 一键离线缓存正文）----
     private lateinit var imports: ImportController
+
+    // ---- 元数据刮削子系统（批量自动匹配 / 单选手动挑 / 换关键词重搜）----
+    private lateinit var scrapes: ScrapeController
     /** 兼容旧的外部调用点（Pages.kt 等）：语义不变 */
     val selectMode: Boolean get() = batch.selectMode
     val batchMode: Int get() = batch.mode
@@ -723,7 +726,7 @@ class LibraryActivity : AppCompatActivity() {
             override fun assignCollection(keys: Collection<String>) =
                 this@LibraryActivity.assignCollection(keys)
             override fun scrapeComics(keys: Collection<String>) =
-                this@LibraryActivity.scrapeComics(keys.toList())
+                this@LibraryActivity.scrapes.scrapeComics(keys.toList())
             override fun moreComics(keys: Collection<String>) =
                 this@LibraryActivity.showComicBatchMore(keys.toList())
             override fun toastOk(msg: String) = this@LibraryActivity.toastOk(msg)
@@ -747,6 +750,14 @@ class LibraryActivity : AppCompatActivity() {
             override fun info(msg: String) = Feedback.info(this@LibraryActivity, msg, bottomMarginDp = 78)
             override fun onCacheTab(): Boolean = tab == TAB_CACHE
             override fun rebuildCachePage() = Pages.buildCache(this@LibraryActivity, pageBox)
+        })
+
+        scrapes = ScrapeController(this, lifecycleScope, object : ScrapeController.Host {
+            override fun books(): List<Comic> = all
+            override fun mergeLibrary() = this@LibraryActivity.mergeLibrary(scannedComics)
+            override fun refreshShelf() = this@LibraryActivity.refreshShelf()
+            override fun focusInput(input: android.widget.EditText) =
+                this@LibraryActivity.focusInput(input)
         })
     }
 
@@ -789,7 +800,7 @@ class LibraryActivity : AppCompatActivity() {
                             exitSelect()
                         }
                     }
-                    1 -> scrapeComics(keys)
+                    1 -> scrapes.scrapeComics(keys)
                     2 -> {
                         // PDF 没有原始图片字节：先剔掉再问目录；全被剔光就直说
                         val chosen = all.filter { it.key in keys && it.kind != Comic.Kind.PDF }
@@ -1798,176 +1809,6 @@ class LibraryActivity : AppCompatActivity() {
             }
             .setNegativeButton("关闭", null)
             .show()
-    }
-
-    // ================= 元数据刮削（P2-⑲） =================
-
-    /** 自动匹配的接受阈值：低于它宁可让用户手动挑，也别写错元数据 */
-    private val scrapeAccept = 70
-
-    /**
-     * 刮削选中的书。
-     *
-     * - **单选**：直接把候选列出来让用户挑（最准，也最省事）；
-     * - **多选**：自动匹配（相似度 ≥ [scrapeAccept] 才写），只把"没把握的"列出来让用户再过一遍。
-     *
-     * 每本书依次尝试 [Metadata.queryVariants] 给出的多个关键词变体（去括号版 → 保留括号版 →
-     * 括号里的系列名），命中即停——专治 "[系列名] 副标题" 这种乱文件名。
-     */
-    fun scrapeComics(keys: List<String>) {
-        val targets = all.filter { it.key in keys }
-        if (targets.isEmpty()) return
-        if (targets.size == 1) {
-            scrapeOne(targets.first())
-            return
-        }
-        val loader = Feedback.loading(this, "正在刮削 ${targets.size} 本…")
-        lifecycleScope.launch {
-            var done = 0
-            var ok = 0
-            val unsure = ArrayList<String>()
-            for (c in targets) {
-                loader.setText("(${done + 1}/${targets.size})  ${c.title.take(18)}")
-                val cand = withContext(Dispatchers.IO) { bestMatch(c) }
-                if (cand == null) {
-                    unsure.add(c.title)
-                } else {
-                    // Scrape.apply 自带 Dispatchers.IO，这里不必再包 withContext
-                    val applied = runCatching { Scrape.apply(this@LibraryActivity, c, cand) }.getOrNull()
-                    if (applied != null) ok++ else unsure.add(c.title)
-                }
-                done++
-            }
-            loader.dismiss()
-            mergeLibrary(scannedComics)
-            refreshShelf()
-            android.app.AlertDialog.Builder(this@LibraryActivity)
-                .setTitle("刮削完成")
-                .setMessage(
-                    "已写入 $ok / ${targets.size} 本。" +
-                        if (unsure.isEmpty()) "" else "\n\n这些没找到或没把握（可以逐本手动挑）：\n" +
-                        unsure.take(12).joinToString("\n") { "　• $it" }
-                )
-                .setPositiveButton("知道了", null)
-                .show()
-        }
-    }
-
-    /** 多选时的自动匹配：按变体依次搜，取第一个相似度达标的 */
-    private suspend fun bestMatch(c: Comic): Metadata.Candidate? {
-        for (q in Metadata.queryVariants(c.title)) {
-            val hits = runCatching { Scraper.search(q) }.getOrNull() ?: continue
-            val best = hits.firstOrNull() ?: continue
-            val score = maxOf(
-                Metadata.similarity(q, best.title),
-                Metadata.similarity(q, best.originalTitle),
-            )
-            if (score >= scrapeAccept) return best
-        }
-        return null
-    }
-
-    /** 单选：搜出候选让用户挑（带年份/评分/作者，便于判断） */
-    fun scrapeOne(c: Comic) {
-        val loader = Feedback.loading(this, "正在搜索…")
-        lifecycleScope.launch {
-            val variants = Metadata.queryVariants(c.title)
-            val hits = withContext(Dispatchers.IO) {
-                val acc = LinkedHashMap<String, Metadata.Candidate>()
-                for (q in variants.take(2)) {                       // 手动挑时试两个变体就够
-                    runCatching { Scraper.search(q) }.getOrNull()?.forEach { cand ->
-                        acc.putIfAbsent(cand.source + cand.id, cand)
-                    }
-                    if (acc.size >= 5) break
-                }
-                acc.values.toList()
-            }
-            loader.dismiss()
-            if (hits.isEmpty()) {
-                Feedback.err(this@LibraryActivity, "没搜到「${Metadata.cleanTitle(c.title)}」", 24)
-                return@launch
-            }
-            val labels = hits.map { cand ->
-                buildString {
-                    append(cand.title)
-                    if (cand.year > 0) append("（${cand.year}）")
-                    if (cand.score > 0) append(" ★${"%.1f".format(cand.score)}")
-                    append("\n　${cand.source}")
-                    if (cand.author.isNotEmpty()) append(" · ${cand.author}")
-                }
-            }.toTypedArray()
-            android.app.AlertDialog.Builder(this@LibraryActivity)
-                .setTitle("选一个匹配：${c.title.take(24)}")
-                .setItems(labels) { _, which ->
-                    val cand = hits[which]
-                    lifecycleScope.launch {
-                        val loader2 = Feedback.loading(this@LibraryActivity, "正在写入…")
-                        // Scrape.apply 自带 Dispatchers.IO
-                        val applied = runCatching { Scrape.apply(this@LibraryActivity, c, cand) }.getOrNull()
-                        loader2.dismiss()
-                        if (applied == null) {
-                            Feedback.err(this@LibraryActivity, "写入失败", 20)
-                        } else {
-                            mergeLibrary(scannedComics)
-                            refreshShelf()
-                            Feedback.ok(
-                                this@LibraryActivity,
-                                "已写入「${applied.title}」" + if (applied.gotCover) "（含封面）" else "",
-                                24
-                            )
-                        }
-                    }
-                }
-                .setNeutralButton("换关键词") { _, _ -> scrapeManual(c) }
-                .setNegativeButton("取消", null)
-                .show()
-        }
-    }
-
-    /** 手动输入关键词再搜（自动清洗搜不到时的兜底） */
-    private fun scrapeManual(c: Comic) {
-        val input = android.widget.EditText(this).apply {
-            setText(Metadata.cleanTitle(c.title))
-            setSelection(text.length)
-        }
-        val dlg = android.app.AlertDialog.Builder(this)
-            .setTitle("搜索关键词")
-            .setView(input)
-            .setPositiveButton("搜索") { _, _ -> scrapeByKeyword(c, input.text.toString()) }
-            .setNegativeButton("取消", null)
-            .create()
-        dlg.setOnShowListener { focusInput(input) }
-        dlg.show()
-    }
-
-    private fun scrapeByKeyword(c: Comic, keyword: String) {
-        val q = keyword.trim()
-        if (q.isEmpty()) return
-        val loader = Feedback.loading(this, "正在搜索…")
-        lifecycleScope.launch {
-            val hits = withContext(Dispatchers.IO) {
-                runCatching { Scraper.search(q) }.getOrNull() ?: emptyList()
-            }
-            loader.dismiss()
-            if (hits.isEmpty()) {
-                Feedback.err(this@LibraryActivity, "「$q」没搜到结果", 22)
-                return@launch
-            }
-            val labels = hits.map { it.title + if (it.year > 0) "（${it.year}）" else "" }.toTypedArray()
-            android.app.AlertDialog.Builder(this@LibraryActivity)
-                .setTitle("搜索结果")
-                .setItems(labels) { _, which ->
-                    lifecycleScope.launch {
-                        // Scrape.apply 自带 Dispatchers.IO
-                        val applied = runCatching { Scrape.apply(this@LibraryActivity, c, hits[which]) }.getOrNull()
-                        mergeLibrary(scannedComics)
-                        refreshShelf()
-                        Feedback.ok(this@LibraryActivity, if (applied != null) "已写入元数据" else "写入失败", 22)
-                    }
-                }
-                .setNegativeButton("取消", null)
-                .show()
-        }
     }
     private fun setShelfTab(t: Int) {        shelfTab = t
         val texts = intArrayOf(R.id.tab_all_text, R.id.tab_recent_text, R.id.tab_unread_text, R.id.tab_private_text)
