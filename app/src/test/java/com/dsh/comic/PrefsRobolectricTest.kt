@@ -304,4 +304,26 @@ class PrefsRobolectricTest {
         Prefs.setMenuAutoHideSec(ctx, 4)
         assertEquals(4, Prefs.menuAutoHideSec(ctx))
     }
+
+    // ============ 2026-10-20 新增：搜索并发 / 术语表 A-B 开关 ============
+
+    @Test
+    fun searchConcurrencyDefaultsToSixAndClamps() {
+        assertEquals("默认 6（实测较稳）", 6, Prefs.searchConcurrency(ctx))
+        Prefs.setSearchConcurrency(ctx, 9)
+        assertEquals(9, Prefs.searchConcurrency(ctx))
+        Prefs.setSearchConcurrency(ctx, 99)
+        assertEquals("越界上界必须钳到 12", 12, Prefs.searchConcurrency(ctx))
+        Prefs.setSearchConcurrency(ctx, 0)
+        assertEquals("越界下界必须钳到 1", 1, Prefs.searchConcurrency(ctx))
+    }
+
+    @Test
+    fun glossaryAbOffDefaultsOffAndRoundTrip() {
+        assertFalse("默认关：正常翻译要用内置术语表", Prefs.glossaryAbOff(ctx))
+        Prefs.setGlossaryAbOff(ctx, true)
+        assertTrue("A/B 停用后必须能读回 true", Prefs.glossaryAbOff(ctx))
+        Prefs.setGlossaryAbOff(ctx, false)
+        assertFalse(Prefs.glossaryAbOff(ctx))
+    }
 }
