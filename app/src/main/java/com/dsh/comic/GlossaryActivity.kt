@@ -221,7 +221,35 @@ class GlossaryActivity : AppCompatActivity() {
         ).apply {
             (layoutParams as LinearLayout.LayoutParams).topMargin = dp(8)
         })
+
+        // A/B 度量开关（交接文档 §8#1）：临时停用内置术语表，用于同页对比、量化收益。
+        // 全局开关（不随书变），放在术语表页底部，避免再多开一个设置入口。
+        val abBtn = MaterialButton(this@GlossaryActivity).apply {
+            text = abLabel()
+            textSize = 13f
+            minWidth = 0
+            minimumWidth = 0
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(42)
+            ).apply { topMargin = dp(8) }
+            setOnClickListener {
+                val now = !Prefs.glossaryAbOff(this@GlossaryActivity)
+                Prefs.setGlossaryAbOff(this@GlossaryActivity, now)
+                text = abLabel()
+                Feedback.ok(
+                    this@GlossaryActivity,
+                    if (now) "已临时停用内置术语表：回阅读页重翻即可对比；再点一次恢复"
+                    else "已恢复内置术语表",
+                )
+            }
+        }
+        addView(abBtn)
     }
+
+    /** A/B 开关的按钮文案（跟随当前偏好）。 */
+    private fun abLabel(): String =
+        if (Prefs.glossaryAbOff(this)) "A/B：内置术语表已停用（点此恢复）"
+        else "A/B：临时停用内置术语表（点此对比）"
 
     /** 一条术语 = [日文输入框] → [中文输入框] [×] */
     private fun addRow(ja: String, zh: String) {

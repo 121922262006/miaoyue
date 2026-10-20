@@ -401,6 +401,14 @@ object Prefs {
         sp(c).edit().putString(K_LLM_MODEL, id.orEmpty()).apply()
 
     /**
+     * 术语表 A/B 度量（交接文档 §8#1）：临时停用内置术语表，用于同页对比、量化收益。
+     * 默认**关**（正常翻译用内置表）。开启后翻译按「无术语表」进行，
+     * 且缓存前缀独立（见 [MangaOcr.translateBatch] 的 ver=-1），两套译文互不命中。
+     */
+    fun glossaryAbOff(c: Context): Boolean = sp(c).getBoolean(K_GLOSSARY_AB_OFF, false)
+    fun setGlossaryAbOff(c: Context, v: Boolean) { sp(c).edit().putBoolean(K_GLOSSARY_AB_OFF, v).apply() }
+
+    /**
      * AI 超分档的触发倍率阈值（A4，0.10 步进存整数：12 = 1.2）。
      *
      * 为什么可调：固定 1.5 时，"中度放大"（0.9~1.35）的页面永远走不到 AI 档
@@ -686,6 +694,8 @@ object Prefs {
     private const val K_CAIYUN_TOKEN = "caiyun_token"
     /** 本地翻译模型 id（LlmModelManager.bundledModels 的 id；空 = 不用本地 LLM，走在线）。 */
     private const val K_LLM_MODEL = "llm_model_id"
+    /** 术语表 A/B 度量：临时停用内置术语表（默认 false）。 */
+    private const val K_GLOSSARY_AB_OFF = "glossary_ab_off"
     /** AI 超分档的触发倍率阈值，按「十分之一」存整数（12 = 1.2）。见 SuperRes.GPU_MIN_GAIN_* */
     private const val K_GPU_MIN_GAIN = "reader_gpu_min_gain"
     private const val K_TAP_ZONE = "reader_tap_zone"

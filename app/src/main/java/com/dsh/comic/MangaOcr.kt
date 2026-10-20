@@ -500,7 +500,10 @@ object PageTranslator {
     ): Map<String, String> {
         // 版本号每批次只取一次：它要读术语表文件，逐句读就太浪费了。
         // bookKey 为 null 时按版本 0 处理，与单句路径行为一致。
-        val ver = bookKey?.let { GlossaryStore.version(ctx, it) } ?: 0
+        // A/B（交接文档 §8#1）：临时停用内置术语表时版本取 -1，缓存前缀与正常态分开，
+        // 否则「停用后」和「启用时」的译文会互相命中，对比直接失效。
+        val abOff = Prefs.glossaryAbOff(ctx)
+        val ver = if (abOff) -1 else (bookKey?.let { GlossaryStore.version(ctx, it) } ?: 0)
         fun keyOf(s: String) = "v$ver|$s"
 
         // 命中检测放进锁内：裸 map 并发读写会 CME 或丢条目。
@@ -521,7 +524,9 @@ object PageTranslator {
         if (missing.isEmpty()) return hits
 
         // ★ effective 而不是 load：内置通用术语表也要参与（书级同名词条优先）。
-        val glossary = bookKey?.let { GlossaryStore.effective(ctx, it) }.orEmpty()
+        //   A/B 停用内置表时直接给空表，等价于「完全不用术语表」。
+        val glossary = if (abOff) emptyList<GlossaryEntry>()
+        else bookKey?.let { GlossaryStore.effective(ctx, it) }.orEmpty()
         val (maskedRaw, legend) = TermMasker.mask(missing, glossary)
         // ★ 敬称必须在掩码**之后**剥：`奥さん`/`神様`/`彼氏` 这类已词汇化的条目
         //   已经变成占位符，不会被当成「名字 + さん」切掉（详见 stripHonorifics 注释）。
