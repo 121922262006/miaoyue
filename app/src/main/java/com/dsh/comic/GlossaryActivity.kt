@@ -219,7 +219,9 @@ class GlossaryActivity : AppCompatActivity() {
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
         )
 
-        fun row(vararg texts: Pair<String, () -> Unit>): View =
+        // btnTextSize 放在 vararg 之后（Kotlin 只能用命名参数传），避免和 MaterialButton 自己的
+        // textSize 属性在 apply 块里同名打架 —— 同名会被解析成按钮属性，等于自赋值。
+        fun row(vararg texts: Pair<String, () -> Unit>, btnTextSize: Float = 14f): View =
             LinearLayout(this@GlossaryActivity).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER
@@ -232,7 +234,7 @@ class GlossaryActivity : AppCompatActivity() {
                 for ((i, t) in texts.withIndex()) {
                     addView(MaterialButton(this@GlossaryActivity).apply {
                         text = t.first
-                        textSize = 14f
+                        textSize = btnTextSize
                         minWidth = 0
                         minimumWidth = 0
                         layoutParams = LinearLayout.LayoutParams(0, dp(44), 1f).apply {
@@ -251,6 +253,9 @@ class GlossaryActivity : AppCompatActivity() {
         addView(row(
             "从本书自动抽取" to { autoExtractFromBook() },
             "跟随内置…" to { showRebaseDialog() },
+            "清理失效…" to { pruneStaleOverrides() },
+            // 三个按钮挤一行时 14sp 会把「从本书自动抽取」压成省略号，降到 12.5sp 刚好放得下
+            btnTextSize = 12.5f,
         ).apply {
             (layoutParams as LinearLayout.LayoutParams).topMargin = dp(8)
         })
@@ -562,6 +567,51 @@ class GlossaryActivity : AppCompatActivity() {
                     }
                 }
                 .setPositiveButton(android.R.string.cancel, null)
+                .show()
+        }
+    }
+
+    /**
+     * 清理**失效覆盖**：书级 "停用内置" 标记指向的词，内置表里已经没有了。
+     *
+     * 只清「中文为空 + 内置无此词」这一类（见 `GlossaryStore.staleEntries`）。
+     * 用户显式改过的译法一条都不碰 —— 那是他的资产，删了没法恢复。
+     */
+    private fun pruneStaleOverrides() {
+        lifecycleScope.launch {
+            val stale = withContext(Dispatchers.IO) {
+                runCatching {
+                    val builtin = DefaultGlossary.load(this@GlossaryActivity).byJa.keys
+                    GlossaryStore.staleEntries(GlossaryStore.load(this@GlossaryActivity, bookKey), builtin)
+                }.getOrDefault(emptyList())
+            }
+            if (stale.isEmpty()) {
+                Feedback.ok(this@GlossaryActivity, "没有失效覆盖：书级条目都还对得上内置表", 26)
+                return@launch
+            }
+            val preview = stale.take(6).joinToString("、") { it.ja } +
+                if (stale.size > 6) " 等 ${stale.size} 条" else ""
+            AlertDialog.Builder(this@GlossaryActivity)
+                .setTitle("清理失效覆盖（${stale.size} 项）")
+                .setMessage(
+                    "这些条目是「停用内置术语」的标记，但内置表里已经没有对应的词了" +
+                        "（内置删词后残留），留着不会有任何效果。\n\n$preview"
+                )
+                .setPositiveButton("清理") { _, _ ->
+                    lifecycleScope.launch {
+                        val n = withContext(Dispatchers.IO) {
+                            runCatching { GlossaryStore.pruneStale(this@GlossaryActivity, bookKey) }
+                                .getOrDefault(0)
+                        }
+                        if (n > 0) {
+                            Feedback.ok(this@GlossaryActivity, "已清理 $n 条失效覆盖", 26)
+                            loadEntries()
+                        } else {
+                            Feedback.err(this@GlossaryActivity, "清理失败：术语表写入出错", 26)
+                        }
+                    }
+                }
+                .setNegativeButton(android.R.string.cancel, null)
                 .show()
         }
     }

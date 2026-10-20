@@ -141,6 +141,38 @@ object GlossaryStore {
     }
 
     /**
+     * 书级表里**已经失效**的条目（纯函数，便于单测）。
+     *
+     * 失效只有一种：`zh` 为空（"停用内置术语"标记），但内置表里已经没有这个词。
+     * 成因是「内置表删词」——比如多义词移出表（`ガチャ`），书级那条停用标记
+     * 从此指向一个不存在的词，永远留着，界面上又看不出它已经没有意义。
+     *
+     * 为什么不顺手清「与内置重复的覆盖」：那类条目表达的是用户**显式选过**的译法，
+     * 内置以后改词时它仍应压住新值（除非用户用「跟随内置」主动放弃），删掉等于替用户做主。
+     */
+    fun staleEntries(book: List<GlossaryEntry>, builtinJa: Set<String>): List<GlossaryEntry> =
+        book.filter { it.zh.isBlank() && it.ja !in builtinJa }
+
+    /**
+     * 清掉失效条目并落盘，返回清掉的条数（0 = 本来就没有，不写盘）。
+     *
+     * 与 `dropOverride` 一样走 `save` 而非 `saveOverrides`：后者会把「不在列表里的内置条目」
+     * 当成停用标记，传一份过滤后的表进去会把整张内置表停用掉。
+     */
+    @Synchronized
+    fun pruneStale(ctx: android.content.Context, bookKey: String): Int {
+        val cur = load(ctx, bookKey)
+        if (cur.isEmpty()) return 0
+        val builtinJa = runCatching { DefaultGlossary.load(ctx).byJa.keys }
+            .getOrDefault(emptySet())
+        val stale = staleEntries(cur, builtinJa)
+        if (stale.isEmpty()) return 0
+        val staleJa = stale.mapTo(HashSet()) { it.ja }
+        val keep = cur.filterNot { it.zh.isBlank() && it.ja in staleJa }
+        return if (save(ctx, bookKey, keep)) stale.size else 0
+    }
+
+    /**
      * 编辑区 → 待保存条目（纯函数，便于单测）。
      *
      * 规则：

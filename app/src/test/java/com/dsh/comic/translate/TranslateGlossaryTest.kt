@@ -280,4 +280,33 @@ class TranslateGlossaryTest {
         assertEquals("兄长", byJa.getValue("お兄ちゃん").zh)
         assertFalse(byJa.containsKey("佐藤"))
     }
+
+    // ---------- 失效覆盖清理 ----------
+
+    @Test
+    fun `失效覆盖只认中文为空且内置已无该词`() {
+        val book = listOf(
+            // 内置删词后残留的停用标记 → 失效，该清
+            GlossaryEntry(ja = "ガチャ", zh = "", type = TermType.TERM, note = "停用内置术语"),
+            // 停用标记但内置仍有 → 用户主动停用，绝不能清
+            GlossaryEntry(ja = "ギルド", zh = "", type = TermType.TERM, note = "停用内置术语"),
+            // 用户自己改的译法 → 是资产，绝不能清
+            GlossaryEntry(ja = "お兄ちゃん", zh = "兄长"),
+            // 用户自建词条（内置没有）→ 正常条目，不是失效
+            GlossaryEntry(ja = "佐藤", zh = "佐藤"),
+        )
+        val builtin = setOf("ギルド", "お兄ちゃん")
+        val stale = GlossaryStore.staleEntries(book, builtin)
+        assertEquals(listOf("ガチャ"), stale.map { it.ja })
+    }
+
+    @Test
+    fun `书级为空或全部有效时没有失效覆盖`() {
+        assertEquals(0, GlossaryStore.staleEntries(emptyList(), setOf("ギルド")).size)
+        val ok = listOf(
+            GlossaryEntry(ja = "ギルド", zh = "公会"),
+            GlossaryEntry(ja = "ギルド長", zh = "", note = "停用内置术语"),
+        )
+        assertEquals(0, GlossaryStore.staleEntries(ok, setOf("ギルド", "ギルド長")).size)
+    }
 }
