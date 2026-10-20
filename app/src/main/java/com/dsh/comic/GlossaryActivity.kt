@@ -95,6 +95,33 @@ class GlossaryActivity : AppCompatActivity() {
         }
     }
 
+    /** 导出 A/B 度量记录（JSONL）：停用/启用各翻同一页后，按 hash 对齐对比。 */
+    private val exportAbLog = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("application/x-ndjson")
+    ) { uri ->
+        if (uri == null) return@registerForActivityResult
+        lifecycleScope.launch {
+            val text = withContext(Dispatchers.IO) {
+                runCatching {
+                    java.io.File(filesDir, PageTranslator.AB_LOG_NAME).takeIf { it.exists() }?.readText()
+                }.getOrNull().orEmpty()
+            }
+            if (text.isBlank()) {
+                Feedback.err(this@GlossaryActivity, "还没有度量记录：先在阅读页翻译几页（可开/关 A/B 各翻一次）")
+                return@launch
+            }
+            val ok = withContext(Dispatchers.IO) {
+                runCatching {
+                    contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { it.write(text) }
+                    true
+                }.getOrDefault(false)
+            }
+            val n = text.count { it == '\n' }
+            if (ok) Feedback.ok(this@GlossaryActivity, "已导出 $n 条度量记录")
+            else Feedback.err(this@GlossaryActivity, "导出失败：写入文件出错")
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
@@ -244,6 +271,18 @@ class GlossaryActivity : AppCompatActivity() {
             }
         }
         addView(abBtn)
+
+        val abExport = MaterialButton(this@GlossaryActivity).apply {
+            text = "导出 A/B 度量记录"
+            textSize = 13f
+            minWidth = 0
+            minimumWidth = 0
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(38)
+            ).apply { topMargin = dp(6) }
+            setOnClickListener { exportAbLog.launch("术语表AB度量-${bookKey.take(24)}.jsonl") }
+        }
+        addView(abExport)
     }
 
     /** A/B 开关的按钮文案（跟随当前偏好）。 */

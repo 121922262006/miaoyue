@@ -396,6 +396,9 @@ object PageTranslator {
      */
     private const val CACHE_LIMIT = 8000
 
+    /** A/B 度量日志文件名（JSONL，逐批追加；见 [logAbMeasure]）。 */
+    const val AB_LOG_NAME = "translate_ab_log.jsonl"
+
     @Volatile
     private var cache: MutableMap<String, String>? = null
 
@@ -426,6 +429,35 @@ object PageTranslator {
     }
 
     private fun cacheFile(ctx: Context) = File(ctx.filesDir, "translate_cache.json")
+
+    /**
+     * A/B 度量落盘（交接文档 §8#1）：每批翻译追加一条 JSONL 元数据，不记原文/译文。
+     * 停用 / 启用内置表各翻同一页 → 按 `hash`（输入行哈希）对齐即可对比。
+     * 文件超过 1MB 就重建，避免长期使用无限增长。
+     */
+    private fun logAbMeasure(
+        ctx: Context,
+        bookKey: String?,
+        lines: List<String>,
+        cacheHits: Int,
+        termHits: Int,
+        abOff: Boolean,
+    ) {
+        runCatching {
+            val f = File(ctx.filesDir, AB_LOG_NAME)
+            if (f.length() > 1_000_000) f.delete()
+            val hash = lines.joinToString("\n").hashCode().toUInt().toString(16)
+            val o = org.json.JSONObject()
+            o.put("ts", System.currentTimeMillis())
+            o.put("ab", abOff)
+            o.put("book", bookKey.orEmpty())
+            o.put("lines", lines.size)
+            o.put("cacheHits", cacheHits)
+            o.put("termHits", termHits)
+            o.put("hash", hash)
+            f.appendText(o.toString() + "\n")
+        }
+    }
 
     private fun load(ctx: Context): MutableMap<String, String> {
         // 快路径：已初始化直接返回。volatile 只保证"读到非 null 引用"，
@@ -521,7 +553,10 @@ object PageTranslator {
             }
             missing = ms
         }
-        if (missing.isEmpty()) return hits
+        if (missing.isEmpty()) {
+            logAbMeasure(ctx, bookKey, lines, hits.size, 0, abOff)
+            return hits
+        }
 
         // ★ effective 而不是 load：内置通用术语表也要参与（书级同名词条优先）。
         //   A/B 停用内置表时直接给空表，等价于「完全不用术语表」。
@@ -538,6 +573,7 @@ object PageTranslator {
             lastHits = (lastHits + usedGlossary).distinctBy { it.ja }
         }
         lastAllCached = false
+        logAbMeasure(ctx, bookKey, lines, hits.size, usedGlossary.size, abOff)
 
         // 通道优先级：本地 LLM（完全离线）→ 彩云 → gtx 兜底。
         // LlmBackends.active() 在 native 后端没装时恒为 null，行为与之前完全一致；
