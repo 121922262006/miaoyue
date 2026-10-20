@@ -32,6 +32,11 @@
         android:networkSecurityConfig="@xml/network_security_config"
         android:theme="@style/Theme.Comic">
 
+        <!-- 术语表（书级）：从「更多 → 术语表」或阅读器「去术语表补这些词」进入 -->
+        <activity
+            android:name=".GlossaryActivity"
+            android:exported="false" />
+
         <service
             android:name=".TranslateKeepAliveService"
             android:exported="false"

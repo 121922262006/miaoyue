@@ -223,6 +223,12 @@ class GlossaryActivity : AppCompatActivity() {
             LinearLayout(this@GlossaryActivity).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER
+                // 必须显式给 layoutParams：调用方会 `as LinearLayout.LayoutParams` 改 topMargin，
+                // 为 null 时强转直接 NPE（曾导致术语表页一打开就崩）。
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
                 for ((i, t) in texts.withIndex()) {
                     addView(MaterialButton(this@GlossaryActivity).apply {
                         text = t.first
