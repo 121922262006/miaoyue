@@ -31,7 +31,7 @@ object ShelfSearch {
      * ★ 空白类要**显式带上** 　(U+3000) 与 nbsp：Java 的 `\s` 只有 ASCII 空白，
      *   不写这一条时「字　幕」（全角空格）永远匹配不上「字 幕」——中文输入法下很常见。
      */
-    fun norm(s: String): String = s.lowercase().replace(Regex("[\\s\\u3000\\u00A0]+"), " ").trim()
+    fun norm(s: String): String = HanziFold.fold(s).lowercase().replace(Regex("[\\s\\u3000\\u00A0]+"), " ").trim()
 
     /**
      * 解析查询串。
