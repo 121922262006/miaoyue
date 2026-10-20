@@ -597,7 +597,7 @@ class OnlineActivity : AppCompatActivity() {
         val errs = java.util.Collections.synchronizedList(mutableListOf<String>())
 
         taskJob = lifecycleScope.launch {
-            val gate = Semaphore(SEARCH_CONCURRENCY)
+            val gate = Semaphore(Prefs.searchConcurrency(this@OnlineActivity))
             val jobs = srcs.map { s ->
                 launch(Dispatchers.IO) {
                     gate.withPermit {
@@ -690,7 +690,7 @@ class OnlineActivity : AppCompatActivity() {
 
         taskJob = lifecycleScope.launch {
             // 深度体检每个源要发 3~4 个请求，并发压低一点，对源站友好
-            val gate = Semaphore(if (quick) SEARCH_CONCURRENCY else HEALTH_DEEP_CONCURRENCY)
+            val gate = Semaphore(if (quick) Prefs.searchConcurrency(this@OnlineActivity) else HEALTH_DEEP_CONCURRENCY)
             val jobs = srcs.map { s ->
                 launch(Dispatchers.IO) {
                     gate.withPermit {

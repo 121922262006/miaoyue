@@ -158,6 +158,15 @@ object Pages {
 
         // ---------- 性能 ----------
         box.addView(UiKit.groupTitle(a, "性能"))
+        box.addView(UiKit.rowValue(a, R.drawable.ic_view, "搜索并发",
+            "${Prefs.searchConcurrency(a)} 个源同时搜") {
+            val opts = intArrayOf(3, 6, 9)
+            val cur = opts.indexOfFirst { it == Prefs.searchConcurrency(a) }.coerceAtLeast(0)
+            val n = opts[(cur + 1) % opts.size]
+            Prefs.setSearchConcurrency(a, n)
+            buildSettings(a, box)
+            a.flash("搜索并发：$n（越大越快，也越容易被源站限流）")
+        })
         box.addView(UiKit.rowValue(a, R.drawable.ic_view, "分辨率调节",
             RES_LABELS.getOrElse(Prefs.resolution(a)) { RES_LABELS[1] }) {
             val n = (Prefs.resolution(a).coerceIn(0, RES_LABELS.size - 1) + 1) % RES_LABELS.size
@@ -852,7 +861,7 @@ object Pages {
             a.comicResults = emptyList()
             renderResults()
             a.lifecycleScope.launch {
-                val gate = Semaphore(SEARCH_CONCURRENCY)
+                val gate = Semaphore(Prefs.searchConcurrency(a))
                 val out = java.util.Collections.synchronizedList(mutableListOf<Pair<ComicSource, Book>>())
                 srcs.map { s ->
                     launch(Dispatchers.IO) {

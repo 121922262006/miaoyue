@@ -408,6 +408,12 @@ object Prefs {
     fun glossaryAbOff(c: Context): Boolean = sp(c).getBoolean(K_GLOSSARY_AB_OFF, false)
     fun setGlossaryAbOff(c: Context, v: Boolean) { sp(c).edit().putBoolean(K_GLOSSARY_AB_OFF, v).apply() }
 
+    /** 跨源搜索并发度：1..12，默认 6（实测较稳；越大越快、越易被源站限流）。 */
+    fun searchConcurrency(c: Context): Int = sp(c).getInt(K_SEARCH_CONCURRENCY, 6).coerceIn(1, 12)
+    fun setSearchConcurrency(c: Context, n: Int) {
+        sp(c).edit().putInt(K_SEARCH_CONCURRENCY, n.coerceIn(1, 12)).apply()
+    }
+
     /**
      * AI 超分档的触发倍率阈值（A4，0.10 步进存整数：12 = 1.2）。
      *
@@ -696,6 +702,8 @@ object Prefs {
     private const val K_LLM_MODEL = "llm_model_id"
     /** 术语表 A/B 度量：临时停用内置术语表（默认 false）。 */
     private const val K_GLOSSARY_AB_OFF = "glossary_ab_off"
+    /** 跨源搜索并发度（3/6/9 档，默认 6）。 */
+    private const val K_SEARCH_CONCURRENCY = "search_concurrency"
     /** AI 超分档的触发倍率阈值，按「十分之一」存整数（12 = 1.2）。见 SuperRes.GPU_MIN_GAIN_* */
     private const val K_GPU_MIN_GAIN = "reader_gpu_min_gain"
     private const val K_TAP_ZONE = "reader_tap_zone"
