@@ -34,10 +34,94 @@ object GlossaryStore {
     /** 当前术语表版本号，用作翻译缓存键的一部分。 */
     fun version(ctx: android.content.Context, bookKey: String): Int {
         val txt = runCatching { file(ctx, bookKey).takeIf { it.exists() }?.readText() }.getOrNull()
-            ?: return SCHEMA_VERSION
-        return runCatching { JSONObject(txt).optInt(K_SCHEMA, SCHEMA_VERSION) }
-            .getOrDefault(SCHEMA_VERSION)
+        val schema = if (txt == null) SCHEMA_VERSION else runCatching {
+            JSONObject(txt).optInt(K_SCHEMA, SCHEMA_VERSION)
+        }.getOrDefault(SCHEMA_VERSION)
+        // ★ 内置表也在改：它的 version 必须进缓存键，否则内置术语改了旧译文不重翻。
+        //   编成 `内置版本 * 100 + 书级 schema`，两者任一变化都会让缓存失效。
+        return DefaultGlossary.version(ctx) * 100 + schema
     }
+
+    /**
+     * **实际参与翻译**的术语表：内置通用术语 + 本书术语，书级优先。
+     *
+     * 覆盖规则（三种情况都要能表达，否则用户没法修内置表的错）：
+     * 1. 书级里有同名且 zh 非空 → 用书级的译法
+     * 2. 书级里有同名但 zh 为空 → **停用**这条内置术语（用户明确不想要）
+     * 3. 书级里没有 → 用内置
+     */
+    fun effective(ctx: android.content.Context, bookKey: String): List<GlossaryEntry> {
+        val user = load(ctx, bookKey).associateBy { it.ja }
+        val out = LinkedHashMap<String, GlossaryEntry>()
+        for (d in DefaultGlossary.entries(ctx)) {
+            val u = user[d.ja]
+            when {
+                u == null -> out[d.ja] = d
+                u.zh.isBlank() -> Unit
+                else -> out[d.ja] = u
+            }
+        }
+        for (u in user.values) {
+            if (u.ja in out) continue
+            if (u.zh.isBlank()) continue
+            out[u.ja] = u
+        }
+        return out.values.sortedByDescending { it.ja.length }
+    }
+
+    /**
+     * 只把**与内置表不同**的条目落盘（外加"停用内置"的空译文条目）。
+     *
+     * 这样书级文件保持精简，内置表的后续更新也能继续惠及本书 ——
+     * 若把整张内置表抄进每本书，内置表以后改了就再也追不上。
+     */
+    fun saveOverrides(
+        ctx: android.content.Context,
+        bookKey: String,
+        edited: List<GlossaryEntry>,
+    ): Boolean {
+        val defaults = DefaultGlossary.load(ctx).byJa
+        val editedByJa = edited.associateBy { it.ja.trim() }
+        val out = ArrayList<GlossaryEntry>(edited.size)
+        for (e in edited) {
+            val ja = e.ja.trim()
+            if (ja.isEmpty()) continue
+            val zh = e.zh.trim()
+            val d = defaults[ja]
+            // 与内置完全一致 → 不落盘（保持"内置表永远最新"）
+            if (d != null && d.zh == zh) continue
+            out += e.copy(ja = ja, zh = zh)
+        }
+        // 内置条目被用户删掉 → 落一条空译文当"停用"标记
+        for (d in defaults.values) {
+            if (!editedByJa.containsKey(d.ja)) {
+                out += GlossaryEntry(ja = d.ja, zh = "", type = d.type, note = "停用内置术语")
+            }
+        }
+        return save(ctx, bookKey, out)
+    }
+
+    /** 导出成可传递的 JSON（与内置表同格式，能被本应用或他人直接导入）。 */
+    fun exportJson(name: String, entries: List<GlossaryEntry>): String {
+        val arr = JSONArray()
+        for (e in entries.distinctBy { it.ja }.sortedByDescending { it.ja.length }) {
+            arr.put(JSONObject().apply {
+                put("ja", e.ja)
+                put("zh", e.zh)
+                put("type", e.type.name)
+                if (e.note.isNotBlank()) put("note", e.note)
+            })
+        }
+        return JSONObject().apply {
+            put("schemaVersion", SCHEMA_VERSION)
+            put("version", SCHEMA_VERSION)
+            put("name", name)
+            put(K_ENTRIES, arr)
+        }.toString(2)
+    }
+
+    /** 导入：解析外部文件，同名条目以**导入方**为准（这是用户的显式动作）。 */
+    fun importJson(text: String): List<GlossaryEntry> = DefaultGlossary.parse(text).entries
 
     fun load(ctx: android.content.Context, bookKey: String): List<GlossaryEntry> {
         val f = file(ctx, bookKey)

@@ -12,9 +12,11 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
+import com.dsh.comic.translate.DefaultGlossary
 import com.dsh.comic.translate.GlossaryEntry
 import com.dsh.comic.translate.GlossaryStore
 import com.google.android.material.button.MaterialButton
@@ -40,6 +42,7 @@ class GlossaryActivity : AppCompatActivity() {
 
     private lateinit var bookKey: String
     private lateinit var listContainer: LinearLayout
+    private lateinit var hintView: TextView
 
     /** 每行一对输入框，保存时按顺序收集 */
     private val rows = mutableListOf<Pair<EditText, EditText>>()
@@ -49,6 +52,46 @@ class GlossaryActivity : AppCompatActivity() {
 
     /** 本次会话是否已成功落盘，落盘后返回不再拦 */
     private var saved = false
+
+    /** 导入：外部 JSON → 覆盖同名行（导入是显式动作，以文件为准） */
+    private val pickGlossary = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@registerForActivityResult
+        lifecycleScope.launch {
+            val imported = withContext(Dispatchers.IO) {
+                runCatching {
+                    contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                        ?.let { GlossaryStore.importJson(it) }
+                }.getOrNull().orEmpty()
+            }
+            if (imported.isEmpty()) {
+                Feedback.err(this@GlossaryActivity, "导入失败：文件里没有可用条目")
+                return@launch
+            }
+            applyImported(imported)
+            Feedback.ok(this@GlossaryActivity, "已导入 ${imported.size} 条，记得点「保存」")
+        }
+    }
+
+    /** 导出：本书实际生效的术语（内置 + 书级覆盖），可直接分享给别人导入 */
+    private val createGlossary = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri == null) return@registerForActivityResult
+        lifecycleScope.launch {
+            val text = withContext(Dispatchers.IO) {
+                val merged = GlossaryStore.effective(this@GlossaryActivity, bookKey)
+                GlossaryStore.exportJson(bookKey, merged)
+            }
+            val ok = withContext(Dispatchers.IO) {
+                runCatching {
+                    contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { it.write(text) }
+                    true
+                }.getOrDefault(false)
+            }
+            if (ok) Feedback.ok(this@GlossaryActivity, "已导出 ${GlossaryStore.importJson(text).size} 条")
+            else Feedback.err(this@GlossaryActivity, "导出失败：写入文件出错")
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -121,11 +164,14 @@ class GlossaryActivity : AppCompatActivity() {
         return bar
     }
 
-    private fun buildHint(): View = TextView(this).apply {
-        text = "日文原文 → 固定中文译法。这里填过的词，全书都会按这个译法翻译。"
-        textSize = 12f
-        setTextColor(UiKit.cValue(this@GlossaryActivity))
-        setPadding(dp(18), dp(10), dp(18), dp(10))
+    private fun buildHint(): View {
+        hintView = TextView(this).apply {
+            textSize = 12f
+            setTextColor(UiKit.cValue(this@GlossaryActivity))
+            setPadding(dp(18), dp(10), dp(18), dp(10))
+            text = "这里填过的词，全书都会按这个译法翻译（内置通用术语会自动生效）。"
+        }
+        return hintView
     }
 
     private fun buildListArea(): View {
@@ -137,24 +183,40 @@ class GlossaryActivity : AppCompatActivity() {
     }
 
     private fun buildBottomButtons(): View = LinearLayout(this).apply {
-        orientation = LinearLayout.HORIZONTAL
-        gravity = Gravity.CENTER
+        orientation = LinearLayout.VERTICAL
         setPadding(dp(12), dp(10), dp(12), dp(14))
         setBackgroundColor(UiKit.cRow(this@GlossaryActivity))
         layoutParams = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
         )
-        addView(MaterialButton(this@GlossaryActivity).apply {
-            text = "+ 添加一条"
-            textSize = 14f
-            layoutParams = LinearLayout.LayoutParams(0, dp(44), 1f).apply { marginEnd = dp(8) }
-            setOnClickListener { addRow("", "") }
-        })
-        addView(MaterialButton(this@GlossaryActivity).apply {
-            text = "从本书自动抽取"
-            textSize = 14f
-            layoutParams = LinearLayout.LayoutParams(0, dp(44), 1f).apply { marginStart = dp(8) }
-            setOnClickListener { explainAutoExtract() }
+
+        fun row(vararg texts: Pair<String, () -> Unit>): View =
+            LinearLayout(this@GlossaryActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER
+                for ((i, t) in texts.withIndex()) {
+                    addView(MaterialButton(this@GlossaryActivity).apply {
+                        text = t.first
+                        textSize = 14f
+                        minWidth = 0
+                        minimumWidth = 0
+                        layoutParams = LinearLayout.LayoutParams(0, dp(44), 1f).apply {
+                            if (i > 0) marginStart = dp(8)
+                        }
+                        setOnClickListener { t.second() }
+                    })
+                }
+            }
+
+        addView(row(
+            "+ 添加一条" to { addRow("", "") },
+            "导入…" to { pickGlossary.launch(arrayOf("application/json", "text/plain", "*/*")) },
+            "导出…" to { createGlossary.launch("术语表-${bookKey.take(24)}.json") },
+        ))
+        addView(row(
+            "从本书自动抽取" to { explainAutoExtract() },
+        ).apply {
+            (layoutParams as LinearLayout.LayoutParams).topMargin = dp(8)
         })
     }
 
@@ -218,14 +280,44 @@ class GlossaryActivity : AppCompatActivity() {
     private fun loadEntries() {
         // GlossaryStore.load 是同步文件 IO，放 IO 线程再回主线程填表
         lifecycleScope.launch {
-            val entries = withContext(Dispatchers.IO) {
-                runCatching { GlossaryStore.load(this@GlossaryActivity, bookKey) }.getOrDefault(emptyList())
+            val (entries, builtin) = withContext(Dispatchers.IO) {
+                val e = runCatching { GlossaryStore.load(this@GlossaryActivity, bookKey) }
+                    .getOrDefault(emptyList())
+                // ★ 列表里只放**本书自己的**条目：内置表有几百条，
+                //   全列出来既卡又没法看；内置是隐式生效的（effective 合并）。
+                val n = runCatching { DefaultGlossary.entries(this@GlossaryActivity).size }
+                    .getOrDefault(0)
+                e to n
             }
+            hintView.text = "日文原文 → 固定中文译法。内置通用术语 $builtin 条已自动生效（同名以这里为准；" +
+                "填了日文但中文留空 = 停用该条内置术语）。「导出…」产生的文件可直接分享给他人导入。"
             rows.clear()
             listContainer.removeAllViews()
             if (entries.isEmpty()) addRow("", "") else entries.forEach { addRow(it.ja, it.zh) }
             dirty = false
         }
+    }
+
+    /** 导入结果合并进当前编辑区：同名行以导入文件为准，其余行保持不动。 */
+    private fun applyImported(imported: List<GlossaryEntry>) {
+        val current = rows.map {
+            it.first.text.toString().trim() to it.second.text.toString().trim()
+        }
+        val byJa = imported.associateBy { it.ja }
+        val seen = mutableSetOf<String>()
+        rows.clear()
+        listContainer.removeAllViews()
+        for ((ja, zh) in current) {
+            if (ja.isNotEmpty()) seen += ja
+            addRow(ja, byJa[ja]?.zh ?: zh)
+        }
+        for (e in imported) {
+            if (e.ja in seen) continue
+            addRow(e.ja, e.zh)
+            seen += e.ja
+        }
+        dirty = true
+        saved = false
     }
 
     private fun collectValidEntries(): List<GlossaryEntry> =
@@ -241,8 +333,10 @@ class GlossaryActivity : AppCompatActivity() {
         val entries = collectValidEntries()
         lifecycleScope.launch {
             // save() 返回是否真写成功 —— 它内部 runCatching 过，异常不会抛到这里
+            // ★ saveOverrides：与内置表相同的条目不落盘（内置表以后更新仍能生效），
+            //   只存差异 + "停用内置"的空译文标记。
             val ok = withContext(Dispatchers.IO) {
-                runCatching { GlossaryStore.save(this@GlossaryActivity, bookKey, entries) }
+                runCatching { GlossaryStore.saveOverrides(this@GlossaryActivity, bookKey, entries) }
                     .getOrDefault(false)
             }
             if (ok) {

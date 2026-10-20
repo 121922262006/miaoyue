@@ -482,8 +482,11 @@ object PageTranslator {
         }
         if (missing.isEmpty()) return hits
 
-        val glossary = bookKey?.let { GlossaryStore.load(ctx, it) }.orEmpty()
+        // ★ effective 而不是 load：内置通用术语表也要参与（书级同名词条优先）。
+        val glossary = bookKey?.let { GlossaryStore.effective(ctx, it) }.orEmpty()
         val (masked, legend) = TermMasker.mask(missing, glossary)
+        // ★ prompt 只带本批真正用到的条目：内置表几百条，整表进 prompt 会顶爆提示词预算。
+        val usedGlossary = TermMasker.entriesUsed(missing, glossary)
 
         // 通道优先级：本地 LLM（完全离线）→ 彩云 → gtx 兜底。
         // LlmBackends.active() 在 native 后端没装时恒为 null，行为与之前完全一致；
@@ -496,7 +499,7 @@ object PageTranslator {
                 ?.prepare()
         }
         val fromLocal = LlmBackends.active()?.let { local ->
-            runCatching { translateViaLocal(local, glossary, masked, missing, legend) }.getOrNull()
+            runCatching { translateViaLocal(local, usedGlossary, masked, missing, legend) }.getOrNull()
         }
         val fromCaiyun = if (fromLocal == null) caiyun(ctx, masked, missing, legend) else null
         val fromGoogle = if (fromLocal == null && fromCaiyun == null) googleGtx(missing) else null

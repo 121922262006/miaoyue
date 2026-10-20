@@ -73,10 +73,29 @@ object TermMasker {
             }
             // 引擎可能吃掉或增加下划线（`__T0__` → `T0` / `_T0_` / `__T0`），
             // 精确匹配失败时用容错正则再兜一次。宁可多兜，也不要让占位符残留在译文里。
+            //
+            // ★ 序号边界必须卡死：内置表有数百条，占位符会同时出现 `__T1__` 和 `__T10__`，
+            //   少了 `(?<![0-9])` / `(?![0-9])`，`T1` 的容错正则会先命中 `__T10__` 里的
+            //   "T1"，把它替换成译法，剩下 "0__" 污染译文（单测 `unmask 不吃掉 T10` 钉住）。
             val core = token.trim('_')
-            val re = Regex("_{0,3}\\s*" + Regex.escape(core) + "\\s*_{0,3}", RegexOption.IGNORE_CASE)
+            val re = Regex(
+                "(?<![0-9])_{0,3}\\s*" + Regex.escape(core) + "\\s*_{0,3}(?![0-9])",
+                RegexOption.IGNORE_CASE,
+            )
             if (re.containsMatchIn(s)) s = re.replace(s, zh)
         }
         return s
     }
+
+    /**
+     * 本批**实际用到**的术语条目。
+     *
+     * 用途：喂给 LLM 的 prompt 只该带这几条 —— 内置表有几百条，
+     * 整表塞进 prompt 会把刚压到 150 token 的提示词直接顶爆（`LlmPrompt.build`）。
+     * 掩码仍然用整张表（机械替换，不吃 token）。
+     */
+    fun entriesUsed(lines: List<String>, glossary: List<GlossaryEntry>): List<GlossaryEntry> =
+        glossary.filter { e ->
+            e.ja.isNotBlank() && e.zh.isNotBlank() && lines.any { it.contains(e.ja) }
+        }
 }
