@@ -537,7 +537,10 @@ object PageTranslator {
         // 否则「停用后」和「启用时」的译文会互相命中，对比直接失效。
         val abOff = Prefs.glossaryAbOff(ctx)
         val ver = if (abOff) -1 else (bookKey?.let { GlossaryStore.version(ctx, it) } ?: 0)
-        fun keyOf(s: String) = "v$ver|$s"
+        // 跨页上下文进缓存键：history 会改变同一段原文的译文，不隔离的话
+        // 开着开关重翻会命中「无 history」的旧缓存，开关等于没生效（A/B 也量不出差异）。
+        val histMark = if (history.isEmpty()) "" else "h"
+        fun keyOf(s: String) = "v$ver$histMark|$s"
 
         // 命中检测放进锁内：裸 map 并发读写会 CME 或丢条目。
         // 按调用顺序逐句判断，天然对 lines 里的重复句去重。
