@@ -36,7 +36,7 @@ class DefaultGlossaryTest {
     @Test
     fun `内置表能解析且规模够用`() {
         val es = builtin()
-        assertTrue("内置表应有几百条，实际 ${es.size}", es.size >= 300)
+        assertTrue("内置表应覆盖常见题材，实际 ${es.size}", es.size >= 800)
         assertEquals("日文形式不能重复", es.size, es.distinctBy { it.ja }.size)
     }
 
@@ -62,16 +62,57 @@ class DefaultGlossaryTest {
     // ---------- 2. 只收名词 ----------
 
     @Test
-    fun `不收代词与活用词`() {
+    fun `不收代词与不能独立成词的活用形`() {
         val ja = builtin().map { it.ja }.toSet()
         val banned = listOf(
-            // 代词：掩码后「俺たち」会变成「<占位符>たち」
+            // 代词：掩码后「俺たち」会变成「<占位符>たち」，只剩词尾没法翻
             "俺", "僕", "私", "あたし", "お前", "あんた", "貴様", "てめえ",
-            // 活用词：掩码后「ありがとうございます」会变成「<占位符>ございます」
-            "ありがとう", "ごめん", "やめて", "だめ", "かわいい", "すごい", "痛い",
-            "おはよう", "こんにちは", "おやすみ", "がんばって",
+            // 只能接在词尾的活用形（やめて→やめろ 这类变体无法穷举）
+            "やめて", "痛い", "おいしい", "たのしい",
         )
-        for (b in banned) assertFalse("不该收语法词：$b", ja.contains(b))
+        for (b in banned) assertFalse("不该收：$b", ja.contains(b))
+    }
+
+    @Test
+    fun `招呼语与俗语必须成套收录`() {
+        val order = builtin().map { it.ja }
+        fun idx(s: String) = order.indexOf(s)
+        fun pair(long: String, short: String) {
+            assertTrue("缺条目：$long", idx(long) >= 0)
+            assertTrue("缺条目：$short", idx(short) >= 0)
+            assertTrue("$long 必须排在 $short 之前", idx(long) < idx(short))
+        }
+        // 「ありがとう」只收短形，会把「ありがとうございます」切成「谢谢ございます」
+        pair("ありがとうございました", "ありがとうございます")
+        pair("ありがとうございます", "ありがとう")
+        pair("おはようございます", "おはよう")
+        pair("おやすみなさい", "おやすみ")
+        pair("ごめんなさい", "ごめん")
+        pair("お願いします", "お願い")
+        pair("よろしくお願いします", "お願いします")
+        pair("お疲れ様でした", "お疲れ様")
+        pair("ごちそうさまでした", "ごちそうさま")
+        pair("頑張ります", "頑張る")
+        pair("無理やり", "無理")
+        pair("うそつき", "うそ")
+        // 俗语/拟声也要在表里
+        for (w in listOf("やばい", "マジ", "大丈夫", "なるほど", "ドキドキ", "ふわふわ")) {
+            assertTrue("缺常见俗语/拟声：$w", idx(w) >= 0)
+        }
+    }
+
+    @Test
+    fun `整句招呼语掩码后不留语法残片`() {
+        val glossary = builtin()
+        val line = "ありがとうございます！お兄ちゃん、大丈夫？"
+        val (masked, legend) = TermMasker.mask(listOf(line), glossary)
+
+        assertFalse("不能剩「ございます」：${masked[0]}", masked[0].contains("ございます"))
+        assertFalse("不能剩「お兄ちゃん」：${masked[0]}", masked[0].contains("お兄ちゃん"))
+        val back = TermMasker.unmask(masked[0], legend)
+        assertTrue(back, back.contains("谢谢您"))
+        assertTrue(back, back.contains("哥哥"))
+        assertTrue(back, back.contains("没关系"))
     }
 
     @Test
@@ -84,7 +125,24 @@ class DefaultGlossaryTest {
     }
 
     @Test
-    fun `长的专名必须比它的前缀先匹配上`() {
+    fun `任何条目都不能排在它更长形式的后面`() {
+        // 掩码是按表顺序做字面替换：只要「短串出现在长串里」且短串排前面，
+        // 长串就会被切成「<占位符>+残片」（ありがとうさん  gums ございます）。
+        // 排序规则（长度降序）本身就是这条不变量，这里全量校验一遍。
+        val ja = builtin().map { it.ja }
+        val idx = ja.withIndex().associate { (i, s) -> s to i }
+        val bad = mutableListOf<String>()
+        for (long in ja) {
+            for (short in ja) {
+                if (short == long || !long.contains(short)) continue
+                if (idx.getValue(short) < idx.getValue(long)) bad += "$short 排在 $long 之前"
+            }
+        }
+        assertTrue("有 ${bad.size} 处会被切碎：${bad.take(5)}", bad.isEmpty())
+    }
+
+    @Test
+    fun `专名长形优先`() {
         val order = builtin().map { it.ja }
         fun idx(s: String) = order.indexOf(s)
         assertTrue("騎士団 应在 騎士 之前", idx("騎士団") < idx("騎士"))
