@@ -414,6 +414,20 @@ object Prefs {
         sp(c).edit().putInt(K_SEARCH_CONCURRENCY, n.coerceIn(1, 12)).apply()
     }
 
+    // 详情页展示项（默认全显，保持旧行为）
+    const val DETAIL_AUTHOR = 0
+    const val DETAIL_KIND = 1
+    const val DETAIL_LAST = 2
+    const val DETAIL_UPDATE = 3
+    const val DETAIL_SOURCE = 4
+
+    fun detailFieldVisible(c: Context, field: Int): Boolean =
+        sp(c).getBoolean("detail_show_$field", true)
+
+    fun setDetailFieldVisible(c: Context, field: Int, v: Boolean) {
+        sp(c).edit().putBoolean("detail_show_$field", v).apply()
+    }
+
     /**
      * AI 超分档的触发倍率阈值（A4，0.10 步进存整数：12 = 1.2）。
      *

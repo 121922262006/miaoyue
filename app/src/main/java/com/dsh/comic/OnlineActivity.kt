@@ -1066,8 +1066,14 @@ class OnlineActivity : AppCompatActivity() {
         cachedOrigins = ComicCache.list(this).map { it.originUri }.toHashSet()
         rows.clear()
         val cachedCount = chapters.count { SourceEngine.originOf(s, it.url) in cachedOrigins }
-        val info = listOf(book.author, book.kind, book.lastChapter, book.updateTime, s.name)
-            .filter { it.isNotEmpty() }.joinToString(" · ")
+        // 详情页展示项可配（设置 → 详情页展示）：默认全显，关掉的字段不参与拼接
+        val parts = ArrayList<String>(5)
+        if (Prefs.detailFieldVisible(this, Prefs.DETAIL_AUTHOR)) parts += book.author
+        if (Prefs.detailFieldVisible(this, Prefs.DETAIL_KIND)) parts += book.kind
+        if (Prefs.detailFieldVisible(this, Prefs.DETAIL_LAST)) parts += book.lastChapter
+        if (Prefs.detailFieldVisible(this, Prefs.DETAIL_UPDATE)) parts += book.updateTime
+        if (Prefs.detailFieldVisible(this, Prefs.DETAIL_SOURCE)) parts += s.name
+        val info = parts.filter { it.isNotEmpty() }.joinToString(" · ")
         rows.add(Row.Info(if (info.isEmpty()) s.name else info))
         rows.add(Row.Tools(s, book, chapters.size, cachedCount))
         if (chapters.isEmpty()) {

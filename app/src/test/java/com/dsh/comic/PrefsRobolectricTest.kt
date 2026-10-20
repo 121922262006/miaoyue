@@ -326,4 +326,12 @@ class PrefsRobolectricTest {
         Prefs.setGlossaryAbOff(ctx, false)
         assertFalse(Prefs.glossaryAbOff(ctx))
     }
+
+    @Test
+    fun detailFieldVisibilityDefaultsOnAndRoundTrip() {
+        assertTrue("详情页字段默认全显（保持旧行为）", Prefs.detailFieldVisible(ctx, Prefs.DETAIL_AUTHOR))
+        Prefs.setDetailFieldVisible(ctx, Prefs.DETAIL_AUTHOR, false)
+        assertFalse(Prefs.detailFieldVisible(ctx, Prefs.DETAIL_AUTHOR))
+        assertTrue("关掉一个字段不影响其它字段", Prefs.detailFieldVisible(ctx, Prefs.DETAIL_KIND))
+    }
 }

@@ -180,6 +180,26 @@ object Pages {
 
         box.addView(UiKit.gap(a))
 
+        // ---------- 详情页展示 ----------
+        box.addView(UiKit.groupTitle(a, "详情页展示"))
+        box.addView(UiKit.rowSwitch(a, R.drawable.ic_info, "作者", Prefs.detailFieldVisible(a, Prefs.DETAIL_AUTHOR)) { on ->
+            Prefs.setDetailFieldVisible(a, Prefs.DETAIL_AUTHOR, on)
+        })
+        box.addView(UiKit.rowSwitch(a, R.drawable.ic_info, "类型", Prefs.detailFieldVisible(a, Prefs.DETAIL_KIND)) { on ->
+            Prefs.setDetailFieldVisible(a, Prefs.DETAIL_KIND, on)
+        })
+        box.addView(UiKit.rowSwitch(a, R.drawable.ic_info, "最新章", Prefs.detailFieldVisible(a, Prefs.DETAIL_LAST)) { on ->
+            Prefs.setDetailFieldVisible(a, Prefs.DETAIL_LAST, on)
+        })
+        box.addView(UiKit.rowSwitch(a, R.drawable.ic_info, "更新时间", Prefs.detailFieldVisible(a, Prefs.DETAIL_UPDATE)) { on ->
+            Prefs.setDetailFieldVisible(a, Prefs.DETAIL_UPDATE, on)
+        })
+        box.addView(UiKit.rowSwitch(a, R.drawable.ic_info, "书源名", Prefs.detailFieldVisible(a, Prefs.DETAIL_SOURCE)) { on ->
+            Prefs.setDetailFieldVisible(a, Prefs.DETAIL_SOURCE, on)
+        })
+
+        box.addView(UiKit.gap(a))
+
         // ---------- 数据 ----------
         box.addView(UiKit.groupTitle(a, "数据"))
         box.addView(UiKit.rowChevron(a, R.drawable.ic_shelf, "管理书架合集", "重命名 / 解散") {
