@@ -36,7 +36,7 @@ class DefaultGlossaryTest {
     @Test
     fun `内置表能解析且规模够用`() {
         val es = builtin()
-        assertTrue("内置表应覆盖常见题材，实际 ${es.size}", es.size >= 800)
+        assertTrue("内置表应覆盖常见题材，实际 ${es.size}", es.size >= 1800)
         assertEquals("日文形式不能重复", es.size, es.distinctBy { it.ja }.size)
     }
 
@@ -47,7 +47,10 @@ class DefaultGlossaryTest {
             assertTrue("zh 不能为空：${e.ja}", e.zh.isNotBlank())
             assertFalse("ja 不能带占位符：${e.ja}", e.ja.contains("__T"))
             assertFalse("zh 不能带占位符：${e.zh}", e.zh.contains("__T"))
-            assertTrue("ja 必须是日文：${e.ja}", e.ja.any { it.isJapanese() })
+            assertTrue(
+                "ja 必须是日文（或 DM/NTR 这类字母缩写）：${e.ja}",
+                e.ja.any { it.isJapanese() } || e.ja.matches(Regex("[A-Za-z0-9]{1,6}")),
+            )
             assertTrue(
                 "zh 必须是中文（或 NTR/H 这类通行缩写）：${e.ja} → ${e.zh}",
                 e.zh.any { it.code in 0x4E00..0x9FFF } || e.zh.matches(Regex("[A-Za-z0-9]{1,6}")),
@@ -142,6 +145,47 @@ class DefaultGlossaryTest {
     }
 
     @Test
+    fun `场景词汇抽查 汉化组常用面面俱到`() {
+        val ja = builtin().map { it.ja }.toSet()
+        val must = listOf(
+            // 称谓/身份
+            "おじさん", "おばさん", "花嫁", "先輩", "生徒会長", "お局様",
+            // 校园/职场
+            "時間割", "席替え", "文化祭", "就活", "内定", "履歴書", "忘年会", "左遷",
+            // 城市/交通/店铺
+            "横断歩道", "終電", "乗り換え", "コンビニ", "銭湯", "市役所",
+            // 家居/饮食
+            "布団", "冷蔵庫", "茶碗", "おにぎり", "食べ放題", "二日酔い",
+            // 身体/医疗
+            "熱中症", "救急車", "レントゲン", "麻酔", "医者",
+            // 刑侦/法律
+            "容疑者", "アリバイ", "裁判所", "執行猶予", "探偵",
+            // 奇幻/战斗
+            "賢者", "魔王軍", "召喚士", "転移陣", "魔獣", "バフ", "ラスボス",
+            // 恋爱/成人
+            "婚約指輪", "親権", "寝取られ", "アナル",
+            // 网络/梗
+            "マナーモード", "炎上", "リア充", "ネタバレ", "ツッコミ", "壁ドン",
+            // 拟声
+            "ドキドキ", "ゴゴゴ", "キラキラ", "ふわふわ",
+        ).filter { it.isNotBlank() }
+        val missing = must.filter { it !in ja }
+        assertTrue("缺 ${missing.size} 条：$missing", missing.isEmpty())
+    }
+
+    @Test
+    fun `单体字只保留历史白名单`() {
+        // 单体字会被复合词切碎（庭→家庭、亀→亀甲縛り），新词一律不收。
+        // 这 14 条是内置表第一版就有的，均在真机验证过，暂保留。
+        val legacy = setOf(
+            "盾", "鎧", "兜", "膣", "唇", "瞳", "虹",
+            "駅", "靴", "机", "鞄", "罠", "鍵", "絆",
+        )
+        val singles = builtin().map { it.ja }.filter { it.length < 2 }.toSet()
+        assertEquals("单体字集合变了：新增 ${singles - legacy}，移除 ${legacy - singles}", legacy, singles)
+    }
+
+    @Test
     fun `专名长形优先`() {
         val order = builtin().map { it.ja }
         fun idx(s: String) = order.indexOf(s)
@@ -176,6 +220,31 @@ class DefaultGlossaryTest {
         assertTrue(back[1].contains("魔王城"))
         assertTrue(back[2].contains("内射"))
         for (t in back) assertFalse("译文里不能残留占位符：$t", t.contains("__T"))
+    }
+
+    @Test
+    fun `整页冒烟 逐句掩码与还原`() {
+        val glossary = builtin()
+        // 覆盖校园/职场/生活/奇幻/刑侦/交通七类典型对白
+        val cases = listOf(
+            Triple("すみません、駅はどこですか？", listOf("駅"), listOf("不好意思", "车站")),
+            Triple("今日の会議、部長が怒ってた", listOf("会議", "部長"), listOf("今天", "会议", "部长")),
+            Triple("お腹すいた…コンビニでおにぎり買おう", listOf("お腹", "コンビニ"), listOf("肚子", "便利店", "饭团")),
+            Triple("勇者さま、魔王軍が攻めてきました！", listOf("勇者", "魔王軍"), listOf("勇者", "魔王军")),
+            Triple("ごめん、明日デート行けなくなった", listOf("ごめん", "明日", "デート"), listOf("抱歉", "明天", "约会")),
+            Triple("先輩、この書類の確認お願いします", listOf("先輩", "書類", "確認", "お願い"), listOf("前辈", "文件", "确认", "拜托")),
+            Triple("終電に乗り遅れた…タクシーで帰ろう", listOf("終電", "タクシー"), listOf("末班车", "出租车")),
+            Triple("容疑者はアリバイを主張している", listOf("容疑者", "アリバイ"), listOf("嫌疑人", "不在场证明")),
+        )
+        for ((line, mustMask, mustZh) in cases) {
+            val (masked, legend) = TermMasker.mask(listOf(line), glossary)
+            for (ja in mustMask) {
+                assertFalse("「$line」里的 $ja 没被掩掉：${masked[0]}", masked[0].contains(ja))
+            }
+            val back = TermMasker.unmask(masked[0], legend)
+            for (zh in mustZh) assertTrue("「$line」还原后缺 $zh：$back", back.contains(zh))
+            assertFalse("占位符残留：$back", back.contains("__T"))
+        }
     }
 
     @Test
