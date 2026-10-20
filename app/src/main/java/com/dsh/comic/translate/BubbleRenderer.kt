@@ -206,8 +206,8 @@ object BubbleRenderer {
         fill: Int,
         pageMin: Float,
     ) {
-        val maxSize = max(10f, pageMin * MAX_FONT_RATIO)
-        val minSize = max(8f, pageMin * MIN_FONT_RATIO)
+        val maxSize = maxFontSize(pageMin)
+        val minSize = minFontSize(pageMin)
         // ★ 竖排气泡里也**用横排画中文译文**（2026-10-20 真机实测）
         //
         // 原文是日文竖排，但这里画的是**中文译文**。中文竖排需要一套自己的
@@ -286,7 +286,15 @@ object BubbleRenderer {
     private fun inkColor(fill: Int): Int =
         if (luminance(fill) > 0.55f) Color.BLACK else Color.WHITE
 
-    private fun fits(text: String, rect: Rect, size: Float, vertical: Boolean): Boolean {
+    /**
+     * 字号上下限。抽成函数是为了让单测能复算"会不会撑开"：
+     * 撑开分支的触发条件就是 [fits] 在 [minFontSize] 下返回 false。
+     */
+    internal fun minFontSize(pageMin: Float): Float = max(8f, pageMin * MIN_FONT_RATIO)
+
+    internal fun maxFontSize(pageMin: Float): Float = max(10f, pageMin * MAX_FONT_RATIO)
+
+    internal fun fits(text: String, rect: Rect, size: Float, vertical: Boolean): Boolean {
         if (size <= 0f) return false
         return if (vertical) {
             val perCol = maxOf(1, (rect.height() / (size * 1.04f)).toInt())
@@ -306,14 +314,14 @@ object BubbleRenderer {
         }
     }
 
-    private fun measure(s: String, size: Float): Float {
+    internal fun measure(s: String, size: Float): Float {
         // CJK 全角近似 1 个字宽；ASCII 近似 0.55
         var w = 0f
         for (c in s) w += if (c.code < 0x2E80) size * 0.55f else size
         return w
     }
 
-    private fun wrap(text: String, maxWidth: Float, size: Float): List<String> {
+    internal fun wrap(text: String, maxWidth: Float, size: Float): List<String> {
         val out = ArrayList<String>()
         val sb = StringBuilder()
         var w = 0f
