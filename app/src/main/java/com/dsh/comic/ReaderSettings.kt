@@ -353,20 +353,20 @@ object ReaderSettings {
         else -> if (Prefs.rtl(ctx)) "右 → 左" else "系统默认"
     }
 
-    private val FIT = arrayOf("整页", "适宽", "适高", "原始")
+    internal val FIT = arrayOf("整页", "适宽", "适高", "原始")
     fun fitLabel(ctx: Activity) = FIT.getOrElse(Prefs.fitMode(ctx)) { "整页" }
 
-    private val SLICE = arrayOf("不切割", "切 2 段", "切 3 段", "切 4 段")
+    internal val SLICE = arrayOf("不切割", "切 2 段", "切 3 段", "切 4 段")
     fun sliceLabel(ctx: Activity) = SLICE.getOrElse(Prefs.sliceCount(ctx)) { "不切割" }
 
-    private val RES = arrayOf("省流量", "默认", "高清", "原图")
+    internal val RES = arrayOf("省流量", "默认", "高清", "原图")
     fun resLabel(ctx: Activity) = RES.getOrElse(Prefs.resolution(ctx)) { "默认" }
 
     /**
      * 暗黑模式三态文案（与 设置页 `Pages.DARK_LABELS` 同一套）。
      * 下标 = `Prefs.darkMode` 的值 + 1（-1 跟随系统 / 0 关 / 1 开）。
      */
-    private val DARK_MODE_LABELS = arrayOf("跟随系统", "关", "开")
+    internal val DARK_MODE_LABELS = arrayOf("跟随系统", "关", "开")
 
     /**
      * 超分档位的当前值文案。

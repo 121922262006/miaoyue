@@ -36,17 +36,17 @@ import kotlinx.coroutines.withTimeout
 /** 发现 / 缓存 / 设置三个页面的内容构建（皮皮猫式列表） */
 object Pages {
 
-    private val FIT_LABELS = arrayOf("整页", "适宽", "适高", "原始")
+    internal val FIT_LABELS = arrayOf("整页", "适宽", "适高", "原始")
     // ★ 2026-10-11：这里**必须**和 Prefs.resolution 的合法域（0..3，见 Prefs.resolutionScale
     //   的 `3 -> 100`）以及 ReaderSettings.RES 完全对齐。原来只写了 3 项：
     //   · 档位 3（原图）在设置页显示不出来 → 用户在阅读器里选了原图，回设置页却显示「默认」；
     //   · 从档位 3 点一下会用 `coerceIn(0,2)` 压成 2 再 +1 取模 → 跳到 0，**跳过 1/2**。
-    private val RES_LABELS = arrayOf("省流量", "默认", "高清", "原图")
-    private val CLEAN_LABELS = arrayOf("从不", "超过 1 天", "超过 3 天", "超过 7 天")
+    internal val RES_LABELS = arrayOf("省流量", "默认", "高清", "原图")
+    internal val CLEAN_LABELS = arrayOf("从不", "超过 1 天", "超过 3 天", "超过 7 天")
     /** 下标 = Prefs.darkMode() + 1 */
-    private val DARK_LABELS = arrayOf("跟随系统", "关", "开")
-    private val DIR_LABELS = arrayOf("系统默认", "左 → 右", "右 → 左")
-    private val SLICE_LABELS = arrayOf("不切割", "切 2 段", "切 3 段", "切 4 段")
+    internal val DARK_LABELS = arrayOf("跟随系统", "关", "开")
+    internal val DIR_LABELS = arrayOf("系统默认", "左 → 右", "右 → 左")
+    internal val SLICE_LABELS = arrayOf("不切割", "切 2 段", "切 3 段", "切 4 段")
 
     // ---- 发现页「搜漫画」----
     /** 跨源搜索并发度（与 OnlineActivity.SEARCH_CONCURRENCY 同口径：6 是实测比较稳的值）。 */
