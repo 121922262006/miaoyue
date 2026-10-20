@@ -19,6 +19,8 @@ import androidx.lifecycle.lifecycleScope
 import com.dsh.comic.translate.DefaultGlossary
 import com.dsh.comic.translate.GlossaryEntry
 import com.dsh.comic.translate.GlossaryStore
+import com.dsh.comic.translate.TermExtractor
+import com.dsh.comic.translate.TranslateStore
 import com.google.android.material.button.MaterialButton
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -214,7 +216,8 @@ class GlossaryActivity : AppCompatActivity() {
             "导出…" to { createGlossary.launch("术语表-${bookKey.take(24)}.json") },
         ))
         addView(row(
-            "从本书自动抽取" to { explainAutoExtract() },
+            "从本书自动抽取" to { autoExtractFromBook() },
+            "跟随内置…" to { showRebaseDialog() },
         ).apply {
             (layoutParams as LinearLayout.LayoutParams).topMargin = dp(8)
         })
@@ -290,7 +293,8 @@ class GlossaryActivity : AppCompatActivity() {
                 e to n
             }
             hintView.text = "日文原文 → 固定中文译法。内置通用术语 $builtin 条已自动生效（同名以这里为准；" +
-                "填了日文但中文留空 = 停用该条内置术语）。「导出…」产生的文件可直接分享给他人导入。"
+                "填了日文但中文留空 = 停用该条内置术语）。内置表升级后旧覆盖会压住新译法，" +
+                "点「跟随内置…」可逐条恢复。「导出…」产生的文件可直接分享给他人导入。"
             rows.clear()
             listContainer.removeAllViews()
             if (entries.isEmpty()) addRow("", "") else entries.forEach { addRow(it.ja, it.zh) }
@@ -320,17 +324,47 @@ class GlossaryActivity : AppCompatActivity() {
         saved = false
     }
 
-    private fun collectValidEntries(): List<GlossaryEntry> =
-        rows.mapNotNull { (ja, zh) ->
-            val j = ja.text.toString().trim()
-            val z = zh.text.toString().trim()
-            // 只存两侧都填了的：半条术语既没法掩码也没法还原，存了反而是噪声
-            if (j.isNotEmpty() && z.isNotEmpty()) runCatching { GlossaryEntry(ja = j, zh = z) }.getOrNull()
-            else null
-        }
 
     private fun doSave() {
-        val entries = collectValidEntries()
+        val pairs = rows.map { it.first.text.toString() to it.second.text.toString() }
+        val builtin = DefaultGlossary.load(this).byJa
+        val entries = GlossaryStore.collectEditable(pairs, builtin.keys)
+
+        // 保存前预检：这两类问题平时"静默发生"，用户只会觉得术语没生效
+        // 1) 重复日文 —— save 会按 ja 去重，后面的译法被悄悄丢掉；
+        // 2) 只填日文、中文留空且不在内置表 —— collectEditable 会丢弃（书级空条目无意义）。
+        val dup = pairs.map { it.first.trim() }
+            .filter { it.isNotEmpty() }
+            .groupingBy { it }.eachCount()
+            .filterValues { it > 1 }.keys
+        val dropped = pairs.count { (ja, zh) ->
+            val j = ja.trim()
+            j.isNotEmpty() && zh.trim().isEmpty() && j !in builtin
+        }
+        if (dup.isNotEmpty() || dropped > 0) {
+            val sb = StringBuilder()
+            if (dup.isNotEmpty()) {
+                sb.append("有 ${dup.size} 个日文原文重复（保存时只保留第一条）：\n")
+                sb.append(dup.take(8).joinToString("、"))
+                if (dup.size > 8) sb.append("…")
+                sb.append("\n\n")
+            }
+            if (dropped > 0) {
+                sb.append("有 $dropped 行只填了日文、中文留空，保存时会被忽略。\n")
+                sb.append("（只有**内置表里已有**的词条，留空才表示「停用」。）")
+            }
+            AlertDialog.Builder(this)
+                .setTitle("保存前检查")
+                .setMessage(sb.toString())
+                .setPositiveButton("继续保存") { _, _ -> persist(entries) }
+                .setNegativeButton("返回修改", null)
+                .show()
+            return
+        }
+        persist(entries)
+    }
+
+    private fun persist(entries: List<GlossaryEntry>) {
         lifecycleScope.launch {
             // save() 返回是否真写成功 —— 它内部 runCatching 过，异常不会抛到这里
             // ★ saveOverrides：与内置表相同的条目不落盘（内置表以后更新仍能生效），
@@ -351,12 +385,112 @@ class GlossaryActivity : AppCompatActivity() {
         }
     }
 
-    private fun explainAutoExtract() {
-        AlertDialog.Builder(this)
-            .setTitle("从本书自动抽取")
-            .setMessage("自动抽取需要先有已翻译的页面作为语料。请在阅读器里翻译几页之后再回来。")
-            .setPositiveButton(android.R.string.ok, null)
-            .show()
+    /**
+     * 「从本书自动抽取」：用已翻译页面的日文原文当语料，抽出反复出现的专名/术语，
+     * 追加成空译法的草稿行，用户填中文再保存。
+     *
+     * 为什么必须先翻译几页：语料只存在于 `TranslateStore` 的 manifest（原文随译文一起存）。
+     * 以前这里只弹一句"请先翻译几页"就结束 —— 用户点完什么也拿不到，等于假按钮。
+     *
+     * 只抽**还没有的**候选，且不写盘：草稿行交给用户确认（空白中文会被
+     * `collectEditable` 丢掉，不会污染术语表文件）。
+     */
+    private fun autoExtractFromBook() {
+        lifecycleScope.launch {
+            val (pages, existing) = withContext(Dispatchers.IO) {
+                val corpus = runCatching {
+                    TranslateStore.load(this@GlossaryActivity, bookKey).values
+                        .sortedBy { it.index }
+                        .flatMap { p -> p.bubbles.map { it.text } }
+                }.getOrDefault(emptyList())
+                val known = runCatching {
+                    GlossaryStore.effective(this@GlossaryActivity, bookKey).map { it.ja }.toSet()
+                }.getOrDefault(emptySet())
+                corpus to known
+            }
+            if (pages.isEmpty()) {
+                AlertDialog.Builder(this@GlossaryActivity)
+                    .setTitle("还没有语料")
+                    .setMessage("自动抽取只读**已翻译页面**的原文。请先在阅读器里翻几页（「翻译本页」或长按→「翻译整本」），再回来抽取。")
+                    .setPositiveButton(android.R.string.ok, null)
+                    .show()
+                return@launch
+            }
+            // 已在编辑区的也排除，免得同一行出现两次
+            val inEditor = rows.map { it.first.text.toString().trim() }.toSet()
+            val fresh = TermExtractor.extract(pages, limit = 60)
+                .filterNot { it in existing || it in inEditor }
+                .take(40)
+            if (fresh.isEmpty()) {
+                Feedback.ok(this@GlossaryActivity, "本书语料里没有新的候选词（共 ${pages.size} 句）", 30)
+                return@launch
+            }
+            AlertDialog.Builder(this@GlossaryActivity)
+                .setTitle("从本书抽取候选（${fresh.size} 个）")
+                .setMessage(
+                    "来自 ${pages.size} 句已翻译原文，按出现次数排序。\n" +
+                        "添加后请给它们填中文译法；空着的行保存时会被忽略。\n\n" +
+                        fresh.joinToString("、")
+                )
+                .setPositiveButton("添加") { _, _ ->
+                    fresh.forEach { addRow(it, "") }
+                    dirty = true
+                    saved = false
+                    Feedback.ok(this@GlossaryActivity, "已添加 ${fresh.size} 行草稿，填好中文后保存", 30)
+                }
+                .setNegativeButton(android.R.string.cancel, null)
+                .show()
+        }
+    }
+
+    /**
+     * 「跟随内置…」：把书级覆盖里有同名内置条目的项列出来，点一项就恢复内置译法。
+     *
+     * 场景：内置表升级改了某条译法，但用户早先手改过的同名覆盖仍在压着它 ——
+     * 界面上两条都"看起来正常"，用户只会觉得"内置更新没生效"。
+     * 这里按条目给退路，比"清空整本术语表"安全得多。
+     */
+    private fun showRebaseDialog() {
+        lifecycleScope.launch {
+            val (builtin, overrides) = withContext(Dispatchers.IO) {
+                val b = runCatching { DefaultGlossary.load(this@GlossaryActivity).byJa }
+                    .getOrDefault(emptyMap())
+                val o = runCatching { GlossaryStore.load(this@GlossaryActivity, bookKey) }
+                    .getOrDefault(emptyList())
+                b to o
+            }
+            val conflicts = overrides.filter { it.ja in builtin }
+            if (conflicts.isEmpty()) {
+                Feedback.ok(this@GlossaryActivity, "没有跟随内置的覆盖项", 26)
+                return@launch
+            }
+            val labels = conflicts.map { e ->
+                val cur = e.zh.ifEmpty { "（停用）" }
+                "${e.ja}：$cur → 内置 ${builtin.getValue(e.ja).zh}"
+            }.toTypedArray()
+            AlertDialog.Builder(this@GlossaryActivity)
+                .setTitle("跟随内置译法（${conflicts.size} 项）")
+                .setItems(labels) { _, which ->
+                    val ja = conflicts[which].ja
+                    lifecycleScope.launch {
+                        val ok = withContext(Dispatchers.IO) {
+                            runCatching {
+                                GlossaryStore.dropOverride(this@GlossaryActivity, bookKey, ja)
+                            }.getOrDefault(false)
+                        }
+                        if (ok) {
+                            Feedback.ok(this@GlossaryActivity, "已恢复内置：$ja", 26)
+                            loadEntries()
+                            // 还有别的覆盖项就再列一次，省得用户反复点按钮
+                            showRebaseDialog()
+                        } else {
+                            Feedback.err(this@GlossaryActivity, "恢复失败：$ja", 26)
+                        }
+                    }
+                }
+                .setPositiveButton(android.R.string.cancel, null)
+                .show()
+        }
     }
 
     // ---- 返回 ----

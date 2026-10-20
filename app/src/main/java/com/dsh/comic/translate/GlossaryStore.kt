@@ -123,6 +123,48 @@ object GlossaryStore {
     /** 导入：解析外部文件，同名条目以**导入方**为准（这是用户的显式动作）。 */
     fun importJson(text: String): List<GlossaryEntry> = DefaultGlossary.parse(text).entries
 
+    /**
+     * 删掉一条书级覆盖，让该词重新跟随内置译法。
+     *
+     * 为什么需要：`saveOverrides` 只落"与当时内置不同"的差异，内置表以后改了同名译法，
+     * 用户几年前改的那条仍会一直压住新值 —— 而且从界面上看不出"为什么内置更新没生效"。
+     * 「跟随内置」提供一条显式退路（按条目删，不是整表清空）。
+     *
+     * @return 是否确实存在并删掉了这条覆盖
+     */
+    fun dropOverride(ctx: android.content.Context, bookKey: String, ja: String): Boolean {
+        val cur = load(ctx, bookKey)
+        if (cur.none { it.ja == ja }) return false
+        // 直接 save 而不是 saveOverrides：后者会把"不在列表里的内置条目"当成停用标记，
+        // 传一份只剩覆盖项的表进去会把整张内置表停用掉。
+        return save(ctx, bookKey, cur.filterNot { it.ja == ja })
+    }
+
+    /**
+     * 编辑区 → 待保存条目（纯函数，便于单测）。
+     *
+     * 规则：
+     * - 日文空 → 丢弃（半条术语既没法掩码也没法还原）；
+     * - 中文非空 → 正常条目；
+     * - 中文空且日文命中内置 → 保留为**停用标记**（zh 留空 = 不要这条内置术语）。
+     *   界面上提示写着"中文留空 = 停用内置"，以前这里直接把这种行丢掉，
+     *   用户按提示操作却什么也没发生（真机审查发现的死路）。
+     * - 中文空且不在内置 → 丢弃（书级空条目没有任何意义）。
+     */
+    fun collectEditable(
+        pairs: List<Pair<String, String>>,
+        builtinJa: Set<String>,
+    ): List<GlossaryEntry> = pairs.mapNotNull { (rawJa, rawZh) ->
+        val ja = rawJa.trim()
+        val zh = rawZh.trim()
+        when {
+            ja.isEmpty() -> null
+            zh.isNotEmpty() -> GlossaryEntry(ja = ja, zh = zh)
+            ja in builtinJa -> GlossaryEntry(ja = ja, zh = "", note = "停用内置术语")
+            else -> null
+        }
+    }
+
     fun load(ctx: android.content.Context, bookKey: String): List<GlossaryEntry> {
         val f = file(ctx, bookKey)
         if (!f.exists()) return emptyList()

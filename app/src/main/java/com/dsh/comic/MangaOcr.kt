@@ -11,6 +11,7 @@ import com.dsh.comic.translate.GlossaryEntry
 import com.dsh.comic.translate.GlossaryStore
 import com.dsh.comic.translate.JapaneseText
 import com.dsh.comic.translate.TermMasker
+import com.dsh.comic.translate.TranslationQuality
 import com.dsh.comic.translate.TermExtractor
 import com.google.android.gms.tasks.Tasks
 import com.google.mlkit.vision.common.InputImage
@@ -385,8 +386,44 @@ object PageTranslator {
      */
     private val cacheLock = Any()
 
+    /**
+     * 译文缓存条数上限。
+     *
+     * 原来 2000 条，看着够用，实际一本 200 页的漫画就有 4000+ 句（每页 20 个气泡）——
+     * 翻到第 120 页时前 100 页的译文已经被挤出去了，用户往回翻会**重新联网/推理**。
+     * 8000 条约 1MB JSON（每条 ~120 字节），加载/落盘都在 IO 线程，成本可忽略；
+     * 真正的上限约束是别让一本书把全书库的缓存冲掉，8000 条按一本 4000 句算能装两本。
+     */
+    private const val CACHE_LIMIT = 8000
+
     @Volatile
     private var cache: MutableMap<String, String>? = null
+
+    /**
+     * 最近一次翻译**实际用到的术语**（按 ja 去重），阅读器提示用。
+     *
+     * 为什么要有：内置表 2000+ 条，用户根本不知道这一页命中了哪些、哪些词漏了。
+     * 把它显示出来，用户才能自己判断「该往书级术语表补什么」——否则加词全凭感觉。
+     * 只统计真正发出去翻的句子；整页走缓存时为空（[lastAllCached] 为 true）。
+     */
+    @Volatile
+    private var lastHits: List<GlossaryEntry> = emptyList()
+
+    /** 最近一次翻译是否整页命中缓存（true = 没发新请求，[lastHits] 无意义）。 */
+    @Volatile
+    private var lastAllCached = false
+
+    /** 见 [lastHits]。 */
+    fun lastTermHits(): List<GlossaryEntry> = lastHits
+
+    /** 见 [lastAllCached]。 */
+    fun lastAllCached(): Boolean = lastAllCached
+
+    /** 每次新的翻译请求前重置统计（单句/整页两条入口都要调，否则会串上一次的数）。 */
+    private fun resetStats() {
+        lastHits = emptyList()
+        lastAllCached = true
+    }
 
     private fun cacheFile(ctx: Context) = File(ctx.filesDir, "translate_cache.json")
 
@@ -424,7 +461,7 @@ object PageTranslator {
             // 「只留最近 2000 条」；HashMap 时代 entries 顺序无意义，
             // takeLast(2000) 其实从未按"最新"修剪过。
             val kit = c.keys.iterator()
-            while (c.size > 2000) {
+            while (c.size > CACHE_LIMIT) {
                 kit.next()
                 kit.remove()
             }
@@ -439,6 +476,7 @@ object PageTranslator {
     suspend fun translate(ctx: Context, ja: String): String? {
         val key = ja.trim()
         if (key.isEmpty()) return null
+        resetStats()
         // 单句路径 bookKey 传 null → 版本恒为 0，前缀固定 "v0|"。
         // 前缀形式必须与 translateBatch 的写回一致，否则这条快速路径
         // 会"存了但查不到"，永远落到网络重翻。
@@ -484,9 +522,17 @@ object PageTranslator {
 
         // ★ effective 而不是 load：内置通用术语表也要参与（书级同名词条优先）。
         val glossary = bookKey?.let { GlossaryStore.effective(ctx, it) }.orEmpty()
-        val (masked, legend) = TermMasker.mask(missing, glossary)
+        val (maskedRaw, legend) = TermMasker.mask(missing, glossary)
+        // ★ 敬称必须在掩码**之后**剥：`奥さん`/`神様`/`彼氏` 这类已词汇化的条目
+        //   已经变成占位符，不会被当成「名字 + さん」切掉（详见 stripHonorifics 注释）。
+        val masked = TermMasker.stripHonorifics(maskedRaw)
         // ★ prompt 只带本批真正用到的条目：内置表几百条，整表进 prompt 会顶爆提示词预算。
         val usedGlossary = TermMasker.entriesUsed(missing, glossary)
+        // 命中统计：只统计这一批真正发出去翻的句子，阅读器据此提示「命中了哪些术语」。
+        if (usedGlossary.isNotEmpty()) {
+            lastHits = (lastHits + usedGlossary).distinctBy { it.ja }
+        }
+        lastAllCached = false
 
         // 通道优先级：本地 LLM（完全离线）→ 彩云 → gtx 兜底。
         // LlmBackends.active() 在 native 后端没装时恒为 null，行为与之前完全一致；
@@ -500,9 +546,9 @@ object PageTranslator {
         }
         val fromLocal = LlmBackends.active()?.let { local ->
             runCatching { translateViaLocal(local, usedGlossary, masked, missing, legend) }.getOrNull()
-        }
-        val fromCaiyun = if (fromLocal == null) caiyun(ctx, masked, missing, legend) else null
-        val fromGoogle = if (fromLocal == null && fromCaiyun == null) googleGtx(missing) else null
+        }?.let { sanitize(it) }
+        val fromCaiyun = if (fromLocal == null) caiyun(ctx, masked, missing, legend)?.let { sanitize(it) } else null
+        val fromGoogle = if (fromLocal == null && fromCaiyun == null) googleGtx(missing)?.let { sanitize(it) } else null
         val fresh = fromLocal ?: fromCaiyun ?: fromGoogle ?: emptyMap()
 
         if (fresh.isNotEmpty()) {
@@ -534,6 +580,20 @@ object PageTranslator {
      * 判失败，而国内 gtx 兜底本来就不通，等于这一页全空。保守按 20 条分批。
      */
     private const val MAX_BATCH = 20
+
+    /**
+     * 质量闸门：坏行丢掉（不进缓存），坏行过半整通道判失败 → 下一级降级。
+     *
+     * 为什么必须在这里做：缓存键只看原句 + 术语表版本，坏译文一旦落盘就永久命中，
+     * 用户重翻也拿不到正确结果（详见 [TranslationQuality] 的类注释）。
+     */
+    private fun sanitize(m: Map<String, String>): Map<String, String>? {
+        if (m.isEmpty()) return null
+        if (TranslationQuality.mostlyBroken(m.entries.map { it.key to it.value })) return null
+        val out = LinkedHashMap<String, String>(m.size)
+        for ((ja, zh) in m) if (!TranslationQuality.broken(ja, zh)) out[ja] = zh
+        return out.takeIf { it.isNotEmpty() }
+    }
 
     /**
      * 走本地 LLM 翻一批。失败返回 null（调用方降级到在线通道）。
@@ -731,6 +791,7 @@ object PageTranslator {
         page: Bitmap,
         bookKey: String? = null,
     ): Pair<List<Bubble>, Map<String, String>>? {
+        resetStats()
         val bubbles = MangaOcr.recognize(ctx, page) ?: return null
         if (bubbles.isEmpty()) return emptyList<Bubble>() to emptyMap()
         val texts = bubbles.map { it.text }

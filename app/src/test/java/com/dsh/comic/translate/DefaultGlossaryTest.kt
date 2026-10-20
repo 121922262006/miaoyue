@@ -98,8 +98,8 @@ class DefaultGlossaryTest {
         pair("頑張ります", "頑張る")
         pair("無理やり", "無理")
         pair("うそつき", "うそ")
-        // 俗语/拟声也要在表里
-        for (w in listOf("やばい", "マジ", "大丈夫", "なるほど", "ドキドキ", "ふわふわ")) {
+        // 俗语/拟声也要在表里（语气词如「マジ」故意不收：见「多义词与语气词留在表外」）
+        for (w in listOf("やばい", "大丈夫", "なるほど", "ドキドキ", "ふわふわ")) {
             assertTrue("缺常见俗语/拟声：$w", idx(w) >= 0)
         }
     }
@@ -378,5 +378,84 @@ class DefaultGlossaryTest {
         assertEquals(2, back.size)
         assertEquals("PLACE", back.first { it.ja == "ギルド" }.type.name)
         assertEquals("注释", back.first { it.ja == "ギルド" }.note)
+    }
+
+    // ---------- 6. 敬称剥离 ----------
+
+    @Test
+    fun `名字后的敬称被剥掉 词汇化的不剥`() {
+        val out = TermMasker.stripHonorifics(
+            listOf(
+                "田中さん、おはよう",
+                "佐藤くんと山田様が来た",
+                "鈴木氏はもう帰った",
+                "その様子を見ていた",
+                "氏名を書いてください",
+                "ご飯ちゃんと食べた？",
+                "さくらさんに会った",
+                "__T0__さん",
+            )
+        )
+        assertEquals("田中、おはよう", out[0])
+        assertEquals("佐藤と山田が来た", out[1])
+        assertEquals("鈴木はもう帰った", out[2])
+        assertEquals("様子 里的 様 不是敬称", "その様子を見ていた", out[3])
+        assertEquals("氏名 里的 氏 不是敬称", "氏名を書いてください", out[4])
+        assertEquals("ちゃん 不剥：ちゃんと＝好好地", "ご飯ちゃんと食べた？", out[5])
+        assertEquals("平假名名字不剥：否则 の様 会被切碎", "さくらさんに会った", out[6])
+        assertEquals("占位符末字符是下划线，不是名字", "__T0__さん", out[7])
+    }
+
+    @Test
+    fun `先掩码再剥敬称 已词汇化的词条不会被切碎`() {
+        val g = listOf(
+            GlossaryEntry("奥さん", "太太"),
+            GlossaryEntry("皆さん", "大家"),
+            GlossaryEntry("神様", "神明"),
+            GlossaryEntry("彼氏", "男朋友"),
+        )
+        val lines = listOf("奥さんと皆さんが神様に祈った", "彼氏ができた")
+        val (masked, legend) = TermMasker.mask(lines, g)
+        val stripped = TermMasker.stripHonorifics(masked)
+        assertEquals("占位符不能被剥", masked, stripped)
+        assertEquals(
+            listOf("太太と大家が神明に祈った", "男朋友ができた"),
+            stripped.map { TermMasker.unmask(it, legend) },
+        )
+        // 反例钉死顺序：先剥再掩码会得到「奥と皆が神に…」这种残字
+        val wrong = TermMasker.stripHonorifics(lines)
+        assertTrue("顺序反了就会切出残字，实际 ${wrong[0]}", wrong[0].startsWith("奥と"))
+    }
+
+    @Test
+    fun `内置表收齐了词汇化的敬称词`() {
+        val byJa = builtin().associateBy { it.ja }
+        for (k in listOf(
+            "奥さん", "奥様", "皆さん", "みんな", "神様", "王様", "仏様", "彼氏",
+            "爺さん", "婆さん", "伯父さん", "伯母さん", "叔父さん", "叔母さん",
+            "ご苦労さん", "ご苦労さま", "殿様", "お嬢様", "姫様", "諸君",
+        )) {
+            assertTrue("内置表缺「$k」：剥敬称会从它身上切出残字", byJa.containsKey(k))
+        }
+    }
+
+    // ---------- 7. 多义词与语气词不进表 ----------
+
+    /**
+     * 掩码是**字面替换**，一词一译。下面两类必须留在表外，否则每一处都会翻错：
+     * - 语气词/ナ形容词（`マジ`/`ウソ`/`ダメ`/`ムリ`/`ホント`）：是句子成分不是名词，
+     *   模型按上下文处理远好于锁死一个词；
+     * - 多义词（`タンク`=坦克/水槽、`ヒール`=高跟鞋/治疗）：锁一个译法必然一半场景错。
+     * 短词若确实要收，必须先把复合词收进来（`ダメージ` 收进来才敢收 `ダメ`——这里干脆都不收）。
+     */
+    @Test
+    fun `多义词与语气词留在表外 交给模型按上下文翻`() {
+        val byJa = builtin().associateBy { it.ja }
+        for (k in listOf("マジ", "ウソ", "ダメ", "ムリ", "ホント", "タンク", "ヒール")) {
+            assertFalse("「$k」是语气词/多义词，锁死译法会误伤（如 ダメージ、ウソップ）", byJa.containsKey(k))
+        }
+        assertEquals("长形优先：伤害", "伤害", byJa["ダメージ"]?.zh)
+        assertEquals("坦克用无歧义的词", "坦克", byJa["戦車"]?.zh)
+        assertEquals("エコー = 回声，不是 B 超", "回声", byJa["エコー"]?.zh)
     }
 }

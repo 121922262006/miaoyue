@@ -98,4 +98,39 @@ object TermMasker {
         glossary.filter { e ->
             e.ja.isNotBlank() && e.zh.isNotBlank() && lines.any { it.contains(e.ja) }
         }
+
+    /**
+     * 敬称剥离：把「田中さん」「佐藤くん」里的敬称去掉，只留名字。
+     *
+     * ## 为什么不用术语表做
+     * 术语表是**固定词条**，而敬称跟在任意名字后面（每本书的人名都不一样）。
+     * 交给模型直译，十有八九会译出「田中桑」「佐藤君」这种半日半中的怪句 ——
+     * 这是读者一眼能看出来的问题，比个别词译错更显眼。
+     *
+     * ## 规则
+     * - 只剥 `さん/さま/様/くん/君/殿/氏`（`ちゃん` 不剥：`ちゃんと`（好好地）在口语里
+     *   出现频率极高，剥了会把「ご飯ちゃんと食べた？」切成「ご飯と食べた？」）。
+     * - 名字部分只认**汉字/片假名**：平假名开头会把 `その様子` 里的 `の様` 当成名字，
+     *   剥完变成 `その子`（灾难级误伤）。代价是平假名名字的敬称剥不掉，可接受。
+     * - 敬称后面**不能紧跟汉字**：否则 `様子`→`子`、`氏名`→`名`、`君臨`→`臨`。
+     *
+     * ## 必须排在 [mask] 之后
+     * `奥さん`/`神様`/`王様`/`彼氏`/`皆さん` 这类**已经词汇化**的词条在术语表里，
+     * 先掩码成占位符就不会被剥（`__T0__` 的末字符是 `_`，名字部分匹配不上）。
+     * 顺序反了会得到「奥」「神」「王」「彼」「皆」这种残字。
+     */
+    fun stripHonorifics(lines: List<String>): List<String> {
+        if (lines.isEmpty()) return lines
+        var changed = false
+        val out = lines.map { line ->
+            val s = HONORIFIC.replace(line, "$1")
+            if (s != line) changed = true
+            s
+        }
+        return if (changed) out else lines
+    }
+
+    private val HONORIFIC = Regex(
+        "([\\u4E00-\\u9FFF\\u30A0-\\u30FF]{1,6})(さん|さま|様|くん|君|殿|氏)(?![\\u4E00-\\u9FFF])"
+    )
 }

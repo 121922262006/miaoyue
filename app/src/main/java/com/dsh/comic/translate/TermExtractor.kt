@@ -47,8 +47,10 @@ object TermExtractor {
      * 从全书 OCR 文本抽候选术语，按出现频次降序取前 [limit] 个。
      *
      * @param blocks 全书所有气泡的原文
+     * @param minFreq 最低出现次数。整书抽取用 2（只出现一次的多半是噪声）；
+     *                单页「疑似专名」提示用 1（一页里专名往往只说一次）。
      */
-    fun extract(blocks: List<String>, limit: Int = 30): List<String> {
+    fun extract(blocks: List<String>, limit: Int = 30, minFreq: Int = 2): List<String> {
         val freq = LinkedHashMap<String, Int>()
         val body = blocks.joinToString("\n")
         fun add(m: MatchResult) {
@@ -62,9 +64,39 @@ object TermExtractor {
         QUOTED.findAll(body).forEach(::add)
 
         return freq.entries
-            .filter { it.value >= 2 }
+            .filter { it.value >= minFreq }
             .sortedByDescending { it.value }
             .take(limit)
             .map { it.key }
     }
+
+    /** 称谓后缀，长的排前面（`先生` 要在 `生` 类之前剥）。 */
+    private val SUFFIXES = listOf("先生", "先輩", "後輩", "ちゃん", "さん", "くん", "様", "君", "氏")
+
+    private fun stripSuffix(s: String): String {
+        for (suf in SUFFIXES) {
+            if (s.endsWith(suf) && s.length > suf.length) return s.dropLast(suf.length)
+        }
+        return s
+    }
+
+    /**
+     * 单页「疑似专名但没进术语表」的候选，给译文对照面板提示用。
+     *
+     * 与 [extract] 的差别：
+     * - `minFreq` 默认 1：一页里人名往往只出现一次，按整书的 ≥2 次筛就永远看不到；
+     * - **剥掉称谓后缀**：`佐藤さん` → `佐藤`（用户要锁的是名字，不是"名字+さん"）；
+     * - 剔除已入表、以及被已入表词条包含的候选 —— 否则提示里全是"已经锁好的词"，
+     *   用户反而以为术语表没生效。
+     */
+    fun unmatched(
+        blocks: List<String>,
+        known: Set<String>,
+        limit: Int = 8,
+        minFreq: Int = 1,
+    ): List<String> = extract(blocks, limit = limit * 4, minFreq = minFreq)
+        .map { stripSuffix(it) }
+        .filter { c -> c.length >= 2 && known.none { it == c || it.contains(c) } }
+        .distinct()
+        .take(limit)
 }

@@ -24,6 +24,9 @@ import androidx.recyclerview.widget.RecyclerView
 import androidx.viewpager2.widget.ViewPager2
 import com.dsh.comic.translate.Bubble
 import com.dsh.comic.translate.BubbleRenderer
+import com.dsh.comic.translate.GlossaryStore
+import com.dsh.comic.translate.TermExtractor
+import com.dsh.comic.translate.TermMasker
 import com.dsh.comic.translate.TranslateStore
 import com.google.android.material.button.MaterialButton
 import com.dsh.comic.tasks.TaskStatus
@@ -1023,6 +1026,10 @@ class ReaderActivity : AppCompatActivity() {
                     return@launch
                 }
                 val (bubbles, zh) = res
+                // 术语命中/缓存状态在这一刻抓走：整章任务可能在后台同时翻别的页，
+                // 延到 showTranslatedOnPage 再读就会读到别人那一页的统计。
+                val hits = PageTranslator.lastTermHits()
+                val allCached = PageTranslator.lastAllCached()
                 if (bubbles.isEmpty()) {
                     dlg.dismiss()
                     Feedback.ok(this@ReaderActivity, "这一页没认到文字", 26)
@@ -1036,7 +1043,7 @@ class ReaderActivity : AppCompatActivity() {
                     TranslateStore.savePage(this@ReaderActivity, chapterKey, current, bubbles, zh, rendered)
                 }
                 dlg.dismiss()
-                showTranslatedOnPage(bmp, rendered, bubbles, zh)
+                showTranslatedOnPage(bmp, rendered, bubbles, zh, hits, allCached)
             } catch (e: Exception) {
                 // 兜底：任何一步抛异常都不能让 loading 遮罩卡死在屏幕上
                 runCatching { dlg.dismiss() }
@@ -1130,11 +1137,24 @@ class ReaderActivity : AppCompatActivity() {
         dlg.show()
 
         chapterJob = lifecycleScope.launch {
+            // 失败页要能定位：状态机只留"最近一条 message"，页号得在回调里自己记。
+            // listener 在 IO 线程串行回调，所以这里的 list 不用额外同步；
+            // 失败时 cursor 已前进，页号 = cursor - 1。
+            val failures = ArrayList<Pair<Int, String>>()
+            var lastFailed = 0
             try {
                 // listener 在 IO 线程回调，UI 更新必须切主线程
                 val done = runner.run(task) { t ->
+                    if (t.failed > lastFailed) {
+                        lastFailed = t.failed
+                        failures += (t.cursor - 1) to (t.message ?: "未知原因")
+                    }
+                    val now = if (t.status == TaskStatus.RUNNING && t.cursor <= t.end) {
+                        "正在翻译第 ${t.cursor + 1} 页…\n"
+                    } else ""
                     runOnUiThread {
-                        tv.text = "已完成 ${t.processed}/${t.total}\n" +
+                        tv.text = now +
+                            "已完成 ${t.processed}/${t.total}\n" +
                             "成功 ${t.done} · 跳过 ${t.skipped} · 失败 ${t.failed}"
                     }
                 }
@@ -1144,11 +1164,28 @@ class ReaderActivity : AppCompatActivity() {
                         this@ReaderActivity,
                         "已停止：完成 ${done.done} 页，下次长按可从断点继续", 30
                     )
-                } else {
+                } else if (failures.isEmpty()) {
                     Feedback.ok(
                         this@ReaderActivity,
                         "整章翻译完成：成功 ${done.done} · 跳过 ${done.skipped} · 失败 ${done.failed}", 30
                     )
+                } else {
+                    // 有失败页时不能只弹 toast：用户需要知道**哪几页**没成、为什么，
+                    // 否则只会看到"失败 2"却不知道该回去重翻哪儿。
+                    val detail = failures.take(12).joinToString("\n") { (p, msg) ->
+                        "第 ${p + 1} 页：$msg"
+                    } + if (failures.size > 12) "\n…另有 ${failures.size - 12} 页" else ""
+                    android.app.AlertDialog.Builder(this@ReaderActivity)
+                        .setTitle("整章翻译完成（${failures.size} 页失败）")
+                        .setMessage(
+                            "成功 ${done.done} · 跳过 ${done.skipped} · 失败 ${done.failed}\n\n$detail\n\n" +
+                                "失败页可以单独重试（点「翻译本页」）；整章再跑一次会跳过已完成的页。"
+                        )
+                        .setPositiveButton("跳到第一页失败处") { _, _ ->
+                            failures.firstOrNull()?.let { gotoPage(it.first) }
+                        }
+                        .setNegativeButton("关闭", null)
+                        .show()
                 }
             } catch (e: CancellationException) {
                 dlg.dismiss()
@@ -1162,12 +1199,75 @@ class ReaderActivity : AppCompatActivity() {
         }
     }
 
-    /** 译文对照面板：上半日文、下半中文，逐条列出。 */
-    private fun showTranslation(pairs: List<Pair<String, String>>) {
+    /** 译文对照面板：上半日文、下半中文，逐条列出；顺带显示术语命中与疑似专名。 */
+    private fun showTranslation(
+        pairs: List<Pair<String, String>>,
+        texts: List<String>,
+        bookKey: String?,
+    ) {
+        // 术语统计要读内置 asset + 书级文件（IO），不能在主线程做
+        lifecycleScope.launch {
+            val (hits, suspects) = withContext(Dispatchers.IO) {
+                runCatching {
+                    val glossary = bookKey?.let { GlossaryStore.effective(this@ReaderActivity, it) }
+                        .orEmpty()
+                    TermMasker.entriesUsed(texts, glossary) to
+                        TermExtractor.unmatched(texts, glossary.map { it.ja }.toSet())
+                }.getOrDefault(emptyList<com.dsh.comic.translate.GlossaryEntry>() to emptyList())
+            }
+            buildTranslationDialog(pairs, hits, suspects, bookKey)
+        }
+    }
+
+    private fun buildTranslationDialog(
+        pairs: List<Pair<String, String>>,
+        hits: List<com.dsh.comic.translate.GlossaryEntry>,
+        suspects: List<String>,
+        bookKey: String?,
+    ) {
         val scroll = android.widget.ScrollView(this)
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(UiKit.dp(this@ReaderActivity, 18), UiKit.dp(this@ReaderActivity, 14), UiKit.dp(this@ReaderActivity, 18), UiKit.dp(this@ReaderActivity, 10))
+        }
+        // 术语命中清单：用户据此判断该往书级术语表补哪些词（内置表看不到就算了，
+        // 能看到「这一页实际用上了哪几条」才知道是缺词还是模型没译好）。
+        if (hits.isNotEmpty()) {
+            box.addView(TextView(this).apply {
+                text = "术语命中 ${hits.size} 条：" + hits.joinToString("、") { "${it.ja}→${it.zh}" }
+                setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12f)
+                setTextColor(0xFF80CBC4.toInt())
+                setPadding(0, 0, 0, UiKit.dp(this@ReaderActivity, 8))
+            })
+        }
+        // 疑似专名：这一页里有、但术语表里没有的名字/招式名。专名译法不稳是
+        // 「同一角色不同页不同名」的主因，直接指出来比让用户自己猜有用。
+        if (suspects.isNotEmpty()) {
+            box.addView(TextView(this).apply {
+                text = "疑似专名（未入表）：" + suspects.joinToString("、")
+                setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12f)
+                setTextColor(0xFFFFCC80.toInt())
+            })
+            box.addView(MaterialButton(this).apply {
+                text = "去术语表补这些词"
+                textSize = 13f
+                minWidth = 0
+                minimumWidth = 0
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, UiKit.dp(this@ReaderActivity, 38)
+                ).apply { topMargin = UiKit.dp(this@ReaderActivity, 6) }
+                setOnClickListener {
+                    if (bookKey == null) return@setOnClickListener
+                    startActivity(
+                        android.content.Intent(this@ReaderActivity, GlossaryActivity::class.java)
+                            .putExtra(GlossaryActivity.EXTRA_BOOK_KEY, bookKey)
+                            .putExtra(
+                                GlossaryActivity.EXTRA_BOOK_TITLE,
+                                intent.getStringExtra(EXTRA_TITLE).orEmpty(),
+                            )
+                    )
+                }
+            })
         }
         val missed = pairs.count { it.second.isEmpty() }
         for ((ja, zh) in pairs) {
@@ -1212,9 +1312,18 @@ class ReaderActivity : AppCompatActivity() {
         rendered: Bitmap?,
         bubbles: List<Bubble>,
         zh: Map<String, String>,
+        hits: List<com.dsh.comic.translate.GlossaryEntry> = emptyList(),
+        allCached: Boolean = false,
     ) {
+        // 术语提示：命中数让用户知道「内置表这一页帮上忙没有」，整页缓存时说明是缓存，
+        // 免得用户以为术语没生效又去重翻一遍。
+        val termNote = when {
+            allCached -> " · 缓存"
+            hits.isNotEmpty() -> " · 术语 ${hits.size} 条"
+            else -> ""
+        }
         if (rendered == null) {
-            Feedback.ok(this@ReaderActivity, "这一页没能渲染，只存了译文文本", 26)
+            Feedback.ok(this@ReaderActivity, "这一页没能渲染，只存了译文文本$termNote", 26)
             return
         }
         // 把渲染图交给 Adapter，视觉上就是「这一页变成了译文」，
@@ -1222,7 +1331,11 @@ class ReaderActivity : AppCompatActivity() {
         // 连续滚动模式同样适用：override 判断放在 Adapter 的尺寸计算之后，item 高度照常撑开。
         if (::adapter.isInitialized) {
             adapter.setOverride(current, rendered)
-            Feedback.ok(this@ReaderActivity, "译文已覆盖 · 再点「翻译本页」切回原文", 26)
+            Feedback.ok(
+                this@ReaderActivity,
+                "译文已覆盖$termNote · 再点「翻译本页」切回原文",
+                26
+            )
             return
         }
         var showingZh = true
@@ -1266,7 +1379,7 @@ class ReaderActivity : AppCompatActivity() {
             syncHint()
         }
         iv.setOnLongClickListener {
-            showTranslation(bubbles.map { it.text to (zh[it.text] ?: "") })
+            showTranslation(bubbles.map { it.text to (zh[it.text] ?: "") }, bubbles.map { it.text }, bookKeyOf())
             true
         }
         // 点底部提示文字关闭，回到阅读器继续翻页
@@ -1771,37 +1884,51 @@ class ReaderActivity : AppCompatActivity() {
         val total = chapterPagesOf()
         if (total <= 0) return
         val key = chapterKeyOf() ?: return
-        val isBookmarked = PageBookmarks.contains(this, key, current)
-        val bookmarks = PageBookmarks.list(this, key)
-        val labels = arrayOf(
-            if (isBookmarked) "取消本页书签" else "加入页级书签",
-            "书签列表（${bookmarks.size}）",
-            "保存这一页",
-            "跳到第 N 页（共 $total 页）",
-            "检查重复页",
+        val bookKey = bookKeyOf()
+        // 本页是否已有译文要读 manifest（文件 IO），不能在主线程做；
+        // 有译文才加「本页译文对照」——没翻过的页点进去只会看到空面板。
+        lifecycleScope.launch {
+            val translated = withContext(Dispatchers.IO) {
+                runCatching { bookKey?.let { TranslateStore.load(this@ReaderActivity, it)[current] } }
+                    .getOrNull()
+            }
+            val isBookmarked = PageBookmarks.contains(this@ReaderActivity, key, current)
+            val bookmarks = PageBookmarks.list(this@ReaderActivity, key)
+            val items = ArrayList<Pair<String, () -> Unit>>()
+            items += (if (isBookmarked) "取消本页书签" else "加入页级书签") to {
+                val nowBookmarked = PageBookmarks.toggle(this@ReaderActivity, key, current)
+                Feedback.ok(
+                    this@ReaderActivity,
+                    if (nowBookmarked) "已收藏第 ${current + 1} 页" else "已取消第 ${current + 1} 页书签",
+                    26,
+                )
+            }
+            items += "书签列表（${bookmarks.size}）" to { showPageBookmarks(key, total) }
+            items += "保存这一页" to { saveCurrentPage() }
+            items += "跳到第 N 页（共 $total 页）" to { askJumpToPage(total) }
+            items += "检查重复页" to { checkDuplicatePages() }
             // ★ 2026-10-20：整章翻译原来只藏在「长按翻译本页」里，而且是从**当前页**
             //   往后翻 —— 想翻整本得先手动回第 1 页，用户根本找不到（真机实测：
             //   问「整本翻译在哪点」）。这里补一个从第 1 页起的入口，
             //   放长按菜单里是因为工具栏已经排满 8 个按钮、加不下第九个。
-            "翻译整本（第 1 页起）",
-        )
-        androidx.appcompat.app.AlertDialog.Builder(this)
-            .setTitle("第 ${current + 1} / $total 页")
-            .setItems(labels) { _, which ->
-                when (which) {
-                    0 -> {
-                        val nowBookmarked = PageBookmarks.toggle(this, key, current)
-                        Feedback.ok(this, if (nowBookmarked) "已收藏第 ${current + 1} 页" else "已取消第 ${current + 1} 页书签", 26)
-                    }
-                    1 -> showPageBookmarks(key, total)
-                    2 -> saveCurrentPage()
-                    3 -> askJumpToPage(total)
-                    4 -> checkDuplicatePages()
-                    5 -> confirmTranslateChapter(fromPage = 0)
+            items += "翻译整本（第 1 页起）" to { confirmTranslateChapter(fromPage = 0) }
+            if (translated != null) {
+                // 逐条对照 + 术语命中 + 疑似专名。原来这套面板只在"没有 Adapter 的兜底
+                // 路径"里弹得出来，正常阅读永远看不到；把它挂到长按菜单才真正可达。
+                items += "本页译文对照 / 术语" to {
+                    showTranslation(
+                        translated.bubbles.map { it.text to (translated.zh[it.text] ?: "") },
+                        translated.bubbles.map { it.text },
+                        bookKey,
+                    )
                 }
             }
-            .setNegativeButton("取消", null)
-            .show()
+            androidx.appcompat.app.AlertDialog.Builder(this@ReaderActivity)
+                .setTitle("第 ${current + 1} / $total 页")
+                .setItems(items.map { it.first }.toTypedArray()) { _, which -> items[which].second() }
+                .setNegativeButton("取消", null)
+                .show()
+        }
     }
 
     /** 当前书的页级书签列表：点条目跳转，清空操作有二次确认。 */

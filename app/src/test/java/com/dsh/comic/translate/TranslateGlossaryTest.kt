@@ -70,6 +70,69 @@ class TranslateGlossaryTest {
         assertTrue(TermExtractor.extract(emptyList()).isEmpty())
     }
 
+    // ---------- 译文质量闸门 ----------
+
+    @Test
+    fun `坏译文判定 空串回声道与占位符残留`() {
+        assertTrue(TranslationQuality.broken("おはよう", ""))
+        assertTrue(TranslationQuality.broken("おはよう", "   "))
+        assertTrue("原样吐回来算坏", TranslationQuality.broken("おはよう", "おはよう"))
+        assertTrue("占位符残骸", TranslationQuality.broken("__T0__が来る", "他来了 __T0__"))
+        assertTrue("占位符残骸（掉下划线）", TranslationQuality.broken("__T0__が来る", "T0 来了"))
+        assertTrue(
+            "假名过半 = 没译",
+            TranslationQuality.broken("おはようございます", "おはようございます、先生"),
+        )
+    }
+
+    @Test
+    fun `正常译文不误杀`() {
+        assertFalse(TranslationQuality.broken("おはよう", "早上好"))
+        assertFalse("拉丁缩写是合法译文", TranslationQuality.broken("NTR", "NTR 剧情"))
+        assertFalse("保留少量原文/外来语不算坏", TranslationQuality.broken("カラオケに行こう", "去唱卡拉OK吧"))
+        assertFalse(TranslationQuality.broken("Tシャツ", "T恤"))
+        assertFalse(TranslationQuality.broken("Hな話", "H的话题"))
+    }
+
+    @Test
+    fun `坏行过半才整批判失败`() {
+        assertFalse(TranslationQuality.mostlyBroken(emptyList()))
+        assertFalse(
+            "只有一句坏 —— 不该整页退回在线",
+            TranslationQuality.mostlyBroken(listOf("あ" to "啊", "い" to "い", "う" to "呜")),
+        )
+        assertTrue(
+            "系统性坏掉才换通道",
+            TranslationQuality.mostlyBroken(listOf("あ" to "あ", "い" to "い", "う" to "呜")),
+        )
+    }
+
+    @Test
+    fun `单页疑似专名 剥称谓且剔除已入表的`() {
+        // 一页里各只出现一次：整书口径（minFreq=2）会全军覆没，单页提示必须能看见
+        val page = listOf(
+            "佐藤さん、待って！",
+            "「黒龍波」を食らえ！",
+            "ナルトが来るぞ",
+            "ギルドで会おう",
+        )
+        val known = setOf("ギルド", "冒険者ギルド")
+        val got = TermExtractor.unmatched(page, known)
+        assertTrue("名字要剥掉さん：$got", got.contains("佐藤"))
+        assertFalse("已入表的词不该再提示", got.contains("ギルド"))
+        assertFalse("被已知词条包含的也不要", got.contains("冒険者ギルド"))
+        assertFalse("称谓不能留在候选里", got.any { it.endsWith("さん") })
+        assertTrue("片假名专名要能提示：$got", got.contains("ナルト"))
+    }
+
+    @Test
+    fun `单页疑似专名 受 limit 约束且去掉重复`() {
+        val page = (1..40).map { "ドラゴン$it が来た" } + listOf("佐藤さんと佐藤さん")
+        val got = TermExtractor.unmatched(page, emptySet(), limit = 5)
+        assertTrue(got.size <= 5)
+        assertEquals("不能出现重复项", got.size, got.distinct().size)
+    }
+
     // ---------- 占位符掩码 ----------
 
     @Test
@@ -171,5 +234,50 @@ class TranslateGlossaryTest {
         val key = "book_test_version"
         GlossaryStore.save(c, key, listOf(GlossaryEntry(ja = "a", zh = "b")))
         assertTrue(GlossaryStore.version(c, key) >= 1)
+    }
+
+    @Test
+    fun `跟随内置 只删指定那条覆盖 其余原样保留`() {
+        val c = ctx()
+        val key = "book_test_rebase"
+        // 两条内置覆盖（其一曾被改成空=停用）+ 一条本书独有
+        GlossaryStore.save(
+            c, key, listOf(
+                GlossaryEntry(ja = "お兄ちゃん", zh = "兄长大人"),
+                GlossaryEntry(ja = "ギルド", zh = ""),
+                GlossaryEntry(ja = "佐藤", zh = "佐藤", type = TermType.NAME),
+            )
+        )
+
+        assertTrue(GlossaryStore.dropOverride(c, key, "お兄ちゃん"))
+        val left = GlossaryStore.load(c, key).associateBy { it.ja }
+        assertFalse("被恢复的那条要从书级文件消失", left.containsKey("お兄ちゃん"))
+        assertTrue("停用标记不能被动", left.containsKey("ギルド"))
+        assertTrue("本书独有条目不能被动", left.containsKey("佐藤"))
+
+        // 恢复后 effective 该词重新跟内置
+        assertEquals("哥哥", GlossaryStore.effective(c, key).first { it.ja == "お兄ちゃん" }.zh)
+        // 不存在/已删的条目：返回 false，不误报成功
+        assertFalse(GlossaryStore.dropOverride(c, key, "お兄ちゃん"))
+    }
+
+    @Test
+    fun `编辑区中文留空且命中内置时存成停用标记`() {
+        val builtin = setOf("ギルド", "お兄ちゃん")
+        val got = GlossaryStore.collectEditable(
+            listOf(
+                "ギルド" to "",          // 留空 + 命中内置 → 停用标记
+                "お兄ちゃん" to "兄长",   // 正常覆盖
+                "佐藤" to "",            // 留空 + 不在内置 → 丢弃（书级空条目无意义）
+                "" to "只有中文",         // 日文空 → 丢弃
+                "  " to "  ",            // 全空白 → 丢弃
+            ),
+            builtin,
+        )
+        val byJa = got.associateBy { it.ja }
+        assertEquals(2, got.size)
+        assertEquals("", byJa.getValue("ギルド").zh)
+        assertEquals("兄长", byJa.getValue("お兄ちゃん").zh)
+        assertFalse(byJa.containsKey("佐藤"))
     }
 }
