@@ -1112,7 +1112,7 @@ class ReaderActivity : AppCompatActivity() {
             start = start,
             end = end,
         )
-        val runner = TranslateRunner(this, l, storeKey, bookKey)
+        val runner = TranslateRunner(applicationContext, l, storeKey, bookKey)
         val tv = TextView(this).apply {
             setPadding(
                 UiKit.dp(this@ReaderActivity, 20), UiKit.dp(this@ReaderActivity, 12),
@@ -1136,7 +1136,9 @@ class ReaderActivity : AppCompatActivity() {
         }
         dlg.show()
 
-        chapterJob = lifecycleScope.launch {
+        // 前台保活：任务跑在 AppScope（进程级），切走/锁屏也不中断
+        TranslateKeepAliveService.start(this)
+        chapterJob = AppScope.io.launch {
             // 失败页要能定位：状态机只留"最近一条 message"，页号得在回调里自己记。
             // listener 在 IO 线程串行回调，所以这里的 list 不用额外同步；
             // 失败时 cursor 已前进，页号 = cursor - 1。
@@ -1152,11 +1154,23 @@ class ReaderActivity : AppCompatActivity() {
                     val now = if (t.status == TaskStatus.RUNNING && t.cursor <= t.end) {
                         "正在翻译第 ${t.cursor + 1} 页…\n"
                     } else ""
+                    val line = now +
+                        "已完成 ${t.processed}/${t.total}\n" +
+                        "成功 ${t.done} · 跳过 ${t.skipped} · 失败 ${t.failed}"
                     runOnUiThread {
-                        tv.text = now +
-                            "已完成 ${t.processed}/${t.total}\n" +
-                            "成功 ${t.done} · 跳过 ${t.skipped} · 失败 ${t.failed}"
+                        if (!isFinishing && !isDestroyed) tv.text = line
                     }
+                    TranslateKeepAliveService.update(
+                        applicationContext,
+                        "已完成 ${t.processed}/${t.total} · 成功 ${t.done} · 失败 ${t.failed}"
+                    )
+                }
+                if (isFinishing || isDestroyed) {
+                    TranslateKeepAliveService.update(
+                        applicationContext,
+                        "整章翻译完成：成功 ${done.done} · 失败 ${done.failed}"
+                    )
+                    return@launch
                 }
                 dlg.dismiss()
                 if (done.status == TaskStatus.CANCELLED) {
@@ -1188,13 +1202,16 @@ class ReaderActivity : AppCompatActivity() {
                         .show()
                 }
             } catch (e: CancellationException) {
-                dlg.dismiss()
+                if (!isFinishing && !isDestroyed) dlg.dismiss()
                 throw e
             } catch (e: Exception) {
-                dlg.dismiss()
-                Feedback.err(this@ReaderActivity, "整章翻译中断：${e.message ?: "未知原因"}", 30)
+                if (!isFinishing && !isDestroyed) {
+                    dlg.dismiss()
+                    Feedback.err(this@ReaderActivity, "整章翻译中断：${e.message ?: "未知原因"}", 30)
+                }
             } finally {
                 chapterJob = null
+                TranslateKeepAliveService.stop(applicationContext)
             }
         }
     }

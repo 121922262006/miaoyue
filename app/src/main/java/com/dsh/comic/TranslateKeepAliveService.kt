@@ -1,0 +1,92 @@
+package com.dsh.comic
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.os.IBinder
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
+
+/**
+ * 整章翻译的**前台保活服务**（交接文档 §8#4）。
+ *
+ * 它本身不跑任务：任务跑在 [AppScope] 里，本服务只把进程提到前台优先级，
+ * 让用户切走 / 锁屏后系统不回收进程，整章翻译不会被「退出 App 即中断」打断。
+ * 进度通过同一个 [NOTIF_ID] 的通知原地更新（[update]），不额外弹通知。
+ *
+ * 断点仍由 [com.dsh.comic.tasks.TranslateRunner] 每页原子写 `task.json`：
+ * 就算进程真被系统杀掉，重进阅读器也能从断点继续。
+ */
+class TranslateKeepAliveService : Service() {
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        ensureChannel(this)
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val n = buildNotification(this, "整章翻译进行中…")
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        } else {
+            startForeground(NOTIF_ID, n)
+        }
+        return START_NOT_STICKY
+    }
+
+    companion object {
+        private const val CHANNEL = "translate_task"
+        private const val NOTIF_ID = 0x7A11
+
+        /** 在**任务开始前**由阅读器调用（此时在前台，允许启前台服务）。 */
+        fun start(ctx: Context) {
+            runCatching {
+                ContextCompat.startForegroundService(
+                    ctx, Intent(ctx, TranslateKeepAliveService::class.java)
+                )
+            }
+        }
+
+        /** 任务结束 / 取消 / 异常时调用；幂等。 */
+        fun stop(ctx: Context) {
+            runCatching { ctx.stopService(Intent(ctx, TranslateKeepAliveService::class.java)) }
+        }
+
+        /** 原地更新进度通知（无通知权限时静默失败，不影响任务本身）。 */
+        fun update(ctx: Context, text: String) {
+            runCatching {
+                ensureChannel(ctx)
+                val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                nm.notify(NOTIF_ID, buildNotification(ctx, text))
+            }
+        }
+
+        private fun ensureChannel(ctx: Context) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+            val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            if (nm.getNotificationChannel(CHANNEL) != null) return
+            nm.createNotificationChannel(
+                NotificationChannel(CHANNEL, "整章翻译", NotificationManager.IMPORTANCE_LOW).apply {
+                    setShowBadge(false)
+                }
+            )
+        }
+
+        private fun buildNotification(ctx: Context, text: String): Notification =
+            NotificationCompat.Builder(ctx, CHANNEL)
+                .setSmallIcon(R.drawable.ic_download)
+                .setContentTitle("喵阅 · 整章翻译")
+                .setContentText(text)
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setPriority(NotificationCompat.PRIORITY_LOW)
+                .build()
+    }
+}
