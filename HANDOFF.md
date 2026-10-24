@@ -1390,6 +1390,32 @@ adb shell am start -a android.intent.action.VIEW \
 点遮罩/跳过也记完成，绝不二次打扰；② 设置主页顶部「一键预设」块（随时改习惯）。
 单测 `ReaderPresetsTest` 钉住每档的关键写入（预设是静默批量写，写错键没有任何
 报错路径，只能靠测）。
+**同日 0.13.17：收藏位（ghost）+ 备份补齐 + 新书角标 + 书架体检 + release 包**：
+① **删离线副本后书仍留在书架**（用户点单）：`ShelfGhosts`（shelf_ghosts.json）——
+删副本前快照 `ComicCache.Entry`，`mergeLibrary` 对"活内容（扫描∪缓存）里不存在"
+的收藏位合成书架条目（**键 = `ComicCache.keyOfEntry(e)` = `<id><ext>`，与 Comic.key
+同源**——键断了进度/合集就丢；⚠ 不要用 `e.id` 当键，真机 pinned 键
+`8e304719….cbz` 就是证据）。收藏位角标「收藏」，长按菜单：可"缓存到本地"复活
+（来源为 file/content 时）/"去在线漫画重新获取"（online: 来源）/"从书架移除"
+（显式销毁，含元数据）。重新缓存或重新扫描后收藏位自动让位给真身。
+② 备份补齐：`shelfCollections`（声明式空合集）+ `shelfGhosts` 进 Backup 导出/导入
+（按原键恢复）。③ 新书「新」角标：首见 7 天内且未读。④ 书架体检：Cache 页
+"书架体检（找打不开的书）"——`ComicCache.missingFiles`（本地文件丢失的静默坏条目），
+一键"转为收藏"或"直接移除"。⑤ **release 包**：`signingConfig` 本就用 debug keystore
+（直接 `adb install -r` 覆盖不丢数据），`assembleRelease` 产物在
+`app/build/outputs/apk/release/`（arm64/x86_64）。
+测试：ShelfGhostsTest +5（快照/幂等/在线来源不可直开/备份键连续/持久化）。
+⚠ Windows-JVM 坑：`Uri.fromFile(File("C:\…"))` 的 lastPathSegment 是**整条反斜杠
+路径**（Android Uri 只认 '/'）——依赖 Comic.key 的断言在 Robolectric 里要么用
+`ComicCache.keyOfEntry` 纯推导，要么用 `uri.toString().endsWith(name)`，别直接比键。
+0.13.17 的收藏位链路未真机目视（手机横屏使用中），数据层 5 测覆盖。
+
+**同日 0.13.16：书架「最近看过的书自动置顶」**（用户点单）：72h 内打开过的书
+浮到手动置顶之下、其余之上（层序：pin > recent > base，`ShelfSort` 两层外套）；
+排序对话框内勾选开关（默认开，时间窗刻意定死不做设置）。真机翻转验证通过
+（关=纯名称序，开=最近三本浮顶）。同轮把长按菜单"删除离线副本"文案改明确
+（清这本书的缓存，书架留收藏位）。
+
 **同日 0.13.15：书架五连（用户点单 A~E 全做）**：
 ① **单本长按快捷菜单**（`showBookMenu`：继续阅读/置顶/改显示名/归入合集/标私密/
 刮削/多选；多选从"长按直达"降级为菜单项）；② **置顶**（`Meta.pinned` 随备份走，

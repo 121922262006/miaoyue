@@ -88,6 +88,21 @@ object Backup {
             put("comicIndex", index)
             // 合集/标签/显示标题/私密标记存在独立 files/shelf_meta.json，也必须进备份。
             put("shelfMeta", ShelfMetaCodec.encode(ShelfMeta.all(ctx)))
+            // 2026-10-25：手动声明的（可能为空的）合集与收藏位同样进备份 ——
+            // 都是用户在书架上花时间组织出来的东西，换机丢了要骂人。
+            put("shelfCollections", org.json.JSONArray(ShelfMeta.declaredCollections(ctx)))
+            val ghosts = JSONObject()
+            for ((k, ghost) in ShelfGhosts.all(ctx)) {
+                ghosts.put(
+                    k,
+                    JSONObject().apply {
+                        put("id", ghost.id); put("title", ghost.title); put("kind", ghost.kind)
+                        put("pageCount", ghost.pageCount); put("bytes", ghost.bytes)
+                        put("addedAt", ghost.addedAt); put("originUri", ghost.originUri)
+                    }
+                )
+            }
+            put("shelfGhosts", ghosts)
             put("prefs", prefs)
         }.toString()
     }
@@ -141,6 +156,30 @@ object Backup {
         if (root.has("shelfMeta") && !root.isNull("shelfMeta")) {
             val meta = ShelfMetaCodec.decode(root.optString("shelfMeta"))
             ShelfMeta.replaceAll(ctx, meta)
+        }
+
+        // 3.5) 声明式合集 + 收藏位（2026-10-25 新增字段；旧备份没有就跳过）
+        root.optJSONArray("shelfCollections")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val name = arr.optString(i)
+                if (name.isNotEmpty()) ShelfMeta.declareCollection(ctx, name)
+            }
+        }
+        root.optJSONObject("shelfGhosts")?.let { gobj ->
+            for (key in gobj.keys()) {
+                val m = gobj.optJSONObject(key) ?: continue
+                val id = m.optString("id")
+                if (id.isEmpty()) continue
+                ShelfGhosts.restore(
+                    ctx,
+                    ShelfGhosts.Ghost(
+                        id = id, title = m.optString("title"), kind = m.optString("kind", "ZIP"),
+                        pageCount = m.optInt("pageCount"), bytes = m.optLong("bytes"),
+                        addedAt = m.optLong("addedAt"), originUri = m.optString("originUri"),
+                    ),
+                    key,
+                )
+            }
         }
 
         // 4) 离线副本索引（只保留文件还在的）

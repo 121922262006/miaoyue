@@ -209,13 +209,16 @@ class ShelfBatch(
             if (n == 0) { host.warn("选中的漫画都还没有离线副本"); return }
             AlertDialog.Builder(ctx)
                 .setTitle("删除离线副本")
-                .setMessage("确定删除这 $n 本的离线副本吗？\n原文件夹里的漫画不受影响。")
+                .setMessage("确定删除这 $n 本的离线副本吗？\n原文件夹里的漫画不受影响；删掉后书上会保留收藏位。")
                 .setPositiveButton("删除") { _, _ ->
                     var done = 0
                     chosen.forEach { c ->
-                        ComicCache.entryFor(ctx, c)?.let { ComicCache.remove(ctx, it.id); done++ }
+                        ComicCache.entryFor(ctx, c)?.let {
+                            ShelfGhosts.keepFromEntry(ctx, it)   // 收藏位：删缓存后书仍留书架
+                            ComicCache.remove(ctx, it.id); done++
+                        }
                     }
-                    host.toastOk("已删除 $done 个离线副本")
+                    host.toastOk("已删除 $done 个离线副本（书架保留收藏位）")
                     host.mergeLibrary(); host.applyFilter(); exit()
                 }
                 .setNegativeButton("取消", null)

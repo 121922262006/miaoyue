@@ -1625,6 +1625,33 @@ object Pages {
                 a.flash("已清空漫画离线副本，释放 ${fmt(freed)}")
             }
         })
+        // ---------- 书架体检：文件丢失的副本（点开会失败的静默坏）----------
+        box.addView(UiKit.rowAction(a, R.drawable.ic_warn, "书架体检（找打不开的书）",
+            runCatching { "${ComicCache.missingFiles(a).size} 本异常" }.getOrDefault("…")) {
+            val missing = runCatching { ComicCache.missingFiles(a) }.getOrDefault(emptyList())
+            if (missing.isEmpty()) {
+                Feedback.ok(a, "体检通过：所有离线副本都能打开", 22)
+                return@rowAction
+            }
+            val labels = missing.map { "「${it.title}」（${it.pageCount} 页）" }.toTypedArray()
+            android.app.AlertDialog.Builder(a)
+                .setTitle("发现 ${missing.size} 本打不开的书")
+                .setItems(labels, null)
+                .setNeutralButton("转为收藏（保留书架位）") { _, _ ->
+                    missing.forEach { ShelfGhosts.keepFromEntry(a, it); ComicCache.remove(a, it.id) }
+                    buildCache(a, box)
+                    a.refreshShelf()
+                    Feedback.ok(a, "已转为收藏位（进度与分组保留）", 22)
+                }
+                .setPositiveButton("直接移除") { _, _ ->
+                    missing.forEach { ComicCache.remove(a, it.id) }
+                    buildCache(a, box)
+                    a.refreshShelf()
+                    Feedback.info(a, "已移除 ${missing.size} 条失效条目", 22)
+                }
+                .setNegativeButton("取消", null)
+                .show()
+        })
         // ---------- 已下载副本：逐本管理（可删单本）----------
         // ★ 之前只有上面那条「清空全部」，用户没法删其中某一本。
         //   这里补逐本列表：书名 + 页数/大小 + 单个删除。删除只动这一本，

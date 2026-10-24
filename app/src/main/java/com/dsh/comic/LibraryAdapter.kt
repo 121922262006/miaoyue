@@ -29,6 +29,10 @@ class LibraryAdapter(
     private val queryOf: () -> String = { "" },
     /** 瀑布流：封面按图片原始比例撑高（StaggeredGrid）；关时固定 190dp */
     private val waterfall: () -> Boolean = { false },
+    /** 收藏位：删了离线副本但保留的书（无本地内容） */
+    private val ghostOf: (Comic) -> Boolean = { false },
+    /** 新书：7 天内加入且未读过 */
+    private val isNewOf: (Comic) -> Boolean = { false },
 ) : RecyclerView.Adapter<LibraryAdapter.VH>() {
 
     private val items = ArrayList<Comic>()
@@ -75,10 +79,22 @@ class LibraryAdapter(
                 val progress = if (total > 0) "${last + 1}/$total" else "${last + 1}"
                 holder.badge.text = if (privateOf(comic)) "私密 · $progress" else progress
                 holder.badge.setBackgroundColor(0xB3000000.toInt())
+            } else if (privateOf(comic) && ghostOf(comic)) {
+                holder.badge.visibility = View.VISIBLE
+                holder.badge.text = "私密 · 收藏"
+                holder.badge.setBackgroundColor(0xB3000000.toInt())
             } else if (privateOf(comic)) {
                 holder.badge.visibility = View.VISIBLE
                 holder.badge.text = "私密"
                 holder.badge.setBackgroundColor(0xB3000000.toInt())
+            } else if (ghostOf(comic)) {
+                holder.badge.visibility = View.VISIBLE
+                holder.badge.text = "收藏"
+                holder.badge.setBackgroundColor(0xB37C4AFF.toInt())
+            } else if (isNewOf(comic)) {
+                holder.badge.visibility = View.VISIBLE
+                holder.badge.text = "新"
+                holder.badge.setBackgroundColor(0xCC2E7D32.toInt())
             } else {
                 holder.badge.visibility = View.GONE
             }

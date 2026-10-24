@@ -427,6 +427,11 @@ class LibraryActivity : AppCompatActivity() {
             privateOf = { c -> ShelfMeta.isPrivate(this, c.key) },
             queryOf = { searchQuery },
             waterfall = { Prefs.waterfall(this) },
+            ghostOf = { c -> ShelfGhosts.contains(this, c.key) },
+            isNewOf = { c ->
+                Prefs.lastPage(this, c.key) <= 0 &&
+                    System.currentTimeMillis() - (ShelfMeta.firstSeen(this)[c.key] ?: 0L) < 7L * 86_400_000
+            },
         )
         grid.layoutManager = GridLayoutManager(this, Prefs.spanCount(this))
         grid.adapter = adapter
@@ -1181,6 +1186,13 @@ class LibraryActivity : AppCompatActivity() {
             if (e.originUri.isNotEmpty() && scanned.any { it.uri.toString() == e.originUri }) continue
             merged.add(ComicCache.toComic(this, e).copy(cached = true))
         }
+        // 收藏位（删了离线副本但保留的书）：活内容（扫描 ∪ 缓存）里都没有才合成 ——
+        // 重新缓存/重新扫描后收藏位自动让位给真身，无需手动清理。
+        val liveKeys = merged.map { it.key }.toHashSet() + scanned.map { it.key }.toHashSet()
+        for ((key, g) in ShelfGhosts.all(this)) {
+            if (key in liveKeys) continue
+            merged.add(g.toComic(this))
+        }
         all.clear()
         all.addAll(merged)
         // ★ 2026-10-11：顺手同步一份可见列表。
@@ -1219,9 +1231,13 @@ class LibraryActivity : AppCompatActivity() {
         //   索引里的 Entry.id（= idOf(来源 comic)）→ ComicCache.remove 静默返回，
         //   书没删掉、提示却照样弹「已删除」。改用 removeFor（内部走 entryFor，
         //   同时认来源 uri 和本地文件 uri），并**按真实结果给反馈**。
+        // ★ 2026-10-25：删副本前把条目快照成「收藏位」——删缓存后书仍留在书架上
+        //   （进度/合集/置顶全保留），作为收藏或追更目标；想彻底清掉用「从书架移除」。
+        //   扫描书不受影响（扫描来源本来就会把它列出来，收藏位会被 mergeLibrary 去重）。
+        ComicCache.entryFor(this, comic)?.let { ShelfGhosts.keepFromEntry(this, it) }
         val removed = ComicCache.removeFor(this, comic)
         if (removed) {
-            Feedback.info(this, "已删除离线副本（原文件夹不受影响）", bottomMarginDp = 78)
+            Feedback.info(this, "已删除离线副本，书架上保留收藏位", bottomMarginDp = 78)
         } else {
             Feedback.warn(this, "没找到这本书的离线副本，可能已经被删过了", bottomMarginDp = 78)
         }
@@ -1630,12 +1646,42 @@ class LibraryActivity : AppCompatActivity() {
             refreshShelf()
         }
         items += "刮削补信息" to { scrapes.scrapeComics(listOf(c.key)) }
-        // 离线管理（并入自原 showComicMenu 的动作；那个函数已删，见下）
-        val isCached = c.cached || ComicCache.contains(this, c)
-        items += (if (isCached) "删除离线副本（清这本书的缓存）" else "缓存到本地（离线可读）") to {
-            if (isCached) removeOffline(c) else importComic(c)
+        // 离线管理：收藏位（无本地内容）与普通书的菜单不同
+        val ghost = ShelfGhosts.get(this, c.key)
+        if (ghost != null) {
+            if (ghost.originOpenable) {
+                items += "缓存到本地（离线可读）" to {
+                    importComic(Comic(android.net.Uri.parse(ghost.originUri), ghost.title,
+                        runCatching { Comic.Kind.valueOf(ghost.kind) }.getOrDefault(Comic.Kind.ZIP),
+                        ghost.pageCount, ghost.bytes))
+                }
+            } else {
+                items += "去在线漫画重新获取" to {
+                    Feedback.info(this, "这本书来自在线书源，去「在线漫画」页重新打开/下载", 78)
+                    startActivity(android.content.Intent(this, OnlineActivity::class.java))
+                }
+            }
+            items += "从书架移除（收藏位）" to {
+                android.app.AlertDialog.Builder(this)
+                    .setTitle("从书架移除？")
+                    .setMessage("「${ChapterNav.ellipsis(displayTitle, 14)}」的收藏位会被删掉；书上的合集/置顶等标记一并清除。")
+                    .setPositiveButton("移除") { _, _ ->
+                        ShelfGhosts.remove(this, c.key)
+                        ShelfMeta.put(this, c.key, ShelfMeta.Meta())
+                        Feedback.ok(this, "已从书架移除", 78)
+                        mergeLibrary(scannedComics)
+                        applyFilter()
+                    }
+                    .setNegativeButton("取消", null)
+                    .show()
+            }
+        } else {
+            val isCached = c.cached || ComicCache.contains(this, c)
+            items += (if (isCached) "删除离线副本（清这本书的缓存）" else "缓存到本地（离线可读）") to {
+                if (isCached) removeOffline(c) else importComic(c)
+            }
+            items += "导出为 CBZ" to { startExportCbz(c) }
         }
-        items += "导出为 CBZ" to { startExportCbz(c) }
         items += "多选管理" to { enterComicSelect(c.key) }
         android.app.AlertDialog.Builder(this)
             .setTitle(ChapterNav.ellipsis(displayTitle, 18))

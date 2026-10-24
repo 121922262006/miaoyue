@@ -156,6 +156,21 @@ object ComicCache {
 
     fun comics(ctx: Context): List<Comic> = list(ctx).map { toComic(ctx, it) }
 
+    /**
+     * 缓存条目的**书架键**（= `toComic(ctx, e).key`，但不经 Uri —— 平台安全）。
+     * 真机上 Comic.key = file://…/<id><ext> 的 lastPathSegment = "<id><ext>"，
+     * 本函数给出同一结果且在 JVM 测试里不踩 Windows 反斜杠的坑。
+     * 收藏位（ShelfGhosts）必须用这个键，键断了进度/元数据就丢了。
+     */
+    fun keyOfEntry(e: Entry): String = e.id + extOf(e.kind)
+
+    /**
+     * 「书架体检」：本地文件已丢失的离线副本条目（被系统空间清理/手动误删）。
+     * 条目还在索引里，但书架点开会打不开 —— 静默坏，只有体检能发现。
+     */
+    fun missingFiles(ctx: Context): List<Entry> =
+        list(ctx).filter { !localFile(ctx, it).exists() }
+
     /** 找到某本漫画对应的离线副本条目（扫描来的 / 仅缓存存在的 都能对上） */
     fun entryFor(ctx: Context, comic: Comic): Entry? =
         list(ctx).firstOrNull {
