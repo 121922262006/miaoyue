@@ -348,9 +348,12 @@ class PageAdapter(
             holder.decodeJob?.cancel()
             val token = holder.loadToken.next()
             val job = activity.lifecycleScope.launch {
-                val d = withContext(DECODE_DISPATCHER) {
-                    runCatching { l.decodeAnimated(shown) }.getOrNull()
-                }
+                // ⚠ 必须在**主线程**解码：AnimatedImageDrawable 的帧调度需要创建
+                //   线程带 Looper，放 IO 线程会抛异常 → 静默回退静态第一帧（实测踩到）。
+                //   decodeDrawable 只解析容器+首帧，主线程开销可接受。
+                val d = runCatching { l.decodeAnimated(shown) }
+                    .onFailure { android.util.Log.w("MiaoYue", "动画页解码失败 index=$shown", it) }
+                    .getOrNull()
                 if (iv.tag != position || !holder.loadToken.isCurrent(token)) return@launch
                 if (d == null) {
                     // API < 28 / 解码失败：退回静态路径（第一帧，即旧行为）

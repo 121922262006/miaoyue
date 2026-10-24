@@ -45,7 +45,15 @@ class ZoomImageView @JvmOverloads constructor(
     var animated: android.graphics.drawable.AnimatedImageDrawable? = null
         set(value) {
             field?.stop()   // 换页/回收时停掉旧动画，别让它空转耗电
-            field = value
+            field = value?.apply {
+                // ⚠ 三件套缺一不可（实测缺任何一件都"停在第一帧"）：
+                //   1. callback —— 自定义 View 直接持有 Drawable 时，没人替它触发重绘；
+                //      View 天然实现了 Drawable.Callback（invalidate/schedule 都对）。
+                //   2. start() —— decodeDrawable 出来的动画不会自动播。
+                //   3. 创建线程必须带 Looper（见 PageLoader.decodeAnimated 的主线程要求）。
+                callback = this@ZoomImageView
+                start()
+            }
             recomputeAutoWide()   // bitmap 为空 → autoWide 恒 false（动画页不拆分）
             resetToFit()
         }
@@ -676,6 +684,11 @@ class ZoomImageView @JvmOverloads constructor(
         animated?.stop()   // 离屏停动画，别让不可见的页空转耗电
         invalidateEnhanced()
         super.onDetachedFromWindow()
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        animated?.start()   // 回到屏幕恢复播放
     }
 
     fun resetToFit() {

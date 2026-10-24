@@ -1390,6 +1390,16 @@ adb shell am start -a android.intent.action.VIEW \
 点遮罩/跳过也记完成，绝不二次打扰；② 设置主页顶部「一键预设」块（随时改习惯）。
 单测 `ReaderPresetsTest` 钉住每档的关键写入（预设是静默批量写，写错键没有任何
 报错路径，只能靠测）。
+**⚠ 0.13.21 修复（0.13.19/20 上线后用户复测"仍停第一帧"）——动画三件套缺一不可**：
+① `decodeDrawable` 出来的动画**不会自动播**，必须 `start()`；
+② 自定义 View 直接持有 Drawable 时**没有 Drawable.Callback**，帧推进不会触发重绘
+（`callback = this` 即可，View 天然实现了 Callback 接口）；
+③ **AnimatedImageDrawable 的帧调度要求创建线程带 Looper** —— 放 IO 线程
+（DECODE_DISPATCHER）解码会抛异常 → 被 runCatching 吞掉 → 静默回退静态第一帧
+（这就是首版"还是停在第一帧"的真凶）。改为**主线程** decode（只解析容器+首帧，
+开销可接受）。外加 onAttachedToWindow 恢复播放 / onDetached 停止。
+排查这类问题时加的日志：`PageAdapter` 解码失败会 Log.w("MiaoYue", "动画页解码失败…")。
+
 **同日 0.13.19/0.13.20：动画 WebP 播放 + 菜单底部避让**：
 ① **动画 WebP**（用户书架里有 webp 动图漫画，打开只停第一帧）：`WebpAnim.isAnimated`
 （VP8X 的 ANIMATION 标志位，头部即可判）→ `PageLoader.isAnimatedPage`（判定缓存，
