@@ -621,7 +621,13 @@ class LibraryActivity : AppCompatActivity() {
         // 安全上无变化：不输入 PIN，私密书始终是隐藏态。
         //
         // 后台 UI_HIDDEN 时进程解锁态已清空；回来刷新书架，先把私密书从显示/搜索/计数中移走。
-        if (tab == TAB_SHELF && all.isNotEmpty()) applyFilter()
+        // ★ 2026-10-25：合集行也要重建 —— 冷启动的首帧加载路径不走 refreshShelf()，
+        //   以前没合集时该行恒隐藏、漏了没人发现；现在行尾常驻「＋ 新建合集」
+        //   与「N 本有新章」，不重建就整行缺席（真机实测踩到）。
+        if (tab == TAB_SHELF && all.isNotEmpty()) {
+            runCatching { rebuildCollectionRow() }
+            applyFilter()
+        }
     }
 
     // ================= 页面切换 =================
@@ -1182,26 +1188,11 @@ class LibraryActivity : AppCompatActivity() {
         //   若这里不更新，mergeLibrary 之后但 applyFilter 之前那段时间点全选会是空的。
         //   （正常流程紧接着就会 applyFilter，这里只是消掉那个时间窗）
         visibleList = merged
-    }
-
-    /** 书架条目长按菜单：缓存到本地 / 删除离线副本 / 导出 CBZ / 打开 */
-    private fun showComicMenu(comic: Comic) {
-        val isCached = comic.cached || ComicCache.contains(this, comic)
-        val items = if (isCached)
-            arrayOf("打开", "删除离线副本", "导出为 CBZ", "取消")
-        else
-            arrayOf("打开", "缓存到本地（离线可读）", "导出为 CBZ", "取消")
-        android.app.AlertDialog.Builder(this)
-            .setTitle(comic.title)
-            .setItems(items) { _, which ->
-                when {
-                    which == 0 -> openReader(comic)
-                    which == 1 && isCached -> removeOffline(comic)
-                    which == 1 -> importComic(comic)
-                    which == 2 -> startExportCbz(comic)
-                }
-            }
-            .show()
+        // ★ 2026-10-25：书架数据的唯一汇合点 —— 首见时间与合集行都在这里兜底。
+        //   冷启动的加载完成不走 refreshShell/onResume（异步回来时两者都已跑过），
+        //   不挂这里「＋ 新建合集」行在冷启动首帧就是缺席的（真机实测踩到）。
+        runCatching { ShelfMeta.noteFirstSeen(this, merged.map { it.key }) }
+        runCatching { rebuildCollectionRow() }
     }
 
     private fun importComic(comic: Comic) {
@@ -1497,42 +1488,6 @@ class LibraryActivity : AppCompatActivity() {
             }
             row.addView(chip)
         }
-        // 行尾固定：「＋ 新建合集」（手动建空合集 / 不用先拿一本书归入）
-        row.addView(com.google.android.material.button.MaterialButton(
-            this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle
-        ).apply {
-            text = "＋"
-            textSize = 14f
-            minWidth = 0
-            minimumWidth = 0
-            setPadding(dp(14), 0, dp(14), 0)
-            layoutParams = LinearLayout.LayoutParams(
-                android.view.ViewGroup.LayoutParams.WRAP_CONTENT, dp(34)
-            ).apply { marginEnd = dp(8) }
-            setTextColor(androidx.core.content.ContextCompat.getColor(this@LibraryActivity, R.color.accent))
-            setOnClickListener { collections.createEmpty() }
-        })
-        // 「有更新」提示（在线书）：OnlineBooks 里 lastCount > cachedCount = 已知有新章没抓。
-        // 放合集行尾而不是通知 —— 通知一划就没，书架常驻可见。
-        runCatching {
-            val updated = OnlineBooks.list(this).filter { it.lastCount > it.cachedCount }
-            if (updated.isNotEmpty()) {
-                row.addView(com.google.android.material.button.MaterialButton(
-                    this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle
-                ).apply {
-                    text = "🌐 ${updated.size} 本有新章"
-                    textSize = 12f
-                    minWidth = 0
-                    minimumWidth = 0
-                    setPadding(dp(14), 0, dp(14), 0)
-                    layoutParams = LinearLayout.LayoutParams(
-                        android.view.ViewGroup.LayoutParams.WRAP_CONTENT, dp(34)
-                    )
-                    setTextColor(androidx.core.content.ContextCompat.getColor(this@LibraryActivity, R.color.accent))
-                    setOnClickListener { showUpdatedBooks(updated) }
-                })
-            }
-        }
     }
 
     /** 「N 本有新章」点开：书名 + 新章数列表；去「在线漫画」页打开对应书。 */
@@ -1590,6 +1545,42 @@ class LibraryActivity : AppCompatActivity() {
             }
             row.addView(chip)
         }
+        // 行尾固定：「＋ 新建合集」（手动建空合集，不用先拿一本书归入）
+        row.addView(com.google.android.material.button.MaterialButton(
+            this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle
+        ).apply {
+            text = "＋"
+            textSize = 14f
+            minWidth = 0
+            minimumWidth = 0
+            setPadding(dp(14), 0, dp(14), 0)
+            layoutParams = LinearLayout.LayoutParams(
+                android.view.ViewGroup.LayoutParams.WRAP_CONTENT, dp(34)
+            ).apply { marginEnd = dp(8) }
+            setTextColor(androidx.core.content.ContextCompat.getColor(this@LibraryActivity, R.color.accent))
+            setOnClickListener { collections.createEmpty() }
+        })
+        // 「有更新」提示（在线书）：OnlineBooks 里 lastCount > cachedCount = 已知有新章没抓。
+        // 放合集行尾而不是通知 —— 通知一划就没，书架常驻可见。
+        runCatching {
+            val updated = OnlineBooks.list(this).filter { it.lastCount > it.cachedCount }
+            if (updated.isNotEmpty()) {
+                row.addView(com.google.android.material.button.MaterialButton(
+                    this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle
+                ).apply {
+                    text = "🌐 ${updated.size} 本有新章"
+                    textSize = 12f
+                    minWidth = 0
+                    minimumWidth = 0
+                    setPadding(dp(14), 0, dp(14), 0)
+                    layoutParams = LinearLayout.LayoutParams(
+                        android.view.ViewGroup.LayoutParams.WRAP_CONTENT, dp(34)
+                    )
+                    setTextColor(androidx.core.content.ContextCompat.getColor(this@LibraryActivity, R.color.accent))
+                    setOnClickListener { showUpdatedBooks(updated) }
+                })
+            }
+        }
     }
 
     /** 把选中的书归入合集（1 本或多本都走这里） */
@@ -1639,6 +1630,12 @@ class LibraryActivity : AppCompatActivity() {
             refreshShelf()
         }
         items += "刮削补信息" to { scrapes.scrapeComics(listOf(c.key)) }
+        // 离线管理（并入自原 showComicMenu 的动作；那个函数已删，见下）
+        val isCached = c.cached || ComicCache.contains(this, c)
+        items += (if (isCached) "删除离线副本" else "缓存到本地（离线可读）") to {
+            if (isCached) removeOffline(c) else importComic(c)
+        }
+        items += "导出为 CBZ" to { startExportCbz(c) }
         items += "多选管理" to { enterComicSelect(c.key) }
         android.app.AlertDialog.Builder(this)
             .setTitle(ChapterNav.ellipsis(displayTitle, 18))
