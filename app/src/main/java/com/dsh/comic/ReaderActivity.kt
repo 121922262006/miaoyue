@@ -337,6 +337,22 @@ class ReaderActivity : AppCompatActivity() {
         })
 
         btnAuto.setOnClickListener { toggleAutoScroll() }
+        // 长按「自动」= 循环调滚动速度：条漫躺着看时最常调的就是速度，
+        // 原来要 进设置 → 屏幕与系统/分类里找，路径太深。若正在滚，就地换速生效。
+        btnAuto.setOnLongClickListener {
+            val next = (Prefs.autoScrollLevel(this) + 1) % AutoScroll.LABELS.size
+            Prefs.setAutoScrollLevel(this, next)
+            if (autoScrollOn) {
+                // 正在滚：不用停起，下一拍 tick 直接用新速度
+                lastTickMs = 0L
+            }
+            Feedback.info(
+                this,
+                "自动滚动速度：${AutoScroll.labelOf(next)}（长按继续调）",
+                bottomMarginDp = 62,
+            )
+            true
+        }
         // 书签快捷按钮：一键加/取消本页书签（原来只能长按页面，太隐蔽）
         btnBookmark.setOnClickListener { toggleCurrentBookmark() }
         // 生肉翻译：认这一页的日文并给译文对照。
@@ -1716,19 +1732,31 @@ class ReaderActivity : AppCompatActivity() {
     }
 
     /**
-     * 章节目录弹层（长按菜单 → 「章节目录」）。
+     * 章节目录弹层（底栏「目录」按钮）。
      *
      * 为什么需要：跨章此前只有两条路 —— 章末过渡卡的上一/下一章、音量键顺跳，
      * 想**回看 10 章前**只能一章章倒（在线书一章 = 一次重启实例），没有任何直达入口。
-     * 这里用单选列表：当前章带选中态，长目录直接滚到当前章附近。
+     * 这里用单选列表：当前章带选中态，长目录直接滚到当前章附近；
+     * **已缓存的章带 ✓ 前缀** —— 离线/省流量场景一眼看出哪些章不用抓。
      */
     private fun showChapterList() {
         if (chList.isEmpty()) return
         // 跨章连续滚动时以**视口所在章**为"当前"；还没滚起来时退回打开章
         val cur = if (currentChapter in chList.indices) currentChapter else chIndex
-        val titles = chList.map { it.title }.toTypedArray()
+        // 缓存判定（与 goChapterAt 同一套口径：originOf 匹配）。ComicCache.list
+        // 在 goChapterAt 里也是主线程调的，保持一致；找不到书源（本地书）就全不标。
+        val src = chSourceId?.let { id -> SourceStore.list(this).firstOrNull { it.id == id } }
+        val cachedOrigins: Set<String>? = src?.let {
+            runCatching {
+                ComicCache.list(this).map { e -> e.originUri }.toHashSet()
+            }.getOrNull()
+        }
+        val titles = chList.mapIndexed { i, ch ->
+            val origin = src?.let { SourceEngine.originOf(it, ch.url) }
+            (if (origin != null && cachedOrigins?.contains(origin) == true) "✓ " else "") + ch.title
+        }.toTypedArray()
         val dlg = androidx.appcompat.app.AlertDialog.Builder(this)
-            .setTitle("章节目录（共 ${chList.size} 章）")
+            .setTitle("章节目录（共 ${chList.size} 章 · ✓ 已缓存）")
             .setSingleChoiceItems(titles, cur.coerceAtLeast(0)) { d, which ->
                 d.dismiss()
                 if (which != cur) goChapterAt(which)
