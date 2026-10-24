@@ -1188,9 +1188,13 @@ class LibraryActivity : AppCompatActivity() {
         }
         // 收藏位（删了离线副本但保留的书）：活内容（扫描 ∪ 缓存）里都没有才合成 ——
         // 重新缓存/重新扫描后收藏位自动让位给真身，无需手动清理。
-        val liveKeys = merged.map { it.key }.toHashSet() + scanned.map { it.key }.toHashSet()
+        // ⚠ 判"活"必须同时看**键**和**来源 uri**：扫描书的扫描键（SAF id）与
+        //   收藏位键（旧缓存键 <md5>.cbz）不同源，只看键会合成出重复条目。
+        val liveKeys = merged.map { it.key }.toHashSet()
+        val liveOrigins = (merged.map { it.uri.toString() } + scanned.map { it.uri.toString() } +
+            cached.map { it.originUri }).toHashSet()
         for ((key, g) in ShelfGhosts.all(this)) {
-            if (key in liveKeys) continue
+            if (key in liveKeys || g.originUri in liveOrigins) continue
             merged.add(g.toComic(this))
         }
         all.clear()
@@ -1231,18 +1235,48 @@ class LibraryActivity : AppCompatActivity() {
         //   索引里的 Entry.id（= idOf(来源 comic)）→ ComicCache.remove 静默返回，
         //   书没删掉、提示却照样弹「已删除」。改用 removeFor（内部走 entryFor，
         //   同时认来源 uri 和本地文件 uri），并**按真实结果给反馈**。
-        // ★ 2026-10-25：删副本前把条目快照成「收藏位」——删缓存后书仍留在书架上
-        //   （进度/合集/置顶全保留），作为收藏或追更目标；想彻底清掉用「从书架移除」。
-        //   扫描书不受影响（扫描来源本来就会把它列出来，收藏位会被 mergeLibrary 去重）。
-        ComicCache.entryFor(this, comic)?.let { ShelfGhosts.keepFromEntry(this, it) }
-        val removed = ComicCache.removeFor(this, comic)
-        if (removed) {
-            Feedback.info(this, "已删除离线副本，书架上保留收藏位", bottomMarginDp = 78)
-        } else {
+        // ★ 2026-10-25：删副本 = 默认保留「收藏位」（进度/合集/置顶全保留），
+        //   对话框里可选「删除并取消收藏」（书架也移除）。
+        //   扫描书（来源文件夹还在书架上）只有一个「删除」动作 —— 书反正由
+        //   文件夹继续提供，收藏位会被 mergeLibrary 的来源判重抑制。
+        val entry = ComicCache.entryFor(this, comic)
+        if (entry == null) {
             Feedback.warn(this, "没找到这本书的离线副本，可能已经被删过了", bottomMarginDp = 78)
+            return
         }
-        mergeLibrary(scannedComics)
-        applyFilter()
+        val scannedBacked = scannedComics.any { it.uri.toString() == entry.originUri }
+        fun doRemove(keepGhost: Boolean) {
+            if (keepGhost) ShelfGhosts.keepFromEntry(this, entry)
+            val removed = ComicCache.removeFor(this, comic)
+            Feedback.info(
+                this,
+                when {
+                    removed && keepGhost -> "已删除离线副本，书架上保留收藏位"
+                    removed -> "已删除离线副本并从书架移除"
+                    else -> "没找到这本书的离线副本，可能已经被删过了"
+                },
+                bottomMarginDp = 78,
+            )
+            if (removed && !keepGhost) {
+                ShelfMeta.put(this, comic.key, ShelfMeta.Meta())   // 书没了，元数据一并清
+            }
+            mergeLibrary(scannedComics)
+            applyFilter()
+        }
+        val dlg = android.app.AlertDialog.Builder(this)
+            .setTitle("删除离线副本？")
+            .setMessage(
+                "「${ChapterNav.ellipsis(comic.title, 14)}」的缓存将删除（原文件不受影响）。\n\n" +
+                    if (scannedBacked) "这本书来自本地文件夹，删缓存后书架上仍在（由文件夹提供）。"
+                    else "删除后书架上怎么处理？"
+            )
+            .setPositiveButton(if (scannedBacked) "删除" else "删除并保留收藏位") { _, _ ->
+                doRemove(keepGhost = !scannedBacked)
+            }
+        if (!scannedBacked) {
+            dlg.setNeutralButton("删除并取消收藏（书架也移除）") { _, _ -> doRemove(keepGhost = false) }
+        }
+        dlg.setNegativeButton("取消", null).show()
     }
 
     // ================= 导出 CBZ（P1-9） =================
@@ -1661,7 +1695,7 @@ class LibraryActivity : AppCompatActivity() {
                     startActivity(android.content.Intent(this, OnlineActivity::class.java))
                 }
             }
-            items += "从书架移除（收藏位）" to {
+            items += "取消收藏（从书架移除）" to {
                 android.app.AlertDialog.Builder(this)
                     .setTitle("从书架移除？")
                     .setMessage("「${ChapterNav.ellipsis(displayTitle, 14)}」的收藏位会被删掉；书上的合集/置顶等标记一并清除。")
