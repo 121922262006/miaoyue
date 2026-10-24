@@ -1399,6 +1399,9 @@ adb shell am start -a android.intent.action.VIEW \
 （这就是首版"还是停在第一帧"的真凶）。改为**主线程** decode（只解析容器+首帧，
 开销可接受）。外加 onAttachedToWindow 恢复播放 / onDetached 停止。
 排查这类问题时加的日志：`PageAdapter` 解码失败会 Log.w("MiaoYue", "动画页解码失败…")。
+**✅ 0.13.21 真机验证通过**（自造两帧红蓝测试书 `anim_test.cbz`，VP8X/ANIM 位已核对）：
+1/4 帧周期采样四张截图 md5 各异 = 播放中。**教训：验证动画别用 2s 间隔双采样 ——
+撞上整数个帧周期会误判"静止"**（第一版验证就这么误判的，间隔取帧周期的 1/4）。
 
 **同日 0.13.19/0.13.20：动画 WebP 播放 + 菜单底部避让**：
 ① **动画 WebP**（用户书架里有 webp 动图漫画，打开只停第一帧）：`WebpAnim.isAnimated`
