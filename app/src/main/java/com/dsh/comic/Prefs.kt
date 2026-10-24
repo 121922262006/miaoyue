@@ -39,6 +39,7 @@ object Prefs {
     const val SORT_SIZE = 3
     /** 加入时间（新→旧）：数据源是 ShelfMeta.firstSeen（首见时间） */
     const val SORT_ADDED = 4
+    private const val K_AUTO_PIN = "shelf_auto_pin_recent"
     /** 未读优先：未读 → 进行中 → 已读，组内按最近阅读 */
     const val SORT_UNREAD = 5
 
@@ -769,6 +770,14 @@ object Prefs {
     // ---- 书架视图 ----
     fun sortMode(c: Context): Int = sp(c).getInt(K_SORT, SORT_NAME_ASC)
     fun setSortMode(c: Context, v: Int) { sp(c).edit().putInt(K_SORT, v).apply() }
+
+    /**
+     * 「最近看过的书自动置顶」（默认开）：72 小时内打开过的书浮到手动置顶之下、
+     * 其余之上。关掉则书架完全按所选排序静态排列。
+     * 时间窗（72h）刻意定死不做成设置 —— 再加一层"窗口多长"就是选择过载。
+     */
+    fun autoPinRecent(c: Context): Boolean = sp(c).getBoolean(K_AUTO_PIN, true)
+    fun setAutoPinRecent(c: Context, v: Boolean) { sp(c).edit().putBoolean(K_AUTO_PIN, v).apply() }
 
     fun spanCount(c: Context): Int = sp(c).getInt(K_SPAN, 3)
     fun setSpanCount(c: Context, v: Int) { sp(c).edit().putInt(K_SPAN, v).apply() }

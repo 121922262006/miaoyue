@@ -25,6 +25,8 @@ object ShelfSort {
      * @param addedAt  取「首见时间戳」（ShelfMeta.firstSeen），0 表示未知（排最后）
      * @param progress 取阅读阶段：0 未读 / 1 进行中 / 2 已读（ReadProgress 归档）
      * @param pinned   是否置顶 —— **任何排序模式**下置顶书都压到最前
+     * @param recentTop 「最近看过自动置顶」：宿主判"是否在时间窗内"。
+     *   层序：手动置顶 > 最近看过 > 其余（base 排序）。
      */
     fun <T> comparator(
         mode: Int,
@@ -35,6 +37,7 @@ object ShelfSort {
         addedAt: (String) -> Long = { 0L },
         progress: (T) -> Int = { 0 },
         pinned: (T) -> Boolean = { false },
+        recentTop: (T) -> Boolean = { false },
     ): Comparator<T> {
         val base = Comparator<T> { a, b ->
             when (mode) {
@@ -54,11 +57,17 @@ object ShelfSort {
                 else -> NaturalOrder.compare(title(a), title(b))
             }
         }
-        // 置顶外套：只看 pinned，true 在前；其余交给 base
+        // 两层外套：手动置顶 > 最近看过（时间窗内）> base。
+        // 层内不做二次排序 —— base 已经给了稳定的次序。
+        fun layer(item: T): Int = when {
+            pinned(item) -> 0
+            recentTop(item) -> 1
+            else -> 2
+        }
         return Comparator<T> { a, b ->
-            val pa = if (pinned(a)) 0 else 1
-            val pb = if (pinned(b)) 0 else 1
-            if (pa != pb) pa - pb else base.compare(a, b)
+            val la = layer(a)
+            val lb = layer(b)
+            if (la != lb) la - lb else base.compare(a, b)
         }
     }
 }

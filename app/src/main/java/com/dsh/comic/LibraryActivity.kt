@@ -1632,7 +1632,7 @@ class LibraryActivity : AppCompatActivity() {
         items += "刮削补信息" to { scrapes.scrapeComics(listOf(c.key)) }
         // 离线管理（并入自原 showComicMenu 的动作；那个函数已删，见下）
         val isCached = c.cached || ComicCache.contains(this, c)
-        items += (if (isCached) "删除离线副本" else "缓存到本地（离线可读）") to {
+        items += (if (isCached) "删除离线副本（清这本书的缓存）" else "缓存到本地（离线可读）") to {
             if (isCached) removeOffline(c) else importComic(c)
         }
         items += "导出为 CBZ" to { startExportCbz(c) }
@@ -1852,18 +1852,50 @@ class LibraryActivity : AppCompatActivity() {
             Prefs.SORT_NAME_ASC, Prefs.SORT_NAME_DESC, Prefs.SORT_RECENT, Prefs.SORT_SIZE,
             Prefs.SORT_ADDED, Prefs.SORT_UNREAD
         )
-        val cur = modes.indexOf(Prefs.sortMode(this)).coerceAtLeast(0)
-        android.app.AlertDialog.Builder(this)
-            .setTitle("书架排序")
-            .setSingleChoiceItems(labels, cur) { d, which ->
-                Prefs.setSortMode(this, modes[which])
-                d.dismiss()
+        val cur = Prefs.sortMode(this).coerceIn(0, modes.size - 1)
+        val curIdx = modes.indexOf(cur).coerceAtLeast(0)
+        val list = android.widget.ListView(this).apply {
+            choiceMode = android.widget.ListView.CHOICE_MODE_SINGLE
+            adapter = android.widget.ArrayAdapter(
+                this@LibraryActivity,
+                android.R.layout.simple_list_item_single_choice,
+                labels,
+            )
+            setOnItemClickListener { _, _, which, _ ->
+                Prefs.setSortMode(this@LibraryActivity, modes[which])
                 applyFilter()
-                Feedback.bump(findViewById(R.id.btn_sort))
+                sortDialog?.dismiss()
             }
-            .setNegativeButton("取消", null)
+            setItemChecked(curIdx, true)
+        }
+        val check = android.widget.CheckBox(this).apply {
+            text = "最近看过的书自动置顶（72 小时内）"
+            textSize = 14f
+            isChecked = Prefs.autoPinRecent(this@LibraryActivity)
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+            setOnCheckedChangeListener { _, v ->
+                Prefs.setAutoPinRecent(this@LibraryActivity, v)
+                applyFilter()
+            }
+        }
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        box.addView(list, LinearLayout.LayoutParams(
+            android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT))
+        box.addView(check, LinearLayout.LayoutParams(
+            android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { setMargins(dp(18), 0, dp(18), dp(4)) })
+        sortDialog = androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("排序")
+            .setView(box)
+            .setNegativeButton("关闭", null)
             .show()
     }
+
+    /** 当前排序对话框（点了排序项后要关掉它） */
+    private var sortDialog: androidx.appcompat.app.AlertDialog? = null
+
+    /** 「最近看过自动置顶」的时间窗：72 小时。刻意定死（再加一层窗口设置=选择过载） */
+    private val AUTO_PIN_WINDOW_MS = 72L * 3600_000
 
     private fun cycleSpan() {
         // 瀑布流开启时列数固定 2；此时点「列数切换」先退出瀑布流，
@@ -1928,6 +1960,10 @@ class LibraryActivity : AppCompatActivity() {
                     }
                 },
                 pinned = { c -> metaMap[c.key]?.pinned == true },
+                recentTop = { c ->
+                    Prefs.autoPinRecent(this) &&
+                        openedAt(c.key) >= System.currentTimeMillis() - AUTO_PIN_WINDOW_MS
+                },
             )
         )
         visibleList = list
