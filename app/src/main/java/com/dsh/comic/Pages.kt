@@ -1177,7 +1177,17 @@ object Pages {
         val row = LinearLayout(a).apply { orientation = LinearLayout.HORIZONTAL }
         for (s in srcs) {
             row.addView(TextView(a).apply {
-                text = s.name
+                text = buildString {
+                    append(s.name)
+                    // 体检时效：分数是"体检那一刻"的，源坏了要等点开才发现 ——
+                    // 常驻显示得分与新鲜度，超过两周提醒去「在线漫画」重跑
+                    if (s.healthCheckedAt > 0L) {
+                        append("（可用 ${s.healthScore}/${s.healthTotal}）")
+                        if (System.currentTimeMillis() - s.healthCheckedAt > 14L * 86_400_000) append("·过期")
+                    } else {
+                        append("（未体检）")
+                    }
+                }
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                 setTextColor(UiKit.cTitle(a))
                 setPadding(UiKit.dp(a, 12), UiKit.dp(a, 7), UiKit.dp(a, 12), UiKit.dp(a, 7))
@@ -1237,6 +1247,8 @@ object Pages {
             if (srcs.isEmpty()) return@coroutineScope emptyList()
             val shelf = a.shelfTitles()
             val cached = ComicCache.list(a).map { it.title }.toHashSet()
+            // 收藏位（删了缓存但保留的书）不重复推荐 —— 与书架/缓存同口径按标题过滤
+            val ghostTitles = ShelfGhosts.all(a).values.map { it.title }.toHashSet()
             val gate = Semaphore(4)
             srcs.mapIndexed { idx, s ->
                 async(Dispatchers.IO) {
@@ -1272,7 +1284,9 @@ object Pages {
                     }
                 }
             }.awaitAll().flatten()
-                .filter { (_, b, _) -> b.name.isNotBlank() && b.name !in shelf && b.name !in cached }
+                .filter { (_, b, _) ->
+                    b.name.isNotBlank() && b.name !in shelf && b.name !in cached && b.name !in ghostTitles
+                }
                 .distinctBy { it.second.name }
                 // 每个源最多 3 本：避免一个源的书霸满推荐位，强制多源混合
                 .groupBy { it.first.id }
@@ -1601,7 +1615,8 @@ object Pages {
         box.addView(UiKit.groupTitle(a, "漫画离线缓存"))
         // 锁定态下所有缓存数字/清理动作都只看「可见副本」：私密书的数量与标题不出现在这里
         val visibleCopies = PrivateShelf.visibleEntries(a)
-        box.addView(UiKit.rowAction(a, R.drawable.ic_shelf, "已下载到本地",
+        val totalBytes = visibleCopies.sumOf { it.bytes }
+        box.addView(UiKit.rowAction(a, R.drawable.ic_shelf, "清空全部离线副本",
             "${visibleCopies.size} 本 · ${fmt(visibleCopies.sumOf { it.bytes })}") {
             // ⚠ 这一行看起来像"信息行"，点一下却会把**全部离线副本**删掉。
             //   离线副本可能正是唯一能读的形态（源在网盘/授权被回收），必须确认。
@@ -1656,7 +1671,8 @@ object Pages {
         // ★ 之前只有上面那条「清空全部」，用户没法删其中某一本。
         //   这里补逐本列表：书名 + 页数/大小 + 单个删除。删除只动这一本，
         //   不影响其它副本；私密书靠 visibleEntries 过滤（锁定态不露出）。
-        val cachedBooks = PrivateShelf.visibleEntries(a).sortedByDescending { it.addedAt }
+        // 按大小降序：来缓存页的核心诉求是腾空间，最占地方的书排最前（标占比）
+        val cachedBooks = PrivateShelf.visibleEntries(a).sortedByDescending { it.bytes }
         if (cachedBooks.isNotEmpty()) {
             box.addView(UiKit.text(a, "已下载的漫画 · 点右侧可删单本", 12f, UiKit.cValue(a)).apply {
                 setPadding(UiKit.dp(a, 18), UiKit.dp(a, 6), UiKit.dp(a, 18), UiKit.dp(a, 2))
@@ -1679,8 +1695,9 @@ object Pages {
                     )
                 }
                 info.addView(UiKit.text(a, e.title.ifEmpty { "（未命名）" }, 13f, UiKit.cTitle(a), true))
+                val pct = if (totalBytes > 0) (e.bytes * 100 / totalBytes).coerceIn(0, 100) else 0
                 info.addView(
-                    UiKit.text(a, "${e.pageCount} 页 · ${fmt(e.bytes)}", 11f, UiKit.cValue(a)).apply {
+                    UiKit.text(a, "${e.pageCount} 页 · ${fmt(e.bytes)} · 占 ${pct}%", 11f, UiKit.cValue(a)).apply {
                         setPadding(0, UiKit.dp(a, 2), 0, 0)
                     }
                 )
@@ -1698,11 +1715,12 @@ object Pages {
                                 "原漫画文件不受影响，之后可重新「缓存到本地」。",
                             "删除"
                         ) {
+                            ShelfGhosts.keepFromEntry(a, e)   // 收藏位：删缓存后书仍留书架
                             val ok = ComicCache.remove(a, e.id)
                             buildCache(a, box)
                             a.refreshShelf()
                             a.flash(
-                                if (ok) "已删除「${e.title}」，释放 ${fmt(e.bytes)}"
+                                if (ok) "已删除「${e.title}」，释放 ${fmt(e.bytes)}（书架保留收藏位）"
                                 else "删除失败（可能已被清理）"
                             )
                         }
