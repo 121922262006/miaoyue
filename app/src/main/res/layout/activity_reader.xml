@@ -66,6 +66,30 @@
             android:maxLines="1"
             android:textColor="#FFEDEDED"
             android:textSize="15sp" />
+
+        <!-- 「翻译本页」收进顶栏（2026-10-24）：竖屏 1080 宽下底栏放不下 7 个按钮
+             （实测「翻译本页」被截到 60px、页码被挤成 0 宽）。点击=翻译本页，
+             长按=翻译整章（与原底栏按钮一致）；OCR 不可用时由 Activity 隐藏。 -->
+        <ImageButton
+            android:id="@+id/btn_translate"
+            android:layout_width="44dp"
+            android:layout_height="44dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="翻译本页"
+            android:src="@drawable/ic_translate"
+            android:tint="#FFEDEDED" />
+
+        <!-- 设置入口收进顶栏（2026-10-24）：竖屏窄屏下底栏 8 个按钮放不下，
+             「设置」被挤出屏幕外点不到（实测 1080 宽只剩 18px）。顶栏由
+             title(weight=1) 让位，放得下且是标准位置。 -->
+        <ImageButton
+            android:id="@+id/btn_settings"
+            android:layout_width="44dp"
+            android:layout_height="44dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="设置"
+            android:src="@drawable/ic_settings"
+            android:tint="#FFEDEDED" />
     </LinearLayout>
 
     <!-- 底部栏 -->
@@ -127,14 +151,18 @@
                 android:text="翻页"
                 android:textColor="#FFCFCFCF" />
 
+            <!-- 章节目录（2026-10-24）：多章书的一级入口（原「单页/双页」按钮位置 ——
+                 双页用得少，且设置页「阅读模式」里随时可调；目录比它高频得多，
+                 之前只能藏在长按菜单）。单章书/书架书由 Activity 隐藏。 -->
             <com.google.android.material.button.MaterialButton
-                android:id="@+id/btn_dual"
+                android:id="@+id/btn_chapters"
                 style="@style/Widget.Material3.Button.TextButton"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:minWidth="0dp"
-                android:text="单页"
-                android:textColor="#FFCFCFCF" />
+                android:text="目录"
+                android:textColor="#FFCFCFCF"
+                android:visibility="gone" />
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/btn_auto"
@@ -155,24 +183,9 @@
                 android:text="书签"
                 android:textColor="#FFCFCFCF" />
 
-            <!-- 生肉翻译（2026-10-18）：日文页 OCR + 译文对照 -->
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/btn_translate"
-                style="@style/Widget.Material3.Button.TextButton"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:minWidth="0dp"
-                android:text="翻译本页"
-                android:textColor="#FFCFCFCF" />
-
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/btn_settings"
-                style="@style/Widget.Material3.Button.TextButton"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:minWidth="0dp"
-                android:text="设置"
-                android:textColor="#FFCFCFCF" />
+            <!-- 「书签」之后原还有「翻译本页」「设置」两个文字按钮，均已收进
+                 顶栏图标（见顶栏注释）：竖屏 1080 宽下 8 个按钮放不下。底栏
+                 剩 6 个，页码 TextView 也能分回宽度。 -->
         </LinearLayout>
     </LinearLayout>
 

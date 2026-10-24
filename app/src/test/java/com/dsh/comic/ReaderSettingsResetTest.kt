@@ -1,0 +1,99 @@
+package com.dsh.comic
+
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/**
+ * 「恢复默认阅读设置」的行为测试（Robolectric）。
+ *
+ * 实现是**删键回归默认**（不挨个写默认值），最大的风险是**键清单漏一个** ——
+ * 漏了就是"恢复了但那项还是旧值"，静默错。这里把每类（模式/方向/画面/操作/屏幕）
+ * 至少钉一项，加上书级覆盖层的清理与「深色主题不被波及」的边界。
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class ReaderSettingsResetTest {
+
+    private val ctx: Context = ApplicationProvider.getApplicationContext()
+
+    /** 把一大批设置拨成"明显非默认"，模拟用户调乱后的状态。 */
+    private fun messUp() {
+        Prefs.setContinuous(ctx, true)
+        Prefs.setDualPage(ctx, true)
+        Prefs.setDirMode(ctx, 2)
+        Prefs.setRtl(ctx, true)
+        Prefs.setFitMode(ctx, 3)
+        Prefs.setSliceCount(ctx, 4)
+        Prefs.setCropBorders(ctx, true)
+        Prefs.setSuperResLevel(ctx, SuperRes.LEVEL_GPU)
+        Prefs.setTapZone(ctx, 5)
+        Prefs.setDimLevel(ctx, 5)
+        Prefs.setEinkGray(ctx, true)
+        Prefs.setLongStripPadDp(ctx, 24)
+        Prefs.setVolKeyPage(ctx, true)
+        Prefs.setKeepScreenOn(ctx, false)
+        Prefs.setSeamlessScroll(ctx, false)
+        Prefs.setAutoWebtoon(ctx, false)
+        Prefs.setResolution(ctx, 3)
+        Prefs.setDarkMode(ctx, 1)
+    }
+
+    @Test
+    fun resetRestoresDefaultsAcrossAllCategories() {
+        messUp()
+        Prefs.resetReadingSettings(ctx)
+        // 模式
+        assertFalse(Prefs.continuous(ctx))
+        assertFalse(Prefs.dualPage(ctx))
+        assertEquals(0, Prefs.dirMode(ctx))
+        assertFalse(Prefs.rtl(ctx))
+        // 画面
+        assertEquals(0, Prefs.fitMode(ctx))
+        assertEquals(0, Prefs.sliceCount(ctx))
+        assertFalse(Prefs.cropBorders(ctx))
+        assertEquals(SuperRes.DEFAULT_LEVEL, Prefs.superResLevel(ctx))
+        assertEquals(1, Prefs.resolution(ctx))
+        assertTrue(Prefs.seamlessScroll(ctx))     // 默认开（页间贴合）
+        // 操作
+        assertEquals(0, Prefs.tapZone(ctx))
+        assertFalse(Prefs.volKeyPage(ctx))
+        // 屏幕
+        assertEquals(0, Prefs.dimLevel(ctx))
+        assertFalse(Prefs.einkGray(ctx))
+        assertTrue(Prefs.keepScreenOn(ctx))
+        // 条漫相关
+        assertEquals(0, Prefs.longStripPadDp(ctx))
+        assertTrue(Prefs.autoWebtoon(ctx))
+    }
+
+    @Test
+    fun resetKeepsDarkThemeAndNonReadingKeys() {
+        messUp()
+        Prefs.resetReadingSettings(ctx)
+        // dark_mode 同时驱动整个 App 主题，绝不能被"恢复阅读设置"翻掉
+        assertEquals(1, Prefs.darkMode(ctx))
+    }
+
+    @Test
+    fun resetClearsBookOverrideLayerToo() {
+        Prefs.setReaderScope("bookA")
+        Prefs.setBookOverride(ctx, true)
+        Prefs.setFitMode(ctx, 2)   // 书级覆盖开着 → 写进 bk_bookA_fit
+        assertTrue(Prefs.bookOverrideOn(ctx))
+        assertEquals(2, Prefs.fitMode(ctx))
+
+        Prefs.resetReadingSettings(ctx)
+        // 覆盖开关本身也被清：这本书完全回到默认（恢复默认 = 显式销毁，不留守眠值）
+        assertFalse(Prefs.bookOverrideOn(ctx))
+        assertEquals(0, Prefs.fitMode(ctx))
+
+        Prefs.setReaderScope(null)
+    }
+}

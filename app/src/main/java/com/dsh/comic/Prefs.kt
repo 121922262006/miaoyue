@@ -24,6 +24,7 @@ object Prefs {
     private const val K_CLEAN = "auto_clean"
     private const val K_LASTCLEAN = "last_clean_at"
     private const val K_ONBOARD = "onboarded"
+    private const val K_READER_ONBOARD = "reader_onboarded"
     private const val K_PPCAT_CLEAN = "ppcat_clean_after_import"
     private const val K_NOTIFY_ASKED = "notify_permission_asked"
     private const val K_CACHE_LIMIT_MB = "cache_limit_mb"
@@ -851,6 +852,54 @@ object Prefs {
     /** 是否看过首启引导 */
     fun onboarded(c: Context): Boolean = sp(c).getBoolean(K_ONBOARD, false)
     fun setOnboarded(c: Context, v: Boolean) { sp(c).edit().putBoolean(K_ONBOARD, v).apply() }
+
+    /**
+     * 是否看过「阅读习惯引导」（首次进阅读器时按习惯选一套预设，弹一次）。
+     * ⚠ 与书架首启引导 [onboarded] 是两回事：那是"怎么把漫画弄进来"，
+     * 这个是"看漫画的手感"，触发时机与内容都不同，分开记。
+     */
+    fun readerOnboarded(c: Context): Boolean = sp(c).getBoolean(K_READER_ONBOARD, false)
+    fun setReaderOnboarded(c: Context, v: Boolean) { sp(c).edit().putBoolean(K_READER_ONBOARD, v).apply() }
+
+    /**
+     * 「恢复默认阅读设置」：**删掉**阅读相关的键，让所有 getter 落回出厂默认。
+     *
+     * 为什么删而不是挨个写默认值：默认值散落在几十个 getter 签名里，挨个写
+     * 必然漏（漏一个 = "恢复了但这项还是旧值"）；删键后 getter 的 def 参数
+     * 就是唯一事实来源，永远不会漂。
+     *
+     * 作用层：
+     * - **总是**清全局阅读键；
+     * - 有书级作用域（[readerScope] 非空，即正在读书时）则连 `bk_<key>_*`
+     *   （含覆盖开关本身）一起清 —— 这本书完全回到默认。清空覆盖开关与
+     *   [setBookOverride] 关闭时的"休眠不删"语义不同：**恢复默认是显式销毁**，
+     *   不留休眠值。
+     *
+     * 刻意**不含** `dark_mode`：那个键同时驱动**整个 App** 的主题（书架设置页
+     * 也在写它），"恢复阅读设置"不应该顺手把用户的深色偏好翻掉。
+     * 也不含书签/进度类键（`last_page_*` 等）——那是数据不是设置。
+     */
+    fun resetReadingSettings(c: Context) {
+        val e = sp(c).edit()
+        listOf(
+            K_FIT, K_RTL, K_CONT, K_SEAMLESS, K_FIT_NOCROP, K_RES,
+            K_VOLKEY, K_VOLKEY_CHAPTER, K_DUAL, K_SLIDE_BRIGHT, K_KEEP_SCREEN,
+            K_LONGSTRIP_PAD, K_DIRMODE, K_SLICE, K_PRELOAD, K_CROP, K_SUPER_RES,
+            K_GPU_MIN_GAIN, K_TAP_ZONE, K_TAP_INV_H, K_TAP_INV_V, K_DIM, K_EINK,
+            K_DUAL_COVER, K_DUAL_SWAP, K_EINK_GRAY, K_WIDE_SPLIT, K_AUTO_ZOOM_WIDE,
+            K_ZOOM_START_EDGE, K_AUTO_SCROLL, K_MENU_AUTOHIDE, K_READER_ORIENT,
+            K_AUTO_WEBTOON,
+        ).forEach { e.remove(it) }
+        // 书级覆盖层：名字集合 = setBookOverride 播种的那批 + 覆盖开关（见其注释）
+        readerScope()?.let { key ->
+            listOf(
+                "fit", "rtl", "cont", "dual", "dirmode", "slice", "crop", "superres",
+                "gpumingain", "wide", "autozoomwide", "zoomstartedge", "tapzone",
+                "dim", "eink", "gray", "res", "dualcover", "dualswap", OVERRIDE_ENABLED,
+            ).forEach { e.remove("bk_${key}_$it") }
+        }
+        e.apply()
+    }
 
     // ---- 订阅源（以本地为准：可自由添加 / 禁用 / 删除）----
     private const val K_SOURCES = "rss_sources_v1"

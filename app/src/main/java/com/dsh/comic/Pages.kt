@@ -541,8 +541,9 @@ object Pages {
     }
 
     private fun showReaderSettings(a: LibraryActivity) {
-        // 复用阅读器里那套抽屉面板（同一份 UI，设置页/阅读中改都是一致的）
-        ReaderSettings.show(a) { a.flash("阅读设置已更新") }
+        // 阅读设置已是独立页面（原底部抽屉已移除）：书架/阅读中两个入口都跳它。
+        // 改动立即落 Prefs；阅读器 onResume 消费变更标记统一应用，书架侧无需重排。
+        a.startActivity(android.content.Intent(a, ReaderPrefsActivity::class.java))
     }
 
     // ==================================================================

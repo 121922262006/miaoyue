@@ -83,6 +83,22 @@ class PageLoader(
         return true
     }
 
+    /**
+     * 只查内存缓存、**绝不解码**（给重绑快路径用）。
+     *
+     * 与 [get] 的区别：[get] 未命中会走解码（IO + 几十 MB），绝不能在主线程调；
+     * 这里未命中返回 null，调用方自己退回异步路径。重绑（尺寸预热后的刷新、
+     * 改设置）时命中率高 —— 同步上屏就省掉"清空再等一帧"的那一下闪黑。
+     */
+    fun getIfCached(index: Int): Bitmap? {
+        val b = cache.get(index) ?: return null
+        if (b.isRecycled) {
+            cache.remove(index)
+            return null
+        }
+        return b
+    }
+
     @Throws(IOException::class)
     fun get(index: Int): Bitmap? {
         cache.get(index)?.let { if (!it.isRecycled) return it }
@@ -160,11 +176,14 @@ class PageLoader(
      *   再裁一次等于二次处理；且裁边检测本身有耗时。
      * - **仍然按屏幕预算采样**：落盘图可能比屏幕大（按增益放大的），
      *   不采样会解出比实时路径更大的位图 —— 内存守卫必须继续生效。
+     *
+     * [index] 用于把落盘图的真实尺寸登记进缓存（同 [decode]，连续滚动的占位高度靠它）。
      */
-    fun decodeStored(file: File): Bitmap? {
+    fun decodeStored(index: Int, file: File): Bitmap? {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(file.path, bounds)
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        session.noteSize(index, bounds.outWidth, bounds.outHeight)
         val sample = DecodeSizing.sampleSize(bounds.outWidth, bounds.outHeight, targetW, targetH, byteCap)
         val opts = BitmapFactory.Options().apply {
             inSampleSize = sample
@@ -195,6 +214,9 @@ class PageLoader(
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        // 解码顺手登记真实尺寸：连续滚动的占位高度靠它（见 ComicSession.noteSize）。
+        // 预热窗口外的页，第一次被解码后尺寸缓存也就齐了，之后重算高度不用再读文件头。
+        session.noteSize(index, bounds.outWidth, bounds.outHeight)
 
         // ② 算采样率：先满足目标尺寸，再受**单页内存上限**约束
         //    （压测实测：8000×12000 的扫描页在「原图」档会解出 384 MB → 真机必被杀）

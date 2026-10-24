@@ -88,9 +88,33 @@ class ComicSession private constructor(
         return if (v.size == 2) ImageSize.Size(v[0], v[1]) else null
     }
 
-    /** 后台预热若干页的尺寸（条漫展开与自动识别都要提前知道） */
-    fun warmSizes(indexes: Iterable<Int>) {
-        for (i in indexes) if (i in 0 until pageCount && !sizeCache.containsKey(i)) pageSize(i)
+    /**
+     * 后台预热若干页的尺寸（条漫展开与自动识别都要提前知道）。
+     *
+     * 返回**本次新学到尺寸**的页数（之前缓存里没有、这次读出来了的）。
+     * 调用方据此决定要不要刷新列表 —— 一页都没学到时刷新是白闪一趟。
+     */
+    fun warmSizes(indexes: Iterable<Int>): Int {
+        var learned = 0
+        for (i in indexes) {
+            if (i !in 0 until pageCount || sizeCache.containsKey(i)) continue
+            if (pageSize(i) != null) learned++
+        }
+        return learned
+    }
+
+    /**
+     * 把**解码时**读到的真实尺寸登记进缓存。
+     *
+     * 为什么需要：连续滚动的 item 高度靠 [pageSizeCached] 预先占位，而预热只覆盖
+     * 开书时的一小段窗口 —— 解码一张页时 bounds 是现成的，顺手登记下来，
+     * 该页之后再绑定/重算高度就能拿到准确值，不用再读一次文件头。
+     * 与 [pageSize] 一样「同页同文件」，直接覆写不会引入不一致。
+     */
+    fun noteSize(index: Int, width: Int, height: Int) {
+        if (index !in 0 until pageCount) return
+        if (width <= 0 || height <= 0) return
+        sizeCache[index] = intArrayOf(width, height)
     }
 
     /**

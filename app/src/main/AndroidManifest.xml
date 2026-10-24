@@ -58,6 +58,14 @@
             android:configChanges="orientation|screenSize|keyboardHidden|uiMode"
             android:theme="@style/Theme.Comic.Reader" />
 
+        <!-- 阅读设置独立页：原先是阅读器里的底部抽屉，设置项太多挤成一团；
+             全部迁到这里（翻译不迁，那是工具栏入口）。沿用阅读器主题，视觉连续。 -->
+        <activity
+            android:name=".ReaderPrefsActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|keyboardHidden|uiMode"
+            android:theme="@style/Theme.Comic.Reader" />
+
         <activity
             android:name=".FeedActivity"
             android:exported="false"

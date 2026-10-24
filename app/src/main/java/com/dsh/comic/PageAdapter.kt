@@ -274,6 +274,31 @@ class PageAdapter(
         //
         // 2026-10-16 长条两侧留白（P0-7③）：连续滚动时给 item 加左右内边距，
         // ZoomImageView 是 match_parent 子 view，拿到的就是"扣掉留白后的宽"。
+        applyItemHeight(holder, l, shown)
+
+        // 译文覆盖：放在尺寸计算**之后**，两种模式都安全（连续滚动靠 item 高度撑开）。
+        // 只换位图，fit/分片/缩放/手势全部沿用上面刚设好的那套逻辑。
+        if (shown == overridePage && overrideBmp != null) {
+            iv.bitmap = overrideBmp
+            return
+        }
+
+        loadInto(holder, position, l, shown, chPrefix, chPages)
+    }
+
+    /**
+     * 计算当前绑定页的占位高度并应用到 **item 根容器**（含长条留白的内边距）。
+     *
+     * bind 时按缓存里的页尺寸定一次；位图上屏后再调一次是「自愈」——
+     * 尺寸是解码时才学到的页（预热窗口外），bind 那一刻只能退回整屏占位，
+     * 图在整屏黑底里居中，页与页之间露出一大段黑幕（用户报的主症状）；
+     * 图一到就把 item 收到图高，黑幕当场消失，无需等任何刷新。
+     *
+     * 两个调用点必须用同一套口径（可用宽度/适宽判定/贴合开关），
+     * 抽成一个函数就是防止两处各写一遍最后写歪（PageSizing 的单测只钉得住纯逻辑那半）。
+     */
+    private fun applyItemHeight(holder: VH, l: PageLoader, shown: Int) {
+        val iv = holder.iv
         val pad = if (continuous()) longStripPadPx() else 0
         if (holder.itemView.paddingLeft != pad || holder.itemView.paddingRight != pad) {
             holder.itemView.setPadding(pad, 0, pad, 0)
@@ -299,15 +324,6 @@ class PageAdapter(
             lp.height = ViewGroup.LayoutParams.MATCH_PARENT
             iv.layoutParams = lp
         }
-
-        // 译文覆盖：放在尺寸计算**之后**，两种模式都安全（连续滚动靠 item 高度撑开）。
-        // 只换位图，fit/分片/缩放/手势全部沿用上面刚设好的那套逻辑。
-        if (shown == overridePage && overrideBmp != null) {
-            iv.bitmap = overrideBmp
-            return
-        }
-
-        loadInto(holder, position, l, shown, chPrefix, chPages)
     }
 
     /**
@@ -325,6 +341,35 @@ class PageAdapter(
         chPages: Int = -1,
     ) {
         val iv = holder.iv
+        // 重绑快路径：全清已在内存缓存时**同步上屏**。
+        // 背景：整章尺寸预热完成后宿主要刷新列表，改设置也会整表重绑 ——
+        // 走异步路径的话，bind 先把位图清掉、缓存命中的"解码"要等下一拍才回来，
+        // 可见页就闪一帧黑（滚动时看起来一闪一闪）。同步 set bitmap 只是
+        // LruCache 查找 + 重拟合，主线程安全。预览/全清的异步路径对缓存未命中照旧。
+        // C1 离线预增强用户不走这条：落盘结果可能比缓存里的全清更好，交给下面的完整路径。
+        if (Prefs.superResLevel(activity) == SuperRes.LEVEL_OFF) {
+            val cached = l.getIfCached(shown)
+            if (cached != null) {
+                holder.decodeJob?.cancel()
+                holder.loadToken.next()   // 本轮同步上屏；在途的旧解码结果一律作废
+                holder.error.visibility = View.GONE
+                iv.contentKey = "$superResNamespace#$chPrefix$shown"
+                iv.bitmap = cached
+                applyItemHeight(holder, l, shown)
+                // 预取/邻页预热仍异步：挂在本站位名下，重绑/回收时随之取消（F1 语义不变）
+                holder.decodeJob = activity.lifecycleScope.launch {
+                    launch(DECODE_DISPATCHER) {
+                        val span = prefetchSpan().coerceIn(1, 3)
+                        for (d in 1..span) {
+                            l.prefetch(shown + d)
+                            l.prefetch(shown - d)
+                        }
+                    }
+                    warmNextForEnhance(l, shown, iv, chPrefix, if (chPages > 0) chPages else pageCount)
+                }
+                return
+            }
+        }
         // F1：这一轮解码会作废该 VH 上一轮未完成的解码。
         // 快速滑动时同一个 VH 会被反复重绑（甚至同一 position 重绑），旧任务要么还没排上
         // （cancel 直接拦下，不占线程），要么已在解码（cancel 不会中断阻塞的 BitmapFactory，
@@ -343,7 +388,7 @@ class PageAdapter(
             } else null
             if (stored != null) {
                 val ob = withContext(DECODE_DISPATCHER) {
-                    runCatching { l.decodeStored(stored) }.getOrNull()
+                    runCatching { l.decodeStored(shown, stored) }.getOrNull()
                 }
                 if (iv.tag != position || !holder.loadToken.isCurrent(token)) return@launch
                 if (ob != null) {
@@ -351,6 +396,7 @@ class PageAdapter(
                     iv.contentKey = null        // 已是增强结果：不参与在线超分缓存
                     iv.enhanceSuppressed = true // 别再实时增强一次
                     iv.bitmap = ob
+                    applyItemHeight(holder, l, shown)   // 落盘图也可作为尺寸来源（自愈）
                     android.util.Log.i(
                         "SuperRes",
                         "离线预增强页: key=${l.comicKey} level=$lvl index=$shown"
@@ -377,6 +423,9 @@ class PageAdapter(
                 if (iv.tag == position && holder.loadToken.isCurrent(token) && pv != null) {
                     iv.contentKey = null      // 预览不参与超分缓存（见 onBindViewHolder 的说明）
                     iv.bitmap = pv
+                    // 自愈（黑幕修复）：尺寸可能是解码时才学到的 —— 预览一到就按真实
+                    // 高宽比把整屏占位收成图高，滚动途中黑幕当场消失，不等全清。
+                    applyItemHeight(holder, l, shown)
                 }
             }
             // 预览本身要花时间；回来时如果用户已经划走（本站位过期），
@@ -396,6 +445,9 @@ class PageAdapter(
             // B1：全清到位，才把这一页的内容 key 挂上（参与超分结果缓存）
             iv.contentKey = "$superResNamespace#$chPrefix$shown"
             iv.bitmap = bmp
+            // 自愈（黑幕修复）：bind 时尺寸还没读到、只能整屏占位的页，
+            // 全清一到（decode 已把真实尺寸登记进缓存）立即按图高收敛，页间黑幕消失。
+            applyItemHeight(holder, l, shown)
             // 顺带预取**内容**的相邻页（不是槽位的）：交换后槽位±1 可能是同屏另一页，
             // 看着"下一屏"其实还没解码。跨度覆盖到下一对的开头（默认 2），
             // 低内存设备由宿主收窄到 1（R8）。

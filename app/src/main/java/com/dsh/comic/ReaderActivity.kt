@@ -80,11 +80,22 @@ class ReaderActivity : AppCompatActivity() {
     private lateinit var btnFit: MaterialButton
     private lateinit var btnDir: MaterialButton
     private lateinit var btnMode: MaterialButton
-    private lateinit var btnDual: MaterialButton
-    private lateinit var btnSettings: MaterialButton
+    // ★ 2026-10-24：底栏「单页/双页」换成了「目录」（双页用得少且设置页可调）。
+    //   多章书才显示；点击弹章节目录（showChapterList）。
+    private lateinit var btnChapters: MaterialButton
+    // ★ 2026-10-24：「设置」从底栏文字按钮改为顶栏图标（竖屏窄屏底栏溢出），
+    //   控件类型随之从 MaterialButton 换成 ImageButton —— 声明不改就是
+    //   onCreate 即 ClassCastException、任何漫画都打不开（实测踩到）。
+    private lateinit var btnSettings: ImageButton
     private lateinit var btnAuto: MaterialButton
     private lateinit var btnBookmark: MaterialButton
-    private lateinit var btnTranslate: MaterialButton
+    // ★ 2026-10-24：「翻译本页」从底栏文字按钮改为顶栏图标（竖屏底栏溢出），
+    //   控件类型随之从 MaterialButton 换成 ImageButton —— 声明必须同步
+    //   （0.13.6 的 ClassCastException 教训，见 HANDOFF 坑 76 追记）。
+    private lateinit var btnTranslate: ImageButton
+
+    /** 顶栏标题（章名/书名）：跨章滚动时换新章名（见 onScrolled） */
+    private lateinit var titleView: TextView
     private lateinit var loading: View
 
     /** 整章翻译的协程；非 null 表示有任务在跑（防重复触发）。 */
@@ -210,13 +221,18 @@ class ReaderActivity : AppCompatActivity() {
         btnFit = findViewById(R.id.btn_fit)
         btnDir = findViewById(R.id.btn_dir)
         btnMode = findViewById(R.id.btn_mode)
-        btnDual = findViewById(R.id.btn_dual)
+        // ★ 2026-10-24：底栏「单页/双页」换成了「目录」（双页用得少且设置页可调，
+        //   目录是高频入口）。控件仍按 MaterialButton 声明 —— 类型没变，只换了 id。
+        btnChapters = findViewById(R.id.btn_chapters)
         btnSettings = findViewById(R.id.btn_settings)
         btnAuto = findViewById(R.id.btn_auto)
         btnBookmark = findViewById(R.id.btn_bookmark)
         loading = findViewById(R.id.loading)
 
-        findViewById<TextView>(R.id.title).text = intent.getStringExtra(EXTRA_TITLE) ?: ""
+        // 顶栏标题 = 打开时的章名（在线书）或书名（书架书）。跨章滚动时在滚动回调里
+        // 跟着换（见 onScrolled），不然滚到第 2 章顶栏还挂着第 1 章的名字。
+        titleView = findViewById(R.id.title)
+        titleView.text = intent.getStringExtra(EXTRA_TITLE) ?: ""
         findViewById<ImageButton>(R.id.btn_back).setOnClickListener { finish() }
 
         // P1-8：目录 + 位置（没有就从书架来的，过渡卡不出现）
@@ -288,6 +304,8 @@ class ReaderActivity : AppCompatActivity() {
                     // 边界 3：跨章不再重建 Activity，阅读时长少了"换章"这个天然结算点。
                     // 在这里补一次 —— 章切换时上一章那段就落盘，不会与下一章混计。
                     if (loc.chIndex != currentChapter) flushReading()
+                    // 顶栏标题跟着换到视口所在章（在线书跨章连续滚动的方向感）
+                    chList.getOrNull(loc.chIndex)?.let { titleView.text = it.title }
                     currentChapter = loc.chIndex
                     current = if (loc.pageIndex == ChapterWindow.HEADER) 0 else loc.pageIndex
                 } else {
@@ -367,14 +385,12 @@ class ReaderActivity : AppCompatActivity() {
             Prefs.setContinuous(this, continuous)
             applyMode()
         }
-        btnDual.setOnClickListener {
-            stopAutoScroll(null)
-            dualPage = !dualPage
-            Prefs.setDualPage(this, dualPage)
-            applyDual()
-        }
+        // 「目录」：多章书的一级入口（原「单页/双页」的位置）。单章书保持隐藏。
+        btnChapters.visibility = if (chList.size > 1) View.VISIBLE else View.GONE
+        btnChapters.setOnClickListener { showChapterList() }
         btnSettings.setOnClickListener {
-            ReaderSettings.show(this) { applyReaderSettings() }
+            // 设置项已全部迁到独立页面（原底部抽屉太挤）；改动在 onResume 里统一重新应用
+            startActivity(android.content.Intent(this, ReaderPrefsActivity::class.java))
         }
 
         applyDirection()
@@ -388,6 +404,13 @@ class ReaderActivity : AppCompatActivity() {
         applyReaderSettings()
         updateBarVisibility()
         startStatsTicker()
+
+        // 首次进阅读器：按习惯选一套预设（只弹一次，跳过/选择都记完成）。
+        // 选中即重读设置 + 明确反馈"配好了什么"——静默生效会让用户以为没点中。
+        ReaderOnboarding.maybeShow(this) { title ->
+            applyReaderSettings()
+            Feedback.ok(this, "已按「$title」配好阅读方式", bottomMarginDp = 70)
+        }
 
         openComic()
     }
@@ -493,6 +516,18 @@ class ReaderActivity : AppCompatActivity() {
                     Feedback.info(this@ReaderActivity, "识别为条漫：已切到连续滚动 + 适应宽度", 70)
                 }
                 adapter.notifyDataSetChanged()
+                // 黑幕修复①：整章尺寸预热。开书时的采样预热只覆盖前 5 页 + 续读页±2，
+                // 其余页在连续滚动下 item 高度只能退回"整屏占位"——图在整屏黑底里居中，
+                // 页与页之间露出的就是用户报的"大段黑幕"（页间贴合只对尺寸已知的页生效）。
+                // 这里把全章尺寸一次读完：每页只读文件头 64KB（ZIP/文件夹/PDF 都是毫秒级，
+                // RAR 退化为整页读，也在 IO 线程不卡 UI）；学到新尺寸才刷新，
+                // 而且重排发生在用户滚到之前 —— 位图上屏还有 PageAdapter 的"自愈"兜底。
+                if (pageCount > 0) {
+                    val learned = withContext(Dispatchers.IO) {
+                        runCatching { s.warmSizes(0 until pageCount) }.getOrDefault(0)
+                    }
+                    if (learned > 0) adapter.notifyDataSetChanged()
+                }
             }
         }
     }
@@ -698,14 +733,17 @@ class ReaderActivity : AppCompatActivity() {
             lowRam = UiKit.isLowRam(this),
         )
         val seg = ChapterWindow.Seg(idx, s.comic.key, s.pageCount)
+        val rangeStart: Int
         if (forward) {
             val old = w.totalSlots()
             w.append(seg)
             adapter.notifyItemRangeInserted(old, seg.slots)
+            rangeStart = old
         } else {
             // 前插：所有旧槽位整体后移，必须让列表补偿（否则画面跳走）
             val n = w.prepend(seg)
             adapter.notifyItemRangeInserted(0, n)
+            rangeStart = 0
         }
         chapterSessions[idx] = s
         chapterLoaders[idx] = l
@@ -715,6 +753,18 @@ class ReaderActivity : AppCompatActivity() {
             "attach ch=$idx pages=${s.pageCount} forward=$forward total=${w.totalSlots()}"
         )
         evictChapters()
+        // 黑幕修复③：新章尺寸整章预热。跨章滚动进来的页若尺寸未知，item 同样退回
+        // 整屏黑底占位，而新章没有任何既有预热路径覆盖（开书那轮只管当前章）。
+        // 预热完成只刷新**该章的槽位区间**：追加章在视口下方、前插章在视口上方，
+        // 都不在当前视口内，重排不会让画面跳。
+        lifecycleScope.launch {
+            runCatching { withContext(Dispatchers.IO) { s.warmSizes(0 until s.pageCount) } }
+            withContext(Dispatchers.Main) {
+                if (pageWindow?.contains(idx) == true) {
+                    adapter.notifyItemRangeChanged(rangeStart, seg.slots)
+                }
+            }
+        }
     }
 
     /** 关掉窗口里"用不到"的章（**只关 session，不删槽位**）。 */
@@ -1610,19 +1660,27 @@ class ReaderActivity : AppCompatActivity() {
     }
 
     /**
-     * 切到上一章/下一章。
-     *
-     * 已缓存 → 直接进；没缓存 → 先抓（同一个 [SourceEngine]，同源串行不变），抓完再进。
-     * 失败不把用户晾在卡上：给一句明确原因（源被删/规则失效/网络）。
+     * 切到上一章/下一章（章末过渡卡 / 音量键跳章用）。
      */
     private fun goChapter(forward: Boolean) {
         val nav = ChapterNav.nav(chList, chIndex)
-        val target = if (forward) nav.next else nav.prev
-        val targetIndex = if (forward) nav.index + 1 else nav.index - 1
-        if (target == null) {
-            Feedback.info(this, if (forward) "已经是最后一章了" else "已经是第一章了", 70)
-            return
+        if (forward && nav.next == null) {
+            Feedback.info(this, "已经是最后一章了", 70); return
         }
+        if (!forward && nav.prev == null) {
+            Feedback.info(this, "已经是第一章了", 70); return
+        }
+        goChapterAt(if (forward) nav.index + 1 else nav.index - 1)
+    }
+
+    /**
+     * 跳到目录里的**任意一章**（章节目录弹层用；[goChapter] 的前后跳也是走这里）。
+     *
+     * 已缓存 → 直接进；没缓存 → 先抓（同一个 [SourceEngine]，同源串行不变），抓完再进。
+     * 失败不把用户晾在原地：给一句明确原因（源被删/规则失效/网络）。
+     */
+    private fun goChapterAt(targetIndex: Int) {
+        val target = chList.getOrNull(targetIndex) ?: return
         val src = chSourceId?.let { id -> SourceStore.list(this).firstOrNull { it.id == id } }
         if (src == null) {
             Feedback.err(this, "找不到这个书源了（可能在设置里被删了）", 70)
@@ -1633,10 +1691,10 @@ class ReaderActivity : AppCompatActivity() {
             reopenChapter(cached, targetIndex)
             return
         }
-        // R7：带上目标章名——"正在抓取下一章"看不出抓的是哪一章，几十秒等待时格外重要
+        // R7：带上目标章名——"正在抓取"看不出抓的是哪一章，几十秒等待时格外重要
         val loader = Feedback.loading(
             this,
-            "正在抓取${if (forward) "下一" else "上一"}章：${ChapterNav.ellipsis(target.title, 10)}…"
+            "正在抓取：${ChapterNav.ellipsis(target.title, 12)}…"
         )
         lifecycleScope.launch {
             val r = runCatching {
@@ -1655,6 +1713,30 @@ class ReaderActivity : AppCompatActivity() {
             }
             reopenChapter(entry, targetIndex)
         }
+    }
+
+    /**
+     * 章节目录弹层（长按菜单 → 「章节目录」）。
+     *
+     * 为什么需要：跨章此前只有两条路 —— 章末过渡卡的上一/下一章、音量键顺跳，
+     * 想**回看 10 章前**只能一章章倒（在线书一章 = 一次重启实例），没有任何直达入口。
+     * 这里用单选列表：当前章带选中态，长目录直接滚到当前章附近。
+     */
+    private fun showChapterList() {
+        if (chList.isEmpty()) return
+        // 跨章连续滚动时以**视口所在章**为"当前"；还没滚起来时退回打开章
+        val cur = if (currentChapter in chList.indices) currentChapter else chIndex
+        val titles = chList.map { it.title }.toTypedArray()
+        val dlg = androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("章节目录（共 ${chList.size} 章）")
+            .setSingleChoiceItems(titles, cur.coerceAtLeast(0)) { d, which ->
+                d.dismiss()
+                if (which != cur) goChapterAt(which)
+            }
+            .setNegativeButton("关闭", null)
+            .show()
+        // 几百章的书，当前章可能不在首屏 —— 列表直接定位过去
+        dlg.listView.setSelection(cur.coerceAtLeast(0))
     }
 
     /**
@@ -1731,7 +1813,6 @@ class ReaderActivity : AppCompatActivity() {
             LinearLayoutManager(this)
         }
         vscroll.layoutManager = lm
-        btnDual.text = if (dualPage) "双页" else "单页"
         adapter.notifyDataSetChanged()
         if (continuous) vscroll.scrollToPosition(current)
     }
@@ -1748,7 +1829,6 @@ class ReaderActivity : AppCompatActivity() {
         slideBrightness = Prefs.slideBrightness(this)
 
         btnMode.text = if (continuous) "滚动" else "翻页"
-        btnDual.text = if (dualPage) "双页" else "单页"
         btnFit.text = fitLabels[Prefs.fitMode(this).coerceIn(0, fitLabels.size - 1)]
 
         applyDirection()
@@ -1940,6 +2020,7 @@ class ReaderActivity : AppCompatActivity() {
             items += "书签列表（${bookmarks.size}）" to { showPageBookmarks(key, total) }
             items += "保存这一页" to { saveCurrentPage() }
             items += "跳到第 N 页（共 $total 页）" to { askJumpToPage(total) }
+            // 章节目录已是底栏一级按钮（多章书），长按菜单不再重复挂入口
             items += "检查重复页" to { checkDuplicatePages() }
             // ★ 2026-10-20：整章翻译原来只藏在「长按翻译本页」里，而且是从**当前页**
             //   往后翻 —— 想翻整本得先手动回第 1 页，用户根本找不到（真机实测：
@@ -2266,6 +2347,8 @@ class ReaderActivity : AppCompatActivity() {
         super.onResume()
         // 回到前台开始计阅读时长（配合 onPause 结算，精确到秒）
         markReadingStart()
+        // 从设置页回来：页面里只落 Prefs，这里统一重新应用（未改动时零开销）
+        if (ReaderPrefsActivity.consumeDirty()) applyReaderSettings()
         val s = session ?: return
         if (ShelfMeta.isPrivate(this, s.comic.key) && !PrivateShelfLock.isUnlocked()) {
             // App 进入后台后会锁私密库；若用户回到了仍存活的私密阅读页，不继续露内容。
