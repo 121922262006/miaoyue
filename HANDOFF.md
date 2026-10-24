@@ -1390,6 +1390,26 @@ adb shell am start -a android.intent.action.VIEW \
 点遮罩/跳过也记完成，绝不二次打扰；② 设置主页顶部「一键预设」块（随时改习惯）。
 单测 `ReaderPresetsTest` 钉住每档的关键写入（预设是静默批量写，写错键没有任何
 报错路径，只能靠测）。
+**同日 0.13.15：书架五连（用户点单 A~E 全做）**：
+① **单本长按快捷菜单**（`showBookMenu`：继续阅读/置顶/改显示名/归入合集/标私密/
+刮削/多选；多选从"长按直达"降级为菜单项）；② **置顶**（`Meta.pinned` 随备份走，
+任何排序下压最前；判空谓词收拢成 `Meta.isMeaningful` —— 原来在 4 个写入口 +
+Codec 里各写一遍，加字段必漏）；③ **排序加两档**：「加入时间」（`Comic` 没有
+时间戳字段，扫描态拿不到 `addedAt` —— 数据源用 `shelf_seen.json` 首见时间，
+`refreshShelf` 里 `noteFirstSeen` 幂等记录）与「未读优先」（未读→进行中→已读，
+组内按最近阅读）；④ **手动空合集**（`shelf_collections.json` 声明层：
+`declareCollection`/`collections()` 合并派生∪声明、rename/delete 双层同步、
+`PrivateShelf.visibleCollections` 声明层恒可见；入口 = 合集行尾「＋」与管理页
+首项「新建」；⚠ 刻意不塞进 shelf_meta.json —— 那是"书→元数据"映射随备份走，
+空合集是设备本地组织工具）；⑤ **在线书新章提示**（合集行尾 chip
+「🌐 N 本有新章」：`OnlineBooks` 里 lastCount>cachedCount；书架↔OnlineBooks 的
+key 无法互映（文件态 vs 源态），所以做**摘要+列表**而不是逐书角标 —— 点开列
+书名+新章数，跳在线页续读）。
+测试：ShelfSortTest +3（加入时间/未读分组/置顶压制）、ShelfEnhancementsTest +8
+（声明合集 CRUD/合并/rename 双层、pinned 编解码往返+旧文件兼容、首见幂等）。
+⚠ 0.13.15 未装机验证：手机断开 adb、三台模拟器全在跑游戏（xsystem4×2 + Unity）。
+待设备可用时装机目视（长按菜单/＋合集/置顶排序/新章 chip）。
+
 **同日 0.13.14 真机验证（手机空闲窗口内完成，全程只操作喵阅自身界面）**：
 ✅ 已过 —— 阅读器正常打开；顶栏 返回+章名+翻译图标+设置齿轮；底栏 5 键
 （单章书目录正确隐藏）+ **页码恢复显示**（0.13.10 迁按钮的初衷达成，截图

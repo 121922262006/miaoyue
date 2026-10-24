@@ -32,14 +32,20 @@ object ShelfMetaCodec {
                 is String -> v.equals("true", ignoreCase = true)
                 else -> false
             }
+            val pinned = when (val v = m["pinned"]) {
+                is Boolean -> v
+                is String -> v.equals("true", ignoreCase = true)
+                else -> false
+            }
             val tags = (m["tags"] as? List<*>)
                 ?.mapNotNull { it?.toString()?.trim() }
                 ?.filter { it.isNotEmpty() }
                 ?.distinct()
                 ?: emptyList()
-            // 私密标记也是有效元数据（其他字段全空时也必须留住）。
-            if (col.isNotEmpty() || tags.isNotEmpty() || title.isNotEmpty() || author.isNotEmpty() || privateBook) {
-                out[key] = ShelfMeta.Meta(col, tags, title, author, privateBook)
+            // 私密/置顶标记也是有效元数据（其他字段全空时也必须留住）。
+            // ⚠ 有意义判空与 Meta.isMeaningful 保持一致（那边是权威）。
+            if (col.isNotEmpty() || tags.isNotEmpty() || title.isNotEmpty() || author.isNotEmpty() || privateBook || pinned) {
+                out[key] = ShelfMeta.Meta(col, tags, title, author, privateBook, pinned)
             }
         }
         return out
@@ -49,7 +55,7 @@ object ShelfMetaCodec {
         val books = JSONObject()
         for ((k, m) in map) {
             if (k.isEmpty()) continue
-            if (m.collection.isEmpty() && m.tags.isEmpty() && m.title.isEmpty() && m.author.isEmpty() && !m.privateBook) continue
+            if (!m.isMeaningful) continue
             books.put(
                 k,
                 JSONObject().apply {
@@ -58,6 +64,7 @@ object ShelfMetaCodec {
                     if (m.title.isNotEmpty()) put("title", m.title)
                     if (m.author.isNotEmpty()) put("author", m.author)
                     if (m.privateBook) put("privateBook", true)
+                    if (m.pinned) put("pinned", true)
                 }
             )
         }

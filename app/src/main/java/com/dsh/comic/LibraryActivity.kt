@@ -419,7 +419,7 @@ class LibraryActivity : AppCompatActivity() {
                 if (batchMode == MODE_COMIC) toggleComicSelect(c.key) else openReader(c)
             },
             onLongClick = { c ->
-                if (batchMode == MODE_COMIC) exitSelect() else enterComicSelect(c.key)
+                if (batchMode == MODE_COMIC) exitSelect() else showBookMenu(c)
             },
             selecting = { batchMode == MODE_COMIC },
             selectedKeys = { selectedComics },
@@ -674,6 +674,8 @@ class LibraryActivity : AppCompatActivity() {
     fun shelfTitles(): Set<String> = all.map { it.title }.toHashSet()
 
     fun refreshShelf() {
+        // 「加入时间」排序的数据源：第一次见到这个 key 就记一笔（换机后从现在起算）
+        runCatching { ShelfMeta.noteFirstSeen(this, all.map { it.key }) }
         rebuildCollectionRow()
         rebuildSearchChips()
         applyFilter()
@@ -1495,6 +1497,55 @@ class LibraryActivity : AppCompatActivity() {
             }
             row.addView(chip)
         }
+        // 行尾固定：「＋ 新建合集」（手动建空合集 / 不用先拿一本书归入）
+        row.addView(com.google.android.material.button.MaterialButton(
+            this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle
+        ).apply {
+            text = "＋"
+            textSize = 14f
+            minWidth = 0
+            minimumWidth = 0
+            setPadding(dp(14), 0, dp(14), 0)
+            layoutParams = LinearLayout.LayoutParams(
+                android.view.ViewGroup.LayoutParams.WRAP_CONTENT, dp(34)
+            ).apply { marginEnd = dp(8) }
+            setTextColor(androidx.core.content.ContextCompat.getColor(this@LibraryActivity, R.color.accent))
+            setOnClickListener { collections.createEmpty() }
+        })
+        // 「有更新」提示（在线书）：OnlineBooks 里 lastCount > cachedCount = 已知有新章没抓。
+        // 放合集行尾而不是通知 —— 通知一划就没，书架常驻可见。
+        runCatching {
+            val updated = OnlineBooks.list(this).filter { it.lastCount > it.cachedCount }
+            if (updated.isNotEmpty()) {
+                row.addView(com.google.android.material.button.MaterialButton(
+                    this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle
+                ).apply {
+                    text = "🌐 ${updated.size} 本有新章"
+                    textSize = 12f
+                    minWidth = 0
+                    minimumWidth = 0
+                    setPadding(dp(14), 0, dp(14), 0)
+                    layoutParams = LinearLayout.LayoutParams(
+                        android.view.ViewGroup.LayoutParams.WRAP_CONTENT, dp(34)
+                    )
+                    setTextColor(androidx.core.content.ContextCompat.getColor(this@LibraryActivity, R.color.accent))
+                    setOnClickListener { showUpdatedBooks(updated) }
+                })
+            }
+        }
+    }
+
+    /** 「N 本有新章」点开：书名 + 新章数列表；去「在线漫画」页打开对应书。 */
+    private fun showUpdatedBooks(items: List<OnlineBooks.Item>) {
+        val labels = items.map { "${it.title}（新 ${it.lastCount - it.cachedCount} 章）" }.toTypedArray()
+        android.app.AlertDialog.Builder(this)
+            .setTitle("有新章的在线书（${items.size} 本）")
+            .setItems(labels) { _, _ ->
+                Feedback.info(this, "去「在线漫画」页打开对应书即可续读新章", 78)
+                startActivity(android.content.Intent(this, OnlineActivity::class.java))
+            }
+            .setNegativeButton("关闭", null)
+            .show()
     }
 
     /**
@@ -1509,10 +1560,7 @@ class LibraryActivity : AppCompatActivity() {
         // 锁定态下「只含私密书」的合集名不出现（合集名常常就是书名缩写）
         val cols = PrivateShelf.visibleCollections(this)
         if (shelfCollection.isNotEmpty() && shelfCollection !in cols) shelfCollection = ""
-        if (cols.isEmpty()) {
-            scroll.visibility = View.GONE
-            return
-        }
+        // 「＋ 新建合集」常驻：空合集（手动建的）与派生合集共用这行，行永远可见
         scroll.visibility = View.VISIBLE
         row.removeAllViews()
         val names = listOf("") + cols
@@ -1549,6 +1597,55 @@ class LibraryActivity : AppCompatActivity() {
 
     /** 设置页入口：管理合集（重命名 / 解散） */
     fun manageCollections() = collections.manage()
+
+    /**
+     * 单本书的长按快捷菜单（2026-10-25）。
+     *
+     * 原来：长按 = 直接进多选 —— 想删一本/标私密/改名，得进多选再找顶部按钮，路径深。
+     * 现在：长按弹常用动作；「多选管理」降级为菜单里的一项（批量仍是它的主场）。
+     * 所有动作复用既有实现（ShelfMeta / CollectionController / ScrapeController）。
+     */
+    private fun showBookMenu(c: Comic) {
+        val meta = ShelfMeta.get(this, c.key)
+        val displayTitle = meta.title.ifEmpty { c.title }
+        val pinned = meta.pinned
+        val priv = meta.privateBook
+        val items = ArrayList<Pair<String, () -> Unit>>()
+        items += "继续阅读" to { openReader(c) }
+        items += (if (pinned) "取消置顶" else "置顶") to {
+            ShelfMeta.setPinned(this, c.key, !pinned)
+            Feedback.ok(this, if (!pinned) "已置顶「${ChapterNav.ellipsis(displayTitle, 12)}」" else "已取消置顶", 78)
+            applyFilter()
+        }
+        items += "重命名（只改显示名）" to {
+            val input = android.widget.EditText(this).apply { setText(displayTitle) }
+            val dlg = android.app.AlertDialog.Builder(this)
+                .setTitle("显示名")
+                .setView(input)
+                .setPositiveButton("保存") { _, _ ->
+                    ShelfMeta.setTitle(this, c.key, input.text.toString())
+                    Feedback.ok(this, "已改显示名", 78)
+                    refreshShelf()
+                }
+                .setNegativeButton("取消", null)
+                .create()
+            dlg.setOnShowListener { focusInput(input) }
+            dlg.show()
+        }
+        items += "归入合集" to { collections.assign(listOf(c.key)) }
+        items += (if (priv) "取消私密标记" else "标为私密") to {
+            ShelfMeta.setPrivate(this, listOf(c.key), !priv)
+            Feedback.ok(this, if (!priv) "已标为私密（需 PIN 解锁后可见）" else "已取消私密标记", 78)
+            refreshShelf()
+        }
+        items += "刮削补信息" to { scrapes.scrapeComics(listOf(c.key)) }
+        items += "多选管理" to { enterComicSelect(c.key) }
+        android.app.AlertDialog.Builder(this)
+            .setTitle(ChapterNav.ellipsis(displayTitle, 18))
+            .setItems(items.map { it.first }.toTypedArray()) { _, which -> items[which].second() }
+            .setNegativeButton("取消", null)
+            .show()
+    }
 
     /** 让对话框里的输入框一出现就聚焦并弹键盘 */
     private fun focusInput(input: android.widget.EditText) {
@@ -1753,9 +1850,10 @@ class LibraryActivity : AppCompatActivity() {
 
     /** 排序：给个弹窗选，别再用「点一下换一种」那种猜谜式交互 */
     private fun showSortDialog() {
-        val labels = arrayOf("名称 ↑", "名称 ↓", "最近阅读", "文件大小")
+        val labels = arrayOf("名称 ↑", "名称 ↓", "最近阅读", "文件大小", "加入时间", "未读优先")
         val modes = intArrayOf(
-            Prefs.SORT_NAME_ASC, Prefs.SORT_NAME_DESC, Prefs.SORT_RECENT, Prefs.SORT_SIZE
+            Prefs.SORT_NAME_ASC, Prefs.SORT_NAME_DESC, Prefs.SORT_RECENT, Prefs.SORT_SIZE,
+            Prefs.SORT_ADDED, Prefs.SORT_UNREAD
         )
         val cur = modes.indexOf(Prefs.sortMode(this)).coerceAtLeast(0)
         android.app.AlertDialog.Builder(this)
@@ -1812,6 +1910,10 @@ class LibraryActivity : AppCompatActivity() {
         val openedAt: (String) -> Long = { k ->
             openedAtCache.getOrPut(k) { Prefs.openedAt(this, k) }
         }
+        // 首见/置顶同样是逐 key 查询（ShelfMeta 有 mtime 缓存，这里再缓存一层引用）
+        val firstSeenMap = ShelfMeta.firstSeen(this)
+        val addedAt: (String) -> Long = { k -> firstSeenMap[k] ?: 0L }
+        val metaMap = ShelfMeta.all(this)
         val list = filtered.sortedWith(
             ShelfSort.comparator(
                 mode = sort,
@@ -1819,6 +1921,16 @@ class LibraryActivity : AppCompatActivity() {
                 size = { it.sizeBytes },
                 key = { it.key },
                 openedAt = openedAt,
+                addedAt = addedAt,
+                progress = { c ->
+                    val last = Prefs.lastPage(this, c.key)
+                    when {
+                        ReadProgress.isFinished(last, c.pageCount) -> 2
+                        last > 0 -> 1
+                        else -> 0
+                    }
+                },
+                pinned = { c -> metaMap[c.key]?.pinned == true },
             )
         )
         visibleList = list

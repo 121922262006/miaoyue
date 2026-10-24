@@ -37,6 +37,10 @@ object Prefs {
     const val SORT_NAME_DESC = 1
     const val SORT_RECENT = 2
     const val SORT_SIZE = 3
+    /** 加入时间（新→旧）：数据源是 ShelfMeta.firstSeen（首见时间） */
+    const val SORT_ADDED = 4
+    /** 未读优先：未读 → 进行中 → 已读，组内按最近阅读 */
+    const val SORT_UNREAD = 5
 
     private fun sp(c: Context) = c.getSharedPreferences(NAME, Context.MODE_PRIVATE)
 

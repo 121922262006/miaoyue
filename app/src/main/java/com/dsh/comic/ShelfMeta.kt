@@ -41,7 +41,19 @@ object ShelfMeta {
         val author: String = "",
         /** 私密库标记：书架默认隐藏，需用户设定的 PIN 解锁后才显示。不是文件加密。 */
         val privateBook: Boolean = false,
-    )
+        /** 置顶（2026-10-25）：任何排序下都排在最前。用户意图，随备份走。 */
+        val pinned: Boolean = false,
+    ) {
+        /**
+         * 这条元数据值不值得占一条存储。⚠ 这个判空原来在 [put]/[assign]/[setTags]/
+         * [setPrivate] 里各写了一遍 —— 加 [pinned] 字段时必须全部同步，
+         * 所以收拢成这一个属性，调用方一律用它（Codec 因容错职责仍自持一份，
+         * 两边字段清单要保持一致）。
+         */
+        val isMeaningful: Boolean
+            get() = collection.isNotEmpty() || tags.isNotEmpty() || title.isNotEmpty() ||
+                author.isNotEmpty() || privateBook || pinned
+    }
 
     private fun file(ctx: Context) = File(ctx.filesDir, FILE)
 
@@ -97,7 +109,7 @@ object ShelfMeta {
     fun put(ctx: Context, key: String, meta: Meta) {
         if (key.isEmpty()) return
         val map = LinkedHashMap(all(ctx))
-        if (meta.collection.isEmpty() && meta.tags.isEmpty() && meta.title.isEmpty() && meta.author.isEmpty() && !meta.privateBook) map.remove(key)
+        if (!meta.isMeaningful) map.remove(key)
         else map[key] = meta
         save(ctx, map)
     }
@@ -129,7 +141,7 @@ object ShelfMeta {
         for (k in keys) {
             val old = map[k] ?: Meta()
             val next = old.copy(collection = collection)
-            if (next.collection.isEmpty() && next.tags.isEmpty() && next.title.isEmpty() && next.author.isEmpty() && !next.privateBook) map.remove(k) else map[k] = next
+            if (!next.isMeaningful) map.remove(k) else map[k] = next
         }
         save(ctx, map)
     }
@@ -139,7 +151,7 @@ object ShelfMeta {
         val map = LinkedHashMap(all(ctx))
         val old = map[key] ?: Meta()
         val next = old.copy(tags = tags.map { it.trim() }.filter { it.isNotEmpty() }.distinct())
-        if (next.collection.isEmpty() && next.tags.isEmpty() && next.title.isEmpty() && next.author.isEmpty() && !next.privateBook) map.remove(key) else map[key] = next
+        if (!next.isMeaningful) map.remove(key) else map[key] = next
         save(ctx, map)
     }
 
@@ -152,7 +164,7 @@ object ShelfMeta {
             if (key.isEmpty()) continue
             val old = map[key] ?: Meta()
             val next = old.copy(privateBook = privateBook)
-            if (next.collection.isEmpty() && next.tags.isEmpty() && next.title.isEmpty() && next.author.isEmpty() && !next.privateBook) {
+            if (!next.isMeaningful) {
                 map.remove(key)
             } else {
                 map[key] = next
@@ -166,16 +178,17 @@ object ShelfMeta {
 
     fun isPrivate(ctx: Context, key: String): Boolean = get(ctx, key).privateBook
 
-    /** 现有合集名（去重 + 自然序）。 */
+    /** 现有合集名（去重 + 自然序）。有书派生 ∪ 手动声明的空合集（2026-10-25）。 */
     fun collections(ctx: Context): List<String> =
-        all(ctx).values.map { it.collection }.filter { it.isNotEmpty() }.distinct()
+        (all(ctx).values.map { it.collection }.filter { it.isNotEmpty() } + declaredCollections(ctx))
+            .distinct()
             .sortedWith { a, b -> NaturalOrder.compare(a, b) }
 
     /** 合集里的书（`Comic.key` 集合）。 */
     fun keysIn(ctx: Context, collection: String): Set<String> =
         all(ctx).filterValues { it.collection == collection }.keys
 
-    /** 重命名合集（空/同名直接忽略）。 */
+    /** 重命名合集（空/同名直接忽略）。书上的引用与手动声明层一起改。 */
     @Synchronized
     fun renameCollection(ctx: Context, from: String, to: String) {
         val name = to.trim()
@@ -183,16 +196,123 @@ object ShelfMeta {
         val map = LinkedHashMap(all(ctx))
         for ((k, m) in map) if (m.collection == from) map[k] = m.copy(collection = name)
         save(ctx, map)
+        // 声明层跟着换名：空合集重命名后才不会"改完就消失"
+        if (declaredCollections(ctx).contains(from)) {
+            undeclareCollection(ctx, from)
+            declareCollection(ctx, name)
+        }
     }
 
-    /** 解散合集（书本身不动，只是不再分组）。 */
+    /** 解散合集（书本身不动，只是不再分组）。声明层一并撤掉。 */
     @Synchronized
     fun deleteCollection(ctx: Context, name: String) {
         if (name.isEmpty()) return
         assign(ctx, keysIn(ctx, name), NO_COLLECTION)
+        undeclareCollection(ctx, name)
     }
 
     /** 全库标签（去重 + 自然序），用于搜索提示。 */
     fun tags(ctx: Context): List<String> =
         all(ctx).values.flatMap { it.tags }.distinct().sortedWith { a, b -> NaturalOrder.compare(a, b) }
+
+    // ================= 2026-10-25：置顶 / 显示名 / 声明式合集 / 首见时间 =================
+
+    /** 置顶/取消置顶（排序时最优先，见 [ShelfSort]）。 */
+    @Synchronized
+    fun setPinned(ctx: Context, key: String, pinned: Boolean) {
+        if (key.isEmpty()) return
+        val map = LinkedHashMap(all(ctx))
+        val next = (map[key] ?: Meta()).copy(pinned = pinned)
+        if (!next.isMeaningful) map.remove(key) else map[key] = next
+        save(ctx, map)
+    }
+
+    fun isPinned(ctx: Context, key: String): Boolean = get(ctx, key).pinned
+
+    /** 设置显示标题（长按菜单「重命名」用；空串 = 恢复文件名）。 */
+    @Synchronized
+    fun setTitle(ctx: Context, key: String, title: String) {
+        if (key.isEmpty()) return
+        val map = LinkedHashMap(all(ctx))
+        val next = (map[key] ?: Meta()).copy(title = title.trim())
+        if (!next.isMeaningful) map.remove(key) else map[key] = next
+        save(ctx, map)
+    }
+
+    // ---- 声明式（可为空的）合集：用户手动建，不依赖任何书已归入 ----
+    // 存单独文件 shelf_collections.json（JSONArray<string>）：
+    // shelf_meta.json 是"书 → 元数据"映射且随备份走，塞一个无主列表进去
+    // 会污染备份格式；空合集是设备本地组织工具，单独放最干净。
+
+    private fun collectionsFile(ctx: Context) = File(ctx.filesDir, "shelf_collections.json")
+
+    /** 用户手动声明的合集名（可能一本都没有）。 */
+    fun declaredCollections(ctx: Context): List<String> {
+        val f = collectionsFile(ctx)
+        if (!f.exists()) return emptyList()
+        val arr = runCatching {
+            com.dsh.comic.source.Json.decode(f.readText()) as? List<*>
+        }.getOrNull() ?: return emptyList()
+        return arr.mapNotNull { it?.toString()?.trim() }.filter { it.isNotEmpty() }.distinct()
+    }
+
+    @Synchronized
+    fun declareCollection(ctx: Context, name: String): Boolean {
+        val n = name.trim()
+        if (n.isEmpty()) return false
+        val cur = declaredCollections(ctx).toMutableSet()
+        val added = cur.add(n)
+        if (!added) return false
+        runCatching { AtomicWrite.write(collectionsFile(ctx), org.json.JSONArray(cur).toString()) }
+        return true
+    }
+
+    @Synchronized
+    private fun undeclareCollection(ctx: Context, name: String) {
+        val cur = declaredCollections(ctx).toMutableSet()
+        if (cur.remove(name)) {
+            runCatching { AtomicWrite.write(collectionsFile(ctx), org.json.JSONArray(cur).toString()) }
+        }
+    }
+
+    // ---- 首见时间（「加入时间」排序的数据源）----
+    // Comic 没有时间戳字段（扫描态拿不到 addedAt），所以第一次在书架上见到
+    // 某个 key 时记一笔。设备本地辅助数据（换机后从现在重新起算），不进备份，
+    // 也不塞进 shelf_meta.json（否则每本书都得占一条元数据，纯为排序膨胀存储）。
+
+    private fun seenFile(ctx: Context) = File(ctx.filesDir, "shelf_seen.json")
+
+    fun firstSeen(ctx: Context): Map<String, Long> {
+        val f = seenFile(ctx)
+        if (!f.exists()) return emptyMap()
+        val root = runCatching {
+            com.dsh.comic.source.Json.decode(f.readText()) as? Map<*, *>
+        }.getOrNull() ?: return emptyMap()
+        val out = HashMap<String, Long>()
+        for ((k, v) in root) {
+            val key = k?.toString() ?: continue
+            val ts = (v as? Number)?.toLong() ?: continue
+            if (key.isNotEmpty() && ts > 0) out[key] = ts
+        }
+        return out
+    }
+
+    /** 给首次见到的 key 记时间戳；返回这次新记了几个（0 = 全都见过）。 */
+    @Synchronized
+    fun noteFirstSeen(ctx: Context, keys: Collection<String>): Int {
+        val known = firstSeen(ctx).toMutableMap()
+        var added = 0
+        val now = System.currentTimeMillis()
+        for (k in keys) {
+            if (k.isEmpty() || known.containsKey(k)) continue
+            known[k] = now
+            added++
+        }
+        if (added > 0) {
+            val obj = org.json.JSONObject()
+            for ((k, ts) in known) obj.put(k, ts)
+            runCatching { AtomicWrite.write(seenFile(ctx), obj.toString()) }
+        }
+        return added
+    }
 }

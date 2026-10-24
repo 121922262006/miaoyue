@@ -79,7 +79,9 @@ object PrivateShelf {
      */
     fun visibleCollections(ctx: Context): List<String> =
         ShelfMeta.collections(ctx).filter { name ->
-            ShelfMeta.keysIn(ctx, name).any { !isHidden(ctx, it) }
+            // 声明式合集（可能一本都没有）始终显示；派生合集只要有任一非私密书就显示
+            ShelfMeta.declaredCollections(ctx).contains(name) ||
+                ShelfMeta.keysIn(ctx, name).any { !isHidden(ctx, it) }
         }
 
     /** 合集里可见书的数量（"管理合集"对话框那个「（N 本）」）。 */

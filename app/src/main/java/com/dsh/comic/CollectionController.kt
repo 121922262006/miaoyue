@@ -32,6 +32,35 @@ class CollectionController(
         fun focusInput(input: EditText)
     }
 
+    /**
+     * 手动新建**空合集**（2026-10-25）：用户"先把分类建好，再慢慢往里放书"。
+     * 原来合集只能从"把书归入"这个动作里派生 —— 没有书就没有合集，先规划分类不可能。
+     */
+    fun createEmpty() {
+        val input = EditText(ctx).apply { hint = "合集名" }
+        val dlg = AlertDialog.Builder(ctx)
+            .setTitle("新建合集")
+            .setMessage("可先建空的，之后长按书 → 归入合集。")
+            .setView(input)
+            .setPositiveButton("创建") { _, _ ->
+                val name = input.text.toString().trim()
+                when {
+                    name.isEmpty() -> Feedback.warn(ctx, "合集名不能为空", 20)
+                    ShelfMeta.collections(ctx).contains(name) ->
+                        Feedback.warn(ctx, "已有同名合集", 20)
+                    ShelfMeta.declareCollection(ctx, name) -> {
+                        Feedback.ok(ctx, "已创建空合集「$name」", 20)
+                        host.collectionsChanged()
+                    }
+                    else -> Feedback.err(ctx, "创建失败", 20)
+                }
+            }
+            .setNegativeButton("取消", null)
+            .create()
+        dlg.setOnShowListener { host.focusInput(input) }
+        dlg.show()
+    }
+
     /** 把选中的书归入合集（1 本或多本都走这里） */
     fun assign(keys: Collection<String>) {
         if (keys.isEmpty()) return
@@ -84,13 +113,19 @@ class CollectionController(
     fun manage() {
         val cols = PrivateShelf.visibleCollections(ctx)
         if (cols.isEmpty()) {
-            Feedback.info(ctx, "还没有合集：长按书 → 合集，或在多选里点「合集」", 26)
+            createEmpty()
             return
         }
+        // 第一项固定为「新建」：管理页里顺手建，不用回书架找「＋」
+        val labels = (listOf("＋ 新建合集…") + cols).toTypedArray()
         AlertDialog.Builder(ctx)
             .setTitle("管理合集")
-            .setItems(cols.toTypedArray()) { _, which ->
-                val name = cols[which]
+            .setItems(labels) { _, which ->
+                if (which == 0) {
+                    createEmpty()
+                    return@setItems
+                }
+                val name = cols[which - 1]
                 val n = PrivateShelf.visibleCountIn(ctx, name)
                 AlertDialog.Builder(ctx)
                     .setTitle("$name（$n 本）")
