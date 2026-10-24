@@ -324,8 +324,8 @@ object ReaderSettings {
         OrientationLock.label(OrientationLock.LANDSCAPE),
     )
 
-    /** 夜间调光：只压 App 画面，不动系统亮度。 */
-    private val DIMS = arrayOf("关", "20%", "35%", "50%", "65%", "80%")
+    /** 夜间调光：只压 App 画面，不动系统亮度。internal：阅读器的调节浮层要按档数建滑杆。 */
+    internal val DIMS = arrayOf("关", "20%", "35%", "50%", "65%", "80%")
 
     fun dimLabel(ctx: Activity) = DIMS.getOrElse(Prefs.dimLevel(ctx)) { DIMS[0] }
 

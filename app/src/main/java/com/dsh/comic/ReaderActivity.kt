@@ -337,22 +337,9 @@ class ReaderActivity : AppCompatActivity() {
         })
 
         btnAuto.setOnClickListener { toggleAutoScroll() }
-        // 长按「自动」= 循环调滚动速度：条漫躺着看时最常调的就是速度，
-        // 原来要 进设置 → 屏幕与系统/分类里找，路径太深。若正在滚，就地换速生效。
-        btnAuto.setOnLongClickListener {
-            val next = (Prefs.autoScrollLevel(this) + 1) % AutoScroll.LABELS.size
-            Prefs.setAutoScrollLevel(this, next)
-            if (autoScrollOn) {
-                // 正在滚：不用停起，下一拍 tick 直接用新速度
-                lastTickMs = 0L
-            }
-            Feedback.info(
-                this,
-                "自动滚动速度：${AutoScroll.labelOf(next)}（长按继续调）",
-                bottomMarginDp = 62,
-            )
-            true
-        }
+        // 长按「自动」= 打开「阅读调节」浮层（滚动速度 + 夜间调光两个滑杆）：
+        // 条漫躺着看时最常调的就是这两项，原来一个要进设置翻两层、一个只有档位循环。
+        btnAuto.setOnLongClickListener { showTunePanel(); true }
         // 书签快捷按钮：一键加/取消本页书签（原来只能长按页面，太隐蔽）
         btnBookmark.setOnClickListener { toggleCurrentBookmark() }
         // 生肉翻译：认这一页的日文并给译文对照。
@@ -902,6 +889,71 @@ class ReaderActivity : AppCompatActivity() {
         vscroll.removeCallbacks(autoScrollTick)
         btnAuto.text = "自动"
         if (reason != null) Feedback.info(this, "自动滚动已停止：$reason", 50)
+    }
+
+    /**
+     * 「阅读调节」浮层（长按底栏「自动」）：**自动滚动速度 + 夜间调光**两个滑杆，
+     * 拖动即时生效（不用点确定）。
+     *
+     * 为什么是这两项：条漫躺着看时最高频的微调就是"滚快点/慢点"和"压暗一点"，
+     * 原来一个藏在设置里翻两层、一个只有档位循环（0.13.13 的长按循环已被此浮层取代）。
+     * 滑杆按档位离散取值 —— 档位语义（很慢…很快 / 20%…80%）比连续百分比好选。
+     */
+    private fun showTunePanel() {
+        val ctx = this
+        val col = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(UiKit.dp(ctx, 22), UiKit.dp(ctx, 4), UiKit.dp(ctx, 22), UiKit.dp(ctx, 4))
+        }
+
+        fun slider(title: String, labels: Array<String>, level: Int, onPick: (Int) -> Unit): LinearLayout {
+            val wrap = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+            wrap.addView(LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                addView(TextView(ctx).apply {
+                    text = title
+                    setTextColor(UiKit.cTitle(ctx))
+                    textSize = 15f
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                })
+                addView(TextView(ctx).apply {
+                    text = labels.getOrElse(level) { labels.first() }
+                    setTextColor(UiKit.cValue(ctx))
+                    textSize = 14f
+                    tag = "value"
+                })
+            })
+            val sb = android.widget.SeekBar(ctx).apply {
+                max = labels.size - 1
+                progress = level.coerceIn(0, labels.size - 1)
+            }
+            sb.setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(s: android.widget.SeekBar?, v: Int, fromUser: Boolean) {
+                    (wrap.findViewWithTag<TextView>("value"))?.text = labels.getOrElse(v) { labels.first() }
+                    if (fromUser) onPick(v)
+                }
+                override fun onStartTrackingTouch(s: android.widget.SeekBar?) {}
+                override fun onStopTrackingTouch(s: android.widget.SeekBar?) {}
+            })
+            wrap.addView(sb)
+            return wrap
+        }
+
+        col.addView(slider("自动滚动速度", AutoScroll.LABELS, Prefs.autoScrollLevel(ctx)) { v ->
+            Prefs.setAutoScrollLevel(ctx, v)
+            // 正在滚：不用停起，下一拍 tick 直接用新速度
+            if (autoScrollOn) lastTickMs = 0L
+        })
+        col.addView(slider("夜间调光（只压本 App 画面）", ReaderSettings.DIMS, Prefs.dimLevel(ctx)) { v ->
+            Prefs.setDimLevel(ctx, v)
+            applyDim()   // 即时生效：拖到哪压到哪
+        })
+
+        androidx.appcompat.app.AlertDialog.Builder(ctx)
+            .setTitle("阅读调节")
+            .setView(col)
+            .setPositiveButton("完成", null)
+            .show()
     }
 
     /**
@@ -1736,35 +1788,104 @@ class ReaderActivity : AppCompatActivity() {
      *
      * 为什么需要：跨章此前只有两条路 —— 章末过渡卡的上一/下一章、音量键顺跳，
      * 想**回看 10 章前**只能一章章倒（在线书一章 = 一次重启实例），没有任何直达入口。
-     * 这里用单选列表：当前章带选中态，长目录直接滚到当前章附近；
-     * **已缓存的章带 ✓ 前缀** —— 离线/省流量场景一眼看出哪些章不用抓。
+     * 列表单选、当前章选中态、长目录直接滚到当前章附近；**已缓存章带 ✓ 前缀**，
+     * 还可按 全部/已缓存/未缓存 筛选（离线挑章、省流量补章一眼可辨）。
+     * 本地书/找不到书源时没有缓存概念 —— 隐藏筛选条、全部按原样列出。
      */
     private fun showChapterList() {
         if (chList.isEmpty()) return
+        val ctx = this
         // 跨章连续滚动时以**视口所在章**为"当前"；还没滚起来时退回打开章
         val cur = if (currentChapter in chList.indices) currentChapter else chIndex
-        // 缓存判定（与 goChapterAt 同一套口径：originOf 匹配）。ComicCache.list
-        // 在 goChapterAt 里也是主线程调的，保持一致；找不到书源（本地书）就全不标。
+        // 缓存判定（与 goChapterAt 同一套口径：originOf 匹配）
         val src = chSourceId?.let { id -> SourceStore.list(this).firstOrNull { it.id == id } }
         val cachedOrigins: Set<String>? = src?.let {
-            runCatching {
-                ComicCache.list(this).map { e -> e.originUri }.toHashSet()
-            }.getOrNull()
+            runCatching { ComicCache.list(this).map { e -> e.originUri }.toHashSet() }.getOrNull()
         }
-        val titles = chList.mapIndexed { i, ch ->
-            val origin = src?.let { SourceEngine.originOf(it, ch.url) }
-            (if (origin != null && cachedOrigins?.contains(origin) == true) "✓ " else "") + ch.title
-        }.toTypedArray()
-        val dlg = androidx.appcompat.app.AlertDialog.Builder(this)
-            .setTitle("章节目录（共 ${chList.size} 章 · ✓ 已缓存）")
-            .setSingleChoiceItems(titles, cur.coerceAtLeast(0)) { d, which ->
-                d.dismiss()
-                if (which != cur) goChapterAt(which)
+        fun isCached(i: Int): Boolean {
+            val s = src ?: return false
+            return cachedOrigins?.contains(SourceEngine.originOf(s, chList[i].url)) == true
+        }
+
+        val root = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+        val list = android.widget.ListView(ctx).apply { choiceMode = android.widget.ListView.CHOICE_MODE_SINGLE }
+        var filter = 0   // 0=全部 1=已缓存 2=未缓存
+        val filterButtons = arrayOfNulls<TextView>(3)
+
+        // 可见章号（筛选后列表下标 → 章号的映射就是它）
+        fun visibleChapters(): List<Int> = chList.indices.filter { i ->
+            val c = src != null && isCached(i)
+            filter == 0 || (filter == 1 && c) || (filter == 2 && !c)
+        }
+
+        fun render() {
+            val vis = visibleChapters()
+            list.adapter = android.widget.ArrayAdapter(
+                ctx,
+                android.R.layout.simple_list_item_single_choice,
+                vis.map { i -> (if (src != null && isCached(i)) "✓ " else "") + chList[i].title },
+            )
+            val sel = vis.indexOf(cur)
+            if (sel >= 0) {
+                list.setItemChecked(sel, true)
+                list.setSelection(sel)
             }
+            // 筛选按钮的高亮：选中的用强调色，未选中灰
+            filterButtons.forEach { btn ->
+                btn ?: return@forEach
+                val active = (btn.tag as Int) == filter
+                btn.setTextColor(
+                    androidx.core.content.ContextCompat.getColor(
+                        ctx, if (active) R.color.accent else R.color.text_value
+                    )
+                )
+                btn.paint.isFakeBoldText = active
+            }
+        }
+
+        // 筛选条（仅在线书：本地书 src=null 时没有"缓存"概念，直接不显示）
+        if (src != null) {
+            val cachedCount = chList.indices.count { isCached(it) }
+            val row = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(UiKit.dp(ctx, 18), UiKit.dp(ctx, 6), UiKit.dp(ctx, 18), 0)
+            }
+            val labels = arrayOf("全部 ${chList.size}", "已缓存 $cachedCount", "未缓存 ${chList.size - cachedCount}")
+            labels.forEachIndexed { idx, label ->
+                row.addView(TextView(ctx).apply {
+                    text = label
+                    textSize = 13f
+                    isClickable = true
+                    val tvv = android.util.TypedValue()
+                    ctx.theme.resolveAttribute(android.R.attr.selectableItemBackground, tvv, true)
+                    background = androidx.core.content.ContextCompat.getDrawable(ctx, tvv.resourceId)
+                    setPadding(UiKit.dp(ctx, 12), UiKit.dp(ctx, 6), UiKit.dp(ctx, 12), UiKit.dp(ctx, 6))
+                    setOnClickListener {
+                        filter = idx
+                        render()
+                    }
+                    filterButtons[idx] = this
+                    tag = idx
+                })
+            }
+            root.addView(row)
+        }
+        root.addView(list, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ))
+
+        val dlg = androidx.appcompat.app.AlertDialog.Builder(ctx)
+            .setTitle("章节目录（共 ${chList.size} 章 · ✓ 已缓存）")
+            .setView(root)
             .setNegativeButton("关闭", null)
             .show()
-        // 几百章的书，当前章可能不在首屏 —— 列表直接定位过去
-        dlg.listView.setSelection(cur.coerceAtLeast(0))
+        list.setOnItemClickListener { _, _, position, _ ->
+            // 筛选后 position 是"可见列表"的下标，要换回章号
+            val chapter = visibleChapters().getOrNull(position) ?: return@setOnItemClickListener
+            dlg.dismiss()
+            if (chapter != cur) goChapterAt(chapter)
+        }
+        render()
     }
 
     /**
