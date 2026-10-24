@@ -339,8 +339,34 @@ class PageAdapter(
         shown: Int,
         chPrefix: String = "",
         chPages: Int = -1,
+        forceStatic: Boolean = false,
     ) {
         val iv = holder.iv
+        // 动画 WebP：专用显示路径 —— 位图管线（超分/裁边/预览/切段）只认静态位图，
+        // 动画页直接解码 AnimatedImageDrawable 交给 ZoomImageView 播放。
+        if (!forceStatic && l.isAnimatedPage(shown)) {
+            holder.decodeJob?.cancel()
+            val token = holder.loadToken.next()
+            val job = activity.lifecycleScope.launch {
+                val d = withContext(DECODE_DISPATCHER) {
+                    runCatching { l.decodeAnimated(shown) }.getOrNull()
+                }
+                if (iv.tag != position || !holder.loadToken.isCurrent(token)) return@launch
+                if (d == null) {
+                    // API < 28 / 解码失败：退回静态路径（第一帧，即旧行为）
+                    loadInto(holder, position, l, shown, chPrefix, chPages, forceStatic = true)
+                    return@launch
+                }
+                holder.error.visibility = View.GONE
+                iv.bitmap = null
+                iv.contentKey = null
+                iv.enhanceSuppressed = true
+                iv.animated = d
+                applyItemHeight(holder, l, shown)
+            }
+            holder.decodeJob = job
+            return
+        }
         // 重绑快路径：全清已在内存缓存时**同步上屏**。
         // 背景：整章尺寸预热完成后宿主要刷新列表，改设置也会整表重绑 ——
         // 走异步路径的话，bind 先把位图清掉、缓存命中的"解码"要等下一拍才回来，
@@ -523,6 +549,7 @@ class PageAdapter(
         holder.loadToken.next()   // 递代：即使有在途结果回来，也判为过期
         holder.iv.contentKey = null   // B1：这一槽位不再代表任何页
         holder.iv.bitmap = null
+        holder.iv.animated = null     // 动画页：停掉播放（ZoomImageView 的 setter 会 stop）
         holder.error.visibility = View.GONE
         holder.error.setOnClickListener(null)
     }

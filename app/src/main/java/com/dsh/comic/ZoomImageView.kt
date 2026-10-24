@@ -30,9 +30,23 @@ class ZoomImageView @JvmOverloads constructor(
     var bitmap: Bitmap? = null
         set(value) {
             field = value
+            if (value != null) animated = null   // 静态图到位：动画页让位（复用错位防护）
             autoWide = false
             invalidateEnhanced()
             recomputeAutoWide()
+            resetToFit()
+        }
+
+    /**
+     * 动画页（动画 WebP 等，2026-10-25）：非空时 onDraw 走 Drawable 播放路径，
+     * 几何仍走 resetToFit 的同一套矩阵（尺寸取 Drawable 的内在尺寸）。
+     * 位图管线的增强（超分/裁边）与宽页拆分对动画不适用 —— 适配即全部。
+     */
+    var animated: android.graphics.drawable.AnimatedImageDrawable? = null
+        set(value) {
+            field?.stop()   // 换页/回收时停掉旧动画，别让它空转耗电
+            field = value
+            recomputeAutoWide()   // bitmap 为空 → autoWide 恒 false（动画页不拆分）
             resetToFit()
         }
 
@@ -659,27 +673,33 @@ class ZoomImageView @JvmOverloads constructor(
      * 增强图是**独立于原图**的一份位图，不还就是纯泄漏。
      */
     override fun onDetachedFromWindow() {
+        animated?.stop()   // 离屏停动画，别让不可见的页空转耗电
         invalidateEnhanced()
         super.onDetachedFromWindow()
     }
 
     fun resetToFit() {
-        val bmp = bitmap ?: return
+        val bmp = bitmap
+        val anim = animated
+        if (bmp == null && anim == null) return
         if (width == 0 || height == 0) return
+        // 动画页：尺寸取 Drawable 的内在尺寸（几何与静态页同一套矩阵数学）
+        val srcW = anim?.intrinsicWidth ?: bmp!!.width
+        val srcH = anim?.intrinsicHeight ?: bmp!!.height
 
         // 切段：纵切按高分段；宽页拆分按宽分半（同一套绘制逻辑，只是换轴）
-        val segH = if (!autoWide && sliceCount > 1) bmp.height.toFloat() / sliceCount else bmp.height.toFloat()
-        val segW = if (autoWide) bmp.width.toFloat() / WIDE_SEGMENTS else bmp.width.toFloat()
+        val segH = if (!autoWide && sliceCount > 1) srcH.toFloat() / sliceCount else srcH.toFloat()
+        val segW = if (autoWide) srcW.toFloat() / WIDE_SEGMENTS else srcW.toFloat()
         val sx = width.toFloat() / segW
         val sy = height.toFloat() / segH
         val s = when (fitMode) {
             // P1-10：宽页在整页适配下自动放大到「高度撑满」（横向溢出，靠拖动看两半）。
-            // 已拆分（autoWide）/已纵切（sliceCount>1）时以段适配为准，不再放大。
+            // 已拆分（autoWide）/已纵切（sliceCount>1）/动画页 时以段适配为准，不再放大。
             FitMode.FIT_SCREEN -> {
-                val autoWideZoom = autoZoomWide && !autoWide && sliceCount <= 1 &&
-                    WideZoom.shouldAutoZoom(bmp.width, bmp.height, true)
+                val autoWideZoom = autoZoomWide && !autoWide && sliceCount <= 1 && anim == null &&
+                    WideZoom.shouldAutoZoom(srcW, srcH, true)
                 if (autoWideZoom) {
-                    WideZoom.targetScale(width, height, bmp.width, bmp.height).coerceAtMost(maxScale)
+                    WideZoom.targetScale(width, height, srcW, srcH).coerceAtMost(maxScale)
                 } else {
                     min(sx, sy)
                 }
@@ -706,7 +726,7 @@ class ZoomImageView @JvmOverloads constructor(
         } else {
             // P1-10：横向溢出（适高 / 宽图自动放大）时对齐阅读起点边缘；
             // 不溢出时 startLeft 退化为居中，与原行为一致。
-            WideZoom.startLeft(width.toFloat(), bmp.width * s, zoomStartAtEdge, startAtRight)
+            WideZoom.startLeft(width.toFloat(), srcW * s, zoomStartAtEdge, startAtRight)
         }
         val dy = (height - segTop) / 2f - (if (autoWide) 0f else sliceIndex * segTop)
         fitMatrix.postTranslate(dx, dy)
@@ -822,6 +842,15 @@ class ZoomImageView @JvmOverloads constructor(
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
+        animated?.let { ad ->
+            // 动画页：同一套矩阵画 Drawable（bounds = 原始尺寸，缩放全交给矩阵）
+            ad.setBounds(0, 0, ad.intrinsicWidth, ad.intrinsicHeight)
+            canvas.save()
+            canvas.concat(matrix)
+            ad.draw(canvas)
+            canvas.restore()
+            return
+        }
         val bmp = bitmap ?: return
         // 画质增强：一旦「放大到超过原图分辨率」就按需在后台算一次增强图。
         // 算好之前照常画原图（不卡、不闪），算好后自动换成增强版。

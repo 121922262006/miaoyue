@@ -1390,6 +1390,18 @@ adb shell am start -a android.intent.action.VIEW \
 点遮罩/跳过也记完成，绝不二次打扰；② 设置主页顶部「一键预设」块（随时改习惯）。
 单测 `ReaderPresetsTest` 钉住每档的关键写入（预设是静默批量写，写错键没有任何
 报错路径，只能靠测）。
+**同日 0.13.19/0.13.20：动画 WebP 播放 + 菜单底部避让**：
+① **动画 WebP**（用户书架里有 webp 动图漫画，打开只停第一帧）：`WebpAnim.isAnimated`
+（VP8X 的 ANIMATION 标志位，头部即可判）→ `PageLoader.isAnimatedPage`（判定缓存，
+PDF 恒否）+ `decodeAnimated`（ImageDecoder，API 28+）→ `PageAdapter.loadInto` 动画
+专用分支（绕开超分/裁边/预览的位图管线）→ `ZoomImageView.animated`（onDraw 用同一套
+矩阵画 Drawable；resetToFit 尺寸取 intrinsic；静态图 setter 会清动画防复用错位；
+回收/离屏 stop 动画）。API < 28 / 解码失败自动回退静态第一帧（旧行为）。
+② **长按菜单底部遮挡**（用户报"底下的选项被遮挡"）：沉浸窗口下 AlertDialog 最后
+几项被手势条盖住 —— `UiKit.padBottom(view, ctx)`（show() 后按 navigationBars 补
+底 padding），接到 书籍长按菜单/阅读器长按菜单/新章列表。
+③ 删除离线副本对话框支持「删除并取消收藏（书架也移除）」（0.13.18 已加）。
+
 **同日 0.13.17：收藏位（ghost）+ 备份补齐 + 新书角标 + 书架体检 + release 包**：
 ① **删离线副本后书仍留在书架**（用户点单）：`ShelfGhosts`（shelf_ghosts.json）——
 删副本前快照 `ComicCache.Entry`，`mergeLibrary` 对"活内容（扫描∪缓存）里不存在"

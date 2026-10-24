@@ -2187,11 +2187,12 @@ class ReaderActivity : AppCompatActivity() {
                     )
                 }
             }
-            androidx.appcompat.app.AlertDialog.Builder(this@ReaderActivity)
+            val menu = androidx.appcompat.app.AlertDialog.Builder(this@ReaderActivity)
                 .setTitle("第 ${current + 1} / $total 页")
                 .setItems(items.map { it.first }.toTypedArray()) { _, which -> items[which].second() }
                 .setNegativeButton("取消", null)
                 .show()
+            UiKit.padBottom(menu.listView, this@ReaderActivity)
         }
     }
 

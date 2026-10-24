@@ -157,6 +157,40 @@ class PageLoader(
         runCatching { get(index) }
     }
 
+    // 动画 WebP 判定缓存（键 = 页号；headBytes 对 RAR 是整页读，必须缓存）
+    private val animFlags = java.util.concurrent.ConcurrentHashMap<Int, Boolean>()
+
+    /**
+     * 该页是否为动画 WebP（先查缓存；未知时读文件头判定）。
+     * PDF 页恒否（PdfRenderer 本来就是静态渲染）。
+     */
+    fun isAnimatedPage(index: Int): Boolean {
+        if (session.isPdf) return false
+        animFlags[index]?.let { return it }
+        val head = runCatching { session.headBytes(index, 64 * 1024) }.getOrNull()
+        val anim = WebpAnim.isAnimated(head)
+        animFlags[index] = anim
+        return anim
+    }
+
+    /**
+     * 动画 WebP 解码（ImageDecoder，API 28+；低版本/非动画页/失败 → null，
+     * 调用方退回静态路径 —— 第一帧，即旧行为）。
+     */
+    fun decodeAnimated(index: Int): android.graphics.drawable.AnimatedImageDrawable? {
+        if (android.os.Build.VERSION.SDK_INT < 28) return null
+        if (!isAnimatedPage(index)) return null
+        return runCatching {
+            val bytes = session.imageBytes(index)
+            val drawable = android.graphics.ImageDecoder.decodeDrawable(
+                android.graphics.ImageDecoder.createSource(bytes)
+            )
+            (drawable as? android.graphics.drawable.AnimatedImageDrawable)?.apply {
+                repeatCount = android.graphics.drawable.AnimatedImageDrawable.REPEAT_INFINITE
+            }
+        }.getOrNull()
+    }
+
     /**
      * 该页的尺寸（只看缓存、不读盘）。
      * 连续滚动时用它**先占位**：长条页按"宽度 × 高宽比"撑开，图片到了正好填满，不跳。

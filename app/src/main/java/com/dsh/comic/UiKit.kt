@@ -28,6 +28,18 @@ object UiKit {
     fun cRow(ctx: Context) = ContextCompat.getColor(ctx, R.color.bg_row)
     fun cIcon(ctx: Context) = ContextCompat.getColor(ctx, R.color.icon_tint)
 
+    /**
+     * 菜单/对话框内容的底部避让：边到边（沉浸）窗口下，AlertDialog 的最后
+     * 一两项会被手势条盖住、又滚不到（长按菜单实测）。在 show() 之后对
+     * 内容视图补一次 navigationBars 高度的底 padding。
+     */
+    fun padBottom(view: View?, ctx: Context) {
+        view ?: return
+        val insets = androidx.core.view.WindowInsetsCompat.toWindowInsetsCompat(view.rootWindowInsets)
+        val bottom = insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.navigationBars()).bottom
+        view.setPadding(view.paddingLeft, view.paddingTop, view.paddingRight, view.paddingBottom + bottom + dp(ctx, 10))
+    }
+
     fun dp(ctx: Context, v: Int): Int =
         TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), ctx.resources.displayMetrics).toInt()
 

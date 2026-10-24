@@ -1543,7 +1543,7 @@ class LibraryActivity : AppCompatActivity() {
     /** 「N 本有新章」点开：书名 + 新章数列表；去「在线漫画」页打开对应书。 */
     private fun showUpdatedBooks(items: List<OnlineBooks.Item>) {
         val labels = items.map { "${it.title}（新 ${it.lastCount - it.cachedCount} 章）" }.toTypedArray()
-        android.app.AlertDialog.Builder(this)
+        val d = android.app.AlertDialog.Builder(this)
             .setTitle("有新章的在线书（${items.size} 本）")
             .setItems(labels) { _, _ ->
                 Feedback.info(this, "去「在线漫画」页打开对应书即可续读新章", 78)
@@ -1551,6 +1551,7 @@ class LibraryActivity : AppCompatActivity() {
             }
             .setNegativeButton("关闭", null)
             .show()
+        UiKit.padBottom(d.listView, this)
     }
 
     /**
@@ -1717,11 +1718,12 @@ class LibraryActivity : AppCompatActivity() {
             items += "导出为 CBZ" to { startExportCbz(c) }
         }
         items += "多选管理" to { enterComicSelect(c.key) }
-        android.app.AlertDialog.Builder(this)
+        val menu = android.app.AlertDialog.Builder(this)
             .setTitle(ChapterNav.ellipsis(displayTitle, 18))
             .setItems(items.map { it.first }.toTypedArray()) { _, which -> items[which].second() }
             .setNegativeButton("取消", null)
             .show()
+        UiKit.padBottom(menu.listView, this)
     }
 
     /** 让对话框里的输入框一出现就聚焦并弹键盘 */
