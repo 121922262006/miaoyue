@@ -1248,7 +1248,7 @@ class OnlineActivity : AppCompatActivity() {
                         )
                         OnlineUpdateWorker.reschedule(this@OnlineActivity)
                     }
-                    Feedback.ok(this@OnlineActivity, "已收进喵阅：${e.title}", 20)
+                    Feedback.ok(this@OnlineActivity, "已收进书架：${e.title}", 20)
                     openCached(e, c)
                 }
             } catch (ex: Exception) {

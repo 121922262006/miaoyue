@@ -64,10 +64,20 @@ class OpenFileActivity : AppCompatActivity() {
         val first = items.first().second
         icon.setImageResource(R.drawable.ic_book)
         title.text = if (items.size == 1) first else "收到 ${items.size} 个文件"
-        message.text = if (items.size == 1)
-            "要把这本收进喵阅 吗？\n收进来后离线也能读，不再依赖原来的 App。"
-        else
-            "要把这 ${items.size} 个文件都收进喵阅 吗？"
+        // 体积要写进确认文案：142 MB 和 1.2 GB 的用户，决定不一样。
+        // 拿不到 SIZE 就整句不出现，不补一个「未知大小」——那句话没有信息量，只是噪声。
+        val totalBytes = items.mapNotNull { (u, _, _) -> sizeOf(u) }.takeIf { it.isNotEmpty() }?.sum()
+        val sizeText = totalBytes?.let { Fmt.bytes(it) }
+        message.text = when {
+            items.size == 1 && sizeText != null ->
+                "$sizeText · 要收进书架吗\n之后不用再依赖原来的 App"
+            items.size == 1 ->
+                "要收进书架吗\n之后不用再依赖原来的 App"
+            sizeText != null ->
+                "共 $sizeText · 全部收进书架？\n收进来后都归喵阅管"
+            else ->
+                "全部收进书架？\n收进来后都归喵阅管"
+        }
 
         progress.visibility = View.GONE
         actions.visibility = View.VISIBLE
@@ -85,7 +95,7 @@ class OpenFileActivity : AppCompatActivity() {
             val failed = ArrayList<String>()
             for ((i, item) in items.withIndex()) {
                 val (uri, name, kind) = item
-                title.text = "正在收进喵阅"
+                title.text = "正在收进书架"
                 message.text = "${i + 1}/${items.size}  $name"
                 val c = Comic(uri, name.substringBeforeLast('.'), kind, 0, 0)
                 val res = withContext(Dispatchers.IO) {
@@ -108,7 +118,7 @@ class OpenFileActivity : AppCompatActivity() {
                     (failed.firstOrNull() ?: "文件") + "\n可能是文件已被移走，或者没有读取权限。"
                 )
                 ok == 1 && items.size == 1 -> {
-                    title.text = "已收进喵阅"
+                    title.text = "已收进书架"
                     message.text = "现在离线也能读。"
                     actions.visibility = View.VISIBLE
                     findViewById<com.google.android.material.button.MaterialButton>(R.id.btn_cancel)
@@ -117,7 +127,7 @@ class OpenFileActivity : AppCompatActivity() {
                         .apply { text = "开始阅读"; setOnClickListener { openAndFinish() } }
                 }
                 else -> {
-                    title.text = "已收进喵阅 $ok 个"
+                    title.text = "已收进书架 $ok 个"
                     if (failed.isNotEmpty()) message.text = "${failed.size} 个没收进来"
                     actions.visibility = View.VISIBLE
                     findViewById<com.google.android.material.button.MaterialButton>(R.id.btn_cancel)
@@ -182,5 +192,26 @@ class OpenFileActivity : AppCompatActivity() {
             }
         }
         return uri.lastPathSegment?.substringAfterLast('/')
+    }
+
+    /**
+     * 文件的字节数（拿不到就返 null）。
+     *
+     * 与 [displayName] 同一套 query 口径：`OpenableColumns.SIZE` 是 ContentProvider
+     * 唯一承诺给出的体积字段。某些来源（个别下载器、部分网盘 App）会返 -1 或干脆不给，
+     * 这时**必须返 null 让上层整句省略**，不能兜成 0 —— 用户会以为文件是空的。
+     */
+    private fun sizeOf(uri: Uri): Long? {
+        val raw = if (uri.scheme == "file") {
+            runCatching { java.io.File(uri.path ?: "").length() }.getOrNull()
+        } else {
+            runCatching {
+                contentResolver.query(uri, null, null, null, null)?.use { c ->
+                    val idx = c.getColumnIndex(OpenableColumns.SIZE)
+                    if (idx >= 0 && c.moveToFirst() && !c.isNull(idx)) c.getLong(idx) else -1L
+                }
+            }.getOrNull()
+        }
+        return raw?.takeIf { it > 0 }
     }
 }

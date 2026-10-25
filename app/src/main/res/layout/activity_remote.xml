@@ -20,18 +20,39 @@
             android:src="@android:drawable/ic_menu_revert"
             android:tint="#FFFFFFFF" />
 
-        <TextView
-            android:id="@+id/title"
+        <!--
+            标题改成两行：书名 + 「WebDAV · nas.local:5006」。
+            原来只有服务器名，进了几层目录以后顶栏永远只写「群晖」，
+            用户看不出这份内容是从哪个协议、哪台机器上来的。
+        -->
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_gravity="center_vertical"
             android:layout_marginStart="52dp"
-            android:layout_marginEnd="150dp"
-            android:ellipsize="end"
-            android:maxLines="1"
-            android:text="网络来源"
-            android:textColor="#FFFFFFFF"
-            android:textSize="16sp" />
+            android:layout_marginEnd="142dp"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/title"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="网络来源"
+                android:textColor="#FFFFFFFF"
+                android:textSize="16sp" />
+
+            <TextView
+                android:id="@+id/subtitle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:textColor="@color/text_on_header_sub"
+                android:textSize="11sp" />
+        </LinearLayout>
 
         <ImageButton
             android:id="@+id/btn_add"
@@ -68,17 +89,82 @@
             android:visibility="gone" />
     </FrameLayout>
 
-    <TextView
-        android:id="@+id/status"
+    <!--
+        面包屑：横滑 + 逐级可点。
+        原来只有一行 "服务器 / a / b / c" 的纯文字，且 maxLines=1 + ellipsize=middle，
+        进到三四层就变成 "群晖 … 第 12 卷"，想回第二层只能一格一格点"上一级"。
+    -->
+    <HorizontalScrollView
+        android:id="@+id/crumbs_bar"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:background="@color/bg_row"
-        android:ellipsize="middle"
-        android:maxLines="1"
-        android:paddingHorizontal="14dp"
-        android:paddingVertical="7dp"
-        android:textColor="@color/text_value"
-        android:textSize="12sp" />
+        android:background="@color/bg_page"
+        android:scrollbars="none"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:id="@+id/crumbs"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="14dp"
+            android:paddingTop="8dp"
+            android:paddingEnd="14dp"
+            android:paddingBottom="2dp" />
+    </HorizontalScrollView>
+
+    <!--
+        统计行：左边是「3 个文件夹 · 12 个文件 · 已下载 4」，右边是排序切换。
+        排序放在这一行而不是顶栏：顶栏右侧已经挤了「上一级 + 刷新 + 添加」3 个图标，
+        再塞一个会到 360dp 的边界；而且排序是"当前这一屏怎么看"，和面包屑同一层更顺。
+    -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@color/bg_page"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="14dp"
+        android:paddingTop="2dp"
+        android:paddingEnd="8dp"
+        android:paddingBottom="8dp">
+
+        <TextView
+            android:id="@+id/status"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:textColor="@color/text_value"
+            android:textSize="12sp" />
+
+        <!--
+            排序切换。只在「能排出差别」的时候出现：服务器列表没有可排序的维度，
+            HTTP 目录又拿不到 mtime（autoindex 页面里没有时间），两者都隐藏。
+        -->
+        <TextView
+            android:id="@+id/btn_sort"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:clickable="true"
+            android:drawableEnd="@drawable/ic_chevron_down"
+            android:drawablePadding="1dp"
+            android:drawableTint="@color/text_value"
+            android:focusable="true"
+            android:gravity="center_vertical"
+            android:maxLines="1"
+            android:paddingStart="10dp"
+            android:paddingTop="4dp"
+            android:paddingEnd="2dp"
+            android:paddingBottom="4dp"
+            android:text="名称"
+            android:textColor="@color/text_value"
+            android:textSize="12sp"
+            android:visibility="gone" />
+    </LinearLayout>
 
     <FrameLayout
         android:layout_width="match_parent"

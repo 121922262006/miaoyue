@@ -81,6 +81,13 @@
             android:exported="false"
             android:configChanges="orientation|screenSize|keyboardHidden|uiMode" />
 
+        <!-- 添加来源：全屏表单（原来是 AlertDialog，键盘一弹按钮就被顶出屏幕） -->
+        <activity
+            android:name=".RemoteAddActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|keyboardHidden|uiMode"
+            android:windowSoftInputMode="adjustResize" />
+
         <!-- 在线漫画（书源）：用户自备的规则源，搜索/详情/按章抓图落本地缓存。
              不预置任何源；抓下来的章节进书架，可离线阅读。 -->
         <activity

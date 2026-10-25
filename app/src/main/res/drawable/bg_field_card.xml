@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 表单卡：四个字段共用一张卡，内部用 hairline 分隔 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="@color/bg_row" />
+    <corners android:radius="14dp" />
+</shape>

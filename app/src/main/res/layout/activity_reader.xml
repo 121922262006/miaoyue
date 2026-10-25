@@ -41,7 +41,7 @@
         android:id="@+id/top_bar"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:background="#CC000000"
+        android:background="#E6000000"
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:padding="8dp"
@@ -56,16 +56,38 @@
             android:src="@android:drawable/ic_menu_close_clear_cancel"
             android:tint="#FFEDEDED" />
 
-        <TextView
-            android:id="@+id/title"
+        <!--
+            标题两行（17 号板）：书名/章名 + 「第 12 话 · 共 40 页」。
+            原来只有一行标题，跨章滚动时顶栏换成了章名，用户就再也看不到"这是第几话"；
+            副行把"话"和"页"分开写，和底栏的「12 / 40」（页）不会混淆。
+        -->
+        <LinearLayout
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_marginStart="8dp"
             android:layout_weight="1"
-            android:ellipsize="end"
-            android:maxLines="1"
-            android:textColor="#FFEDEDED"
-            android:textSize="15sp" />
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/title"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:textColor="#FFEDEDED"
+                android:textSize="15sp" />
+
+            <TextView
+                android:id="@+id/subtitle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="1dp"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:textColor="@color/reader_arrow"
+                android:textSize="11sp"
+                android:visibility="gone" />
+        </LinearLayout>
 
         <!-- 「翻译本页」收进顶栏（2026-10-24）：竖屏 1080 宽下底栏放不下 7 个按钮
              （实测「翻译本页」被截到 60px、页码被挤成 0 宽）。点击=翻译本页，
@@ -92,22 +114,30 @@
             android:tint="#FFEDEDED" />
     </LinearLayout>
 
-    <!-- 底部栏 -->
+    <!--
+        底部工具栏（2026-10-25 按 17 号板重构）。
+
+        原来是一行：页码 + 6 个 MaterialButton 文字按钮（右→左 / 整页 / 翻页 / 目录 / 自动 / 书签）。
+        360dp 宽下 6 个按钮吃掉约 290dp，页码只剩 60dp —— 「12 / 40」勉强能显示，
+        再长一点就整行挤爆。而且 6 个平级文字按钮**没有任何层级**：
+        「右→左」「整页」「翻页」是"当前状态"，其余三个是"动作"，全长得一样。
+
+        现在是两行：
+        · 进度行 = 滑块 + 页码，页码固定在右侧、宽度稳定，不会再被按钮挤走；
+        · 动作行 = 左边三个胶囊（当前状态 + 下拉改选），右边三个图标动作（目录/自动/书签）。
+    -->
     <LinearLayout
         android:id="@+id/bottom_bar"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_gravity="bottom"
-        android:background="#CC000000"
-        android:gravity="center_vertical"
+        android:background="#E6000000"
         android:orientation="vertical"
-        android:padding="6dp"
+        android:paddingStart="10dp"
+        android:paddingTop="2dp"
+        android:paddingEnd="10dp"
+        android:paddingBottom="4dp"
         android:visibility="gone">
-
-        <SeekBar
-            android:id="@+id/seek"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content" />
 
         <LinearLayout
             android:layout_width="match_parent"
@@ -115,77 +145,174 @@
             android:gravity="center_vertical"
             android:orientation="horizontal">
 
-            <TextView
-                android:id="@+id/page_info"
+            <SeekBar
+                android:id="@+id/seek"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:paddingStart="8dp"
-                android:textColor="#FFCFCFCF"
-                android:textSize="13sp" />
+                android:maxHeight="16dp"
+                android:minHeight="16dp"
+                android:paddingStart="0dp"
+                android:paddingEnd="0dp"
+                android:progressBackgroundTint="#40FFFFFF"
+                android:progressTint="@color/accent"
+                android:thumbTint="#FFF6F0EB" />
 
-            <com.google.android.material.button.MaterialButton
+            <TextView
+                android:id="@+id/page_info"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="10dp"
+                android:gravity="end"
+                android:minWidth="52dp"
+                android:text="1 / 1"
+                android:textColor="#FFF0EAE5"
+                android:textSize="12.5sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
                 android:id="@+id/btn_dir"
-                style="@style/Widget.Material3.Button.TextButton"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:minWidth="0dp"
+                android:layout_width="0dp"
+                android:layout_height="32dp"
+                android:layout_marginEnd="6dp"
+                android:layout_weight="1"
+                android:background="@drawable/bg_reader_chip"
+                android:clickable="true"
+                android:drawableEnd="@drawable/ic_chevron_down"
+                android:drawablePadding="1dp"
+                android:drawableTint="@color/reader_arrow"
+                android:ellipsize="end"
+                android:focusable="true"
+                android:gravity="center"
+                android:maxLines="1"
                 android:text="右→左"
-                android:textColor="#FFCFCFCF" />
-
-            <com.google.android.material.button.MaterialButton
+                android:textColor="@color/reader_chip_text"
+                android:textSize="11.5sp" />
+            <TextView
                 android:id="@+id/btn_fit"
-                style="@style/Widget.Material3.Button.TextButton"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:minWidth="0dp"
+                android:layout_width="0dp"
+                android:layout_height="32dp"
+                android:layout_marginEnd="6dp"
+                android:layout_weight="1"
+                android:background="@drawable/bg_reader_chip"
+                android:clickable="true"
+                android:drawableEnd="@drawable/ic_chevron_down"
+                android:drawablePadding="1dp"
+                android:drawableTint="@color/reader_arrow"
+                android:ellipsize="end"
+                android:focusable="true"
+                android:gravity="center"
+                android:maxLines="1"
                 android:text="整页"
-                android:textColor="#FFCFCFCF" />
-
-            <com.google.android.material.button.MaterialButton
+                android:textColor="@color/reader_chip_text"
+                android:textSize="11.5sp" />
+            <TextView
                 android:id="@+id/btn_mode"
-                style="@style/Widget.Material3.Button.TextButton"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:minWidth="0dp"
+                android:layout_width="0dp"
+                android:layout_height="32dp"
+                android:layout_marginEnd="6dp"
+                android:layout_weight="1"
+                android:background="@drawable/bg_reader_chip"
+                android:clickable="true"
+                android:drawableEnd="@drawable/ic_chevron_down"
+                android:drawablePadding="1dp"
+                android:drawableTint="@color/reader_arrow"
+                android:ellipsize="end"
+                android:focusable="true"
+                android:gravity="center"
+                android:maxLines="1"
                 android:text="翻页"
-                android:textColor="#FFCFCFCF" />
-
-            <!-- 章节目录（2026-10-24）：多章书的一级入口（原「单页/双页」按钮位置 ——
-                 双页用得少，且设置页「阅读模式」里随时可调；目录比它高频得多，
-                 之前只能藏在长按菜单）。单章书/书架书由 Activity 隐藏。 -->
-            <com.google.android.material.button.MaterialButton
+                android:textColor="@color/reader_chip_text"
+                android:textSize="11.5sp" />
+            <LinearLayout
                 android:id="@+id/btn_chapters"
-                style="@style/Widget.Material3.Button.TextButton"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:minWidth="0dp"
-                android:text="目录"
-                android:textColor="#FFCFCFCF"
-                android:visibility="gone" />
+                android:layout_width="44dp"
+                android:layout_height="46dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:orientation="vertical"
+                android:visibility="gone">
 
-            <com.google.android.material.button.MaterialButton
+                <ImageView
+                    android:id="@+id/ic_chapters"
+                    android:layout_width="20dp"
+                    android:layout_height="20dp"
+                    android:contentDescription="目录"
+                    android:src="@drawable/ic_list"
+                    android:tint="@color/reader_icon" />
+
+                <TextView
+                    android:id="@+id/lb_chapters"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="1dp"
+                    android:text="目录"
+                    android:textColor="@color/reader_icon"
+                    android:textSize="10sp" />
+            </LinearLayout>
+            <LinearLayout
                 android:id="@+id/btn_auto"
-                style="@style/Widget.Material3.Button.TextButton"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:minWidth="0dp"
-                android:text="自动"
-                android:textColor="#FFCFCFCF" />
+                android:layout_width="44dp"
+                android:layout_height="46dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:orientation="vertical">
 
-            <!-- 书签快捷按钮（2026-10-17 用户体验轮）：原来只能长按页面才能加书签，太隐蔽 -->
-            <com.google.android.material.button.MaterialButton
+                <ImageView
+                    android:id="@+id/ic_auto"
+                    android:layout_width="20dp"
+                    android:layout_height="20dp"
+                    android:contentDescription="自动"
+                    android:src="@drawable/ic_play"
+                    android:tint="@color/reader_icon" />
+
+                <TextView
+                    android:id="@+id/lb_auto"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="1dp"
+                    android:text="自动"
+                    android:textColor="@color/reader_icon"
+                    android:textSize="10sp" />
+            </LinearLayout>
+            <LinearLayout
                 android:id="@+id/btn_bookmark"
-                style="@style/Widget.Material3.Button.TextButton"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:minWidth="0dp"
-                android:text="书签"
-                android:textColor="#FFCFCFCF" />
+                android:layout_width="44dp"
+                android:layout_height="46dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:orientation="vertical">
 
-            <!-- 「书签」之后原还有「翻译本页」「设置」两个文字按钮，均已收进
-                 顶栏图标（见顶栏注释）：竖屏 1080 宽下 8 个按钮放不下。底栏
-                 剩 6 个，页码 TextView 也能分回宽度。 -->
+                <ImageView
+                    android:id="@+id/ic_bookmark"
+                    android:layout_width="20dp"
+                    android:layout_height="20dp"
+                    android:contentDescription="书签"
+                    android:src="@drawable/ic_bookmark"
+                    android:tint="@color/reader_icon" />
+
+                <TextView
+                    android:id="@+id/lb_bookmark"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="1dp"
+                    android:text="书签"
+                    android:textColor="@color/reader_icon"
+                    android:textSize="10sp" />
+            </LinearLayout>
         </LinearLayout>
     </LinearLayout>
 

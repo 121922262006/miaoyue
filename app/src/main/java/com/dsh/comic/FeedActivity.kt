@@ -80,27 +80,11 @@ class FeedActivity : AppCompatActivity() {
         findViewById<ImageButton>(R.id.btn_refresh).setOnClickListener {
             Feedback.pressEffect(it); load(true)
         }
-        findViewById<ImageButton>(R.id.btn_cache_all).setOnClickListener {
-            Feedback.pressEffect(it); cacheAll()
-        }
-        findViewById<ImageButton>(R.id.btn_search).setOnClickListener { v ->
+        // 顶栏只留「刷新」和「更多」。缓存全部 / 全部已读 / 搜索原来各占一个图标，
+        // 5 个图标共 224dp，把标题挤到 122dp，长源名必被截断 —— 收进「更多」后标题有 200dp 以上。
+        findViewById<ImageButton>(R.id.btn_more).setOnClickListener { v ->
             Feedback.pressEffect(v)
-            val show = search.visibility != View.VISIBLE
-            search.visibility = if (show) View.VISIBLE else View.GONE
-            if (show) {
-                focusSearchBox()
-            } else {
-                query = ""
-                search.setText("")
-                applyFilter()
-            }
-        }
-        findViewById<ImageButton>(R.id.btn_open_all).setOnClickListener {
-            feed?.let { f ->
-                Prefs.markAllRead(this, feedUrl, f.items.map { i -> i.guid })
-                applyFilter()
-                flashOk("已全部标为已读")
-            }
+            showMoreActions(v)
         }
 
         buildFilterChips()
@@ -113,12 +97,37 @@ class FeedActivity : AppCompatActivity() {
             }
         })
 
-        if (focusSearch) {
-            search.visibility = View.VISIBLE
-            focusSearchBox()
-        }
+        if (focusSearch) focusSearchBox()
 
         load(false)
+    }
+
+    /**
+     * 顶栏「更多」：把低频动作收进菜单。
+     *
+     * 这几项（搜索、缓存全部正文、全部标为已读）原先各占顶栏一个图标，
+     * 加上返回和刷新一共 5 个，硬编码 marginEnd 4/48/92/136 排开，
+     * 在 360dp 屏上把标题压到 122dp —— 稍长的订阅源名字就只剩省略号。
+     * 收进菜单后顶栏只留 2 个动作，标题拿到全部剩余宽度。
+     */
+    private fun showMoreActions(anchor: View) {
+        val popup = android.widget.PopupMenu(this, anchor)
+        popup.menu.add(0, 0, 0, "搜索文章")
+        popup.menu.add(0, 1, 1, "缓存全部正文")
+        popup.menu.add(0, 2, 2, "全部标为已读")
+        popup.setOnMenuItemClickListener { item ->
+            when (item.itemId) {
+                0 -> focusSearchBox()
+                1 -> if (feed?.items.isNullOrEmpty()) flash("还没有内容可以缓存") else cacheAll()
+                else -> feed?.let { f ->
+                    Prefs.markAllRead(this, feedUrl, f.items.map { i -> i.guid })
+                    applyFilter()
+                    flashOk("已全部标为已读")
+                }
+            }
+            true
+        }
+        popup.show()
     }
 
     override fun onResume() {

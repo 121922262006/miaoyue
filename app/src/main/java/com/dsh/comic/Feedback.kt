@@ -195,11 +195,20 @@ object Feedback {
         }
     }
 
-    /** 内容切换：淡入 + 轻微上移 */
-    fun swapIn(v: View) {
+    /**
+     * 内容切换：淡入 + 轻微位移。
+     *
+     * [fromRight] 只给「页签切换」用：底部四个页签是横向排的，从右边的页签切过来时
+     * 内容就该从右边进 —— 位移只有 14dp，短到看不出是"滑动"，但方向对得上之后
+     * 大脑会把这次切换读成"横向挪了一格"，而不是"整块内容闪了一下"。
+     * 列表项入场（默认 false）不带横向位移，那是纵向列表，横向动会打架。
+     */
+    fun swapIn(v: View, fromRight: Boolean = false) {
+        v.animate().cancel()
         v.alpha = 0f
-        v.translationY = dp2(v, 10)
-        v.animate().alpha(1f).translationY(0f).setDuration(220).start()
+        v.translationY = dp2(v, if (fromRight) 6 else 10)
+        if (fromRight) v.translationX = dp2(v, 14) else v.translationX = 0f
+        v.animate().alpha(1f).translationX(0f).translationY(0f).setDuration(220).start()
     }
 
     /** 强调一下某个控件（比如刚被点中的图标） */

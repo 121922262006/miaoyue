@@ -330,14 +330,12 @@
             android:src="@drawable/ic_sort" android:tint="@color/icon_tint"
             />
 
-        <ImageButton
-            android:id="@+id/btn_view"
-            android:layout_width="42dp"
-            android:layout_height="42dp"
-            android:background="?attr/selectableItemBackgroundBorderless"
-            android:contentDescription="视图"
-            android:src="@drawable/ic_view" android:tint="@color/icon_tint"
-            />
+        <!--
+          2026-10-25：删掉「视图」按钮。
+          原来这里是 4 个文字 tab + 4 个 42dp 图标 = 376dp，360dp 屏宽下最后一个入口被挤出屏幕。
+          「每行几本」本来就重复 —— 排序弹窗里已有同一组开关，现在并到那边去（见 showSortDialog）。
+          瀑布流开关仍在 设置 → 外观。
+        -->
 
         <!-- 书源/在线漫画 入口（原本藏在 设置→更多，2026-10-11 提到书架工具栏） -->
         <ImageButton
@@ -401,10 +399,11 @@
 
             <ImageButton
                 android:id="@+id/shelf_search_clear"
-                android:layout_width="32dp"
-                android:layout_height="32dp"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
                 android:background="?attr/selectableItemBackgroundBorderless"
                 android:contentDescription="清空"
+                android:padding="8dp"
                 android:src="@drawable/ic_close"
                 android:tint="@color/icon_tint"
                 android:visibility="gone" />

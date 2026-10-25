@@ -5,16 +5,23 @@
     android:background="@color/bg_page"
     android:orientation="vertical">
 
-    <FrameLayout
+    <!-- 顶栏：返回 + 源名 + 刷新 + 更多。
+         原来是 FrameLayout 里塞 5 个写死 marginEnd(4/48/92/136) 的图标，
+         5 个图标共占 224dp，标题只剩 122dp，长源名必被截断。
+         改成 LinearLayout，标题按 weight 分配剩余宽度；搜索、缓存、全部已读收进「更多」。 -->
+    <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="56dp"
-        android:background="@color/bg_header">
+        android:background="@color/bg_header"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="8dp"
+        android:paddingEnd="8dp">
 
         <ImageButton
             android:id="@+id/btn_back"
-            android:layout_width="48dp"
-            android:layout_height="48dp"
-            android:layout_gravity="start|center_vertical"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
             android:background="?attr/selectableItemBackgroundBorderless"
             android:contentDescription="返回"
             android:src="@android:drawable/ic_menu_revert"
@@ -22,88 +29,65 @@
 
         <TextView
             android:id="@+id/title"
-            android:layout_width="match_parent"
+            android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_gravity="center_vertical"
-            android:layout_marginStart="52dp"
-            android:layout_marginEnd="186dp"
+            android:layout_marginStart="4dp"
+            android:layout_marginEnd="4dp"
+            android:layout_weight="1"
             android:ellipsize="end"
             android:maxLines="1"
             android:textColor="#FFFFFFFF"
             android:textSize="16sp" />
 
         <ImageButton
-            android:id="@+id/btn_search"
-            android:layout_width="44dp"
-            android:layout_height="44dp"
-            android:layout_gravity="end|center_vertical"
-            android:layout_marginEnd="136dp"
-            android:background="?attr/selectableItemBackgroundBorderless"
-            android:contentDescription="搜索文章"
-            android:src="@drawable/ic_search"
-            android:tint="#FFFFFFFF" />
-
-        <ImageButton
-            android:id="@+id/btn_cache_all"
-            android:layout_width="44dp"
-            android:layout_height="44dp"
-            android:layout_gravity="end|center_vertical"
-            android:layout_marginEnd="92dp"
-            android:background="?attr/selectableItemBackgroundBorderless"
-            android:contentDescription="缓存全部正文"
-            android:src="@drawable/ic_download"
-            android:tint="#FFFFFFFF" />
-
-        <ImageButton
-            android:id="@+id/btn_open_all"
-            android:layout_width="44dp"
-            android:layout_height="44dp"
-            android:layout_gravity="end|center_vertical"
-            android:layout_marginEnd="4dp"
-            android:background="?attr/selectableItemBackgroundBorderless"
-            android:contentDescription="全部标为已读"
-            android:src="@drawable/ic_check_all"
-            android:tint="#FFFFFFFF" />
-
-        <ImageButton
             android:id="@+id/btn_refresh"
-            android:layout_width="44dp"
-            android:layout_height="44dp"
-            android:layout_gravity="end|center_vertical"
-            android:layout_marginEnd="48dp"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
             android:background="?attr/selectableItemBackgroundBorderless"
             android:contentDescription="刷新"
             android:src="@drawable/ic_scan"
             android:tint="#FFFFFFFF" />
-    </FrameLayout>
 
+        <ImageButton
+            android:id="@+id/btn_more"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="更多操作"
+            android:src="@drawable/ic_more"
+            android:tint="#FFFFFFFF" />
+    </LinearLayout>
+
+    <!-- 状态行：条数 · 未读 · 已存正文 · 更新时间，最长会到 30 多字。
+         原来 maxLines=1 + ellipsize=middle，360dp 下必被截断（中间省略，头和尾都在但看不清）。
+         放开到 2 行，正常宽度下仍然是一行，只是长文案不再被砍。 -->
     <TextView
         android:id="@+id/status"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:background="@color/bg_row"
         android:ellipsize="end"
-        android:maxLines="1"
+        android:maxLines="2"
         android:paddingHorizontal="14dp"
         android:paddingVertical="7dp"
         android:textColor="@color/text_value"
         android:textSize="12sp" />
 
-    <!-- 搜索框（默认收起，点顶部搜索图标展开；从来源卡片的「搜索」进来会直接展开并聚焦） -->
+    <!-- 搜索框常驻。原来默认 gone，要先用顶栏图标点开才能搜——
+         在一个以「找文章」为主的页面上，搜索被藏了三步。 -->
     <EditText
         android:id="@+id/search"
         android:layout_width="match_parent"
         android:layout_height="42dp"
         android:background="@color/bg_row"
-        android:hint="搜索标题…"
+        android:hint="搜索标题或摘要…"
         android:imeOptions="actionSearch"
         android:inputType="text"
         android:paddingHorizontal="16dp"
         android:singleLine="true"
         android:textColor="@color/text_title"
         android:textColorHint="@color/text_value"
-        android:textSize="14sp"
-        android:visibility="gone" />
+        android:textSize="14sp" />
 
     <!-- 筛选 chips：全部 / 未读 / 已读 / 今天 / 近 7 天 -->
     <HorizontalScrollView

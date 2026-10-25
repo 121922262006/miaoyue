@@ -97,7 +97,7 @@ class ImportController(
             AlertDialog.Builder(ctx)
                 .setTitle("找到 ${found.size} 本漫画")
                 .setMultiChoiceItems(labels, checked) { _, w, v -> checked[w] = v }
-                .setPositiveButton("收进喵阅") { _, _ ->
+                .setPositiveButton("收进书架") { _, _ ->
                     val picked = found.filterIndexed { i, _ -> checked[i] }
                     if (picked.isEmpty()) {
                         host.info("没有选中任何一本")
@@ -117,7 +117,7 @@ class ImportController(
             itemLabel = { it.title },
             importer = { f, msg -> ComicCache.importLocal(ctx, f, msg) },
             // 与旧实现一致：本机路径只报成功数，失败提示也是同一句
-            summaryOf = { "已收进喵阅 ${it.ok} 本" },
+            summaryOf = { "已收进书架 ${it.ok} 本" },
             emptyErr = "导入失败，文件可能不可读",
         )
     }
@@ -144,7 +144,7 @@ class ImportController(
                 importer = { c, _ -> ComicCache.import(ctx, c) },
                 // 旧实现有三档措辞：全成功 / 部分失败（带 warn 语气）/ 全失败
                 summaryOf = { st ->
-                    if (st.failed.isEmpty()) "导入完成：${st.ok} 本已收进喵阅"
+                    if (st.failed.isEmpty()) "导入完成：${st.ok} 本已收进书架"
                     else "导入 ${st.ok} 本，${st.failed.size} 本失败（文件可能不可读）"
                 },
                 emptyErr = "导入失败：文件可能已不可读",

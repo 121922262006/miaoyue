@@ -27,7 +27,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="14dp"
             android:gravity="center"
-            android:text="收到文件"
+            android:text="收到一个漫画文件"
             android:textColor="@color/text_title"
             android:textSize="17sp"
             android:textStyle="bold" />
@@ -71,7 +71,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="8dp"
-                android:text="收进喵阅" />
+                android:text="收进书架" />
         </LinearLayout>
     </LinearLayout>
 </FrameLayout>

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 协议分段选择器的槽底：比页面底略深一档，让选中块能"浮"起来 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="@color/seg_bg" />
+    <corners android:radius="12dp" />
+</shape>

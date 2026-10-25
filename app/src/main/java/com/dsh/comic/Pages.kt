@@ -66,13 +66,13 @@ object Pages {
 
         // ---------- 阅读偏好 ----------
         box.addView(UiKit.groupTitle(a, "阅读偏好"))
-        box.addView(UiKit.rowValue(a, R.drawable.ic_view, "翻页方向",
+        box.addView(UiKit.rowValue(a, R.drawable.ic_swap, "翻页方向",
             DIR_LABELS.getOrElse(Prefs.dirMode(a)) { DIR_LABELS[0] }) {
             val n = (Prefs.dirMode(a).coerceIn(0, DIR_LABELS.size - 1) + 1) % DIR_LABELS.size
             Prefs.setDirMode(a, n); Prefs.setRtl(a, n == 2)
             buildSettings(a, box); a.flash("翻页方向：" + DIR_LABELS[n])
         })
-        box.addView(UiKit.rowValue(a, R.drawable.ic_view, "默认适配",
+        box.addView(UiKit.rowValue(a, R.drawable.ic_fit, "默认适配",
             FIT_LABELS.getOrElse(Prefs.fitMode(a)) { FIT_LABELS[0] }) {
             // ★ 2026-10-11：所有「档位数组下标」都要先钳制。
             //   Prefs 里这些档位是裸 getInt（默认值只在键不存在时生效），
@@ -80,7 +80,7 @@ object Pages {
             val n = (Prefs.fitMode(a).coerceIn(0, FIT_LABELS.size - 1) + 1) % FIT_LABELS.size
             Prefs.setFitMode(a, n); buildSettings(a, box); a.flash("默认适配：" + FIT_LABELS[n])
         })
-        box.addView(UiKit.rowValue(a, R.drawable.ic_view, "阅读方式",
+        box.addView(UiKit.rowValue(a, R.drawable.ic_book, "阅读方式",
             ReaderSettings.modeLabel(a)) {
             // 左右翻页 → 纵向连续 → 横向连续 三态循环
             val next = when {
@@ -92,12 +92,12 @@ object Pages {
             Prefs.setDualPage(a, next == 2)
             buildSettings(a, box); a.flash("阅读方式：" + ReaderSettings.modeLabel(a))
         })
-        box.addView(UiKit.rowValue(a, R.drawable.ic_view, "纵切",
+        box.addView(UiKit.rowValue(a, R.drawable.ic_slice, "纵切",
             SLICE_LABELS.getOrElse(Prefs.sliceCount(a)) { SLICE_LABELS[0] }) {
             val n = (Prefs.sliceCount(a).coerceIn(0, SLICE_LABELS.size - 1) + 1) % SLICE_LABELS.size
             Prefs.setSliceCount(a, n); buildSettings(a, box); a.flash("纵切：" + SLICE_LABELS[n])
         })
-        box.addView(UiKit.rowValue(a, R.drawable.ic_view, "预载",
+        box.addView(UiKit.rowValue(a, R.drawable.ic_download, "预载",
             if (Prefs.preloadPages(a) <= 0) "关" else "预加载 ${Prefs.preloadPages(a)} 页") {
             val opts = intArrayOf(0, 1, 3, 5, 10)
             val cur = opts.indexOfFirst { it == Prefs.preloadPages(a) }.coerceAtLeast(0)
@@ -106,21 +106,21 @@ object Pages {
             buildSettings(a, box)
             a.flash(if (n <= 0) "预载：关" else "预载：$n 页")
         })
-        box.addView(UiKit.rowSwitch(a, R.drawable.ic_view, "音量键翻页", Prefs.volKeyPage(a)) { on ->
+        box.addView(UiKit.rowSwitch(a, R.drawable.ic_volume, "音量键翻页", Prefs.volKeyPage(a)) { on ->
             Prefs.setVolKeyPage(a, on)
             a.flash(if (on) "音量键改为翻页" else "音量键恢复调音量")
         })
-        box.addView(UiKit.rowSwitch(a, R.drawable.ic_view, "左缘滑动调亮度",
+        box.addView(UiKit.rowSwitch(a, R.drawable.ic_brightness, "左缘滑动调亮度",
             Prefs.slideBrightness(a)) { on ->
             Prefs.setSlideBrightness(a, on)
             a.flash(if (on) "左缘上下滑可调亮度" else "已关闭边缘调亮度")
         })
-        box.addView(UiKit.rowSwitch(a, R.drawable.ic_view, "显示状态栏",
+        box.addView(UiKit.rowSwitch(a, R.drawable.ic_bar_top, "显示状态栏",
             Prefs.showStatusBar(a)) { on ->
             Prefs.setShowStatusBar(a, on)
             a.flash(if (on) "阅读时保留系统状态栏" else "阅读时进入全屏沉浸")
         })
-        box.addView(UiKit.rowSwitch(a, R.drawable.ic_view, "显示指示栏",
+        box.addView(UiKit.rowSwitch(a, R.drawable.ic_bar_bottom, "显示指示栏",
             Prefs.showIndicator(a)) { on ->
             Prefs.setShowIndicator(a, on)
             a.flash(if (on) "显示底部页码与进度" else "隐藏底部页码与进度")
@@ -234,7 +234,7 @@ object Pages {
         box.addView(UiKit.rowChevron(a, R.drawable.ic_recent, "追更日历", followCalendarBrief(a)) {
             showFollowCalendar(a)
         })
-        box.addView(UiKit.rowChevron(a, R.drawable.ic_recent, "阅读统计", statsBrief(a)) {
+        box.addView(UiKit.rowChevron(a, R.drawable.ic_chart, "阅读统计", statsBrief(a)) {
             showStatsDialog(a)
         })
         box.addView(UiKit.rowChevron(a, R.drawable.ic_info, "私密库（PIN）",
@@ -256,7 +256,7 @@ object Pages {
             buildSettings(a, box)
             a.flash(if (v) "自动备份已开启（每天一次）" else "自动备份已关闭")
         })
-        box.addView(UiKit.rowChevron(a, R.drawable.ic_recent, "立即备份",
+        box.addView(UiKit.rowChevron(a, R.drawable.ic_archive, "立即备份",
             "上次：" + AutoBackup.describeLast(Prefs.lastAutoBackupAt(a), System.currentTimeMillis())) {
             AutoBackupWorker.runNow(a)
             a.flash("已开始备份（完成后这里会更新时间）")
@@ -305,7 +305,7 @@ object Pages {
                 .show()
         })
         val offlineMb = OfflineEnhanceStore.totalBytes(a) / (1024.0 * 1024.0)
-        box.addView(UiKit.rowChevron(a, R.drawable.ic_recent, "清除离线预增强",
+        box.addView(UiKit.rowChevron(a, R.drawable.ic_delete, "清除离线预增强",
             "当前占用 %.1f MB".format(offlineMb)) {
             val off = Prefs.offlineEnhanceOn(a)
             // 先关排期再删文件：不然删到一半任务又把新结果写回来
@@ -316,7 +316,7 @@ object Pages {
             a.flash("已清除 %.1f MB".format(freed / (1024.0 * 1024.0)) + if (off) "（预增强已关）" else "")
         })
         // 生肉翻译：在线译文走彩云小译（国内直连）。默认官方测试 Token，可换自己的。
-        box.addView(UiKit.rowChevron(a, R.drawable.ic_recent, "翻译 API Token",
+        box.addView(UiKit.rowChevron(a, R.drawable.ic_translate, "翻译 API Token",
             if (Prefs.caiyunToken(a) == PageTranslator.PUBLIC_TOKEN)
                 "默认测试 Token（建议换成自己的）"
             else
@@ -354,7 +354,7 @@ object Pages {
         // 本地翻译模型（llama.cpp JNI，完全离线）：下载/启用/删除 GGUF。
         // 选中 ≠ 生效：还要文件下载完整 + native 加载成功，任一失败翻译自动走在线降级，
         // 所以这里的状态展示按「未下载 / 已下载 / 已就绪」三档，跟 isReady 对齐。
-        box.addView(UiKit.rowChevron(a, R.drawable.ic_recent, "本地翻译模型",
+        box.addView(UiKit.rowChevron(a, R.drawable.ic_translate, "本地翻译模型",
             llmModelSummary(a)) {
             showLlmModelDialog(a, box)
         })
@@ -409,7 +409,7 @@ object Pages {
         })
         // 上色调色板：ColorizeBackend 建板后刻意不逐页更新（防基准漂移，见 paletteSnap 注释）。
         // 换了风格对不上的书，在这里清掉色板，下一次上色会用那一页重新建板。
-        box.addView(UiKit.rowChevron(a, R.drawable.ic_recent, "上色调色板",
+        box.addView(UiKit.rowChevron(a, R.drawable.ic_palette, "上色调色板",
             "清掉某本书的色板，下次上色重建") {
             val existing = runCatching {
                 java.io.File(a.filesDir, "palette")
@@ -520,7 +520,7 @@ object Pages {
             a.toastOk(if (on) "启动时会静默比对新版本（一天最多一次）" else "不再自动检查源订阅")
         })
         box.addView(UiKit.rowAction(a, R.drawable.ic_download, "导入漫画文件",
-            "整批收进喵阅") { a.importFolderPick() })
+            "整批收进书架") { a.importFolderPick() })
         box.addView(UiKit.rowAction(a, R.drawable.ic_scan, "扫描手机上的漫画",
             "下载目录 / 存储卡") { a.scanDeviceForComics() })
         box.addView(UiKit.rowChevron(a, R.drawable.ic_shelf, "从皮皮猫导入",
@@ -535,8 +535,8 @@ object Pages {
 
         // ---------- 关于 ----------
         box.addView(UiKit.groupTitle(a, "关于"))
-        box.addView(UiKit.rowAction(a, R.drawable.ic_launcher, "版本", BuildConfig.VERSION_NAME) {})
-        box.addView(UiKit.rowAction(a, R.drawable.ic_launcher, "内容来源",
+        box.addView(UiKit.rowAction(a, R.drawable.ic_info, "版本", BuildConfig.VERSION_NAME) {})
+        box.addView(UiKit.rowAction(a, R.drawable.ic_book, "内容来源",
             "本地文件 + 公开 RSS + 自备书源") {})
     }
 
@@ -842,7 +842,7 @@ object Pages {
             background = android.graphics.drawable.GradientDrawable().apply {
                 cornerRadius = UiKit.dp(a, 10).toFloat()
                 setColor(ContextCompat.getColor(a, R.color.bg_row))
-                setStroke(UiKit.dp(a, 1), 0xFFDDDDDD.toInt())
+                setStroke(UiKit.dp(a, 1), ContextCompat.getColor(a, R.color.hairline))
             }
         }
         val resultBox = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL }
@@ -1057,7 +1057,7 @@ object Pages {
             background = android.graphics.drawable.GradientDrawable().apply {
                 cornerRadius = UiKit.dp(a, 10).toFloat()
                 setColor(ContextCompat.getColor(a, R.color.bg_row))
-                setStroke(UiKit.dp(a, 1), 0xFFDDDDDD.toInt())
+                setStroke(UiKit.dp(a, 1), ContextCompat.getColor(a, R.color.hairline))
             }
         }
         val searchWrap = LinearLayout(a).apply {
@@ -1085,7 +1085,11 @@ object Pages {
         fun styleChips() {
             for (tv in chipViews) {
                 val on = tv.text.toString() == a.discCat
-                tv.setTextColor(if (on) Color.WHITE else ContextCompat.getColor(a, R.color.text_title))
+                // 选中态底色现在是 accent（见 chipBg），字必须换成 on_accent：
+                // 白字压 #FF7A59 只有 2.7:1，暖橘底上白字是糊的。
+                tv.setTextColor(
+                    ContextCompat.getColor(a, if (on) R.color.on_accent else R.color.text_title)
+                )
                 tv.background = chipBg(a, on)
             }
         }
@@ -1327,9 +1331,11 @@ object Pages {
         val tags = b.kind.split(',', '，', '/', '|', ' ').filter { it.isNotBlank() }.take(3)
         if (tags.isNotEmpty()) {
             val tr = LinearLayout(a).apply { orientation = LinearLayout.HORIZONTAL }
-            for (t in tags) tr.addView(UiKit.text(a, t, 9f, UiKit.cValue(a)).apply {
+            for (t in tags) tr.addView(UiKit.text(a, t, 10f, ContextCompat.getColor(a, R.color.accent_deep)).apply {
                 setPadding(UiKit.dp(a, 5), UiKit.dp(a, 1), UiKit.dp(a, 5), UiKit.dp(a, 1))
-                setBackgroundColor(0xFFFFE8E0.toInt())
+                // 原来是写死的 #FFE8E0（日间 accent_soft）。夜间那是一条亮粉底，
+                // 上面压 #9A908A 的灰字，几乎读不出来。
+                setBackgroundColor(ContextCompat.getColor(a, R.color.accent_soft))
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
                 ).apply { rightMargin = UiKit.dp(a, 4) }
@@ -1391,12 +1397,22 @@ object Pages {
         }
     }
 
+    /**
+     * 分类/标签胶囊的底。
+     *
+     * 选中态原来写死 `0xFF1A1A1A`（近黑）+ 纯白字：日间是一块跟暖橘主题不搭的黑，
+     * 夜间底色 `bg_row` 是 #221E1A、跟 #1A1A1A 差不出 8 个色阶 —— 选没选中基本看不出来。
+     * 现在跟合集胶囊、其它选中态统一成「accent 底 + on_accent 字」。
+     * 未选中的描边也不能写死 #DDDDDD：那是日间灰，压在夜间 #171512 上是一条刺眼的白线。
+     */
     private fun chipBg(a: LibraryActivity, on: Boolean) =
         android.graphics.drawable.GradientDrawable().apply {
             cornerRadius = UiKit.dp(a, 14).toFloat()
-            setColor(if (on) 0xFF1A1A1A.toInt() else ContextCompat.getColor(a, R.color.bg_row))
+            setColor(
+                ContextCompat.getColor(a, if (on) R.color.accent else R.color.bg_row)
+            )
             if (on) setStroke(0, Color.TRANSPARENT)
-            else setStroke(UiKit.dp(a, 1), 0xFFDDDDDD.toInt())
+            else setStroke(UiKit.dp(a, 1), ContextCompat.getColor(a, R.color.hairline))
         }
 
     /** 单个来源卡片：多选时显示勾选框；否则显示启用开关 + 删除 */
@@ -1627,13 +1643,7 @@ object Pages {
                 return@rowAction
             }
             val size = fmt(cur.sumOf { it.bytes })
-            confirmClear(
-                a, "清空离线副本？",
-                "将删除 $n 本离线副本（$size）。\n\n" +
-                    "删除后这些书要重新「缓存到本地」才能离线阅读；" +
-                    "原漫画文件不受影响。",
-                "清空"
-            ) {
+            confirmClearCopies(a, n, size) {
                 val freed = ComicCache.applyTrim(a, cur.map { it.id })
                 buildCache(a, box)
                 a.refreshShelf()
@@ -1977,6 +1987,77 @@ object Pages {
             .setTitle(title)
             .setMessage(message)
             .setPositiveButton(okLabel) { _, _ -> onOk() }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
+    /**
+     * 清空离线副本的确认 —— 全 App 最危险的一个动作，不能用普通 confirmClear。
+     *
+     * 普通弹窗只说了「会删掉 N 本、共 X GB」，用户按下按钮前脑子里只有"东西要没了"。
+     * 这里改成两栏台账：左边写会删掉什么，右边写**会留下什么**（书架位、进度书签、原文件），
+     * 并且把体积写在按钮上（「删除 1.24 GB」），让"删多少"和"删什么"在同一行里。
+     */
+    private fun confirmClearCopies(
+        a: LibraryActivity,
+        count: Int,
+        size: String,
+        onOk: () -> Unit,
+    ) {
+        val box = LinearLayout(a).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(a, 20), dp(a, 12), dp(a, 20), dp(a, 2))
+        }
+        box.addView(android.widget.TextView(a).apply {
+            text = "共 $size。清空后这 $count 本就离线看不了了，要重新缓存一遍。"
+            textSize = 13f
+            setLineSpacing(dp(a, 3).toFloat(), 1f)
+            setTextColor(androidx.core.content.ContextCompat.getColor(a, R.color.text_value))
+        })
+
+        val ledger = LinearLayout(a).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setBackgroundColor(androidx.core.content.ContextCompat.getColor(a, R.color.bg_page))
+            setPadding(dp(a, 14), dp(a, 12), dp(a, 12), dp(a, 12))
+            layoutParams = LinearLayout.LayoutParams(
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(a, 14) }
+        }
+        // 一栏：表头 + 若干行。左红右常色，视觉上就是"代价 / 保留"
+        fun column(header: String, headerColor: Int, lines: List<String>): LinearLayout {
+            val col = LinearLayout(a).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            col.addView(android.widget.TextView(a).apply {
+                text = header
+                textSize = 11f
+                setTextColor(headerColor)
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                setPadding(0, 0, 0, dp(a, 6))
+            })
+            lines.forEach { line ->
+                col.addView(android.widget.TextView(a).apply {
+                    text = line
+                    textSize = 12f
+                    setTextColor(androidx.core.content.ContextCompat.getColor(a, R.color.text_value))
+                    setPadding(0, dp(a, 2), 0, 0)
+                })
+            }
+            return col
+        }
+        val dangerColor = androidx.core.content.ContextCompat.getColor(a, R.color.danger)
+        val normalColor = androidx.core.content.ContextCompat.getColor(a, R.color.text_title)
+        ledger.addView(column("会删掉", dangerColor, listOf("$count 份离线副本", "共 $size", "封面缓存")))
+        ledger.addView(column("会留下", normalColor, listOf("书架上的 $count 本", "阅读进度与书签", "你的原漫画文件")))
+        box.addView(ledger)
+
+        androidx.appcompat.app.AlertDialog.Builder(a)
+            .setTitle("清空 $count 本离线副本？")
+            .setView(box)
+            // 按钮上写体积：用户按下去之前就知道要交出去多少
+            .setPositiveButton("删除 $size") { _, _ -> onOk() }
             .setNegativeButton("取消", null)
             .show()
     }

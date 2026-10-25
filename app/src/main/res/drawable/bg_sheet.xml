@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  底部面板底：只圆上面两角，下面贴着屏幕边（导航栏区域靠运行时补 inset）。
+  底色用 bg_nav —— 它本来就比内容行(bg_row)深一档，面板和背后的阅读页能分清。
+-->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="@color/bg_nav" />
+    <corners
+        android:topLeftRadius="20dp"
+        android:topRightRadius="20dp" />
+</shape>

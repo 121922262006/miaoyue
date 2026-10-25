@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 收藏位：封面本体上的虚线空框。不写字，框本身就说明「这里没有内容」 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="#00000000" />
+    <stroke
+        android:width="1.2dp"
+        android:color="#CBB5A8"
+        android:dashWidth="3dp"
+        android:dashGap="2.5dp" />
+    <corners android:radius="6dp" />
+</shape>

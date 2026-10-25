@@ -19,6 +19,8 @@
     <color name="accent_soft">#FF3A2A24</color>
     <color name="on_accent">#FF2A1A14</color>
 
+    <color name="danger">#FFFF8A7A</color>
+
     <color name="ok">#FF4ED08C</color>
     <color name="warn">#FFF5BE5E</color>
     <color name="err">#FFFF6F61</color>
@@ -26,4 +28,11 @@
 
     <color name="divider">#FF2E2925</color>
     <color name="hairline">#FF342E29</color>
+
+    <color name="sheet_sel">#FF2C2621</color>
+
+    <color name="ok_soft">#FF1B2C23</color>
+    <color name="ok_deep">#FF63D79C</color>
+    <color name="seg_bg">#FF2A2521</color>
+    <color name="seg_on">#FF3A332D</color>
 </resources>

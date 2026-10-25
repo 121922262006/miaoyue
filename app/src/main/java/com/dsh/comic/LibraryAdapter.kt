@@ -58,45 +58,40 @@ class LibraryAdapter(
         val total = comic.pageCount
         val multi = selecting()
         val picked = multi && comic.key in selectedKeys()
+        val ghost = ghostOf(comic)
+
+        // ① 封面本体：收藏位没有内容 → 虚线空框 + 封面褪色（框本身就是提示，不挂文字）
+        holder.ghostBox.visibility = if (!multi && ghost) View.VISIBLE else View.GONE
+        holder.cover.alpha = if (!multi && ghost) 0.55f else 1f
 
         if (multi) {
-            // 多选模式下角标让位给勾选态，避免两组信息打架
+            // 多选：角标全部让位，只留勾选态，避免两组信息打架
+            holder.lockBadge.visibility = View.GONE
+            holder.newDot.visibility = View.GONE
             holder.badge.visibility = View.VISIBLE
             holder.badge.text = if (picked) "✓ 已选" else "未选"
-            holder.badge.setBackgroundColor(
-                if (picked) 0xE6FF7A59.toInt() else 0x99000000.toInt()
-            )
+            setBadgeColor(holder.badge, if (picked) 0xE6FF7A59.toInt() else 0x99000000.toInt())
             holder.itemView.alpha = if (picked) 1f else 0.62f
         } else {
             holder.itemView.alpha = 1f
-            if (ReadProgress.isFinished(last, total)) {
-                // 读完的书给一个与「进行中」不同的角标与颜色，一眼能从一堆 12/40 里分出来
-                holder.badge.visibility = View.VISIBLE
-                holder.badge.text = if (privateOf(comic)) "私密 · 已读" else "已读"
-                holder.badge.setBackgroundColor(FINISHED_BG)
-            } else if (last > 0) {
-                holder.badge.visibility = View.VISIBLE
-                val progress = if (total > 0) "${last + 1}/$total" else "${last + 1}"
-                holder.badge.text = if (privateOf(comic)) "私密 · $progress" else progress
-                holder.badge.setBackgroundColor(0xB3000000.toInt())
-            } else if (privateOf(comic) && ghostOf(comic)) {
-                holder.badge.visibility = View.VISIBLE
-                holder.badge.text = "私密 · 收藏"
-                holder.badge.setBackgroundColor(0xB3000000.toInt())
-            } else if (privateOf(comic)) {
-                holder.badge.visibility = View.VISIBLE
-                holder.badge.text = "私密"
-                holder.badge.setBackgroundColor(0xB3000000.toInt())
-            } else if (ghostOf(comic)) {
-                holder.badge.visibility = View.VISIBLE
-                holder.badge.text = "收藏"
-                holder.badge.setBackgroundColor(0xB37C4AFF.toInt())
-            } else if (isNewOf(comic)) {
-                holder.badge.visibility = View.VISIBLE
-                holder.badge.text = "新"
-                holder.badge.setBackgroundColor(0xCC2E7D32.toInt())
-            } else {
-                holder.badge.visibility = View.GONE
+            // ② 左上：私密。独立判断 —— 以前它被拼进右下角文字里（「私密 · 已读」），
+            //    于是私密的书永远显示不了读进度。
+            holder.lockBadge.visibility = if (privateOf(comic)) View.VISIBLE else View.GONE
+            // ③ 右上：新书
+            holder.newDot.visibility = if (isNewOf(comic)) View.VISIBLE else View.GONE
+            // ④ 右下：读到哪。未读留空，不用角标说「还没读」
+            when {
+                ReadProgress.isFinished(last, total) -> {
+                    holder.badge.visibility = View.VISIBLE
+                    holder.badge.text = "已读"
+                    setBadgeColor(holder.badge, FINISHED_BG)
+                }
+                last > 0 -> {
+                    holder.badge.visibility = View.VISIBLE
+                    holder.badge.text = if (total > 0) "${last + 1}/$total" else "${last + 1}"
+                    setBadgeColor(holder.badge, 0xB3000000.toInt())
+                }
+                else -> holder.badge.visibility = View.GONE
             }
         }
 
@@ -125,8 +120,22 @@ class LibraryAdapter(
 
         holder.itemView.setOnClickListener { onClick(comic) }
         holder.itemView.setOnLongClickListener { onLongClick(comic); true }
-        holder.offline.visibility = if (comic.cached) View.VISIBLE else View.GONE
         Feedback.pressEffect(holder.itemView)
+    }
+
+    /**
+     * 角标底色：圆角胶囊。
+     *
+     * 以前用 setBackgroundColor，四个角是死的 —— 11sp 的小方块压在封面上很硬。
+     * 这里缓存 drawable（badge.tag 存颜色），滚动时同一本书不会反复 new GradientDrawable。
+     */
+    private fun setBadgeColor(tv: TextView, color: Int) {
+        if (tv.tag == color) return
+        tv.tag = color
+        tv.background = android.graphics.drawable.GradientDrawable().apply {
+            cornerRadius = dp(9).toFloat()
+            setColor(color)
+        }
     }
 
     /**
@@ -152,7 +161,15 @@ class LibraryAdapter(
     }
 
     /**
-     * 瀑布流：按封面原始宽高比撑开高度；非瀑布流固定 190dp。
+     * 封面高度。
+     *
+     * 瀑布流：按封面原始宽高比撑开。
+     * 普通网格：**按列宽算 3:4**，不再写死 190dp。
+     *
+     * 写死 190dp 的毛病：卡片宽度是变的（每行 2 本 / 3 本），高度却不变 ——
+     * 2 列时是 158×190（偏方），3 列时是 101×190（瘦成一条），
+     * 同一本书换个列数就换一个形状，而且 centerCrop 在 3 列下要横着裁掉一大截。
+     * 改成按列宽推高之后，两档的封面比例一致，裁切量也一致。
      *
      * 复用安全：每次 bind 都重设高度（而不是只在瀑布流分支里设），
      * 所以从瀑布流切回普通网格时，复用的旧 View 不会残留上一次的怪高度。
@@ -160,12 +177,16 @@ class LibraryAdapter(
      */
     private fun applyCoverHeight(holder: VH, bmp: Bitmap?) {
         val lp = holder.cover.layoutParams ?: return
+        val rv = holder.itemView.parent as? View
+        val parentW = rv?.width?.takeIf { it > 0 }
+            ?: activity.resources.displayMetrics.widthPixels
         val h = if (!waterfall()) {
-            dp(190)
+            // 与瀑布流分支用同一套列宽公式：RecyclerView 左右 padding 各 10dp，
+            // 每列左右 margin 各 6dp（见 item_comic.xml 的 layout_margin）
+            val cols = Prefs.spanCount(activity).coerceAtLeast(2)
+            val colW = ((parentW - dp(20)) / cols - dp(12)).coerceAtLeast(dp(80))
+            (colW * 4f / 3f).toInt()
         } else {
-            val rv = holder.itemView.parent as? View
-            val parentW = rv?.width?.takeIf { it > 0 }
-                ?: activity.resources.displayMetrics.widthPixels
             // 两列 + 每列左右各 6dp 边距
             val colW = (parentW / 2 - dp(12)).coerceAtLeast(dp(80))
             val ratio = if (bmp != null && bmp.width > 0) {
@@ -186,7 +207,9 @@ class LibraryAdapter(
         val cover: ImageView = v.findViewById(R.id.cover)
         val title: TextView = v.findViewById(R.id.title)
         val badge: TextView = v.findViewById(R.id.badge)
-        val offline: TextView = v.findViewById(R.id.offline_badge)
+        val lockBadge: ImageView = v.findViewById(R.id.lock_badge)
+        val newDot: View = v.findViewById(R.id.new_dot)
+        val ghostBox: View = v.findViewById(R.id.ghost_box)
     }
 
     private companion object {

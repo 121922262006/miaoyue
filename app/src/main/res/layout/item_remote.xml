@@ -43,15 +43,15 @@
             android:textSize="12sp" />
     </LinearLayout>
 
+    <!-- 状态标记：设计上是轻量文字而不是胶囊 —— 它只是"这条不用再下了"的提示，
+         用底色去强调反而比文件名还抢眼，还会把书名挤窄 -->
     <TextView
         android:id="@+id/tag"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_marginStart="10dp"
-        android:background="@drawable/bg_tip"
-        android:paddingHorizontal="8dp"
-        android:paddingVertical="3dp"
-        android:textColor="@color/accent_deep"
+        android:maxLines="1"
+        android:textColor="@color/text_value"
         android:textSize="11.5sp"
         android:visibility="gone" />
 </LinearLayout>

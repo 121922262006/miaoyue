@@ -447,9 +447,7 @@ class LibraryActivity : AppCompatActivity() {
         findViewById<ImageButton>(R.id.btn_sort).setOnClickListener {
             Feedback.pressEffect(it); showSortDialog()
         }
-        findViewById<ImageButton>(R.id.btn_view).setOnClickListener {
-            Feedback.pressEffect(it); cycleSpan()
-        }
+        // 原来的 btn_view（切「每行几本」）已并入排序弹窗：两个入口做同一件事，还占掉 42dp。
         // 书源入口：从设置→更多里提出来，放在书架工具栏（对应皮皮猫「发现」页聚合书源入口的思路）
         findViewById<ImageButton>(R.id.btn_discover).setOnClickListener {
             Feedback.pressEffect(it)
@@ -639,6 +637,7 @@ class LibraryActivity : AppCompatActivity() {
 
     fun switchTab(t: Int) {
         val changed = tab != t
+        val prevTab = tab
         tab = t
         val isShelf = t == TAB_SHELF
         // 大黑头图只在第一个页面（书架）显示（滚动联动交给 CoordinatorLayout，平滑无抖）
@@ -646,6 +645,12 @@ class LibraryActivity : AppCompatActivity() {
         pageShelf.visibility = if (isShelf) View.VISIBLE else View.GONE
         pageScroll.visibility = if (isShelf) View.GONE else View.VISIBLE
         tabRow.visibility = if (isShelf) View.VISIBLE else View.GONE
+        // 书架专属的「搜索框 + 已保存搜索 + 合集行」整块。原来漏了这一句：
+        // rebuildCollectionRow() 把 collection_scroll 设成常 VISIBLE（行尾常驻「＋ 新建合集」），
+        // 于是切到发现/缓存/设置页时，顶上照样挂着书架的「全部 ＋」筛选条 ——
+        // 设置页第一屏就顶着一条跟设置毫无关系的胶囊，真机截图确认过。
+        findViewById<View>(R.id.shelf_filter_row).visibility =
+            if (isShelf) View.VISIBLE else View.GONE
         continueRow.visibility =
             if (isShelf && Prefs.showHeaderCover(this) && lastRead() != null) View.VISIBLE else View.GONE
         findViewById<ImageButton>(R.id.btn_scan).visibility = if (isShelf) View.VISIBLE else View.GONE
@@ -673,9 +678,13 @@ class LibraryActivity : AppCompatActivity() {
             TAB_SETTINGS -> { Pages.buildSettings(this, pageBox) }
         }
 
-        // 切页动画：内容淡入上移，选中的图标弹一下
+        // 切页动画：内容淡入 + 按方向轻移，选中的图标弹一下。
+        // 方向取「新页签在旧页签右边」= 从右边进 —— 见 Feedback.swapIn 的注释。
         if (changed) {
-            Feedback.swapIn(if (isShelf) pageShelf else pageScroll)
+            Feedback.swapIn(
+                if (isShelf) pageShelf else pageScroll,
+                fromRight = t > prevTab
+            )
             Feedback.bump(navIcons[t])
         }
     }
@@ -1966,6 +1975,36 @@ class LibraryActivity : AppCompatActivity() {
         box.addView(check, LinearLayout.LayoutParams(
             android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT
         ).apply { setMargins(dp(18), 0, dp(18), dp(4)) })
+
+        // 每行几本：原来在工具栏上是一个独立图标按钮，和这个弹窗里的排序完全同源。
+        // 工具条在 360dp 屏上挤不下 4 tab + 4 图标，所以把这条并进来 —— 一个入口，一个地方改。
+        val spanText = {
+            if (Prefs.waterfall(this)) "瀑布流 · 2 本" else "每行 ${Prefs.spanCount(this)} 本"
+        }
+        val spanRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            setPadding(dp(18), dp(6), dp(18), dp(6))
+        }
+        spanRow.addView(android.widget.TextView(this).apply {
+            text = "每行本数"
+            textSize = 14f
+            setTextColor(androidx.core.content.ContextCompat.getColor(this@LibraryActivity, R.color.text_title))
+            layoutParams = LinearLayout.LayoutParams(0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        val spanValue = android.widget.TextView(this).apply {
+            text = spanText()
+            textSize = 14f
+            setTextColor(androidx.core.content.ContextCompat.getColor(this@LibraryActivity, R.color.accent))
+            setPadding(dp(12), dp(6), dp(2), dp(6))
+            // 瀑布流开着时点一下先退出瀑布流（沿用 cycleSpan 的既有口径），再切 2/3 列
+            setOnClickListener {
+                cycleSpan()
+                text = spanText()
+            }
+        }
+        spanRow.addView(spanValue)
+        box.addView(spanRow)
         sortDialog = androidx.appcompat.app.AlertDialog.Builder(this)
             .setTitle("排序")
             .setView(box)

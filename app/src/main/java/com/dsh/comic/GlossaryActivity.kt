@@ -219,93 +219,82 @@ class GlossaryActivity : AppCompatActivity() {
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
         )
 
-        // btnTextSize 放在 vararg 之后（Kotlin 只能用命名参数传），避免和 MaterialButton 自己的
-        // textSize 属性在 apply 块里同名打架 —— 同名会被解析成按钮属性，等于自赋值。
-        fun row(vararg texts: Pair<String, () -> Unit>, btnTextSize: Float = 14f): View =
-            LinearLayout(this@GlossaryActivity).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER
-                // 必须显式给 layoutParams：调用方会 `as LinearLayout.LayoutParams` 改 topMargin，
-                // 为 null 时强转直接 NPE（曾导致术语表页一打开就崩）。
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                )
-                for ((i, t) in texts.withIndex()) {
-                    addView(MaterialButton(this@GlossaryActivity).apply {
-                        text = t.first
-                        textSize = btnTextSize
-                        minWidth = 0
-                        minimumWidth = 0
-                        // Material3 的 Button 默认带 24dp 左右 padding，三等分后文字可用宽度
-                        // 只剩不到 50dp，7 个汉字会折成两行（真机实测「从本书自/动抽取」）。
-                        // 压到 4dp 后单行放得下；inset 那 6dp 交给控件自己，不再手动改。
-                        setPadding(dp(4), 0, dp(4), 0)
-                        maxLines = 1
-                        ellipsize = android.text.TextUtils.TruncateAt.END
-                        layoutParams = LinearLayout.LayoutParams(0, dp(44), 1f).apply {
-                            if (i > 0) marginStart = dp(8)
-                        }
-                        setOnClickListener { t.second() }
-                    })
-                }
-            }
-
-        addView(row(
-            "+ 添加一条" to { addRow("", "") },
-            "导入…" to { pickGlossary.launch(arrayOf("application/json", "text/plain", "*/*")) },
-            "导出…" to { createGlossary.launch("术语表-${bookKey.take(24)}.json") },
-        ))
-        addView(row(
-            "从本书自动抽取" to { autoExtractFromBook() },
-            "跟随内置…" to { showRebaseDialog() },
-            "清理失效…" to { pruneStaleOverrides() },
-            // 三个按钮挤一行时 14sp 会把「从本书自动抽取」压成省略号，降到 12.5sp 刚好放得下
-            btnTextSize = 12.5f,
-        ).apply {
-            (layoutParams as LinearLayout.LayoutParams).topMargin = dp(8)
+        // 原来是两排各三个按钮 + A/B 开关 + 度量导出，共 8 个同权控件，占掉近 300dp，
+        // 词条列表被压到不足 400dp（真机实测）。现在只留「添加」一个主操作，
+        // 其余全部收进「更多」——它们都是偶尔调一次的，不该和「添一条词」抢同一层。
+        addView(MaterialButton(this@GlossaryActivity).apply {
+            text = "＋ 添加一条"
+            textSize = 14f
+            minWidth = 0
+            minimumWidth = 0
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(44)
+            )
+            setOnClickListener { addRow("", "") }
         })
 
-        // A/B 度量开关（交接文档 §8#1）：临时停用内置术语表，用于同页对比、量化收益。
-        // 全局开关（不随书变），放在术语表页底部，避免再多开一个设置入口。
-        val abBtn = MaterialButton(this@GlossaryActivity).apply {
-            text = abLabel()
-            textSize = 13f
-            minWidth = 0
-            minimumWidth = 0
+        // 次操作：低权重文字按钮，三等分，不抢主按钮的视觉重量。
+        val sub = LinearLayout(this@GlossaryActivity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
             layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(42)
-            ).apply { topMargin = dp(8) }
-            setOnClickListener {
-                val now = !Prefs.glossaryAbOff(this@GlossaryActivity)
-                Prefs.setGlossaryAbOff(this@GlossaryActivity, now)
-                text = abLabel()
-                Feedback.ok(
-                    this@GlossaryActivity,
-                    if (now) "已临时停用内置术语表：回阅读页重翻即可对比；再点一次恢复"
-                    else "已恢复内置术语表",
-                )
-            }
-        }
-        addView(abBtn)
-
-        val abExport = MaterialButton(this@GlossaryActivity).apply {
-            text = "导出 A/B 度量记录"
-            textSize = 13f
-            minWidth = 0
-            minimumWidth = 0
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(38)
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply { topMargin = dp(6) }
-            setOnClickListener { exportAbLog.launch("术语表AB度量-${bookKey.take(24)}.jsonl") }
         }
-        addView(abExport)
+        fun textBtn(label: String, onClick: () -> Unit) = TextView(this@GlossaryActivity).apply {
+            text = label
+            textSize = 12.5f
+            setTextColor(UiKit.cValue(this@GlossaryActivity))
+            gravity = Gravity.CENTER
+            setPadding(dp(4), dp(9), dp(4), dp(9))
+            isClickable = true
+            setOnClickListener { Feedback.pressEffect(this); onClick() }
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        sub.addView(textBtn("导入") { pickGlossary.launch(arrayOf("application/json", "text/plain", "*/*")) })
+        sub.addView(textBtn("导出") { createGlossary.launch("术语表-${bookKey.take(24)}.json") })
+        sub.addView(textBtn("更多") { showMoreActions() })
+        addView(sub)
     }
 
-    /** A/B 开关的按钮文案（跟随当前偏好）。 */
-    private fun abLabel(): String =
-        if (Prefs.glossaryAbOff(this)) "A/B：内置术语表已停用（点此恢复）"
-        else "A/B：临时停用内置术语表（点此对比）"
+    /**
+     * 低频操作：自动抽取 / 跟随内置 / 清理失效 / A/B 对比 / 导出度量。
+     *
+     * A/B 度量是交接文档 §8#1 的调试手段（临时停用内置术语表，同页对比收益），
+     * 收进这里仍然可发现，但不再常驻占版面。
+     */
+    private fun showMoreActions() {
+        val ab = if (Prefs.glossaryAbOff(this)) "恢复内置术语表" else "临时停用内置术语表（A/B 对比）"
+        val items = arrayOf(
+            "从本书自动抽取",
+            "跟随内置术语表…",
+            "清理失效词条…",
+            ab,
+            "导出 A/B 度量记录",
+        )
+        AlertDialog.Builder(this)
+            .setTitle("更多")
+            .setItems(items) { _, which ->
+                when (which) {
+                    0 -> autoExtractFromBook()
+                    1 -> showRebaseDialog()
+                    2 -> pruneStaleOverrides()
+                    3 -> {
+                        val now = !Prefs.glossaryAbOff(this)
+                        Prefs.setGlossaryAbOff(this, now)
+                        Feedback.ok(
+                            this,
+                            if (now) "已临时停用内置术语表：回阅读页重翻即可对比；再来这里可恢复"
+                            else "已恢复内置术语表",
+                        )
+                    }
+                    else -> exportAbLog.launch("术语表AB度量-${bookKey.take(24)}.jsonl")
+                }
+            }
+            .setNegativeButton("取消", null)
+            .show()
+    }
 
     /** 一条术语 = [日文输入框] → [中文输入框] [×] */
     private fun addRow(ja: String, zh: String) {

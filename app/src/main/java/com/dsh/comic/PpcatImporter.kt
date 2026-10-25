@@ -185,7 +185,7 @@ object PpcatImporter {
         for (ci in startChapter until b.chapters.size) {
             val ch = b.chapters[ci]
             for ((pi, page) in ch.pages.withIndex()) {
-                onProgress("正在收进喵阅  ${b.title}\n${ch.name}  ${pi + 1}/${ch.pages.size}")
+                onProgress("正在收进书架  ${b.title}\n${ch.name}  ${pi + 1}/${ch.pages.size}")
                 val dst = File(target, String.format("%05d.jpg", n))
                 val ok = runCatching {
                     page.inputStream().use { ins ->

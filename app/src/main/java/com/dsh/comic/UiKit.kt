@@ -72,13 +72,22 @@ object UiKit {
         )
     }
 
+    /**
+     * 一行设置的底。
+     *
+     * 原来是写死 `dp(56)` 高。右侧 value 一长（「默认测试 Token（建议换成自己的）」
+     * 「清掉某本书的色板，下次上色重建」），标题列 weight=1 被挤到只剩几个字宽，
+     * 于是「翻译 API Token」竖着折成三行、整行被撑破 —— 夜间真机截图里很明显。
+     * 改成「不低于 56dp」：单行时高度与以前完全一致，长文案才有地方折。
+     */
     private fun baseRow(ctx: Context): LinearLayout = LinearLayout(ctx).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
-        setPadding(dp(ctx, 18), 0, dp(ctx, 14), 0)
+        setPadding(dp(ctx, 18), dp(ctx, 8), dp(ctx, 14), dp(ctx, 8))
         layoutParams = LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, dp(ctx, 56)
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
         )
+        minimumHeight = dp(ctx, 56)
         isClickable = true
         val tv = TypedValue()
         ctx.theme.resolveAttribute(android.R.attr.selectableItemBackground, tv, true)
@@ -91,18 +100,36 @@ object UiKit {
         layoutParams = LinearLayout.LayoutParams(dp(ctx, 22), dp(ctx, 22))
     }
 
+    /**
+     * 行标题：单行、可省略。
+     *
+     * 标题是「这一行是什么」，必须一眼读完 —— 宁可末尾省略号，也不能竖着折成三行。
+     * 折行的代价在真机上很难看：行高被撑破，跟上下行错位。
+     */
     private fun title(ctx: Context, text: String): TextView = TextView(ctx).apply {
         this.text = text
         setTextColor(cTitle(ctx))
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+        maxLines = 1
+        ellipsize = android.text.TextUtils.TruncateAt.END
         layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             .apply { marginStart = dp(ctx, 16) }
     }
 
+    /**
+     * 右侧当前值：最多两行，且不超过半屏宽。
+     *
+     * 不给上限的话，value 会按 wrap_content 一路吃满，把标题挤到没有宽度。
+     */
     private fun value(ctx: Context, text: String): TextView = TextView(ctx).apply {
         this.text = text
         setTextColor(cValue(ctx))
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+        maxLines = 2
+        ellipsize = android.text.TextUtils.TruncateAt.END
+        gravity = Gravity.END
+        val w = ctx.resources.displayMetrics.widthPixels
+        maxWidth = (w * 0.5f).toInt()
     }
 
     private fun chevron(ctx: Context): ImageView = ImageView(ctx).apply {

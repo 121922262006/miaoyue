@@ -20,7 +20,14 @@
     <color name="accent">#FFFF7A59</color>
     <color name="accent_deep">#FFE85C3A</color>
     <color name="accent_soft">#FFFFE8E0</color>
-    <color name="on_accent">#FFFFFFFF</color>
+    <!--
+      强调色实心块上的文字：夜间一直是深棕 #2A1A14，日间却写成了白色，两套口径不一致。
+      白字压 #FF7A59 只有约 2.7:1，日间也统一成深棕（约 6.5:1）。
+    -->
+    <color name="on_accent">#FF2B1A14</color>
+
+    <!-- 危险动作（清空离线副本）：比 err 深一档，13sp 小字也够 4.8:1 -->
+    <color name="danger">#FFCC4131</color>
 
     <!-- ===== 语义色（反馈用） ===== -->
     <color name="ok">#FF3DBE7B</color>
@@ -31,4 +38,31 @@
     <!-- ===== 分隔 / 描边 ===== -->
     <color name="divider">#FFEDE7E1</color>
     <color name="hairline">#FFE2DAD3</color>
+
+    <!--
+      章节目录底部面板的"当前章"行底：比面板底再深一档，
+      让"你在这儿"一眼可见，又不至于像选中态那样抢眼。
+    -->
+    <color name="sheet_sel">#FFF6EFE9</color>
+
+    <!--
+      添加来源表单：
+      - ok_soft / ok_deep：连接成功那张浅绿卡。直接用 ok(#3DBE7B) 当底色白字会糊，
+        所以分成"底"和"字"两档。
+      - seg_bg / seg_on：协议分段选择器的槽底与选中块。选中块必须比槽底更"亮"，
+        夜间反过来（槽更深、块更浅）才能看出是被选中的那一个。
+    -->
+    <color name="ok_soft">#FFE7F7EE</color>
+    <color name="ok_deep">#FF1D8A50</color>
+    <color name="seg_bg">#FFF1EAE4</color>
+    <color name="seg_on">#FFFFFFFF</color>
+
+    <!--
+      阅读器底栏（恒为半透明黑，日夜同一套）：
+      这三档是压在黑底上的浅灰阶，不跟着日夜切换 —— 夜间再调暗就看不清了。
+      「激活」状态（自动滚动中 / 已加书签）统一用 @color/accent。
+    -->
+    <color name="reader_icon">#FFCFC7C2</color>
+    <color name="reader_chip_text">#FFE9E2DD</color>
+    <color name="reader_arrow">#FFB3AAA4</color>
 </resources>

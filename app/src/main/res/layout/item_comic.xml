@@ -1,4 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+  2026-10-25 卡面状态体系：角标按「维度」分位置，四个判断互相独立。
+    右下 → 读到哪（12/40 / 已读），没读过就留空
+    左上 → 私密（一个锁圆，不再拼进右下角文字）
+    右上 → 新书（一个橙点）
+    封面本体 → 有没有内容（收藏位 = 虚线空框，不写字）
+  原来的 else-if 长链让「已读」盖掉了「收藏位」，两套状态只能显示一个。
+-->
 <com.google.android.material.card.MaterialCardView xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
@@ -25,29 +33,59 @@
                 android:contentDescription="@null"
                 android:scaleType="centerCrop" />
 
+            <!-- 收藏位：封面本体没有内容，用虚线空框说话 -->
+            <FrameLayout
+                android:id="@+id/ghost_box"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
+                android:layout_gravity="center"
+                android:background="@drawable/bg_ghost_box"
+                android:visibility="gone">
+
+                <ImageView
+                    android:layout_width="16dp"
+                    android:layout_height="20dp"
+                    android:layout_gravity="center"
+                    android:contentDescription="@null"
+                    android:src="@drawable/ic_book"
+                    android:tint="#B0A49D" />
+            </FrameLayout>
+
+            <!-- 私密：左上小圆 + 锁，位置固定，不和读进度抢右下角 -->
+            <ImageView
+                android:id="@+id/lock_badge"
+                android:layout_width="20dp"
+                android:layout_height="20dp"
+                android:layout_gravity="start|top"
+                android:layout_margin="6dp"
+                android:background="@drawable/bg_lock_circle"
+                android:contentDescription="私密"
+                android:padding="4dp"
+                android:src="@drawable/ic_lock"
+                android:tint="@android:color/white"
+                android:visibility="gone" />
+
+            <!-- 新书：右上橙点。8dp 放不下文字，颜色本身就是信号 -->
+            <View
+                android:id="@+id/new_dot"
+                android:layout_width="8dp"
+                android:layout_height="8dp"
+                android:layout_gravity="end|top"
+                android:layout_margin="6dp"
+                android:background="@drawable/bg_dot_new"
+                android:visibility="gone" />
+
+            <!-- 读进度 / 已读 / 多选勾选：右下角。圆角在代码里用 GradientDrawable 画 -->
             <TextView
                 android:id="@+id/badge"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_gravity="end|bottom"
-                android:background="#B3000000"
+                android:layout_margin="5dp"
                 android:paddingHorizontal="6dp"
                 android:paddingVertical="2dp"
                 android:textColor="@color/text_header"
-                android:textSize="11sp"
-                android:visibility="gone" />
-
-            <TextView
-                android:id="@+id/offline_badge"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_gravity="start|top"
-                android:background="#CC1B7F3B"
-                android:paddingHorizontal="6dp"
-                android:paddingVertical="2dp"
-                android:text="离线"
-                android:textColor="@color/text_header"
-                android:textSize="10.5sp"
+                android:textSize="10sp"
                 android:visibility="gone" />
         </FrameLayout>
 

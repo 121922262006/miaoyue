@@ -1170,6 +1170,20 @@ object Prefs {
 
     // ---- 网络来源（自己的 WebDAV / HTTP 服务器）----
     private const val K_REMOTE = "remote_sources_v1"
+    private const val K_REMOTE_SORT = "remote_sort"
+
+    /**
+     * 远程目录的排序方式：0 = 名称（默认）1 = 最近修改。
+     *
+     * 为什么不复用书架那套 [K_SORT]：书架的排序项是「加入时间 / 阅读进度 / 大小」，
+     * 语义是"ShelfMeta 上的字段"；远程目录手上只有服务器给的 mtime 和体积，
+     * 拿书架的枚举来套会得到几个根本算不出来的档位。这里只需要两档。
+     *
+     * 也不用 `getIntSetting()` 那套带默认值的引擎：那个引擎要求先播种、
+     * 还要维护 resetReadingSettings 的白名单，一个浏览器的排序偏好不值得牵动它们。
+     */
+    fun remoteSort(c: Context): Int = sp(c).getInt(K_REMOTE_SORT, 0)
+    fun setRemoteSort(c: Context, v: Int) { sp(c).edit().putInt(K_REMOTE_SORT, v.coerceIn(0, 1)).apply() }
 
     fun remoteSources(c: Context): MutableList<RemoteSource> {
         val raw = sp(c).getString(K_REMOTE, null) ?: return ArrayList()

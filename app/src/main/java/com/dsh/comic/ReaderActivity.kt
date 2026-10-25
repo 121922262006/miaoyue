@@ -5,14 +5,18 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
+import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.ImageButton
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -77,18 +81,32 @@ class ReaderActivity : AppCompatActivity() {
     private lateinit var pageInfo: TextView
     /** 常驻页码浮层：工具栏收起时也能看见页码（带底衬）。 */
     private lateinit var pageOverlay: TextView
-    private lateinit var btnFit: MaterialButton
-    private lateinit var btnDir: MaterialButton
-    private lateinit var btnMode: MaterialButton
+    // 底栏三个「状态胶囊」：点开 PopupMenu 改选。原来是循环点击
+    // （整页→适宽→适高→原始），回到起点要连点三次，中途还得路过两个不想要的模式，
+    // 也看不出总共有几个选项、现在在第几个。所以加了下拉箭头 + 菜单。
+    private lateinit var btnFit: TextView
+    private lateinit var btnDir: TextView
+    private lateinit var btnMode: TextView
     // ★ 2026-10-24：底栏「单页/双页」换成了「目录」（双页用得少且设置页可调）。
     //   多章书才显示；点击弹章节目录（showChapterList）。
-    private lateinit var btnChapters: MaterialButton
+    private lateinit var btnChapters: LinearLayout
     // ★ 2026-10-24：「设置」从底栏文字按钮改为顶栏图标（竖屏窄屏底栏溢出），
     //   控件类型随之从 MaterialButton 换成 ImageButton —— 声明不改就是
     //   onCreate 即 ClassCastException、任何漫画都打不开（实测踩到）。
     private lateinit var btnSettings: ImageButton
-    private lateinit var btnAuto: MaterialButton
-    private lateinit var btnBookmark: MaterialButton
+    // 右侧三个图标动作（17 号板）：容器是 LinearLayout，图标与文字分开持有 ——
+    // 「自动」运行中要换成暂停图标，「书签」已加时要变实心并染色。
+    private lateinit var btnAuto: LinearLayout
+    private lateinit var btnBookmark: LinearLayout
+    private lateinit var icAuto: ImageView
+    private lateinit var lbAuto: TextView
+    private lateinit var icBookmark: ImageView
+    private lateinit var lbBookmark: TextView
+    /** 顶栏副行：「第 12 话 · 共 40 页」 */
+    private lateinit var subtitle: TextView
+    /** 副行的缓存键：连续滚动下 onPositionChanged 每帧都跑，文案没变就别重建 */
+    private var subChapter = Int.MIN_VALUE
+    private var subTotal = -1
     // ★ 2026-10-24：「翻译本页」从底栏文字按钮改为顶栏图标（竖屏底栏溢出），
     //   控件类型随之从 MaterialButton 换成 ImageButton —— 声明必须同步
     //   （0.13.6 的 ClassCastException 教训，见 HANDOFF 坑 76 追记）。
@@ -227,6 +245,11 @@ class ReaderActivity : AppCompatActivity() {
         btnSettings = findViewById(R.id.btn_settings)
         btnAuto = findViewById(R.id.btn_auto)
         btnBookmark = findViewById(R.id.btn_bookmark)
+        icAuto = findViewById(R.id.ic_auto)
+        lbAuto = findViewById(R.id.lb_auto)
+        icBookmark = findViewById(R.id.ic_bookmark)
+        lbBookmark = findViewById(R.id.lb_bookmark)
+        subtitle = findViewById(R.id.subtitle)
         loading = findViewById(R.id.loading)
 
         // 顶栏标题 = 打开时的章名（在线书）或书名（书架书）。跨章滚动时在滚动回调里
@@ -368,25 +391,34 @@ class ReaderActivity : AppCompatActivity() {
             false
         }
         btnFit.setOnClickListener {
-            // ★ 2026-10-11：`(v + 1) % size` 对**负值**会算出负下标（Kotlin 的 % 保留符号，
-            //   `-3 + 1 = -2` → `fitLabels[-2]` → AIOOBE 闪退）。先钳到合法域再取模。
+            // 保留 2026-10-11 那个教训：取值前必须钳位，
+            // Prefs 里存了越界值（旧版本残留 / 恢复的备份）时下标取不出东西。
             val cur = Prefs.fitMode(this).coerceIn(0, fitModes.size - 1)
-            val next = (cur + 1) % fitModes.size
-            Prefs.setFitMode(this, next)
-            btnFit.text = fitLabels[next]
-            adapter.notifyDataSetChanged()
+            pickFromMenu(btnFit, fitLabels, cur) { next ->
+                Prefs.setFitMode(this, next)
+                btnFit.text = fitLabels[next]
+                adapter.notifyDataSetChanged()
+            }
         }
         btnDir.setOnClickListener {
-            rtl = !rtl
-            Prefs.setRtl(this, rtl)
-            applyDirection()
+            pickFromMenu(btnDir, arrayOf("右→左", "左→右"), if (isRtlNow()) 0 else 1) { pick ->
+                // 写 dirMode，不能只翻 rtl：设置页存的是 dirMode（跟随系统/固定左→右/固定右→左），
+                // dirMode 非 0 时 applyDirection 会按它强制 layoutDirection，
+                // 只改 rtl 的话这里点了画面完全不动 —— 按钮像坏的。
+                Prefs.setDirMode(this, if (pick == 0) 2 else 1)
+                Prefs.setRtl(this, pick == 0)
+                rtl = pick == 0
+                applyDirection()
+            }
         }
         btnMode.setOnClickListener {
-            // 切模式必须先停自动滚动：连续滚动停了之后它还在给一个不可见的列表发滚动指令
-            stopAutoScroll(null)
-            continuous = !continuous
-            Prefs.setContinuous(this, continuous)
-            applyMode()
+            pickFromMenu(btnMode, arrayOf("翻页", "滚动"), if (continuous) 1 else 0) { pick ->
+                // 切模式必须先停自动滚动：连续滚动停了之后它还在给一个不可见的列表发滚动指令
+                stopAutoScroll(null)
+                continuous = pick == 1
+                Prefs.setContinuous(this, continuous)
+                applyMode()
+            }
         }
         // 「目录」：多章书的一级入口（原「单页/双页」的位置）。单章书保持隐藏。
         btnChapters.visibility = if (chList.size > 1) View.VISIBLE else View.GONE
@@ -875,7 +907,9 @@ class ReaderActivity : AppCompatActivity() {
         }
         autoScrollOn = true
         lastTickMs = 0L          // 必须重置：否则第一帧会把"暂停的这段时间"也算进去，画面猛跳一段
-        btnAuto.text = "暂停"
+        lbAuto.text = "暂停"
+        icAuto.setImageResource(R.drawable.ic_pause)
+        icAuto.imageTintList = ContextCompat.getColorStateList(this, R.color.accent)
         vscroll.postDelayed(autoScrollTick, TICK_MS)
         val secs = AutoScroll.secondsPerScreen(
             Prefs.autoScrollLevel(this), resources.displayMetrics.heightPixels, resources.displayMetrics.density
@@ -887,7 +921,9 @@ class ReaderActivity : AppCompatActivity() {
         if (!autoScrollOn) return
         autoScrollOn = false
         vscroll.removeCallbacks(autoScrollTick)
-        btnAuto.text = "自动"
+        lbAuto.text = "自动"
+        icAuto.setImageResource(R.drawable.ic_play)
+        icAuto.imageTintList = ContextCompat.getColorStateList(this, R.color.reader_icon)
         if (reason != null) Feedback.info(this, "自动滚动已停止：$reason", 50)
     }
 
@@ -1004,6 +1040,19 @@ class ReaderActivity : AppCompatActivity() {
         seek.progress = current
         pageInfo.text = "${current + 1} / $displayTotal"
         pageOverlay.text = "${current + 1} / $displayTotal"
+        // 顶栏副行：跨章滚动时顶栏标题会换成章名，光看标题已经不知道"这是第几话"了。
+        // 连续滚动下本函数每帧都会跑，所以只在「章」或「页数」真变了才重排文字。
+        if (subChapter != currentChapter || subTotal != displayTotal) {
+            subChapter = currentChapter
+            subTotal = displayTotal
+            subtitle.text = buildString {
+                if (chList.size > 1 && currentChapter in chList.indices) {
+                    append("第 ").append(currentChapter + 1).append(" 话 · ")
+                }
+                append("共 ").append(displayTotal).append(" 页")
+            }
+            subtitle.visibility = View.VISIBLE
+        }
         updateBookmarkLabel()
         // 翻页即"最后阅读时间"：跨设备同步按这个时间戳比谁新，
         // 只在打开书时写的话，"在 A 机读到 50 页"会被"在 B 机刚打开"比下去（P2-⑯）
@@ -1549,7 +1598,11 @@ class ReaderActivity : AppCompatActivity() {
         if (!::btnBookmark.isInitialized) return
         val key = chapterKeyOf()
         val on = key != null && PageBookmarks.contains(this, key, current)
-        btnBookmark.text = if (on) "已书签" else "书签"
+        lbBookmark.text = if (on) "已书签" else "书签"
+        icBookmark.setImageResource(if (on) R.drawable.ic_bookmark_on else R.drawable.ic_bookmark)
+        icBookmark.imageTintList = ContextCompat.getColorStateList(
+            this, if (on) R.color.accent else R.color.reader_icon
+        )
     }
 
     private fun dayKey(): String =
@@ -1784,108 +1837,439 @@ class ReaderActivity : AppCompatActivity() {
     }
 
     /**
-     * 章节目录弹层（底栏「目录」按钮）。
+     * 章节目录面板（底栏「目录」按钮）。
      *
-     * 为什么需要：跨章此前只有两条路 —— 章末过渡卡的上一/下一章、音量键顺跳，
-     * 想**回看 10 章前**只能一章章倒（在线书一章 = 一次重启实例），没有任何直达入口。
-     * 列表单选、当前章选中态、长目录直接滚到当前章附近；**已缓存章带 ✓ 前缀**，
-     * 还可按 全部/已缓存/未缓存 筛选（离线挑章、省流量补章一眼可辨）。
-     * 本地书/找不到书源时没有缓存概念 —— 隐藏筛选条、全部按原样列出。
+     * 为什么从弹窗列表改成底部面板：一部连载动辄一两百话，原来那个
+     * `AlertDialog + ListView(单选圈)` 只有「一长条纯文字」，滚到第 87 话要盲滑十几屏，
+     * 且除了点之外**什么都不能做** —— 不能搜、不能跳、看不到哪几话已离线。
+     *
+     * 这一版补上三件原来缺失的能力：
+     *  1. **搜 / 跳**：输入数字直接滚到第几话，输入文字按标题过滤；
+     *  2. **每一话的状态都能看出来**：已缓存标出体积（离线能看哪几话、补章还差多少流量），
+     *     当前话标页码而不是只画一个圆点；
+     *  3. **方向可切**：追更看最新、补看从第一话，两个方向都是高频需求。
+     *
+     * 数据口径（宁可少显示，也不给错数字）：
+     *  - 「已缓存」与 [goChapterAt] 用同一套 `originOf` 匹配，避免"列表说缓存了、点进去还要联网"；
+     *  - 页码只在**单章会话**时显示。连续滚动下 `pageCount` 是整本的页数和，
+     *    拿它当本章总页数会给出一个错得很难看的数字；
+     *  - 本地书（无书源）没有缓存概念：缓存列与筛选 chip 整块不出现，而不是显示一排「未缓存」。
      */
     private fun showChapterList() {
         if (chList.isEmpty()) return
         val ctx = this
         // 跨章连续滚动时以**视口所在章**为"当前"；还没滚起来时退回打开章
         val cur = if (currentChapter in chList.indices) currentChapter else chIndex
-        // 缓存判定（与 goChapterAt 同一套口径：originOf 匹配）
+        val dp = { v: Int -> UiKit.dp(ctx, v) }
+        fun c(id: Int) = androidx.core.content.ContextCompat.getColor(ctx, id)
+
+        // 缓存判定（与 goChapterAt 同一套口径：originOf 匹配），顺带拿到体积
         val src = chSourceId?.let { id -> SourceStore.list(this).firstOrNull { it.id == id } }
-        val cachedOrigins: Set<String>? = src?.let {
-            runCatching { ComicCache.list(this).map { e -> e.originUri }.toHashSet() }.getOrNull()
-        }
-        fun isCached(i: Int): Boolean {
-            val s = src ?: return false
-            return cachedOrigins?.contains(SourceEngine.originOf(s, chList[i].url)) == true
-        }
+        val cacheMap: Map<String, ComicCache.Entry>? = if (src == null) null else runCatching {
+            ComicCache.list(this).associateBy { it.originUri }
+        }.getOrNull()
 
-        val root = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-        val list = android.widget.ListView(ctx).apply { choiceMode = android.widget.ListView.CHOICE_MODE_SINGLE }
-        var filter = 0   // 0=全部 1=已缓存 2=未缓存
-        val filterButtons = arrayOfNulls<TextView>(3)
-
-        // 可见章号（筛选后列表下标 → 章号的映射就是它）
-        fun visibleChapters(): List<Int> = chList.indices.filter { i ->
-            val c = src != null && isCached(i)
-            filter == 0 || (filter == 1 && c) || (filter == 2 && !c)
+        fun cached(i: Int): ComicCache.Entry? {
+            val s = src ?: return null
+            return cacheMap?.get(SourceEngine.originOf(s, chList[i].url))
         }
 
-        fun render() {
-            val vis = visibleChapters()
-            list.adapter = android.widget.ArrayAdapter(
-                ctx,
-                android.R.layout.simple_list_item_single_choice,
-                vis.map { i -> (if (src != null && isCached(i)) "✓ " else "") + chList[i].title },
+        fun sizeText(v: Long): String = when {
+            v >= (1L shl 20) -> "%.1f MB".format(v / 1024f / 1024f)
+            v >= (1L shl 10) -> "${v / 1024} KB"
+            v > 0 -> "$v B"
+            else -> "已缓存"
+        }
+
+        fun chNo(i: Int): Int? =
+            Regex("(\\d+)").find(chList[i].title)?.groupValues?.get(1)?.toIntOrNull()
+
+        // 一次算好：标题副行和筛选用同一个数（每章一次 originOf，别在渲染路径里重复算）
+        val cachedCount = if (src == null) 0 else chList.indices.count { cached(it) != null }
+
+        val cTitle = UiKit.cTitle(ctx)
+        val cValue = UiKit.cValue(ctx)
+        val cAccent = c(R.color.accent)
+        val cSoft = c(R.color.accent_soft)
+        val cSel = c(R.color.sheet_sel)
+        val cDiv = c(R.color.divider)
+
+        // ---------- 面板骨架 ----------
+        val shell = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            background = androidx.core.content.ContextCompat.getDrawable(ctx, R.drawable.bg_sheet)
+        }
+
+        // 顶部抓手：告诉用户"这是一块可以关掉的面板"，不再是模态弹窗
+        shell.addView(android.widget.FrameLayout(ctx).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(10)
             )
-            val sel = vis.indexOf(cur)
-            if (sel >= 0) {
-                list.setItemChecked(sel, true)
-                list.setSelection(sel)
-            }
-            // 筛选按钮的高亮：选中的用强调色，未选中灰
-            filterButtons.forEach { btn ->
-                btn ?: return@forEach
-                val active = (btn.tag as Int) == filter
-                btn.setTextColor(
-                    androidx.core.content.ContextCompat.getColor(
-                        ctx, if (active) R.color.accent else R.color.text_value
-                    )
-                )
-                btn.paint.isFakeBoldText = active
+            addView(View(ctx).apply {
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    cornerRadius = dp(2).toFloat(); setColor(c(R.color.hairline))
+                }
+                layoutParams = android.widget.FrameLayout.LayoutParams(dp(36), dp(4)).apply {
+                    gravity = Gravity.CENTER
+                }
+            })
+        })
+
+        var dlgRef: Dialog? = null
+
+        // ---------- 标题行 ----------
+        shell.addView(LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(20), dp(8), dp(14), 0)
+            addView(LinearLayout(ctx).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(TextView(ctx).apply {
+                    text = "章节目录"
+                    textSize = 18f
+                    setTextColor(cTitle)
+                    paint.isFakeBoldText = true
+                })
+                addView(TextView(ctx).apply {
+                    text = if (src != null) "共 ${chList.size} 话 · 已缓存 $cachedCount" else "共 ${chList.size} 话"
+                    textSize = 12f
+                    setTextColor(cValue)
+                    setPadding(0, dp(3), 0, 0)
+                })
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            addView(android.widget.ImageView(ctx).apply {
+                setImageResource(R.drawable.ic_close)
+                setColorFilter(cValue)
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    shape = android.graphics.drawable.GradientDrawable.OVAL
+                    setColor(cSel)
+                }
+                setPadding(dp(8), dp(8), dp(8), dp(8))
+                layoutParams = LinearLayout.LayoutParams(dp(32), dp(32))
+                setOnClickListener { dlgRef?.dismiss() }
+            })
+        })
+
+        // ---------- 搜索 / 跳转行 ----------
+        val input = android.widget.EditText(ctx).apply {
+            hint = "跳到第几话，或搜标题"
+            textSize = 14f
+            isSingleLine = true
+            setTextColor(cTitle)
+            setHintTextColor(cValue)
+            setPadding(dp(12), dp(9), dp(12), dp(9))
+            background = androidx.core.content.ContextCompat.getDrawable(ctx, R.drawable.bg_search_box)
+            inputType = android.text.InputType.TYPE_CLASS_TEXT
+            imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
+            val mag = androidx.core.content.ContextCompat.getDrawable(ctx, R.drawable.ic_search)?.mutate()
+            mag?.setBounds(0, 0, dp(15), dp(15))
+            mag?.setTint(cValue)
+            setCompoundDrawables(mag, null, null, null)
+            compoundDrawablePadding = dp(8)
+        }
+
+        val curBtn = TextView(ctx).apply {
+            text = "当前"
+            textSize = 13f
+            setTextColor(cAccent)
+            gravity = Gravity.CENTER
+            setPadding(dp(14), dp(9), dp(14), dp(9))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = dp(10).toFloat()
+                setColor(android.graphics.Color.TRANSPARENT)
+                setStroke(dp(1), cAccent)
             }
         }
 
-        // 筛选条（仅在线书：本地书 src=null 时没有"缓存"概念，直接不显示）
-        if (src != null) {
-            val cachedCount = chList.indices.count { isCached(it) }
-            val row = LinearLayout(ctx).apply {
-                orientation = LinearLayout.HORIZONTAL
-                setPadding(UiKit.dp(ctx, 18), UiKit.dp(ctx, 6), UiKit.dp(ctx, 18), 0)
+        shell.addView(LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(20), dp(14), dp(20), 0)
+            addView(input, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(curBtn, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { marginStart = dp(8) })
+        })
+
+        // ---------- 筛选 chip + 方向 ----------
+        var filter = 0    // 0=全部 1=已缓存 2=未缓存
+        var desc = true   // true=最新在上（追更默认）
+
+        val chipRow = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(20), dp(12), dp(20), 0)
+        }
+        val chips = ArrayList<TextView>()
+        fun styleChip(tv: TextView) {
+            val on = (tv.tag as Int) == filter
+            tv.background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = dp(100).toFloat()
+                setColor(if (on) cSoft else cSel)
             }
-            val labels = arrayOf("全部 ${chList.size}", "已缓存 $cachedCount", "未缓存 ${chList.size - cachedCount}")
+            tv.setTextColor(if (on) cAccent else cValue)
+            tv.paint.isFakeBoldText = on
+        }
+
+        // ---------- 列表 ----------
+        // 高度跟着章数走：3 话的短目录就该是一块矮面板，不该空出半屏。
+        // 超过 55% 屏高再封顶滚动（再高手指够不到顶部搜索框）。
+        val listH = minOf(chList.size * dp(56) + dp(12), (resources.displayMetrics.heightPixels * 0.55f).toInt())
+        val listRv = RecyclerView(ctx).apply {
+            layoutManager = LinearLayoutManager(ctx)
+            setPadding(0, dp(6), 0, dp(6))
+            clipToPadding = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+            itemAnimator = null
+            // 行高固定 56dp：告诉 RecyclerView 不用每次重新测量整块列表
+            setHasFixedSize(true)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, listH
+            )
+        }
+
+        var vis: List<Int> = emptyList()
+
+        class RowHolder(v: View) : RecyclerView.ViewHolder(v) {
+            val bar: View = v.findViewWithTag<View>("bar")!!
+            val t: TextView = v.findViewWithTag<TextView>("t")!!
+            val s: TextView = v.findViewWithTag<TextView>("s")!!
+            val r: TextView = v.findViewWithTag<TextView>("r")!!
+        }
+
+        val ad = object : RecyclerView.Adapter<RowHolder>() {
+            override fun getItemCount() = vis.size
+
+            override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RowHolder {
+                val row = android.widget.FrameLayout(ctx)
+                row.addView(View(ctx).apply {
+                    tag = "bar"
+                    setBackgroundColor(cAccent)
+                    visibility = View.INVISIBLE
+                    layoutParams = android.widget.FrameLayout.LayoutParams(dp(3), dp(22)).apply {
+                        gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                    }
+                })
+                val line = LinearLayout(ctx).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(dp(18), 0, dp(18), 0)
+                }
+                val col = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+                col.addView(TextView(ctx).apply {
+                    tag = "t"; textSize = 15f; setTextColor(cTitle)
+                })
+                col.addView(TextView(ctx).apply {
+                    tag = "s"; textSize = 12f; setTextColor(cAccent)
+                    visibility = View.GONE
+                    setPadding(0, dp(2), 0, 0)
+                })
+                line.addView(col, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                line.addView(TextView(ctx).apply {
+                    tag = "r"; textSize = 12.5f; setTextColor(cValue)
+                    gravity = Gravity.END
+                })
+                row.addView(line, android.widget.FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+                ))
+                row.layoutParams = RecyclerView.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(56)
+                )
+                return RowHolder(row)
+            }
+
+            override fun onBindViewHolder(h: RowHolder, position: Int) {
+                val i = vis.getOrNull(position) ?: return
+                val isCur = i == cur
+                h.itemView.setBackgroundColor(if (isCur) cSel else android.graphics.Color.TRANSPARENT)
+                h.bar.visibility = if (isCur) View.VISIBLE else View.INVISIBLE
+                h.t.text = chList[i].title
+                h.t.setTextColor(if (isCur) cAccent else cTitle)
+                h.t.paint.isFakeBoldText = isCur
+                if (isCur) {
+                    h.s.visibility = View.VISIBLE
+                    h.s.text = "正在读"
+                } else {
+                    h.s.visibility = View.GONE
+                }
+                val ce = cached(i)
+                h.r.text = when {
+                    isCur && !continuous && pageCount > 0 ->
+                        "${current.coerceIn(0, pageCount - 1) + 1} / $pageCount 页"
+                    isCur -> ""
+                    ce != null -> "✓ " + sizeText(ce.bytes)
+                    src != null -> "未缓存"
+                    else -> ""
+                }
+                h.r.setTextColor(if (isCur && h.r.text.isNotEmpty()) cAccent else cValue)
+                h.itemView.setOnClickListener {
+                    dlgRef?.dismiss()
+                    if (i != cur) goChapterAt(i)
+                }
+            }
+        }
+
+        listRv.adapter = ad
+
+        fun render(scrollToCur: Boolean = false) {
+            val q = input.text.toString().trim()
+            var base: List<Int> = if (desc) chList.indices.reversed().toList() else chList.indices.toList()
+            if (q.isNotEmpty()) base = base.filter { chList[it].title.contains(q, true) }
+            if (src != null && filter != 0) {
+                base = base.filter { (cached(it) != null) == (filter == 1) }
+            }
+            vis = base
+            ad.notifyDataSetChanged()
+            chips.forEach { styleChip(it) }
+            if (scrollToCur) {
+                val pos = vis.indexOf(cur)
+                if (pos >= 0) {
+                    (listRv.layoutManager as LinearLayoutManager)
+                        .scrollToPositionWithOffset(pos, dp(8))
+                }
+            }
+        }
+
+        // 方向切换放在 render 之后：它要回调 render（局部函数不能前向引用）
+        val dirBtn = TextView(ctx).apply {
+            textSize = 12f
+            setTextColor(cValue)
+            gravity = Gravity.END or Gravity.CENTER_VERTICAL
+            setOnClickListener {
+                desc = !desc
+                text = if (desc) "最新在上 ↓" else "最早在上 ↑"
+                render(true)
+            }
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+
+        // chip（仅在线书有"缓存"概念）
+        if (src != null) {
+            val labels = arrayOf(
+                "全部 ${chList.size}",
+                "已缓存 $cachedCount",
+                "未缓存 ${chList.size - cachedCount}",
+            )
             labels.forEachIndexed { idx, label ->
-                row.addView(TextView(ctx).apply {
+                chipRow.addView(TextView(ctx).apply {
                     text = label
-                    textSize = 13f
-                    isClickable = true
-                    val tvv = android.util.TypedValue()
-                    ctx.theme.resolveAttribute(android.R.attr.selectableItemBackground, tvv, true)
-                    background = androidx.core.content.ContextCompat.getDrawable(ctx, tvv.resourceId)
-                    setPadding(UiKit.dp(ctx, 12), UiKit.dp(ctx, 6), UiKit.dp(ctx, 12), UiKit.dp(ctx, 6))
+                    textSize = 12.5f
+                    gravity = Gravity.CENTER
+                    setPadding(dp(12), dp(6), dp(12), dp(6))
+                    tag = idx
                     setOnClickListener {
                         filter = idx
-                        render()
+                        render(true)
                     }
-                    filterButtons[idx] = this
-                    tag = idx
-                })
+                    styleChip(this)
+                    chips.add(this)
+                }, LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { marginEnd = dp(6) })
             }
-            root.addView(row)
+            dirBtn.text = "最新在上 ↓"
+        } else {
+            dirBtn.text = "默认顺序 ↓"
         }
-        root.addView(list, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
-        ))
+        chipRow.addView(dirBtn)
 
-        val dlg = androidx.appcompat.app.AlertDialog.Builder(ctx)
-            .setTitle("章节目录（共 ${chList.size} 章 · ✓ 已缓存）")
-            .setView(root)
-            .setNegativeButton("关闭", null)
-            .show()
-        list.setOnItemClickListener { _, _, position, _ ->
-            // 筛选后 position 是"可见列表"的下标，要换回章号
-            val chapter = visibleChapters().getOrNull(position) ?: return@setOnItemClickListener
-            dlg.dismiss()
-            if (chapter != cur) goChapterAt(chapter)
+        shell.addView(chipRow)
+        shell.addView(listRv)
+
+        // ---------- 底栏 ----------
+        shell.addView(View(ctx).apply {
+            setBackgroundColor(cDiv)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1)
+        })
+        shell.addView(LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(20), dp(12), dp(20), dp(12))
+            addView(LinearLayout(ctx).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(TextView(ctx).apply {
+                    text = chList.getOrNull(cur)?.title ?: ""
+                    textSize = 13f
+                    setTextColor(cTitle)
+                    paint.isFakeBoldText = true
+                })
+                addView(TextView(ctx).apply {
+                    text = "点任一话从头看，序号即话数"
+                    textSize = 11.5f
+                    setTextColor(cValue)
+                    setPadding(0, dp(2), 0, 0)
+                })
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            addView(TextView(ctx).apply {
+                text = "最新"
+                textSize = 13f
+                setTextColor(cAccent)
+                gravity = Gravity.CENTER
+                setPadding(dp(14), dp(8), dp(14), dp(8))
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    cornerRadius = dp(8).toFloat()
+                    setColor(cSoft)
+                }
+                setOnClickListener {
+                    dlgRef?.dismiss()
+                    if (chList.lastIndex != cur) goChapterAt(chList.lastIndex)
+                }
+            })
+        })
+
+        // ---------- 交互 ----------
+        val lm = listRv.layoutManager as LinearLayoutManager
+        curBtn.setOnClickListener {
+            val pos = vis.indexOf(cur)
+            if (pos >= 0) lm.scrollToPositionWithOffset(pos, dp(8))
         }
+        input.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c2: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c2: Int) {}
+            override fun afterTextChanged(s: android.text.Editable?) {
+                render()
+                // 纯数字 = "我要第 N 话"：滚到那一行，让用户自己确认再点
+                val n = s?.toString()?.trim()?.toIntOrNull() ?: return
+                val pos = vis.indexOfFirst { chNo(it) == n }
+                if (pos >= 0) lm.scrollToPositionWithOffset(pos, dp(8))
+            }
+        })
+
+        val dlg = Dialog(ctx)
+        dlg.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+        dlg.setContentView(shell)
+        dlg.window?.apply {
+            setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT))
+            setGravity(Gravity.BOTTOM)
+            addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+            setDimAmount(0.62f)
+            // 键盘弹出时**不去推面板**：搜索框在面板顶部，键盘从底部盖住列表下半截就行。
+            // 用 RESIZE 的话窗口被压短，面板内容会被裁掉一截，比遮住难看得多。
+            setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING)
+        }
+        dlgRef = dlg
+        dlg.show()
+        dlg.window?.setLayout(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+        )
+        // 贴底：导航栏区域要留出来，否则底栏按钮被手势条盖住点不到
+        shell.setOnApplyWindowInsetsListener { v, insets ->
+            val b = insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom
+            v.setPadding(0, 0, 0, if (b > dp(24)) b - dp(24) else 0)
+            insets
+        }
+        shell.requestApplyInsets()
+
+        // 打开就落在"我正在看的这一话"附近，而不是列表顶端。
+        // 必须等一帧再滚：show() 时列表还没量过高度，scrollToPositionWithOffset 会被丢掉。
         render()
+        listRv.post {
+            val pos = vis.indexOf(cur)
+            if (pos >= 0) lm.scrollToPositionWithOffset(pos, dp(8))
+        }
     }
 
     /**
@@ -1918,11 +2302,38 @@ class ReaderActivity : AppCompatActivity() {
             else -> View.LAYOUT_DIRECTION_LOCALE
         }
         pager.layoutDirection = layout
-        btnDir.text = when (mode) {
-            1 -> "左→右"
-            2 -> "右→左"
-            else -> if (rtl) "右→左" else "左→右"
+        // rtl 是给 PageAdapter 用的实参（是否右起），必须和 dirMode 派生的结论一致
+        rtl = isRtlNow()
+        btnDir.text = if (rtl) "右→左" else "左→右"
+    }
+
+    /** 现在实际是不是「右→左」：dirMode 定死时以它为准，跟随系统才看 rtl。 */
+    private fun isRtlNow(): Boolean = when (Prefs.dirMode(this)) {
+        1 -> false
+        2 -> true
+        else -> rtl
+    }
+
+    /**
+     * 底栏胶囊的弹出选择器。当前项打勾 —— 循环点击最大的问题是
+     * 用户不知道有几个选项、也不知道自己停在第几个。
+     */
+    private fun pickFromMenu(
+        anchor: View,
+        items: Array<String>,
+        current: Int,
+        onPick: (Int) -> Unit,
+    ) {
+        val p = android.widget.PopupMenu(this, anchor)
+        p.menu.setGroupCheckable(0, true, true)
+        items.forEachIndexed { i, label ->
+            p.menu.add(0, i, i, label).isChecked = i == current
         }
+        p.setOnMenuItemClickListener { item ->
+            if (item.itemId != current) onPick(item.itemId)
+            true
+        }
+        p.show()
     }
 
     private fun applyMode() {
