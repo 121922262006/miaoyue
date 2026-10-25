@@ -7,6 +7,7 @@ import android.view.Gravity
 import android.view.View
 import android.widget.CheckBox
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.text.TextWatcher
 import android.text.Editable
 import android.widget.ImageView
@@ -1013,10 +1014,17 @@ object Pages {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(UiKit.dp(a, 12), UiKit.dp(a, 12), UiKit.dp(a, 12), UiKit.dp(a, 4))
         }
+        // 三个按钮挤一行：第一个吃剩余宽度（weight=1），另外两个 wrap_content。
+        // 真机上「+ 添加订阅源」正好卡在临界 —— 文字折成两行，而按钮高度锁死 40dp，
+        // 第二行直接被裁掉，只剩「+ 添加订」加半个「阅」。三处一起收紧：
+        // 文案去掉「源」字、关掉 M3 默认的 24dp 横向 inset、强制单行。
         bar.addView(MaterialButton(a).apply {
-            text = "+ 添加订阅源"
+            text = "+ 添加订阅"
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             minWidth = 0; minimumWidth = 0
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            setPadding(UiKit.dp(a, 8), 0, UiKit.dp(a, 8), 0)
             layoutParams = LinearLayout.LayoutParams(0, UiKit.dp(a, 40), 1f)
             setOnClickListener { showAddSourceDialog(a) { a.rebuildDiscover() } }
         })
@@ -1025,6 +1033,7 @@ object Pages {
             text = "导入 OPML"
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             minWidth = 0; minimumWidth = 0
+            maxLines = 1
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, UiKit.dp(a, 40)
             ).apply { marginStart = UiKit.dp(a, 8) }
@@ -1035,6 +1044,7 @@ object Pages {
             text = "恢复内置"
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             minWidth = 0; minimumWidth = 0
+            maxLines = 1
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, UiKit.dp(a, 40)
             ).apply { marginStart = UiKit.dp(a, 8) }
@@ -1108,7 +1118,7 @@ object Pages {
             listBox.addView(sum)
 
             if (list.isEmpty()) {
-                val t = UiKit.text(a, "没有匹配的来源。换个关键词，或点「+ 添加订阅源」。", 13f, UiKit.cValue(a))
+                val t = UiKit.text(a, "没有匹配的来源。换个关键词，或点「+ 添加订阅」。", 13f, UiKit.cValue(a))
                 t.setPadding(UiKit.dp(a, 18), UiKit.dp(a, 10), UiKit.dp(a, 18), UiKit.dp(a, 10))
                 listBox.addView(t)
                 return
@@ -1318,11 +1328,33 @@ object Pages {
             setPadding(0, UiKit.dp(a, 8), 0, UiKit.dp(a, 8))
             setOnClickListener { resolveAndOpen(a, s, b) }
         }
+        // 封面兜底：推荐位的封面是异步抓的，源站挂了/图慢/没有 coverUrl 都会留空。
+        // 真机上九个推荐位里有四个一直是一块空色（bg_cover_ph），像图挂了。
+        // 做法是**两层叠**：底层永远是首字色块，上层 ImageView 不设底色，
+        // 图到了就盖住它，图没到就露出首字 —— 不用等加载失败回调。
+        val coverBox = FrameLayout(a)
+        coverBox.addView(UiKit.text(
+            a,
+            b.name.trim().take(1).ifEmpty { "?" },
+            18f,
+            ContextCompat.getColor(a, R.color.accent_deep),
+            true
+        ).apply {
+            gravity = Gravity.CENTER
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = UiKit.dp(a, 8).toFloat()
+                setColor(ContextCompat.getColor(a, R.color.accent_soft))
+            }
+        }, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
+        ))
         val cover = ImageView(a).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
-            setBackgroundColor(ContextCompat.getColor(a, R.color.bg_cover_ph))
         }
-        card.addView(cover, LinearLayout.LayoutParams(UiKit.dp(a, 52), UiKit.dp(a, 70)))
+        coverBox.addView(cover, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
+        ))
+        card.addView(coverBox, LinearLayout.LayoutParams(UiKit.dp(a, 52), UiKit.dp(a, 70)))
         val info = LinearLayout(a).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(UiKit.dp(a, 10), 0, 0, 0)
@@ -1693,10 +1725,24 @@ object Pages {
                     gravity = Gravity.CENTER_VERTICAL
                     setPadding(UiKit.dp(a, 18), UiKit.dp(a, 6), UiKit.dp(a, 12), UiKit.dp(a, 6))
                 }
-                row.addView(View(a).apply {
-                    setBackgroundColor(ContextCompat.getColor(a, R.color.bg_cover_ph))
-                }, LinearLayout.LayoutParams(UiKit.dp(a, 34), UiKit.dp(a, 46)).apply {
-                    marginEnd = UiKit.dp(a, 10)
+                // 这里原来是一个 34×46 的纯色 View（bg_cover_ph）—— 从来不放图，
+                // 就是一块空占位。缓存页的核心用途是"腾空间"，不需要真封面，
+                // 但需要一个视觉锚点把行分段，跟在线漫画的书源列表统一成首字头像。
+                row.addView(UiKit.text(
+                    a,
+                    e.title.trim().take(2).ifEmpty { "?" },
+                    13f,
+                    ContextCompat.getColor(a, R.color.accent_deep),
+                    true
+                ).apply {
+                    gravity = Gravity.CENTER
+                    background = android.graphics.drawable.GradientDrawable().apply {
+                        cornerRadius = UiKit.dp(a, 9).toFloat()
+                        setColor(ContextCompat.getColor(a, R.color.accent_soft))
+                    }
+                    layoutParams = LinearLayout.LayoutParams(
+                        UiKit.dp(a, 36), UiKit.dp(a, 36)
+                    ).apply { marginEnd = UiKit.dp(a, 12) }
                 })
                 val info = LinearLayout(a).apply {
                     orientation = LinearLayout.VERTICAL
@@ -1704,10 +1750,29 @@ object Pages {
                         0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
                     )
                 }
-                info.addView(UiKit.text(a, e.title.ifEmpty { "（未命名）" }, 13f, UiKit.cTitle(a), true))
-                val pct = if (totalBytes > 0) (e.bytes * 100 / totalBytes).coerceIn(0, 100) else 0
+                // 标题限两行：缓存里不少是「3963894-[Hoshoku Shoujo…] [Chinese] [Digital]」
+                // 这种长文件名，不限的话一行能撑到四行，整页高度全被它带走
+                info.addView(UiKit.text(a, e.title.ifEmpty { "（未命名）" }, 13f, UiKit.cTitle(a), true).apply {
+                    maxLines = 2
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                })
+                // 占比：整数除法会把所有小于 1% 的都舍成 0 —— 真机实测 51 本 26MB 的库里
+                // 九行全是「占 0%」，这个字段等于没有信息量。改成 <1%，用浮点算。
+                val pctText = when {
+                    totalBytes <= 0L -> ""
+                    e.bytes <= 0L -> "占 0%"
+                    else -> {
+                        val p = e.bytes.toDouble() * 100.0 / totalBytes
+                        "占 " + if (p < 1.0) "<1%" else "${p.toInt()}%"
+                    }
+                }
                 info.addView(
-                    UiKit.text(a, "${e.pageCount} 页 · ${fmt(e.bytes)} · 占 ${pct}%", 11f, UiKit.cValue(a)).apply {
+                    UiKit.text(
+                        a,
+                        "${e.pageCount} 页 · ${fmt(e.bytes)}" +
+                            if (pctText.isEmpty()) "" else " · $pctText",
+                        11f, UiKit.cValue(a)
+                    ).apply {
                         setPadding(0, UiKit.dp(a, 2), 0, 0)
                     }
                 )
