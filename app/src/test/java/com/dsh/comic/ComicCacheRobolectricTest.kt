@@ -217,4 +217,94 @@ class ComicCacheRobolectricTest {
         assertEquals(0, ComicCache.count(ctx))
         assertTrue(ComicCache.list(ctx).isEmpty())
     }
+
+    // ---------- 体积账：bytes=0 的存量自愈（2026-10-25 真机抓到）----------
+
+    /**
+     * ★ 现场：真机索引里「江口家的純情魅魔」`bytes = 0`，磁盘占 155.2 MB。
+     *   根因是皮皮猫导入的「已是最新」早退分支把 0 写死。
+     *   后果不止显示难看——缓存页总数、缓存上限、LRU 清理**全按 Entry.bytes 算**，
+     *   这本书在存储账上等于不存在。
+     */
+    @Test
+    fun repairZeroBytesRecomputesFromDisk() {
+        val c = comic("Comics/占位的书", "占位的书")
+        val d = java.io.File(ComicCache.dir(ctx), ComicCache.idOf(c)).apply { mkdirs() }
+        java.io.File(d, "00000.jpg").writeBytes(ByteArray(700))
+        java.io.File(d, "00001.jpg").writeBytes(ByteArray(300))
+        ComicCache.replaceIndex(ctx, listOf(entryFor(c, bytes = 0)))
+
+        assertEquals(1, ComicCache.repairZeroBytes(ctx))
+        assertEquals("应按磁盘重算成 1000 字节", 1000L, ComicCache.list(ctx).single().bytes)
+        assertEquals(1000L, ComicCache.bytes(ctx))
+    }
+
+    @Test
+    fun repairZeroBytesKeepsCorrectEntriesAndSkipsMissingFiles() {
+        val ok = comic("Comics/正常", "正常")
+        val gone = comic("Comics/文件没了", "文件没了")
+        ComicCache.replaceIndex(
+            ctx,
+            listOf(entryFor(ok, bytes = 4096), entryFor(gone, bytes = 0))
+        )
+        assertEquals("文件不存在的条目无从重算，不能瞎填", 0, ComicCache.repairZeroBytes(ctx))
+        assertEquals(4096L, ComicCache.bytes(ctx))
+    }
+
+    /** registerDir 的兜底：调用方漏算（传 0）也不该把 0 落盘 */
+    @Test
+    fun registerDirFallsBackToDiskSizeWhenBytesMissing() {
+        val id = "abc123"
+        val d = java.io.File(ComicCache.dir(ctx), id).apply { mkdirs() }
+        java.io.File(d, "00000.jpg").writeBytes(ByteArray(256))
+
+        val e = ComicCache.registerDir(ctx, id, "书", 1, 0, "ppcat://x")
+
+        assertEquals("传 0 时应按磁盘兜底", 256L, e?.bytes)
+        assertEquals(256L, ComicCache.list(ctx).single().bytes)
+    }
+
+    // ---------- 孤儿副本：磁盘有、索引没有 ----------
+
+    @Test
+    fun orphansFindsUntrackedFilesAndIgnoresIndex() {
+        ComicCache.replaceIndex(ctx, listOf(entryFor(comic("Comics/有索引的", "书"), bytes = 10)))
+        val stray = java.io.File(ComicCache.dir(ctx), "stray.cbz").apply {
+            writeBytes(ByteArray(64))
+            setLastModified(System.currentTimeMillis() - 60 * 60 * 1000L)
+        }
+
+        val got = ComicCache.orphans(ctx)
+        assertEquals(1, got.size)
+        assertEquals("stray.cbz", got[0].name)
+        assertEquals(64L, got[0].bytes)
+        assertTrue("索引文件本身不是孤儿", got.none { it.name == "index.json" })
+        assertTrue(stray.exists())
+    }
+
+    @Test
+    fun orphansSkipsRecentlyTouchedItems() {
+        java.io.File(ComicCache.dir(ctx), "importing").apply {
+            mkdirs()
+            java.io.File(this, "00000.jpg").writeBytes(ByteArray(32))
+        }
+        // 默认 10 分钟护栏：刚写完的目录可能是正在进行的导入/下载
+        assertTrue("刚改过的项不该被当成孤儿", ComicCache.orphans(ctx).isEmpty())
+        assertEquals(1, ComicCache.orphans(ctx, minAgeMs = 0).size)
+    }
+
+    @Test
+    fun purgeOrphansDeletesThemAndReportsFreedBytes() {
+        val d = java.io.File(ComicCache.dir(ctx), "olddir").apply { mkdirs() }
+        java.io.File(d, "a.jpg").writeBytes(ByteArray(100))
+        val f = java.io.File(ComicCache.dir(ctx), "old.cbz").apply { writeBytes(ByteArray(50)) }
+        d.setLastModified(System.currentTimeMillis() - 60 * 60 * 1000L)
+        f.setLastModified(System.currentTimeMillis() - 60 * 60 * 1000L)
+
+        val orphans = ComicCache.orphans(ctx)
+        assertEquals(2, orphans.size)
+        assertEquals(150L, ComicCache.purgeOrphans(ctx, orphans))
+        assertFalse(d.exists())
+        assertFalse(f.exists())
+    }
 }

@@ -165,7 +165,14 @@ object PpcatImporter {
 
         if (prefixOk && old.size == b.chapters.size && existedBefore) {
             onProgress("${b.title}  已是最新")
-            val e = ComicCache.registerDir(ctx, id, b.title, pagesBefore, 0, originOf(b))
+            // ★ 2026-10-25：这里原来把 bytes 写死 **0**。后果不是"数字难看"——
+            //   重跑一次「从皮皮猫导入」，这本在索引里的体积就被清零，
+            //   而缓存页总数、缓存上限、LRU 清理**全部按 Entry.bytes 算**，
+            //   等于这本书在存储账上彻底隐形。真机实测：「江口家的純情魅魔」
+            //   磁盘占 155.2 MB，索引里是 0，整库差额 167 MB 里它一个人占 155。
+            //   早退分支不复制任何文件，但**必须把磁盘实况读回来**。
+            val bytes = target.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+            val e = ComicCache.registerDir(ctx, id, b.title, pagesBefore, bytes, originOf(b))
             return Result(e, 0, 0, true)
         }
 

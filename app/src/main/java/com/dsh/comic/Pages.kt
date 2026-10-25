@@ -1661,6 +1661,10 @@ object Pages {
 
         // ---------- 漫画离线缓存 ----------
         box.addView(UiKit.groupTitle(a, "漫画离线缓存"))
+        // 存量自愈：老索引里有 bytes=0 的条目（皮皮猫「已是最新」分支曾经写死 0，
+        // 真机上留了一条磁盘 155 MB / 索引 0 的）。必须在算总数**之前**修，
+        // 否则用户第一眼看到的还是错的数；修完不用重进页面。
+        runCatching { ComicCache.repairZeroBytes(a) }
         // 锁定态下所有缓存数字/清理动作都只看「可见副本」：私密书的数量与标题不出现在这里
         val visibleCopies = PrivateShelf.visibleEntries(a)
         val totalBytes = visibleCopies.sumOf { it.bytes }
@@ -1709,6 +1713,41 @@ object Pages {
                 .setNegativeButton("取消", null)
                 .show()
         })
+        // ---------- 孤儿副本：磁盘上有、索引里没有 ----------
+        // 体检管的是反方向（索引有、文件没了）。这一向一直没人管：
+        // 中断的导入/下载、旧版本残留（`index.json.bak_*`）会永久占着空间，
+        // 既不算进上面的总数，「清空全部离线副本」也删不到。
+        // 真机实测 3 项 3.2 MB，最早的一项从 10-09 躺到现在。
+        // 有才显示：干净时不占一行位置（缓存页的行本来就多）。
+        val orphans = runCatching { ComicCache.orphans(a) }.getOrDefault(emptyList())
+        if (orphans.isNotEmpty()) {
+            val orphanBytes = orphans.sumOf { it.bytes }
+            box.addView(UiKit.rowAction(a, R.drawable.ic_archive, "清理孤儿副本",
+                "${orphans.size} 项 · ${fmt(orphanBytes)}") {
+                val list = runCatching { ComicCache.orphans(a) }.getOrDefault(emptyList())
+                if (list.isEmpty()) {
+                    Feedback.ok(a, "没有孤儿副本", 22)
+                    return@rowAction
+                }
+                // 名字要截断：孤儿基本都是 32 位 hash（`c9a7a2f84ae9fbf49a2d76e423a6831e`），
+                // 整串塞进对话框会折成三行，三条就撑满一屏。前 16 位足够辨认。
+                val names = list.joinToString("\n") {
+                    val n = if (it.name.length > 16) it.name.take(16) + "…" else it.name
+                    "· $n（${fmt(it.bytes)}）"
+                }
+                confirmClear(
+                    a, "清理 ${list.size} 项孤儿副本？",
+                    "这些文件/目录在磁盘上，但书架里已经没有对应条目，谁也读不到：\n\n" +
+                        names +
+                        "\n\n合计 ${fmt(list.sumOf { it.bytes })}。删除不影响书架里的任何一本书。",
+                    "清理"
+                ) {
+                    val freed = ComicCache.purgeOrphans(a, list)
+                    buildCache(a, box)
+                    a.flash("已清理 ${list.size} 项孤儿副本，释放 ${fmt(freed)}")
+                }
+            })
+        }
         // ---------- 已下载副本：逐本管理（可删单本）----------
         // ★ 之前只有上面那条「清空全部」，用户没法删其中某一本。
         //   这里补逐本列表：书名 + 页数/大小 + 单个删除。删除只动这一本，

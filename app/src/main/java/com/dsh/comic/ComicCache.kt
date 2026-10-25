@@ -147,6 +147,95 @@ object ComicCache {
         else -> ".bin"
     }
 
+    /**
+     * 文件/目录的**真实**占用（字节）。只走 stat，不读内容。
+     *
+     * 为什么要自己算一遍：索引里的 `bytes` 是**写入那一刻**记下的快照，
+     * 只要有一条写错了，缓存页总数、缓存上限判定、LRU 清理就全都跟着错——
+     * 而用户看到的是「明明占着 155 MB、界面写 0 B」这种没法解释的账。
+     */
+    private fun sizeOf(f: File): Long =
+        if (f.isDirectory) f.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+        else if (f.exists()) f.length() else 0L
+
+    /**
+     * 存量自愈：把 `bytes <= 0` 但文件还在的条目按磁盘重算一次。
+     *
+     * ★ 2026-10-25：真机抓到一条「江口家的純情魅魔」——`bytes = 0`，磁盘 155 MB。
+     *   根因在 [PpcatImporter] 的「已是最新」早退分支（已修），但**已经写坏的索引不会自己好**：
+     *   用户不重导一次，这本书在缓存页永远是 0 B，且不计入缓存上限（等于隐形占位）。
+     *   进缓存页时顺手修一遍，代价只是对少数几条走 stat。
+     *
+     * @return 修好的条数
+     */
+    @Synchronized
+    fun repairZeroBytes(ctx: Context): Int {
+        val cur = list(ctx)
+        if (cur.none { it.bytes <= 0L }) return 0
+        var fixed = 0
+        val next = cur.map { e ->
+            if (e.bytes > 0L) return@map e
+            val real = sizeOf(localFile(ctx, e))
+            if (real <= 0L) return@map e
+            fixed++
+            e.copy(bytes = real)
+        }
+        if (fixed > 0) saveIndex(ctx, next)
+        return fixed
+    }
+
+    /** 孤儿副本：磁盘上有、索引里没有的东西（中断的导入/下载、旧版本残留） */
+    data class Orphan(val file: File, val bytes: Long) {
+        val name: String get() = file.name
+    }
+
+    /**
+     * 找**孤儿副本** —— [missingFiles] 的反方向。
+     *
+     * [missingFiles] 管「索引里有、文件没了」（点开会失败）；
+     * 这里管「文件还在、索引没了」：这些字节永远算不进缓存页的总数，
+     * 「清空全部离线副本」也删不到它们，等于**永久泄漏**。
+     * 真机实测：一个 3.0 MB 的目录 + 一个 39 KB 的 cbz + 一个 97 KB 的
+     * `index.json.bak_*` 旧备份，从 10-09 一直躺到 10-20 都没人发现。
+     *
+     * 两道护栏（都会让"正在写"的目录看起来**不像**孤儿）：
+     * 1. `DownloadQueue` 里还挂着这个 comicKey → 跳过（下载中的目录）；
+     * 2. 最近 [minAgeMs] 内被改动过 → 跳过（导入/压缩正在写）。
+     *
+     * @param minAgeMs 只把「静置超过这么久」的项当孤儿，默认 10 分钟
+     */
+    fun orphans(ctx: Context, minAgeMs: Long = 10 * 60 * 1000L): List<Orphan> {
+        val d = dir(ctx)
+        val keep = HashSet<String>()
+        keep.add(INDEX)
+        for (e in list(ctx)) keep.add(localFile(ctx, e).name)
+        val inflight = runCatching {
+            DownloadQueue.snapshot().map { it.comicKey }.filter { it.isNotEmpty() }.toSet()
+        }.getOrDefault(emptySet())
+        val now = System.currentTimeMillis()
+        return (d.listFiles() ?: return emptyList())
+            .filter { it.name !in keep }
+            .filter { it.name !in inflight && it.name.substringBeforeLast('.') !in inflight }
+            .filter { now - it.lastModified() > minAgeMs }
+            .map { Orphan(it, sizeOf(it)) }
+            .filter { it.bytes > 0L || it.file.isFile }
+            .sortedByDescending { it.bytes }
+    }
+
+    /** 删掉 [orphans] 给出的项，返回实际释放的字节 */
+    @Synchronized
+    fun purgeOrphans(ctx: Context, items: List<Orphan>): Long {
+        var freed = 0L
+        for (o in items) {
+            val n = if (o.file.isDirectory) sizeOf(o.file) else o.file.length()
+            val ok = runCatching {
+                if (o.file.isDirectory) o.file.deleteRecursively() else o.file.delete()
+            }.getOrDefault(false)
+            if (ok) freed += n
+        }
+        return freed
+    }
+
     /** 把离线副本还原成可阅读的 Comic（uri 为 file://） */
     fun toComic(ctx: Context, e: Entry): Comic {
         val f = localFile(ctx, e)
@@ -433,9 +522,14 @@ object ComicCache {
         if (n == 0) return null
         val list = list(ctx).toMutableList()
         list.removeAll { it.id == id }
+        // ★ 2026-10-25：bytes 传 0 时按磁盘重算。
+        //   调用方（皮皮猫导入的「已是最新」分支）曾经把 0 写死，真机上留下一条
+        //   「磁盘 155 MB / 索引 0」的条目：缓存页显示 0 B、清空统计漏算、
+        //   缓存上限与 LRU 清理都当它不存在。这里兜一层，任何调用方漏算都不会再落盘成 0。
+        val real = if (bytes > 0L) bytes else sizeOf(d)
         val e = Entry(
             id, title, Comic.Kind.FOLDER.name, if (pageCount > 0) pageCount else n,
-            bytes, true, System.currentTimeMillis(), origin
+            real, true, System.currentTimeMillis(), origin
         )
         list.add(e)
         saveIndex(ctx, list)
