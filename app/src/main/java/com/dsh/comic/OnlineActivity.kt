@@ -1329,8 +1329,11 @@ class OnlineActivity : AppCompatActivity() {
 
             return when (viewType) {
                 0 -> {
-                    val cover = coverView()
-                    card.addView(cover)
+                    // 书源行原来用的是 coverView()（44×58 的封面位），但 bind 里
+                    // **从来没有给它设过图** —— 483 个书源，每行左边挂着一个空色块，
+                    // 看着像图挂了，还白占 54dp 宽。书源没有封面可显示，改成首字头像。
+                    val avatar = sourceAvatar()
+                    card.addView(avatar)
                     card.addView(col)
                     val browse = textButton("浏览") {}
                     card.addView(browse)
@@ -1338,7 +1341,7 @@ class OnlineActivity : AppCompatActivity() {
                     card.addView(sw)
                     val del = iconButton(R.drawable.ic_delete, R.color.icon_tint) {}
                     card.addView(del)
-                    SrcVH(card, title, sub, sw, del, browse)
+                    SrcVH(card, title, sub, sw, del, browse, avatar)
                 }
                 1 -> {
                     val cover = coverView()
@@ -1411,6 +1414,10 @@ class OnlineActivity : AppCompatActivity() {
                 is Row.Src -> {
                     val h = holder as SrcVH
                     h.title.text = (if (r.s.locked) "🔒 " else "") + r.s.name.ifEmpty { r.s.id }
+                    // 头像取名字前两个字（不带 🔒，那是标题的事）；名字为空时退到 id。
+                    // 取两个而不是一个，理由见 sourceAvatar() 的注释。
+                    h.avatar.text = (r.s.name.trim().ifEmpty { r.s.id.trim() }).take(2)
+                        .ifEmpty { "?" }
                     val bad = if (r.s.isUnhealthy) " · ⚠ 可能失效" else ""
                     val score = if (r.s.healthCheckedAt > 0) " · 可用 ${r.s.healthScore}/${r.s.healthTotal}" else ""
                     h.sub.text = (if (r.s.group.isNotEmpty()) "${r.s.group} · " else "") +
@@ -1570,9 +1577,31 @@ class OnlineActivity : AppCompatActivity() {
         setBackgroundColor(ContextCompat.getColor(this@OnlineActivity, R.color.bg_cover_ph))
     }
 
+    /**
+     * 书源头像：名字前两个字 + 主题色圆角块。
+     *
+     * 书源没有封面可显示，但列表又需要一个视觉锚点让 483 行扫起来能分段。
+     * **必须取两个字**：这批源几乎全叫「118漫画 / 1316漫画 / 1359漫画…」，
+     * 只取首字的话整屏都是「1」，比原来的空方块更糟（看着像行号）。
+     * 取两个字正好落在站点编号上，11/13/14/16 一眼能分段。
+     * 底色统一用 accent_soft / 字用 accent_deep（跟设置页标签同一套），日夜都成立。
+     */
+    private fun sourceAvatar(): TextView = TextView(this).apply {
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+        setTypeface(typeface, android.graphics.Typeface.BOLD)
+        setTextColor(ContextCompat.getColor(this@OnlineActivity, R.color.accent_deep))
+        gravity = Gravity.CENTER
+        background = android.graphics.drawable.GradientDrawable().apply {
+            cornerRadius = dp(10).toFloat()
+            setColor(ContextCompat.getColor(this@OnlineActivity, R.color.accent_soft))
+        }
+        layoutParams = LinearLayout.LayoutParams(dp(40), dp(40)).apply { marginEnd = dp(12) }
+    }
+
     private class SrcVH(
         v: View, val title: TextView, val sub: TextView,
         val sw: SwitchCompat, val del: ImageButton, val browse: TextView,
+        val avatar: TextView,
     ) : RecyclerView.ViewHolder(v)
 
     private class EntryVH(v: View, val title: TextView, val sub: TextView) : RecyclerView.ViewHolder(v)
