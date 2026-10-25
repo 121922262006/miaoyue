@@ -72,7 +72,7 @@ class ShelfBatch(
     fun bindBar(
         bar: View, count: TextView, all: MaterialButton,
         a: MaterialButton, b: MaterialButton, c: MaterialButton, d: MaterialButton,
-        e: MaterialButton, cancel: MaterialButton
+        e: MaterialButton, cancel: View
     ) {
         this.bar = bar
         this.countText = count
@@ -96,10 +96,17 @@ class ShelfBatch(
     }
 
     fun exit() {
+        val wasComic = mode == MODE_COMIC
         mode = MODE_NONE
         selected.clear()
         selectedComics.clear()
         refreshUi()
+        // ★ 2026-10-25（真机）：`refreshUi()` 里判断的是 `mode == MODE_COMIC`，
+        //   而这里 mode 已经被置成 NONE，于是那个分支不会走 —— 书架列表不重刷，
+        //   封面上的「✓ 已选」角标**留在屏幕上**（操作条都消失了、角标还在）。
+        //   点 ✕ / 按返回 / 批量动作完成后退出，全都会留下这个残影。
+        //   退出后补一次列表刷新（来源模式由 refreshUi 里的 rebuildDiscover 负责）。
+        if (wasComic) host.applyFilter()
     }
 
     fun toggleSource(url: String) {
@@ -124,8 +131,13 @@ class ShelfBatch(
     /** 同一条操作条，按当前模式换标签和动作 */
     private fun configureBar() {
         val comic = mode == MODE_COMIC
-        // 漫画模式补第 4 个「合集」；第 5 个「更多」里放低频动作，避免操作条再挤一个按钮。
-        val labels = if (comic) arrayOf("缓存", "删缓存", "换源", "合集", "更多")
+        // ★ 2026-10-25：漫画模式原来有 5 个动作（缓存/删缓存/换源/合集/更多），
+        //   加上「全选」「取消」「已选 N」在 1080px 宽的机器上**装不下**：
+        //   实测溢出约 240px —— 最后一项「更多」被挤成 92px（文字裁成「更」），
+        //   「取消」整个被推出屏幕（多选模式下没有可见的取消入口）。
+        //   把「合集」并进「更多」：那里本来就是「低频动作集中区」（原注释的原话），
+        //   合集通常一本书只归一次，放菜单里多一次点击，换来操作条不再溢出。
+        val labels = if (comic) arrayOf("缓存", "删缓存", "换源", "更多")
         else arrayOf("启用", "禁用", "锁定", "删除")
         val btns = listOf(btnA, btnB, btnC, btnD, btnE)
         for (i in btns.indices) {
@@ -137,7 +149,7 @@ class ShelfBatch(
             btnA.setOnClickListener { batchCacheComics(true) }
             btnB.setOnClickListener { batchCacheComics(false) }
             btnC.setOnClickListener { batchSwapSource() }
-            btnD.setOnClickListener { host.assignCollection(selectedComics.toList()) }
+            btnD.setOnClickListener { host.moreComics(selectedComics.toList()) }
             btnE.setOnClickListener { host.moreComics(selectedComics.toList()) }
         } else {
             btnA.setOnClickListener { batchSetEnabled(true) }

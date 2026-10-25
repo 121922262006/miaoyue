@@ -32,10 +32,37 @@ object UiKit {
      * 菜单/对话框内容的底部避让：边到边（沉浸）窗口下，AlertDialog 的最后
      * 一两项会被手势条盖住、又滚不到（长按菜单实测）。在 show() 之后对
      * 内容视图补一次 navigationBars 高度的底 padding。
+     *
+     * ★ 2026-10-25（真机 P0）：`show()` 返回时对话框还没走第一次布局，
+     *   `view.rootWindowInsets` 是 **null**；而
+     *   `WindowInsetsCompat.toWindowInsetsCompat(null)` 内部是
+     *   `Preconditions.checkNotNull` → **直接 NPE**。
+     *   表现：**长按书架上任何一本书 100% 崩**（栈：padBottom ← showBookMenu ←
+     *   LibraryAdapter.onLongClick）。三处调用点（书架长按菜单、已保存搜索、
+     *   阅读器目录菜单）全踩同一个坑。
+     *
+     *   修法：insets 还取不到就等第一次布局完成再补，补一次即摘监听。
+     *   不能简单 `?: return` —— 那样对话框底部仍然会被手势条盖住。
      */
     fun padBottom(view: View?, ctx: Context) {
         view ?: return
-        val insets = androidx.core.view.WindowInsetsCompat.toWindowInsetsCompat(view.rootWindowInsets)
+        if (view.rootWindowInsets != null) {
+            applyPadBottom(view, ctx)
+            return
+        }
+        val vto = view.viewTreeObserver ?: return
+        vto.addOnGlobalLayoutListener(object : android.view.ViewTreeObserver.OnGlobalLayoutListener {
+            override fun onGlobalLayout() {
+                view.viewTreeObserver.removeOnGlobalLayoutListener(this)
+                applyPadBottom(view, ctx)
+            }
+        })
+    }
+
+    /** [padBottom] 的实际动作；insets 仍取不到时安静返回（视图已脱离窗口）。 */
+    private fun applyPadBottom(view: View, ctx: Context) {
+        val raw = view.rootWindowInsets ?: return
+        val insets = androidx.core.view.WindowInsetsCompat.toWindowInsetsCompat(raw)
         val bottom = insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.navigationBars()).bottom
         view.setPadding(view.paddingLeft, view.paddingTop, view.paddingRight, view.paddingBottom + bottom + dp(ctx, 10))
     }

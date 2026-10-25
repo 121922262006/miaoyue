@@ -511,18 +511,26 @@
         android:paddingEnd="6dp"
         android:visibility="gone">
 
+        <!--
+          计数标签吃**剩余宽度**（weight=1），不再用一个独立的 weight 占位 View。
+          为什么改结构：原来是「标签 wrap_content + 占位 View weight=1 + 按钮 wrap_content」，
+          LinearLayout 会先把按钮按内容宽排完，剩下的给占位 View —— 剩余为负时
+          **最右边的按钮直接被推出屏幕**（改之前「取消」就整条不见了）。
+          换成标签吃剩余宽度之后，按钮永远拿得到自己的宽度，溢出只会表现为
+          标签末尾省略号（"已选 5…"），不会再有按钮消失。
+          实测：53 本全选时「已选 53」把 ✕ 顶到 x=1073（屏宽 1080），只差 7px —— 
+          再多数位就又会溢出，所以必须做这个结构修正，不能只靠缩内边距。
+        -->
         <TextView
             android:id="@+id/batch_count"
-            android:layout_width="wrap_content"
+            android:layout_width="0dp"
             android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:ellipsize="end"
+            android:maxLines="1"
             android:text="已选 0"
             android:textColor="#FFFFFFFF"
             android:textSize="14sp" />
-
-        <View
-            android:layout_width="0dp"
-            android:layout_height="1dp"
-            android:layout_weight="1" />
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/batch_all"
@@ -530,6 +538,8 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:minWidth="0dp"
+            android:paddingStart="6dp"
+            android:paddingEnd="6dp"
             android:text="全选"
             android:textColor="#FFFFFFFF" />
 
@@ -539,6 +549,8 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:minWidth="0dp"
+            android:paddingStart="6dp"
+            android:paddingEnd="6dp"
             android:text="启用"
             android:textColor="#FFFFFFFF" />
 
@@ -548,6 +560,8 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:minWidth="0dp"
+            android:paddingStart="6dp"
+            android:paddingEnd="6dp"
             android:text="禁用"
             android:textColor="#FFFFFFFF" />
 
@@ -557,6 +571,8 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:minWidth="0dp"
+            android:paddingStart="6dp"
+            android:paddingEnd="6dp"
             android:text="锁定"
             android:textColor="#FFFFFFFF" />
 
@@ -566,6 +582,8 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:minWidth="0dp"
+            android:paddingStart="6dp"
+            android:paddingEnd="6dp"
             android:text="删除"
             android:textColor="#FFFF6B6B" />
 
@@ -575,17 +593,29 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:minWidth="0dp"
+            android:paddingStart="6dp"
+            android:paddingEnd="6dp"
             android:text="刮削"
             android:textColor="#FFFFC46B" />
 
-        <com.google.android.material.button.MaterialButton
+        <!--
+          取消：原来是文字按钮「取消」。真机实测操作条溢出了 —— 漫画模式下
+          全选+缓存+删缓存+换源+合集+更多 已经吃掉 1141px，「已选 N」占 119px、
+          两侧内边距 60px，合计 1320px > 屏宽 1080px：
+          最后一项「更多」被挤成 92px（文字裁成「更」），**「取消」整个被推出屏幕**，
+          多选模式下根本没有可见的取消入口（只能按返回）。
+          改成 40dp 的 ✕ 图标按钮省下约 110px，再把各按钮内边距从 M3 默认的
+          12dp 收到 6dp（省 252px），总共腾出约 360px，留出余量。
+        -->
+        <ImageButton
             android:id="@+id/batch_cancel"
-            style="@style/Widget.Material3.Button.TextButton"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:minWidth="0dp"
-            android:text="取消"
-            android:textColor="#FF9A9A9A" />
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="取消多选"
+            android:scaleType="centerInside"
+            android:src="@drawable/ic_close"
+            app:tint="#FF9A9A9A" />
     </LinearLayout>
 
     <!-- ===== 底部导航：四项，仅选中项显示文字 ===== -->

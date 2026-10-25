@@ -106,7 +106,8 @@ class LibraryActivity : AppCompatActivity() {
     private lateinit var batchD: com.google.android.material.button.MaterialButton
     private lateinit var batchE: com.google.android.material.button.MaterialButton
     private lateinit var batchAll: com.google.android.material.button.MaterialButton
-    private lateinit var batchCancel: com.google.android.material.button.MaterialButton
+    // 取消改成 ✕ 图标按钮：文字「取消」在漫画模式下会被挤出屏幕（见布局注释）
+    private lateinit var batchCancel: android.widget.ImageButton
 
     private fun warn78(msg: String) = Feedback.warn(this, msg, bottomMarginDp = 78)
 
@@ -815,12 +816,16 @@ class LibraryActivity : AppCompatActivity() {
         val privateCount = keys.count { ShelfMeta.isPrivate(this, it) }
         val willHide = privateCount < keys.size     // 混合状态统一为全私密；全私密则全解除
         val privacyLabel = if (willHide) "移入私密库" else "移出私密库"
-        val actions = arrayOf(privacyLabel, "刮削元数据", "导出为 CBZ（批量）")
+        // ★ 2026-10-25：第一条是「归入合集」——它原来是操作条上的独立按钮，
+        //   但在 1080px 机器上操作条装不下（见 ShelfBatch.configureBar 的注释），
+        //   合集属于低频动作，挪进这里。菜单项顺序变了，下面的 when 分支跟着改。
+        val actions = arrayOf("归入合集", privacyLabel, "刮削元数据", "导出为 CBZ（批量）")
         androidx.appcompat.app.AlertDialog.Builder(this)
             .setTitle("已选 ${keys.size} 本")
             .setItems(actions) { _, which ->
                 when (which) {
-                    0 -> {
+                    0 -> assignCollection(keys.toList())
+                    1 -> {
                         if (willHide && !PrivateShelfLock.isConfigured(this)) {
                             androidx.appcompat.app.AlertDialog.Builder(this)
                                 .setTitle("先设置 PIN")
@@ -835,8 +840,8 @@ class LibraryActivity : AppCompatActivity() {
                             exitSelect()
                         }
                     }
-                    1 -> scrapes.scrapeComics(keys)
-                    2 -> {
+                    2 -> scrapes.scrapeComics(keys)
+                    3 -> {
                         // PDF 没有原始图片字节：先剔掉再问目录；全被剔光就直说
                         val chosen = all.filter { it.key in keys && it.kind != Comic.Kind.PDF }
                         if (chosen.isEmpty()) {
