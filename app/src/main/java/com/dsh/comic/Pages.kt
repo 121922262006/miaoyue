@@ -715,7 +715,7 @@ object Pages {
             .setNegativeButton("取消", null)
             .show()
         val job = a.lifecycleScope.launch {
-            val ok = LlmModelManager.download(a, m) { got, total ->
+            val r = LlmModelManager.download(a, m) { got, total ->
                 a.runOnUiThread {
                     prog.setMessage(
                         if (total > 0) "%d%%（%.0f / %.0f MB）".format(
@@ -725,14 +725,18 @@ object Pages {
                 }
             }
             prog.dismiss()
-            if (ok) {
-                Prefs.setLlmModelId(a, m.id)
-                a.flash("下载完成，正在加载模型…")
-                LlmRuntime.reload()
-                a.flash(if (LlamaCppTranslator.isReady()) "模型已就绪，翻译将优先走本地"
-                    else "模型加载失败，翻译走在线（文件已保留）")
-            } else {
-                a.flash("下载失败（已保留进度，重试自动续传）")
+            when (r) {
+                is LlmModelManager.DownloadResult.Ok -> {
+                    Prefs.setLlmModelId(a, m.id)
+                    a.flash("下载完成，正在加载模型…")
+                    LlmRuntime.reload()
+                    a.flash(if (LlamaCppTranslator.isReady()) "模型已就绪，翻译将优先走本地"
+                        else "模型加载失败，翻译走在线（文件已保留）")
+                }
+                // ★ 失败原因要照实说：校验类失败会把 .part 删掉，这时候再说
+                //   「已保留进度」就是骗人 —— 用户重试从 0 开始，还以为是自己网络的问题。
+                is LlmModelManager.DownloadResult.Failed ->
+                    a.flash(if (r.keptPartial) "${r.reason} · 重试可续传" else r.reason)
             }
             buildSettings(a, box)
         }

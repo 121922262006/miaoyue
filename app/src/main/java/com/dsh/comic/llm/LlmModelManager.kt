@@ -46,12 +46,21 @@ object LlmModelManager {
     fun file(ctx: Context, m: Model): File = File(dir(ctx), "${m.id}.gguf")
 
     /**
-     * 模型是否已下载就绪：存在且大小与 [Model.approxBytes] 匹配。
+     * 模型是否已下载就绪：存在、大小与 [Model.approxBytes] 匹配、**且文件头是 GGUF**。
      *
      * 为什么是"近似匹配"而不是精确相等：approxBytes 本来就是约数（写死在清单里），
      * 而且没有更权威的期望值（sha256 留空时）。允许 ±10% 的带宽足够识别
      * "下了一半 / 下载页 HTML 存成了文件"这类明显异常；.part 机制已经保证了
      * 不会出现真·半截文件，这里只是最后一道粗防线。
+     *
+     * ★ 2026-10-30 加文件头校验：只比大小的话，「大小对得上但根本不是模型」的文件
+     *   会被当成"已下载"。设置页于是显示"已下载，点按启用"，用户点下去加载失败，
+     *   提示「文件已保留」—— 文件永远留在那里，每次点都失败，而用户没有任何
+     *   补救入口（唯一的删模型按钮在同一个菜单里，但他不知道要删）。
+     *   判成"未下载"反而能自愈：重新下载会覆盖坏文件。
+     *
+     * 误杀风险：真 GGUF 的前 4 字节就是 ASCII `GGUF`，几乎不可能被判错；
+     * 万一判错，代价是要求用户重下一份能用的文件，而不是拿坏文件跑推理。
      */
     fun isDownloaded(ctx: Context, m: Model): Boolean {
         val f = file(ctx, m)
@@ -59,7 +68,8 @@ object LlmModelManager {
         val len = f.length()
         if (len <= 0) return false
         val slack = maxOf(1L shl 20, m.approxBytes / 10)  // 1MB 或 10%
-        return kotlin.math.abs(len - m.approxBytes) <= slack
+        if (kotlin.math.abs(len - m.approxBytes) > slack) return false
+        return GgufCheck.check(f).isOk
     }
 
     /** 导入结果。 */
@@ -134,6 +144,14 @@ object LlmModelManager {
                     }
                 }
             } ?: return@withContext ImportResult.Failed("打不开这个文件")
+            // 文件头校验：SAF 里选错文件是常态（整个 zip、别的模型的 fp16 母版、
+            // 下载了一半的文件）。大小校验能挡掉大部分，但"大小刚好落在 ±10%"的
+            // 错文件会一路进到推理层，报一个和真因无关的 native 错误。
+            val header = GgufCheck.check(tmp)
+            if (!header.isOk) {
+                tmp.delete()
+                return@withContext ImportResult.Failed("${header.reason()}\n\n请选择 .gguf 模型文件。")
+            }
             if (!tmp.renameTo(target)) {
                 tmp.copyTo(target, overwrite = true)
                 tmp.delete()
@@ -142,7 +160,9 @@ object LlmModelManager {
             tmp.delete()
             return@withContext ImportResult.Failed(t.message ?: "复制失败")
         }
-        if (!isDownloaded(ctx, model)) return@withContext ImportResult.Failed("复制后大小校验不通过")
+        if (!isDownloaded(ctx, model)) {
+            return@withContext ImportResult.Failed("复制后校验不通过（文件大小与清单里的 ${fmtBytes(model.approxBytes)} 不符）")
+        }
         ImportResult.Ok(model)
     }
 
@@ -210,17 +230,37 @@ object LlmModelManager {
      *         哈希不符……）。**失败时保留 .part**，下次调用自动续传；只有哈希不符
      *         才删 .part——那部分数据已经确定是坏的，留着只会浪费空间。
      */
+    /**
+     * 下载结果。
+     *
+     * ★ 2026-10-30 由 `Boolean` 改成带原因的密封类：原来失败只有一个 `false`，
+     *   设置页只能笼统说「下载失败（已保留进度，重试自动续传）」。可是**哈希/大小
+     *   校验失败的分支恰恰会把 `.part` 删掉** —— 提示说"已保留进度"，实际进度已经没了，
+     *   用户重试从 0 开始，还以为是自己网络的问题。失败原因必须能传出来。
+     */
+    sealed interface DownloadResult {
+        data object Ok : DownloadResult
+
+        /**
+         * @param reason 给用户看的一句话
+         * @param keptPartial 是否保留了 `.part`（决定提示里能不能说"重试可续传"）
+         */
+        data class Failed(val reason: String, val keptPartial: Boolean) : DownloadResult
+    }
+
     suspend fun download(
         ctx: Context,
         m: Model,
         onProgress: (downloaded: Long, total: Long) -> Unit = { _, _ -> },
-    ): Boolean = withContext(Dispatchers.IO) {
+    ): DownloadResult = withContext(Dispatchers.IO) {
         // URL 为空 = 清单里标了「待填」的条目，不该出现在可下载列表里；
         // 防御性拦截，避免把异常当 bug 抛给上层。
-        if (m.url.isBlank()) return@withContext false
+        if (m.url.isBlank()) {
+            return@withContext DownloadResult.Failed("这个模型没有下载直链，请用「导入文件」", false)
+        }
 
         val dest = file(ctx, m)
-        if (isDownloaded(ctx, m)) return@withContext true
+        if (isDownloaded(ctx, m)) return@withContext DownloadResult.Ok
 
         dir(ctx).mkdirs()
         val part = File(dest.path + PART_SUFFIX)
@@ -240,7 +280,11 @@ object LlmModelManager {
 
             // 先显式取响应码再决定怎么写文件，避免半截写入后才失败
             val code = conn.responseCode
-            if (code !in 200..299) return@withContext false
+            if (code !in 200..299) {
+                return@withContext DownloadResult.Failed(
+                    "服务器返回 $code（镜像站限流或被拦截时常见，稍后再试）", false
+                )
+            }
 
             // 服务器返回 206 = 支持续传，从已有偏移接着写；
             // 返回 200 = 无视了 Range（全文），必须清掉旧 part 从头写，
@@ -277,7 +321,9 @@ object LlmModelManager {
                 }
             } catch (t: Throwable) {
                 // 网络/磁盘中途断：保留 .part，下次续传
-                return@withContext false
+                return@withContext DownloadResult.Failed(
+                    "下载中断（${t.javaClass.simpleName}），重试可续传", true
+                )
             }
 
             // ---------- 校验 ----------
@@ -285,7 +331,7 @@ object LlmModelManager {
                 val actual = sha256Hex(part)
                 if (!actual.equals(m.sha256, ignoreCase = true)) {
                     runCatching { part.delete() }  // 哈希不符 = 内容确定是坏的
-                    return@withContext false
+                    return@withContext DownloadResult.Failed("哈希校验不通过（文件已损坏，已删除）", false)
                 }
             }
             // sha256 留空的说明：候选清单里的哈希值尚未人工核实（不能编一个写死——
@@ -298,18 +344,29 @@ object LlmModelManager {
             val slack = maxOf(1L shl 20, m.approxBytes / 10)
             if (kotlin.math.abs(finalLen - m.approxBytes) > slack) {
                 runCatching { part.delete() }
-                return@withContext false
+                return@withContext DownloadResult.Failed(
+                    "下到 ${fmtBytes(finalLen)}，预期 ${fmtBytes(m.approxBytes)}（大小对不上，已删除）",
+                    false
+                )
+            }
+
+            // 文件头校验：大小对得上但内容不是 GGUF（等长错误页 / 续传拼错 / 导入选错文件）。
+            // 见 GgufCheck 的类注释：这一步便宜、离线、几乎不会误伤。
+            val header = GgufCheck.check(part)
+            if (!header.isOk) {
+                runCatching { part.delete() }
+                return@withContext DownloadResult.Failed("${header.reason()}（已删除，换个时间或镜像重试）", false)
             }
 
             // 校验全过才就位。同目录内 rename 是原子的；极个别文件系统 rename 失败时退化为 copy+delete。
-            if (part.renameTo(dest)) return@withContext true
+            if (part.renameTo(dest)) return@withContext DownloadResult.Ok
             runCatching {
                 part.copyTo(dest, overwrite = true)
                 part.delete()
-            }.onFailure { return@withContext false }
-            return@withContext true
+            }.onFailure { return@withContext DownloadResult.Failed("写入失败（${it.javaClass.simpleName}）", true) }
+            return@withContext DownloadResult.Ok
         } catch (t: Throwable) {
-            return@withContext false
+            return@withContext DownloadResult.Failed("下载失败（${t.javaClass.simpleName}）", part.exists())
         } finally {
             conn?.disconnect()
         }
