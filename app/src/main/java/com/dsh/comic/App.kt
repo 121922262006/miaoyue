@@ -20,22 +20,12 @@ class App : Application() {
         //   装晚了就抓不到。它只追加一个文件，代价可忽略。
         runCatching { CrashLog.install(this) }
         RhinoJs.install()
-        runCatching {
-            if (Follow.list(this).isNotEmpty()) UpdateWorker.reschedule(this)
-        }
-        // 自动备份（P0-8）：排期虽然会被 WorkManager 持久化，但用户可能在系统里
-        // 清过 App 数据、或刚在设置里开过开关 —— 启动时按当前偏好重排一次最稳妥（幂等）。
-        runCatching { AutoBackupWorker.reschedule(this) }
-        // C1 离线预增强：同上，启动时按开关补排一次（内部会自查开关，关了就是空操作）。
-        // 加这一句是因为"排期丢失"在这类 oneTime work 上更常见：跑完一轮就没了，
-        // 单靠开关那一下点击排期，重启后新导入的书永远不会被预增强。
-        runCatching { OfflineEnhanceWorker.enqueueForLibrary(this) }
-        // 在线书更新：名单非空且开关打开时才排（关了就不会自己冒出来）
-        runCatching {
-            if (Prefs.onlineUpdateEnabled(this) && OnlineBooks.list(this).isNotEmpty()) {
-                OnlineUpdateWorker.reschedule(this)
-            }
-        }
+        // ★ 2026-10-31：追更重排 / 自动备份重排 / 离线预增强排期 / 在线更新重排
+        //   **全部搬到后台延迟执行**（见 StartupTasks 的 KDoc）。
+        //   原来这四件同步跑在 onCreate 里，其中「离线预增强」要列全库 + 每本一次
+        //   WorkManager 数据库写 —— 书越多，点图标到看见书架越久，而它们的产物
+        //   全在后台（WorkManager 排期 / 下一次充电窗口），首屏一个都用不到。
+        runCatching { StartupTasks.schedule(this) }
         // GPU 超分：**只在用户真的选了 GPU 档时**才后台预热一次 EGL 离屏上下文。
         //
         // 早期是无条件预热。对"只当阅读器用"的低端机（例如 4GB/Android 9 那类）
@@ -43,6 +33,7 @@ class App : Application() {
         // 「可渲染的 RGBA16F」都不支持，永远用不到这条路径。
         // （本书级覆盖 `bk_<key>_superres` 可能比全局档位更高，那种情况第一次翻到低清页时
         //   再付这次初始化代价，可接受 —— 预热本来就只是省那一下。）
+        // 注意 warmUp 内部是 handler.post，本身不阻塞主线程，所以留在 onCreate 里没问题。
         runCatching {
             if (SuperRes.isGpuLevel(Prefs.superResLevel(this))) Anime4kGl.warmUp()
         }
