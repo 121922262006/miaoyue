@@ -576,23 +576,32 @@ class LibraryActivity : AppCompatActivity() {
     /**
      * 诊断：确认拿到「所有文件访问」后，到底能不能读到别的 App 的目录。
      * 结论会决定「从皮皮猫导入」这条功能做不做。
+     *
+     * ★ 2026-10-30：整段包 `runCatching`。原来这里是一串裸调用 ——
+     *   `Environment.isExternalStorageManager()` 在某些 ROM / 影子环境下会抛
+     *   （Robolectric 里实测抛 `ArrayIndexOutOfBoundsException`），而这是
+     *   `lifecycleScope.launch` 里的**未捕获异常**，会直接冒到线程的
+     *   uncaught handler → **整 App 崩**。
+     *   一段纯诊断代码不该有能力让 App 崩掉，哪怕只在个别设备上。
      */
     private fun diagnoseStorageAccess() {
         lifecycleScope.launch(Dispatchers.IO) {
-            val allowed = if (android.os.Build.VERSION.SDK_INT >= 30)
-                android.os.Environment.isExternalStorageManager() else true
-            H.log("allFilesAccess=$allowed")
+            runCatching {
+                val allowed = if (android.os.Build.VERSION.SDK_INT >= 30)
+                    android.os.Environment.isExternalStorageManager() else true
+                H.log("allFilesAccess=$allowed")
 
-            listOf(
-                "/sdcard/Android/data/com.gentle.ppcat",
-                "/sdcard/皮皮喵/DownData",
-                "/sdcard/Download"
-            ).forEach { path ->
-                val f = java.io.File(path)
-                val r = runCatching { f.list()?.take(8)?.joinToString(",") }
-                H.log("diag $path exists=${f.exists()} canRead=${f.canRead()} " +
-                    "list=${r.getOrElse { "ERR:" + it.javaClass.simpleName + ":" + it.message }}")
-            }
+                listOf(
+                    "/sdcard/Android/data/com.gentle.ppcat",
+                    "/sdcard/皮皮喵/DownData",
+                    "/sdcard/Download"
+                ).forEach { path ->
+                    val f = java.io.File(path)
+                    val r = runCatching { f.list()?.take(8)?.joinToString(",") }
+                    H.log("diag $path exists=${f.exists()} canRead=${f.canRead()} " +
+                        "list=${r.getOrElse { "ERR:" + it.javaClass.simpleName + ":" + it.message }}")
+                }
+            }.onFailure { H.log("diag storageAccess failed: ${it.javaClass.simpleName}:${it.message}") }
         }
     }
 
@@ -680,11 +689,12 @@ class LibraryActivity : AppCompatActivity() {
         }
 
         // 切页动画：内容淡入 + 按方向轻移，选中的图标弹一下。
-        // 方向取「新页签在旧页签右边」= 从右边进 —— 见 Feedback.swapIn 的注释。
+        // 方向取「新页签在旧页签右边」= 从右边进；反之从左边进（两个方向对称）。
         if (changed) {
             Feedback.swapIn(
                 if (isShelf) pageShelf else pageScroll,
-                fromRight = t > prevTab
+                slideX = if (t > prevTab) Feedback.TAB_SLIDE_DP else -Feedback.TAB_SLIDE_DP,
+                liftY = 6
             )
             Feedback.bump(navIcons[t])
         }
@@ -733,6 +743,16 @@ class LibraryActivity : AppCompatActivity() {
     }
 
     fun rebuildDiscover() = Pages.buildDiscover(this, pageBox)
+
+    /**
+     * 非书架页（发现/缓存/设置）的滚动位置。后台对账修正数字后会重建整页，
+     * 不还原的话用户正看着下面几行、数字一改就被弹回顶部。
+     */
+    fun pageScrollY(): Int = pageScroll.scrollY
+
+    fun restorePageScrollY(y: Int) {
+        if (y > 0) pageScroll.scrollTo(0, y)
+    }
 
     // ================= 多选 / 批量（逻辑在 ShelfBatch，这里只做转发）=================
 

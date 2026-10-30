@@ -3,6 +3,20 @@ plugins {
     id 'org.jetbrains.kotlin.android'
 }
 
+// ★ C2（2026-10-30）：release 签名证书从 `keystore.properties` 读。
+//   文件内容（四行，已 gitignore，**不要提交**）：
+//     storeFile=keystore/miaoyue-release.jks
+//     storePassword=…
+//     keyAlias=miaoyue
+//     keyPassword=…
+//   文件不在 → hasReleaseKey=false → release 退回 debug 签名（见 buildTypes.release）。
+def keystorePropsFile = rootProject.file("keystore.properties")
+def keystoreProps = new Properties()
+if (keystorePropsFile.exists()) {
+    keystorePropsFile.withInputStream { keystoreProps.load(it) }
+}
+def hasReleaseKey = keystorePropsFile.exists() && keystoreProps.getProperty("storeFile") != null
+
 android {
     namespace 'com.dsh.comic'
     compileSdk 34
@@ -15,8 +29,8 @@ android {
         //   已经没有真正在用的对象还会继续牺牲清晰度。
         minSdk 24
         targetSdk 34
-        versionCode 49
-        versionName "0.13.25"
+        versionCode 50
+        versionName "0.13.26"
         vectorDrawables { useSupportLibrary true }
         // ★ AI 上色带的 native 推理库（ORT）每个 ABI 都要 ~10 MB，
         //   四个 ABI 一起打会让 APK 涨到几百 MB。**只留 64 位**：
@@ -59,10 +73,30 @@ android {
         }
     }
 
+    // ★ C2（2026-10-30）：正式签名配置。没有 keystore.properties 时整个块不声明，
+    //   `signingConfigs.release` 就不存在 —— 所以 buildTypes 里必须用 hasReleaseKey 三元判空，
+    //   不能写 `signingConfigs.release ?: signingConfigs.debug`（Groovy 里那会直接抛 MissingProperty）。
+    signingConfigs {
+        if (hasReleaseKey) {
+            release {
+                storeFile rootProject.file(keystoreProps.getProperty("storeFile"))
+                storePassword keystoreProps.getProperty("storePassword")
+                keyAlias keystoreProps.getProperty("keyAlias")
+                keyPassword keystoreProps.getProperty("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
             minifyEnabled false
-            signingConfig signingConfigs.debug   // 便于直接 adb install 验证
+            // ★ C2（2026-10-30）：release 用自己的证书，不再借用 debug 签名。
+            //   借用 debug 签名的后果：能装、能跑，但**没法正式分发** ——
+            //   debug 证书是公开的（密码就是 android），而且每台机器的 ~/.android/debug.keystore
+            //   都不一样，换个环境出的包覆盖不上去，用户只能卸载重装（数据全丢）。
+            //   证书信息放在 `keystore.properties`（已 gitignore）；文件不存在时**退回 debug 签名**，
+            //   保证别人 clone 下来不配证书也能出包（出的是 debug 签名的包，装得上）。
+            signingConfig hasReleaseKey ? signingConfigs.release : signingConfigs.debug
             // 正式包：阅读器不可被外部应用拉起（防别的 App 直接塞 uri 进来读私密内容）
             manifestPlaceholders["readerExported"] = "false"
         }

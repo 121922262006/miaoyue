@@ -1431,13 +1431,20 @@ class ReaderActivity : AppCompatActivity() {
             orientation = LinearLayout.VERTICAL
             setPadding(UiKit.dp(this@ReaderActivity, 18), UiKit.dp(this@ReaderActivity, 14), UiKit.dp(this@ReaderActivity, 18), UiKit.dp(this@ReaderActivity, 10))
         }
+        // ★ 2026-10-30：这一整块的文字颜色原来**全是写死的浅色**
+        //   （`0xFF80CBC4` / `0xFFFFCC80` / `0xFF9E9E9E` / `0xFFFFFFFF`），
+        //   而它挂在一个普通 `AlertDialog` 上 —— 日间模式下对话框底是 `bg_row`（浅色），
+        //   于是「译文」那一行是**白字压浅底，等于看不见**。
+        //   这个面板只能从长按菜单进（「本页译文对照 / 术语」），所以一直没人撞见。
+        //   全部换成主题色，日夜两套各自成立。
+        fun color(id: Int) = androidx.core.content.ContextCompat.getColor(this@ReaderActivity, id)
         // 术语命中清单：用户据此判断该往书级术语表补哪些词（内置表看不到就算了，
         // 能看到「这一页实际用上了哪几条」才知道是缺词还是模型没译好）。
         if (hits.isNotEmpty()) {
             box.addView(TextView(this).apply {
                 text = "术语命中 ${hits.size} 条：" + hits.joinToString("、") { "${it.ja}→${it.zh}" }
                 setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12f)
-                setTextColor(0xFF80CBC4.toInt())
+                setTextColor(color(R.color.accent))
                 setPadding(0, 0, 0, UiKit.dp(this@ReaderActivity, 8))
             })
         }
@@ -1447,7 +1454,7 @@ class ReaderActivity : AppCompatActivity() {
             box.addView(TextView(this).apply {
                 text = "疑似专名（未入表）：" + suspects.joinToString("、")
                 setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12f)
-                setTextColor(0xFFFFCC80.toInt())
+                setTextColor(color(R.color.warn))
             })
             box.addView(MaterialButton(this).apply {
                 text = "去术语表补这些词"
@@ -1475,12 +1482,13 @@ class ReaderActivity : AppCompatActivity() {
             box.addView(TextView(this).apply {
                 text = ja
                 setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12f)
-                setTextColor(0xFF9E9E9E.toInt())
+                setTextColor(color(R.color.text_value))
             })
             box.addView(TextView(this).apply {
                 text = zh.ifEmpty { "（没译出来）" }
                 setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 15f)
-                setTextColor(if (zh.isEmpty()) 0xFFBDBDBD.toInt() else 0xFFFFFFFF.toInt())
+                // 缺译用 warn（要用户注意到），正常译文用 text_title（正文色）
+                setTextColor(color(if (zh.isEmpty()) R.color.warn else R.color.text_title))
                 setPadding(0, 0, 0, UiKit.dp(this@ReaderActivity, 12))
                 setOnLongClickListener {
                     val cm = getSystemService(android.content.Context.CLIPBOARD_SERVICE)
@@ -1881,9 +1889,6 @@ class ReaderActivity : AppCompatActivity() {
             else -> "已缓存"
         }
 
-        fun chNo(i: Int): Int? =
-            Regex("(\\d+)").find(chList[i].title)?.groupValues?.get(1)?.toIntOrNull()
-
         // 一次算好：标题副行和筛选用同一个数（每章一次 originOf，别在渲染路径里重复算）
         val cachedCount = if (src == null) 0 else chList.indices.count { cached(it) != null }
 
@@ -2113,13 +2118,17 @@ class ReaderActivity : AppCompatActivity() {
         listRv.adapter = ad
 
         fun render(scrollToCur: Boolean = false) {
-            val q = input.text.toString().trim()
-            var base: List<Int> = if (desc) chList.indices.reversed().toList() else chList.indices.toList()
-            if (q.isNotEmpty()) base = base.filter { chList[it].title.contains(q, true) }
-            if (src != null && filter != 0) {
-                base = base.filter { (cached(it) != null) == (filter == 1) }
-            }
-            vis = base
+            // 筛选/排序/搜索的判定全部在 ChapterListModel 里（纯逻辑、可单测）。
+            // 这里只负责把它算出来的索引列表交给适配器。
+            vis = ChapterListModel.visible(
+                total = chList.size,
+                desc = desc,
+                query = input.text.toString(),
+                filter = filter,
+                cacheAware = src != null,
+                titleOf = { chList[it].title },
+                cached = { cached(it) != null },
+            )
             ad.notifyDataSetChanged()
             chips.forEach { styleChip(it) }
             if (scrollToCur) {
@@ -2138,7 +2147,9 @@ class ReaderActivity : AppCompatActivity() {
             gravity = Gravity.END or Gravity.CENTER_VERTICAL
             setOnClickListener {
                 desc = !desc
-                text = if (desc) "最新在上 ↓" else "最早在上 ↑"
+                // 标签口径统一走 ChapterListModel：本地书第一次点完原来是
+                // 「默认顺序 ↓」→「最新在上 ↓」，两个词不是一套，像是换了个功能。
+                text = ChapterListModel.directionLabel(desc, src != null)
                 render(true)
             }
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
@@ -2168,9 +2179,9 @@ class ReaderActivity : AppCompatActivity() {
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
                 ).apply { marginEnd = dp(6) })
             }
-            dirBtn.text = "最新在上 ↓"
+            dirBtn.text = ChapterListModel.directionLabel(desc, true)
         } else {
-            dirBtn.text = "默认顺序 ↓"
+            dirBtn.text = ChapterListModel.directionLabel(desc, false)
         }
         chipRow.addView(dirBtn)
 
@@ -2232,7 +2243,7 @@ class ReaderActivity : AppCompatActivity() {
                 render()
                 // 纯数字 = "我要第 N 话"：滚到那一行，让用户自己确认再点
                 val n = s?.toString()?.trim()?.toIntOrNull() ?: return
-                val pos = vis.indexOfFirst { chNo(it) == n }
+                val pos = ChapterListModel.jumpTarget(vis, { chList[it].title }, n)
                 if (pos >= 0) lm.scrollToPositionWithOffset(pos, dp(8))
             }
         })

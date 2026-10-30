@@ -5,6 +5,14 @@ local.properties
 *.apk
 *.aab
 
+# ★ release 签名证书与密码（C2，2026-10-30）：绝不入库。
+#   丢了就无法给已安装的包做覆盖升级（用户必须卸载重装、数据全丢），
+#   所以除了 gitignore，请自己再备份一份到别处。
+keystore.properties
+keystore/
+*.jks
+*.keystore
+
 # 大体积素材：OCR 模型（23 MB，按需重新下载）与压测用大图
 tools/ocr_models/*.onnx
 # AI 上色模型（61.65 MB）：随 APK 打包，但体积太大不入库。

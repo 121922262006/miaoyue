@@ -314,30 +314,21 @@ object BubbleRenderer {
         }
     }
 
-    internal fun measure(s: String, size: Float): Float {
-        // CJK 全角近似 1 个字宽；ASCII 近似 0.55
-        var w = 0f
-        for (c in s) w += if (c.code < 0x2E80) size * 0.55f else size
-        return w
-    }
+    internal fun measure(s: String, size: Float): Float = CjkWrap.measure(s, size)
 
-    internal fun wrap(text: String, maxWidth: Float, size: Float): List<String> {
-        val out = ArrayList<String>()
-        val sb = StringBuilder()
-        var w = 0f
-        for (c in text) {
-            if (c == '\n') {
-                out += sb.toString(); sb.setLength(0); w = 0f; continue
-            }
-            val cw = if (c.code < 0x2E80) size * 0.55f else size
-            if (w + cw > maxWidth && sb.isNotEmpty()) {
-                out += sb.toString(); sb.setLength(0); w = 0f
-            }
-            sb.append(c); w += cw
-        }
-        if (sb.isNotEmpty()) out += sb.toString()
-        return if (out.isEmpty()) listOf(text) else out
-    }
+    /**
+     * 断行。
+     *
+     * ★ 2026-10-30（B3）：原来这里是「逐字符量宽、超了就断」，中文排版的三条硬规矩全没管：
+     * 断点会落在「，」「。」前面（下一行以标点开头）、「（」被留在行尾、`Story` 被拆成
+     * `Sto`/`ry`。现在委托给 [CjkWrap]（可断点 + 贪心 + 追い出し），
+     * 顺带把「行首/行尾禁则表」集中到一处维护。
+     *
+     * 口径不变：CJK 1em / ASCII 0.55em，不丢字。`BubbleLayoutTest.measureAndWrapConventions`
+     * 钉住的「20px 宽放 2 个 10px 汉字」仍然成立。
+     */
+    internal fun wrap(text: String, maxWidth: Float, size: Float): List<String> =
+        CjkWrap.wrap(text, maxWidth, size)
 
     private fun drawHorizontal(canvas: Canvas, paint: Paint, text: String, rect: Rect) {
         val size = paint.textSize
@@ -380,6 +371,10 @@ object BubbleRenderer {
      * 带**禁则**处理：句号、逗号、问号等不能出现在列首（中文竖排的硬规矩）。
      * 做法是把落在列首的标点拉回上一列末尾，允许该列略微超出一个字 ——
      * 宁可挤一点，也不要让「。」孤零零站在最上面（真机实测过这个错位）。
+     *
+     * ★ 2026-10-30：禁则表改成与横排共用 [CjkWrap.isNoLineStart]。
+     *   原来这里只有 12 个字符，缺了 `…` `々` 与半角 `,.;!?`，
+     *   而横排那边一张表都没有 —— 两边各写一份、各漏一半，是这类表最典型的死法。
      */
     private fun verticalColumns(text: String, perCol: Int): List<String> {
         val n = max(1, perCol)
@@ -393,15 +388,11 @@ object BubbleRenderer {
             while (i < seg.length) {
                 var end = minOf(i + n, seg.length)
                 // 列尾后紧跟的标点一并拉进本列，避免它成为下一列的开头
-                while (end < seg.length && isNoColumnStart(seg[end])) end++
+                while (end < seg.length && CjkWrap.isNoLineStart(seg[end])) end++
                 out += seg.substring(i, end)
                 i = end
             }
         }
         return out
     }
-
-    /** 不能出现在竖排列首的标点。 */
-    private fun isNoColumnStart(c: Char): Boolean =
-        c in "。、，．！？：；）〕】》」』”’·…—ー"
 }

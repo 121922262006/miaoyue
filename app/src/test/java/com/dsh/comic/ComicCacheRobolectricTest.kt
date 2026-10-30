@@ -264,6 +264,91 @@ class ComicCacheRobolectricTest {
         assertEquals(256L, ComicCache.list(ctx).single().bytes)
     }
 
+    // ---------- 体积账：宽口径对账（2026-10-30，A4）----------
+
+    /**
+     * ★ 为什么需要这一层：`bytes` 是「写入那一刻的快照」，不是实时值。
+     *   [ComicCache.repairZeroBytes] 只治 `bytes == 0`，而**非零但错**的账更难发现——
+     *   它看起来"有数"。任何漏了 `updateBytes` 回写的路径都会留下这种账。
+     */
+
+    /** 造一个目录副本：返回 (id, 真实字节数) */
+    private fun makeDirCopy(c: Comic, size: Int): Pair<String, Long> {
+        val id = ComicCache.idOf(c)
+        val d = java.io.File(ComicCache.dir(ctx), id).apply { mkdirs() }
+        java.io.File(d, "00000.jpg").writeBytes(ByteArray(size))
+        return id to size.toLong()
+    }
+
+    @Test
+    fun verifyBytesFixesLargeDeviation() {
+        val c = comic("Comics/压过头的书", "压过头的书")
+        val (id, real) = makeDirCopy(c, 5000)
+        // 压缩之后忘了回写：索引还停在压缩前的 20000
+        ComicCache.replaceIndex(ctx, listOf(entryFor(c, bytes = 20000)))
+
+        assertEquals("偏差 75%，应回写", 1, ComicCache.verifyBytes(ctx))
+        assertEquals("应按磁盘实况改成 5000", real, ComicCache.list(ctx).single().bytes)
+        assertEquals(id, ComicCache.list(ctx).single().id)
+    }
+
+    @Test
+    fun verifyBytesIgnoresSmallDeviation() {
+        val c = comic("Comics/基本准的书", "基本准的书")
+        makeDirCopy(c, 1040)
+        // 4% 偏差：落在 5% 容差内，属于 du/length 的正常出入，不该来回写索引
+        ComicCache.replaceIndex(ctx, listOf(entryFor(c, bytes = 1000)))
+
+        assertEquals("容差内的偏差不动", 0, ComicCache.verifyBytes(ctx))
+        assertEquals(1000L, ComicCache.list(ctx).single().bytes)
+    }
+
+    @Test
+    fun verifyBytesTreatsZeroAsStale() {
+        val c = comic("Comics/零账的书", "零账的书")
+        val (_, real) = makeDirCopy(c, 700)
+        ComicCache.replaceIndex(ctx, listOf(entryFor(c, bytes = 0)))
+
+        assertEquals(1, ComicCache.verifyBytes(ctx))
+        assertEquals(real, ComicCache.bytes(ctx))
+    }
+
+    @Test
+    fun verifyBytesSkipsMissingFiles() {
+        val c = comic("Comics/文件没了", "文件没了")
+        ComicCache.replaceIndex(ctx, listOf(entryFor(c, bytes = 4096)))
+
+        assertEquals(
+            "文件不存在的条目归「书架体检」管，这里不能瞎填",
+            0, ComicCache.verifyBytes(ctx)
+        )
+        assertEquals("原值必须原样保留", 4096L, ComicCache.bytes(ctx))
+    }
+
+    @Test
+    fun verifyBytesOnlyLimitsScope() {
+        val a = comic("Comics/甲", "甲")
+        val b = comic("Comics/乙", "乙")
+        val (idA, _) = makeDirCopy(a, 5000)
+        makeDirCopy(b, 5000)
+        ComicCache.replaceIndex(ctx, listOf(entryFor(a, bytes = 100), entryFor(b, bytes = 100)))
+
+        assertEquals("只对账指定的那一条", 1, ComicCache.verifyBytes(ctx, only = listOf(idA)))
+        val got = ComicCache.list(ctx).associateBy { it.id }
+        assertEquals(5000L, got[idA]?.bytes)
+        assertEquals("范围外的不该动", 100L, got[ComicCache.idOf(b)]?.bytes)
+    }
+
+    @Test
+    fun verifyBytesIsIdempotent() {
+        val c = comic("Comics/幂等", "幂等")
+        makeDirCopy(c, 5000)
+        ComicCache.replaceIndex(ctx, listOf(entryFor(c, bytes = 0)))
+
+        assertEquals(1, ComicCache.verifyBytes(ctx))
+        assertEquals("第二次跑应该认为账已经准了", 0, ComicCache.verifyBytes(ctx))
+    }
+
     // ---------- 孤儿副本：磁盘有、索引没有 ----------
 
     @Test

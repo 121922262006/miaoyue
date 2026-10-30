@@ -184,6 +184,55 @@ object ComicCache {
         return fixed
     }
 
+    /**
+     * 宽口径对账：**逐条**把 `bytes` 和磁盘实况比一遍，偏差超过 [tolerance] 才回写。
+     *
+     * ★ 2026-10-30（A4）：[repairZeroBytes] 只治 `bytes == 0` 这一种病，但根因是
+     *   **`bytes` 天生就是「写入那一刻的快照」**，不是实时值。任何一条改动了副本体积
+     *   却没回写 `updateBytes` 的路径（压缩 `ComicCompress`、离线预增强
+     *   `OfflineEnhanceStore`、以后新写的）都会留下**非零但错**的账 —— 这种更难发现，
+     *   因为它看起来"有数"。
+     *
+     * 为什么不改成"每次现算"：缓存页主线程 `walkTopDown` 51 个目录会明显卡顿。
+     * 所以这里是**后台 + 节流**调用（见 [StorageAudit]），发现偏差才重建页面。
+     *
+     * 边界：
+     * - 文件/目录**不存在**的条目一律不动 —— 那是「书架体检」的活，
+     *   在这里乱填只会把一个错数换成另一个错数；
+     * - `real <= 0`（空目录/0 字节文件）不动，避免把正常的空壳写成 0；
+     * - 判据用**相对偏差**：`abs(real - bytes) > bytes * tolerance`。
+     *   小文件几 KB 的块对齐差异不会被当成失真（`du` 与 `length()` 本来就有出入）。
+     *
+     * @param tolerance 相对容差，默认 5%
+     * @param only 只对账这些 id（null = 全部）。私密库用它只处理可见副本。
+     * @return 实际回写的条数（0 = 账是准的）
+     */
+    @Synchronized
+    fun verifyBytes(
+        ctx: Context,
+        tolerance: Double = 0.05,
+        only: Collection<String>? = null,
+    ): Int {
+        val cur = list(ctx)
+        if (cur.isEmpty()) return 0
+        val tol = if (tolerance.isNaN() || tolerance < 0.0) 0.05 else tolerance
+        var fixed = 0
+        val next = cur.map { e ->
+            if (only != null && e.id !in only) return@map e
+            val f = localFile(ctx, e)
+            if (!f.exists()) return@map e
+            val real = sizeOf(f)
+            if (real <= 0L) return@map e
+            val off = if (e.bytes <= 0L) Double.MAX_VALUE
+            else kotlin.math.abs(real - e.bytes).toDouble() / e.bytes.toDouble()
+            if (off <= tol) return@map e
+            fixed++
+            e.copy(bytes = real)
+        }
+        if (fixed > 0) saveIndex(ctx, next)
+        return fixed
+    }
+
     /** 孤儿副本：磁盘上有、索引里没有的东西（中断的导入/下载、旧版本残留） */
     data class Orphan(val file: File, val bytes: Long) {
         val name: String get() = file.name
@@ -317,8 +366,11 @@ object ComicCache {
         var freed = 0L
         for (k in keys) {
             val e = list(ctx).firstOrNull { it.id == k } ?: continue
-            freed += e.bytes
-            remove(ctx, k)
+            // ★ 2026-10-30：释放量按**磁盘实况**算，不用 `e.bytes`。
+            //   那是写入时的快照，压缩/漏回写之后会失真 —— 用户会看到「释放 155 MB」
+            //   而实际只腾出 3 MB（或反过来），两种都像 bug。
+            val before = sizeOf(localFile(ctx, e))
+            if (remove(ctx, k)) freed += before
         }
         return freed
     }

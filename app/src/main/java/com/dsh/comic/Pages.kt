@@ -536,6 +536,46 @@ object Pages {
 
         // ---------- 关于 ----------
         box.addView(UiKit.groupTitle(a, "关于"))
+        // 崩溃日志（2026-10-30）：这个 App 之前完全没有崩溃捕获，排查全靠
+        // 「手机连着电脑 + 崩溃时正好在抓 logcat」，实际几乎不可能。
+        // 有才显眼（>0 时副标题报条数），干净时也保留这一行 —— 用户需要知道
+        // 「这个功能在哪」，否则下次真崩了还是找不到。
+        val crashCount = runCatching { CrashLog.count(a) }.getOrDefault(0)
+        box.addView(UiKit.rowChevron(
+            a, R.drawable.ic_bug, "崩溃日志",
+            if (crashCount > 0) "$crashCount 次 · 点开看" else "无"
+        ) {
+            val text = runCatching { CrashLog.read(a) }.getOrDefault("")
+            if (text.isBlank()) {
+                Feedback.ok(a, "没有崩溃记录（这是好事）", 24)
+                return@rowChevron
+            }
+            val tv = TextView(a).apply {
+                this.text = text.trim()
+                textSize = 11f
+                setTextColor(UiKit.cValue(a))
+                typeface = android.graphics.Typeface.MONOSPACE
+                setTextIsSelectable(true)
+                setPadding(UiKit.dp(a, 16), UiKit.dp(a, 10), UiKit.dp(a, 16), UiKit.dp(a, 6))
+            }
+            val sv = android.widget.ScrollView(a).apply { addView(tv) }
+            android.app.AlertDialog.Builder(a)
+                .setTitle("崩溃日志 · ${fmt(CrashLog.bytes(a))}")
+                .setView(sv)
+                .setNeutralButton("复制全部") { _, _ ->
+                    val cm = a.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
+                        as android.content.ClipboardManager
+                    cm.setPrimaryClip(android.content.ClipData.newPlainText("崩溃日志", text))
+                    Feedback.ok(a, "已复制，粘给开发者即可", 24)
+                }
+                .setPositiveButton("清空") { _, _ ->
+                    CrashLog.clear(a)
+                    buildSettings(a, box)
+                    a.flash("崩溃日志已清空")
+                }
+                .setNegativeButton("关闭", null)
+                .show()
+        })
         box.addView(UiKit.rowAction(a, R.drawable.ic_info, "版本", BuildConfig.VERSION_NAME) {})
         box.addView(UiKit.rowAction(a, R.drawable.ic_book, "内容来源",
             "本地文件 + 公开 RSS + 自备书源") {})
@@ -1665,6 +1705,16 @@ object Pages {
         // 真机上留了一条磁盘 155 MB / 索引 0 的）。必须在算总数**之前**修，
         // 否则用户第一眼看到的还是错的数；修完不用重进页面。
         runCatching { ComicCache.repairZeroBytes(a) }
+        // 后台对账（2026-10-30，A4）：`bytes` 是「写入时的快照」，压缩 / 离线预增强之后
+        // 只要有一条路径漏了 `updateBytes` 回写，账就歪了 —— 而**非零但错**的账比 0 更难发现。
+        // 同步算会卡（51 个目录 walkTopDown 在主线程），所以后台 + 10 分钟节流；
+        // 只有真的改写了索引才重建这一页，并且保住滚动位置（别把用户弹回顶部）。
+        StorageAudit.maybeRun(a) {
+            if (a.isFinishing || a.isDestroyed) return@maybeRun
+            val y = a.pageScrollY()
+            buildCache(a, box)
+            a.restorePageScrollY(y)
+        }
         // 锁定态下所有缓存数字/清理动作都只看「可见副本」：私密书的数量与标题不出现在这里
         val visibleCopies = PrivateShelf.visibleEntries(a)
         val totalBytes = visibleCopies.sumOf { it.bytes }

@@ -195,19 +195,27 @@ object Feedback {
         }
     }
 
+    /** 页签切换的横向位移量（dp）：短到看不出是"滑动"，但方向能读出来。 */
+    const val TAB_SLIDE_DP = 14
+
     /**
      * 内容切换：淡入 + 轻微位移。
      *
-     * [fromRight] 只给「页签切换」用：底部四个页签是横向排的，从右边的页签切过来时
-     * 内容就该从右边进 —— 位移只有 14dp，短到看不出是"滑动"，但方向对得上之后
-     * 大脑会把这次切换读成"横向挪了一格"，而不是"整块内容闪了一下"。
-     * 列表项入场（默认 false）不带横向位移，那是纵向列表，横向动会打架。
+     * [slideX] 是**带符号**的横向入场位移：
+     * - 页签切换传 [TAB_SLIDE_DP] / [-TAB_SLIDE_DP]（往右切从右侧进、往左切从左侧进）；
+     * - 列表项入场传 0（默认）—— 纵向列表横向动会跟滚动方向打架。
+     *
+     * 2026-10-30 改：原来是 `fromRight: Boolean`，只有 true 才横移、false 一律 0，
+     * 于是「往左切」没有位移、「往右切」有，不对称。改成带符号的 dp 值之后两个方向
+     * 都能表达，默认值 0 仍然保住列表项不横滑。
+     *
+     * [liftY] 纵向入场位移（页签 6dp / 列表项 10dp）。
      */
-    fun swapIn(v: View, fromRight: Boolean = false) {
+    fun swapIn(v: View, slideX: Int = 0, liftY: Int = 10) {
         v.animate().cancel()
         v.alpha = 0f
-        v.translationY = dp2(v, if (fromRight) 6 else 10)
-        if (fromRight) v.translationX = dp2(v, 14) else v.translationX = 0f
+        v.translationY = dp2(v, liftY)
+        v.translationX = dp2(v, slideX)
         v.animate().alpha(1f).translationX(0f).translationY(0f).setDuration(220).start()
     }
 

@@ -16,6 +16,9 @@ import android.content.res.Configuration
 class App : Application() {
     override fun onCreate() {
         super.onCreate()
+        // ★ 2026-10-30：崩溃落盘。必须**最早**装 —— 后面这些初始化本身也可能崩，
+        //   装晚了就抓不到。它只追加一个文件，代价可忽略。
+        runCatching { CrashLog.install(this) }
         RhinoJs.install()
         runCatching {
             if (Follow.list(this).isNotEmpty()) UpdateWorker.reschedule(this)

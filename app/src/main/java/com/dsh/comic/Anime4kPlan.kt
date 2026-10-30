@@ -82,6 +82,11 @@ object Anime4kPlan {
         val steps = ArrayList<Step>(passes.size)
 
         for ((i, p) in passes.withIndex()) {
+            // ★ 2026-10-30：没有 bind 的 pass 直接判为"接不上"。
+            //   下面 `tex[inputs[0].name]` 的兜底会**在 inputs 为空时抛 IOOBE** ——
+            //   正常 shader 不会这么写，但这是解析用户/资源文件得来的结构，
+            //   一条空 `//!BIND` 列表就能让超分在解码线程上崩掉，而报错信息与真正原因无关。
+            if (p.binds.isEmpty()) return null
             val inputs = ArrayList<Input>(p.binds.size)
             for (b in p.binds) {
                 val t = tex[b] ?: return null          // 没有生产者：这张网接不上

@@ -26,15 +26,38 @@ data class RemoteSource(
 
 object RemoteSources {
 
-    /** 把用户填的地址规范化：补协议、去掉结尾斜杠 */
+    /**
+     * 把用户填的地址规范化：补协议、去掉结尾斜杠。
+     *
+     * ★ 2026-10-30 修：原来 `while (u.endsWith("/")) u = u.dropLast(1)` 会**把协议本身削掉** ——
+     *   `"https://"` → `"https:/"` → `"https:"`（`"https:"` 不再以 `/` 结尾，循环才停）。
+     *   用户只填了 `https://` 这种半截地址时，存下去的是一个连 URI 都解析不了的串，
+     *   之后每次列目录都失败，报错还看不出是地址的问题。
+     *   现在下限锁在协议长度（`https://` = 8 / `http://` = 7），不再往下削。
+     */
     fun normalize(url: String): String {
         var u = url.trim()
+        if (u.isEmpty()) return ""
         if (!u.startsWith("http://") && !u.startsWith("https://")) u = "https://$u"
-        while (u.endsWith("/")) u = u.dropLast(1)
+        val minLen = if (u.startsWith("https://")) 8 else 7
+        while (u.length > minLen && u.endsWith("/")) u = u.dropLast(1)
         return u
     }
 
-    fun guessType(url: String): RemoteSource.Type =
-        if (url.contains("dav", true) || url.contains("webdav", true)) RemoteSource.Type.WEBDAV
-        else RemoteSource.Type.WEBDAV      // 默认按 WebDAV 试，失败可手动切
+    /**
+     * 按地址猜类型。
+     *
+     * ★ 2026-10-30 删除：原来这里是
+     * ```
+     * if (url.contains("dav", true) || url.contains("webdav", true)) WEBDAV
+     * else WEBDAV      // 默认按 WebDAV 试
+     * ```
+     * 两个分支返回同一个值 —— 读起来像"会识别类型"，实际永远不识别。
+     * 而且**全仓库没有任何调用点**（`RemoteAddActivity` 的类型由用户点分段按钮决定）。
+     *
+     * 留着这种函数比删掉更危险：下一个人会以为"已经有自动识别了"，
+     * 于是不去实现它，也没人发现它没生效。
+     * 真要做自动识别，得看服务器响应头（`DAV:` / `Allow: PROPFIND`），
+     * 那是**发一次请求**才知道的事，靠 URL 字符串猜不出来。
+     */
 }

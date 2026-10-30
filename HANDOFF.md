@@ -1,6 +1,15 @@
 # 喵阅（com.dsh.comic）— 项目交接文档
 
-> 最后更新：2026-10-16　当前版本：0.13.4（versionCode 28）
+> **最后更新：2026-10-30　当前版本：0.13.25（versionCode 49）　minSdk 24 / targetSdk 34**
+>
+> ⚠ **这一节的信息以 `app/build.gradle` 为准**。版本号/签名/ABI 每天都在动，
+> 拿不准就跑一句 `grep -n 'versionName\|versionCode\|minSdk' app/build.gradle`，
+> 别信本文里写死的数字。
+>
+> 📄 **新接手先看** [`docs/交接-20261030-软件介绍与下一步可选.md`](docs/交接-20261030-软件介绍与下一步可选.md)
+> —— 一页建立全貌 + 下一步可选项。本文是**功能全量 + 踩坑库**（3,000 行），
+> 查坑查设计决策时用，查当前状态时别用。
+>
 > 位置：`C:\Users\17003\.zcode\workspace\default\comic_reader`
 >
 > 📄 相关文档：
@@ -91,30 +100,67 @@
 
 ## 三、工具链与构建
 
-```powershell
-# 构建（CWD 必须是项目根目录）
-cd C:\Users\17003\.zcode\workspace\default\comic_reader
-& C:\Users\17003\.zcode\workspace\default\legado_fork\build.cmd assembleDebug
-& C:\Users\17003\.zcode\workspace\default\legado_fork\build.cmd assembleRelease
+> ⚠ **2026-10-30 更正**：本节原写的是 `legado_fork\build.cmd`，那条路**已经废弃**
+> （`legado_fork` 是移植早期借用的壳）。现在直接调 `C:\Java\gradle-8.7`。
+> 原写的 `minSdk 21` 也已过期，现为 **24**（onnxruntime-android 的硬要求）。
 
-# 产物
-app\build\outputs\apk\debug\app-debug.apk      (~11 MB)
-app\build\outputs\apk\release\app-release.apk  (~5.4 MB，用 debug 签名，可直接 adb install)
+```bash
+export JAVA_HOME=/c/Java/temurin-17
+cd /c/Users/17003/.zcode/workspace/default/comic_reader
+
+# 全量单测（1,212 例，约 1 分钟；依赖已缓存，--offline 更快也更稳）
+/c/Java/gradle-8.7/bin/gradle --offline testDebugUnitTest
+
+# 出包：按 ABI 拆成两个 APK
+/c/Java/gradle-8.7/bin/gradle --offline assembleDebug
 ```
+
+产物（按 ABI 拆分，`universalApk=false`，没有合包）：
+
+```
+app/build/outputs/apk/debug/app-arm64-v8a-debug.apk   (~116 MB，真机用这个)
+app/build/outputs/apk/debug/app-x86_64-debug.apk      (~123 MB，模拟器用这个)
+```
+
+> 体积大头是 `assets/models`（上色 61.6 MB + 超分），不是代码。
+> **打包前先看空闲内存**：native 那半截（llama.cpp 两个 ABI）会吃掉 3~4 GB，
+> 16 GB 机器上开着游戏/IDE 时容易整机卡死。
 
 | 组件 | 路径 |
 |---|---|
 | JDK | `C:\Java\temurin-17`（17.0.20.1） |
-| Android SDK | `C:\Users\17003\AppData\Local\Android\Sdk`（platforms;android-34, build-tools;34.0.0） |
+| Android SDK（**构建用这个**） | `C:\Users\17003\AppData\Local\Android\Sdk` —— 见 `local.properties`，只有这份带 `ndk/` 与 `cmake/` |
+| Android SDK（第二份，**只有 platform-tools 有用**） | `C:\Users\17003\android-dev\android-sdk` —— 缺 ndk/cmake，**不能用来构建** |
 | Gradle | `C:\Java\gradle-8.7`（**不能用 wrapper**，services.gradle.org 不通） |
-| adb | `C:\Users\17003\platform-tools\adb.exe` |
+| adb | 三份都在：`C:\Users\17003\platform-tools\adb.exe`（PATH 里就是它）、<br>`android-dev\android-sdk\platform-tools\adb.exe`、`AppData\Local\Android\Sdk\platform-tools\adb.exe` |
 | 依赖源 | `settings.gradle` 里配了阿里云镜像 + google() + mavenCentral() |
 
-`build.cmd` 包着 `build.ps1`（避免执行策略拦截），**注释必须是 ASCII**（cmd.exe 按 GBK 读 UTF-8 会乱码）。
+**装机与取图**：
 
-**技术栈**：Kotlin / AGP 8.5.2 / minSdk 21 / targetSdk 34 / namespace `com.dsh.comic`
+```bash
+export PATH="$PATH:/c/Users/17003/android-dev/android-sdk/platform-tools"
+
+adb devices -l                                            # 先看挂了哪些设备
+adb -s <serial> install -r app/build/outputs/apk/debug/app-arm64-v8a-debug.apk
+adb -s <serial> exec-out screencap -p > tools/real_out/x.png
+
+# uiautomator：★ 必须加 MSYS_NO_PATHCONV=1，否则 /data/local/tmp 会被 Git Bash 改写
+MSYS_NO_PATHCONV=1 adb -s <serial> shell uiautomator dump /data/local/tmp/ui.xml
+adb -s <serial> shell cat /data/local/tmp/ui.xml
+```
+
+> 设备串号：真机是华为 JLN-AL00（`2HMYD22331403589`，arm64）；模拟器常见
+> `emulator-5554`（x86_64）。**真机不在线时不要假装验过** —— 模拟器验不了
+> 华为的权限/输入法/手势条行为（见 §五.11、§五.34）。
+
+**技术栈**：Kotlin / AGP 8.5.2 / Gradle 8.7 / JDK 17 / minSdk 24 / targetSdk 34 / namespace `com.dsh.comic`
 依赖：core-ktx, appcompat, material, recyclerview, viewpager2, documentfile,
-constraintlayout, activity-ktx, lifecycle-runtime-ktx, coroutines-android, **okhttp 4.12.0**
+constraintlayout, activity-ktx, lifecycle-runtime-ktx, coroutines-android, okhttp 4.12.0,
+junrar（cbr）, jsoup, **mlkit text-recognition-japanese（bundled）**,
+**onnxruntime-android**（上色/超分）, **rhino**（书源 `{{js}}` 沙箱）, llama.cpp（JNI，本地翻译）
+
+**构建变体**：`release` 与 `debug` 的差别只在 `manifestPlaceholders["readerExported"]`
+（release=false，防止外部 App 拉起阅读器读私密内容）与单测覆盖率开关。
 
 ---
 

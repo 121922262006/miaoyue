@@ -294,6 +294,10 @@ class PrivateShelfFilterTest {
         val (_, pub) = zipEntry("Comics/公开.cbz", "公开", bytes = 3L * 1024 * 1024)
         val (_, priv) = zipEntry("Comics/私密.cbz", "私密", bytes = 3L * 1024 * 1024)
         ComicCache.replaceIndex(ctx, listOf(pub, priv))
+        // ★ 2026-10-30：`applyTrim` 现在按**磁盘实况**算释放量（索引 bytes 是写入时的快照，
+        //   压缩/漏回写之后会失真），所以这里必须真的把文件落盘，否则释放量恒为 0。
+        materialize(pub, 3L * 1024 * 1024)
+        materialize(priv, 3L * 1024 * 1024)
         ShelfMeta.put(ctx, ComicCache.toComic(ctx, priv).key, ShelfMeta.Meta(privateBook = true))
         Prefs.setCacheLimitMb(ctx, 1)
         Prefs.setAutoTrimCache(ctx, true)
@@ -302,6 +306,13 @@ class PrivateShelfFilterTest {
         val freed = OfflineTrim.autoTrimIfEnabled(ctx)
         assertEquals("只释放公开副本那一份", pub.bytes, freed)
         assertEquals("私密副本必须留着（静默删除连「东西少了」都看不见）", listOf("私密"), ComicCache.list(ctx).map { it.title })
+    }
+
+    /** 把索引条目真的写到磁盘上（`applyTrim` 按磁盘实况算释放量，光有索引不够）。 */
+    private fun materialize(e: ComicCache.Entry, size: Long) {
+        val f = ComicCache.localFile(ctx, e)
+        f.parentFile?.mkdirs()
+        f.writeBytes(ByteArray(size.toInt()))
     }
 
     // ---------- 审计残留②：报数入口（指纹进度 / 封面缓存统计） ----------
