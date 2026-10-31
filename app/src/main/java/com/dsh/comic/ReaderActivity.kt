@@ -2722,7 +2722,8 @@ class ReaderActivity : AppCompatActivity() {
             items += "保存这一页" to { saveCurrentPage() }
             // AI 上色预览（2026-10-31）：AI 上色挂在「离线预增强」上、约束是充电，
             // 切完选项不插电什么都不会发生 —— 用户无从判断它能不能用。这里给个
-            // 4~5 秒就能看到答案的入口，顺带把"为什么跳过"说清楚。
+            // 几十秒就能看到答案的入口，顺带把"为什么跳过"说清楚。
+            // （原话是"4~5 秒"，那是桌面 CPU 的数字；真机 20~30 秒。）
             items += "AI 上色预览（这一页）" to { previewColorize() }
             items += "跳到第 N 页（共 $total 页）" to { askJumpToPage(total) }
             // 章节目录已是底栏一级按钮（多章书），长按菜单不再重复挂入口
@@ -2761,7 +2762,7 @@ class ReaderActivity : AppCompatActivity() {
      * AI 上色挂在「离线预增强」管线上，而那条管线的约束是**充电**
      * （`OfflineEnhanceWorker` 里 `setRequiresCharging(true)`）。切完
      * 「预增强方式 → AI 上色」如果不插电，**什么都不会发生，也没有任何进度提示** ——
-     * 用户只能理解成"这个功能是坏的"。这个入口 4~5 秒给答案。
+     * 用户只能理解成"这个功能是坏的"。这个入口几十秒给答案（真机 20~30 s/页）。
      *
      * ## 行为
      * - 取**当前页的高清图**（[PageLoader.getForOcr]，与 OCR 同口径；比阅读缓存那版清楚）
@@ -2794,7 +2795,10 @@ class ReaderActivity : AppCompatActivity() {
             .setTitle("AI 上色预览")
             .setMessage(
                 "正在上色第 ${page + 1} 页…\n\n" +
-                    "首次使用要先部署 61 MB 模型，可能要十几秒；之后每页约 4~5 秒。"
+                    // ★ 2026-11-01：原来写「之后每页约 4~5 秒」—— 那是**桌面 CPU**
+                    //   的数字，被当成手机上的承诺了。真机（Kirin 960）实测 20~30 秒，
+                    //   而且这页如果是彩图，模型会重画一遍颜色（见 ColorizeBackend 的彩度闸）。
+                    "首次使用要先部署 61 MB 模型，可能要十几秒；之后每页约 20~30 秒（视机型而定）。"
             )
             .setNegativeButton("取消") { _, _ -> job?.cancel() }
             .setOnCancelListener { job?.cancel() }

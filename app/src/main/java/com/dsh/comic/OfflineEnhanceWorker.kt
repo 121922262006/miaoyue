@@ -128,9 +128,11 @@ class OfflineEnhanceWorker(ctx: Context, params: WorkerParameters) : CoroutineWo
          *
          * ★ 这个上限**只管"页数"，管不住"时间"** —— 而 WorkManager 对单个 Worker
          *   有 10 分钟硬超时（超时直接取消协程，不会走到下面的 `Result.retry()`）。
-         *   上色后端 4~5 s/页，120 页就是 9~10 分钟，**正好压在线上**；
-         *   低端机 8 s/页时必然超时被掐。所以另有 [RUN_BUDGET_MS] 兜住时间，
-         *   到点主动交回，让 WorkManager 正常排下一轮，而不是被它强行终止。
+         *   ★ 2026-11-01 更正：这里原来写「上色后端 4~5 s/页，120 页就是 9~10 分钟，
+         *   正好压在线上」—— 那个 4~5 s 是**桌面 CPU** 的数字。真机（Kirin 960）
+         *   实测 **20~30 s/页**，120 页要 40~60 分钟，早就远超硬超时了。
+         *   也就是说真正起作用的是下面那个 [RUN_BUDGET_MS]（8 分钟），
+         *   这个 120 的页数上限在慢机上**根本轮不到**（8 分钟只能跑 ~19 页）。
          */
         const val MAX_PAGES_PER_RUN = 120
 
@@ -138,8 +140,14 @@ class OfflineEnhanceWorker(ctx: Context, params: WorkerParameters) : CoroutineWo
          * 单轮时间预算：留 2 分钟余量给 WorkManager 的 10 分钟硬超时。
          *
          * 为什么不能只靠 `isStopped`：协程被取消时 `isStopped` 可能来不及被读到
-         * （单页推理 4~5 s 内不检查），取消就直接抛 CancellationException，
-         * 这一轮已算的页不会落盘、也不会主动重排。主动交回才是可控的。
+         * （预算检查只在**页与页之间**做，单页 20~30 s 内不检查），取消就直接抛
+         * CancellationException，这一轮已算的页不会落盘、也不会主动重排。
+         * 主动交回才是可控的。
+         *
+         * ⚠ 余量的算法：最坏情况是「检查时还没到 8 分钟 → 又开始一页」，
+         *   所以实际耗时上限 = 8 min + 一页。慢机上单页 30 s 时是 8.5 min，
+         *   离 10 min 还有 1.5 min 余量；但如果哪台机器单页超过 2 分钟，
+         *   就会撞上硬超时 —— 那时该调这个预算，不是调页数。
          */
         private const val RUN_BUDGET_MS = 8L * 60 * 1000
 
@@ -221,7 +229,8 @@ class OfflineEnhanceWorker(ctx: Context, params: WorkerParameters) : CoroutineWo
          * ## 为什么要它
          * Worker 里 `setProgress(KEY_DONE/KEY_TOTAL/KEY_SAVED)` 一直在写，
          * 但**没有任何地方读** —— 用户完全不知道"在跑"还是"没跑"。
-         * AI 上色 4~5 秒/页、一本 200 页要十几分钟，这段时间一点反馈都没有，
+         * AI 上色真机 20~30 秒/页（原来这里写的 4~5 秒是桌面 CPU 的数字）、
+         * 一本 200 页要一个多小时，这段时间一点反馈都没有，
          * 很容易被当成"功能坏了"（上一轮加「AI 上色预览」解决"看不到效果"，
          * 这一条解决"看不到进度"，是两件事）。
          *

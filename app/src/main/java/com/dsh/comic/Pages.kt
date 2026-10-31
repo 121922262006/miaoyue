@@ -299,7 +299,8 @@ object Pages {
         //
         // ★ 2026-10-31：副标题改成**实时进度**。原来只有一个开关，而 Worker 里
         //   `setProgress(KEY_DONE/KEY_TOTAL/KEY_SAVED)` 一直在写、**没有任何地方读** ——
-        //   AI 上色 4~5 秒/页、一本要十几分钟，这期间用户完全看不到"在跑还是没跑"，
+        //   AI 上色真机 20~30 秒/页（原话的 4~5 秒是桌面 CPU 的数字）、一本要一个多小时，
+        //   这期间用户完全看不到"在跑还是没跑"，
         //   很容易当成功能坏了。
         val enhanceOn = Prefs.offlineEnhanceOn(a)
         val (enhanceRow, enhanceSub) = UiKit.rowSwitchSub(
@@ -338,9 +339,14 @@ object Pages {
         val colorOk = runCatching { ColorizeBackend.available(a) }.getOrDefault(false)
         // ★ 2026-10-31：标签里带上**成本**。原来只写"黑白页变彩，慢"，
         //   "慢"到什么程度、"占多少磁盘"用户完全不知道，而这是选它之前就该知道的：
-        //   4~5 秒/页意味着一本 200 页要十几分钟（分多轮），结果按 JPEG 落盘、
-        //   每页数百 KB，一本可能上百 MB。
-        val colorLabel = if (colorOk) "AI 上色（4~5 秒/页，占磁盘）" else "AI 上色（模型不可用）"
+        //   结果按 JPEG 落盘、每页数百 KB，一本可能上百 MB。
+        //
+        // ★ 2026-11-01：把「4~5 秒/页」改成实测值。那个数字是**桌面 CPU** 的
+        //   （`colorize_eval.py` 的 3.4~5.1 s/页），被搬到手机上当承诺用了 ——
+        //   真机（Huawei JLN-AL00 / Kirin 960）实测 **20~30 秒/页**，差一个数量级。
+        //   一本 200 页按 25 s/页 = 83 分钟，而且单轮预算只有 8 分钟（每轮约 19 页），
+        //   要跑 11 个充电窗口才跑完 —— 用户有权在选它之前知道这件事。
+        val colorLabel = if (colorOk) "AI 上色（约 20~30 秒/页，占磁盘）" else "AI 上色（模型不可用）"
         box.addView(UiKit.rowChevron(a, R.drawable.ic_recent, "预增强方式",
             listOf(
                 OfflineEnhance.DEFAULT_BACKEND to "锐化 / 放大（快，不改内容）",

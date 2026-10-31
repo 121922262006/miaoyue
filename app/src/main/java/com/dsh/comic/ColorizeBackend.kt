@@ -86,6 +86,36 @@ object ColorizeBackend : EnhanceBackend {
      *
      *   用 18（早先按源图口径定的）会把几乎每一页都误判成彩页跳过，
      *   表现是"离线预增强跑了、却只落盘几页"。
+     *
+     * ## ⚠ 2026-11-01：这条判据**不可靠**，别拿它当"彩页一定跳过"
+     *
+     * 起因：在真机上对一张**明显是高饱和插画**的彩页点「AI 上色预览」，
+     * 它没跳过、老老实实跑了 66 秒（当时还是 2 线程）重画了一遍颜色。
+     *
+     * 按本类同一套算法（缩到 64px → 灰世界归一 → 逐像素 max-min 取均值）
+     * 在 PC 上量了同一本书的 7 页：
+     *
+     * | 页 | 彩度 | 页 | 彩度 |
+     * |---|---|---|---|
+     * | 0001 | 62.1 | 0005 | 22.6 |
+     * | 0014 | 46.1 | 0019 | 20.0 |
+     * | 0009 | 28.8 | 0002 | **16.1** |
+     * | 0003 | 24.4 | | |
+     *
+     * 也就是说**真彩页可以低到 16**，正好压在"黑白页设备上 16~21"这段噪声带里 ——
+     * 两个分布在粉彩/低饱和画风上**直接重叠**，不存在能分开的阈值。
+     * 原来那句"真正有彩色的页 38+"只对**高饱和**的页成立。
+     *
+     * 后果（都还没修，因为手机上 `/data` 只剩 724 MB、装不上新包验证）：
+     * - 粉彩画风的彩漫：大部分页被判成"需要上色"，白跑 20~30 s/页，
+     *   而且模型会**重画**本来正确的颜色（结果落盘到预增强目录，原图不受影响，
+     *   但用户看到的是重画版）；
+     * - 浅色底 + 色块的灰度页：被判成彩页跳过（量到 ~32）。
+     *
+     * 想真正解决得换判据（单页统计量分不开），候选：
+     * 1. **书级判定**：一本抽样 8 页取中位数/最大值再决定，彩漫一定有一页高饱和；
+     * 2. 有彩色像素的**色相离散度**：均匀纸色 vs 真正多色画面，这一维可能分得开；
+     * 3. 预览端遇到"模糊区间"（16~30）时明说「这页可能已经是彩色的，仍要重画？」。
      */
     private const val COLORED_CHROMA = 30f
 
@@ -142,16 +172,7 @@ object ColorizeBackend : EnhanceBackend {
         val s = runCatching {
             val f = modelFile(ctx)
             val e = OrtEnvironment.getEnvironment()
-            val opt = OrtSession.SessionOptions().apply {
-                // 图优化全开（常量折叠 / 算子融合）：对这类固定形状的 CNN 收益最直接，
-                // 代价只是一次性的建会话耗时。
-                setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
-                // 固定 2 线程：这模型是逐层串行的小卷积，再多也不会更快，
-                // 反而会和 UI / 解码抢核，让阅读端掉帧。
-                setIntraOpNumThreads(2)
-                setInterOpNumThreads(1)
-            }
-            val created = e.createSession(f.absolutePath, opt)
+            val created = e.createSession(f.absolutePath, options())
             env = e
             created
         }.getOrNull()
@@ -162,6 +183,41 @@ object ColorizeBackend : EnhanceBackend {
             session = s
         }
         return s
+    }
+
+    /**
+     * 建会话的参数。
+     *
+     * 线程数：**按核数取，钳到 4**（与 `LlamaCppTranslator` 同一口径）。
+     *
+     * ★ 2026-11-01 改：原来写死 2，注释写着「再多也不会更快」—— 那条从来没测过，
+     *   而且**是错的**。真机实测（Huawei JLN-AL00 / Kirin 960 / 512x352 / 同一页同一构建）：
+     *
+     *   | 线程 | 推理耗时 |
+     *   |---|---|
+     *   | 2（原值） | **65.7 s / 66.9 s**（两次） |
+     *   | 4（现） | **30.0 / 26.2 / 20.2 s**（三次） |
+     *
+     *   → 2.3 倍以上。这台 SoC 是 4×A73 + 4×A53，只用 2 个线程等于把大核空着。
+     *   没有继续加到 8：小核（A53）算力和带宽都弱，混进来通常只多出同步开销。
+     *
+     * ⚠ 电池温度 42.5℃ 下测得（未降频），不是"跑热了才这么快"。
+     *
+     * 📌 **待验**：`addXnnpack(...)` 在 ORT 1.30 里存在（`mapping.txt` 里有这个方法），
+     *   对固定形状 CNN 通常还能再快一截。但这台手机的 `/data` 只剩 724 MB，
+     *   新包 `INSTALL_FAILED_INSUFFICIENT_STORAGE` 装不上去，**没能实测** ——
+     *   没测过的东西不进包，所以这轮没加。下一轮腾出空间后值得试（要带 fallback：
+     *   XNNPACK 建会话失败必须退回默认 CPU EP，否则一个 EP 不可用就把整个功能打死）。
+     */
+    private fun options(): OrtSession.SessionOptions {
+        val threads = Runtime.getRuntime().availableProcessors().coerceIn(2, 4)
+        return OrtSession.SessionOptions().apply {
+            // 图优化全开（常量折叠 / 算子融合）：对这类固定形状的 CNN 收益最直接，
+            // 代价只是一次性的建会话耗时。
+            setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
+            setIntraOpNumThreads(threads)
+            setInterOpNumThreads(1)
+        }
     }
 
     /**
