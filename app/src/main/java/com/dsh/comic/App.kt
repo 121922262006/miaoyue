@@ -27,8 +27,8 @@ class App : Application() {
         runCatching { CrashLog.install(this) }
         RhinoJs.install()
         // ★ 2026-10-31：追更重排 / 自动备份重排 / 离线预增强排期 / 在线更新重排
-        //   **全部搬到后台延迟执行**（见 StartupTasks 的 KDoc）。
-        //   原来这四件同步跑在 onCreate 里，其中「离线预增强」要列全库 + 每本一次
+        //   / **本地 LLM 预热**全部搬到后台延迟执行（见 StartupTasks 的 KDoc）。
+        //   原来前四件同步跑在 onCreate 里，其中「离线预增强」要列全库 + 每本一次
         //   WorkManager 数据库写 —— 书越多，点图标到看见书架越久，而它们的产物
         //   全在后台（WorkManager 排期 / 下一次充电窗口），首屏一个都用不到。
         runCatching { StartupTasks.schedule(this) }
@@ -48,10 +48,22 @@ class App : Application() {
         // 且模型文件完整时才真的加载，否则立即返回 —— 没用本地翻译的用户
         // 不为此付出任何内存/时间。加载失败也静默：翻译时 active() 为 null
         // 走在线降级，行为与没装 native 时完全一致。
+        //
+        // ★ 2026-10-31：**预热本身挪到了 [StartupTasks]**，这里只挂 context + 注册后端。
+        //   原因（真机 logcat 实测，不是推测）：用户装了 sakura-1.5b-q4 时，
+        //   `warmUp()` 原来在这里就 `GlobalScope.launch(Dispatchers.IO)` 直接开跑，
+        //   而它做的是「读 ~1GB 权重 + 4 个线程解量化」——
+        //     11-01 00:23:05.9  main 进入首帧布局
+        //     11-01 00:23:06.389 llama_jni: model loaded: sakura-1.5b-q4.gguf ctx=2048 threads=4
+        //     11-01 00:23:06.395 main  WaitForGcToComplete blocked NativeAlloc for 14.292ms
+        //     11-01 00:23:06.615 Davey! LibraryActivity duration=1099ms
+        //   也就是**首帧那 1.1 秒里，后台正用 4 个核啃 1GB 权重**，还顺手把主线程
+        //   拖进了一次 NativeAlloc 阻塞 GC。首屏一个字的翻译都不需要，这笔开销纯属
+        //   挡在用户和书架之间。挪到首屏之后再做，代价只是"启动 1 秒内就点开翻译"
+        //   那一次会等模型加载 —— 与没预热时完全一样。
         runCatching {
             com.dsh.comic.llm.LlmRuntime.attach(this)
             com.dsh.comic.llm.LlmBackends.register(com.dsh.comic.llm.LlamaCppTranslator)
-            com.dsh.comic.llm.LlmRuntime.warmUp()
         }
     }
 

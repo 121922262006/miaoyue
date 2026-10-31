@@ -614,8 +614,17 @@ class LibraryActivity : AppCompatActivity() {
         // 黑头图 = 继续阅读
         findViewById<View>(R.id.header).setOnClickListener { continueReading() }
 
-        setShelfTab(FILTER_ALL)
-        switchTab(TAB_SHELF)
+        // ★ 2026-10-31：这两句只负责把标签/导航的选中态摆正 —— 书架数据在**下面几行**
+        //   才到位（快照 → `mergeLibrary` → `applyFilter`）。原来它们各自还会触发一次
+        //   `applyFilter()`，用的是此刻还空着的 `all`：先建一屏空态视图、把横幅收起来、
+        //   把表头压回 168dp，然后立刻被紧接着的那次过滤全部推翻。
+        //   有书架目录的冷启动一共会撞上 **5 次**完整过滤：
+        //     ① 本行 setShelfTab  ② 本行 switchTab  ③ 快照那次（唯一有意义的）
+        //     ④ startScan 里的 switchTab  ⑤ onResume
+        //   其中 ①②④⑤ 用的都是同一份数据。①② 这里静默掉，④ 见 `startScan`，
+        //   ⑤ 见 `onResume` —— 冷启动的完整过滤从 5 次降到 1 次。
+        setShelfTab(FILTER_ALL, quiet = true)
+        switchTab(TAB_SHELF, quiet = true)
 
         val saved = Prefs.treeUri(this)
         if (saved != null) {
@@ -640,6 +649,8 @@ class LibraryActivity : AppCompatActivity() {
             mergeLibrary(emptyList())
             applyFilter()
         }
+        // 上面这个分支已经用最终数据过滤过一次，紧接着的第一次 onResume 不必重算
+        shelfBuiltOnCreate = true
 
         diagnoseStorageAccess()
 
@@ -727,6 +738,14 @@ class LibraryActivity : AppCompatActivity() {
         }
     }
 
+    /**
+     * 冷启动时 `onCreate` 是否已经用快照把书架过滤过一遍。
+     *
+     * 只服务于 [onResume] 的"第一次别重复过滤"判断：`onCreate` 里 `mergeLibrary +
+     * applyFilter` 跑完，紧接着系统就回调 `onResume`，那里又会用**同一份数据**过滤一次。
+     */
+    private var shelfBuiltOnCreate = false
+
     override fun onResume() {
         super.onResume()
         // 2026-10-17 改：**不再冷启动主动弹 PIN**。
@@ -741,14 +760,33 @@ class LibraryActivity : AppCompatActivity() {
         //   以前没合集时该行恒隐藏、漏了没人发现；现在行尾常驻「＋ 新建合集」
         //   与「N 本有新章」，不重建就整行缺席（真机实测踩到）。
         if (tab == TAB_SHELF && all.isNotEmpty()) {
+            val collectionBefore = shelfCollection
             runCatching { rebuildCollectionRow() }
-            applyFilter()
+            // ★ 2026-10-31：冷启动的第一次 onResume 不再重算一遍。
+            //   `onCreate` 刚刚用快照 `mergeLibrary + applyFilter` 建好这一屏，数据与
+            //   现在要算的完全一致。**唯一的例外**是 `rebuildCollectionRow` 发现当前
+            //   选中的合集已经不存在、把它清空了（`shelfCollection` 变了）—— 那过滤
+            //   条件确实变了，必须重算。
+            //   从后台回来（UI_HIDDEN 清掉了解锁态）时这个标志早已为 false，行为不变。
+            val skip = shelfBuiltOnCreate && collectionBefore == shelfCollection
+            shelfBuiltOnCreate = false
+            if (!skip) {
+                applyFilter()
+            }
+        } else {
+            shelfBuiltOnCreate = false
         }
     }
 
     // ================= 页面切换 =================
 
-    fun switchTab(t: Int) {
+    /**
+     * 切换底部导航页。
+     *
+     * [quiet] 只对书架页有意义：只摆正头图/标签/导航的选中态，不重新过滤书架。
+     * 用法与理由见 [setShelfTab]。
+     */
+    fun switchTab(t: Int, quiet: Boolean = false) {
         val changed = tab != t
         val prevTab = tab
         tab = t
@@ -799,7 +837,7 @@ class LibraryActivity : AppCompatActivity() {
         if (changed && prevTab != TAB_SHELF) tabScrollY[prevTab] = pageScroll.scrollY
 
         when (t) {
-            TAB_SHELF -> { subtitle.text = ""; applyFilter() }
+            TAB_SHELF -> { subtitle.text = ""; if (!quiet) applyFilter() }
             TAB_DISCOVER -> {
                 val box = tabBox(TAB_DISCOVER)
                 // 建过一次就复用：发现页会联网拉推荐，重建 = 重新打几十个源站请求
@@ -1316,7 +1354,12 @@ class LibraryActivity : AppCompatActivity() {
     private fun startScan(tree: Uri) {
         if (scanning) return
         scanning = true
-        switchTab(TAB_SHELF)
+        // ★ 2026-10-31：已经停在书架页时，这次 switchTab 只是为了摆正选中态 ——
+        //   它内部的 `applyFilter()` 会把**当前这份**书单再完整过滤一遍，而扫描
+        //   结果回来后（几百毫秒到几秒）马上就要用新书单再过滤一次。冷启动路径上
+        //   更是刚刚由 `onCreate` 用快照铺好，等于同一份数据连算两遍。
+        //   从别的页切过来时才需要它：那时书架的可见性/滚动状态都要重新摆正。
+        switchTab(TAB_SHELF, quiet = tab == TAB_SHELF)
         // ★ 2026-10-31：**屏幕上已经有内容时不弹模态框**。
         //   启动路径现在会先铺快照（见 onCreate），此时再挡一个"正在扫描漫画…"
         //   等于让用户盯着一份已经能看、但点不动的书架。改成只把标题栏那行字
@@ -2136,7 +2179,15 @@ class LibraryActivity : AppCompatActivity() {
             .setNegativeButton("关闭", null)
             .show()
     }
-    private fun setShelfTab(t: Int) {        shelfTab = t
+    /**
+     * 切换书架标签（全部/最近/未读/私密）。
+     *
+     * [quiet] = 只摆正标签的选中态、**不重新过滤书架**。给「调用方紧接着就会自己
+     * 用新数据调一次 `applyFilter`」的场景用 —— 否则那一次过滤的结果会被立刻覆盖，
+     * 白算一遍全库（冷启动时这条路径会连撞两次，见 `onCreate` 里的注释）。
+     */
+    private fun setShelfTab(t: Int, quiet: Boolean = false) {
+        shelfTab = t
         val texts = intArrayOf(R.id.tab_all_text, R.id.tab_recent_text, R.id.tab_unread_text, R.id.tab_private_text)
         val inds = intArrayOf(R.id.ind_all, R.id.ind_recent, R.id.ind_unread, R.id.ind_private)
         for (i in texts.indices) {
@@ -2148,7 +2199,7 @@ class LibraryActivity : AppCompatActivity() {
             )
             findViewById<View>(inds[i]).visibility = if (i == t) View.VISIBLE else View.INVISIBLE
         }
-        applyFilter()
+        if (!quiet) applyFilter()
     }
 
     /** 排序：给个弹窗选，别再用「点一下换一种」那种猜谜式交互 */
