@@ -2,6 +2,7 @@ package com.dsh.comic.llm
 
 import android.content.Context
 import android.net.Uri
+import com.dsh.comic.Hex
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -383,7 +384,7 @@ object LlmModelManager {
                 md.update(buf, 0, n)
             }
         }
-        return md.digest().joinToString("") { "%02x".format(it) }
+        return Hex.encode(md.digest())
     }
 
     /**

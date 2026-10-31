@@ -45,7 +45,26 @@ class LibraryAdapter(
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
         val v = LayoutInflater.from(parent.context).inflate(R.layout.item_comic, parent, false)
-        return VH(v)
+        val h = VH(v)
+        // ★ 2026-10-31：点击/长按/按压反馈**只装一次**。
+        //   原来这三句写在 `onBindViewHolder` 里 —— 每次 bind 都 new 两个 lambda
+        //   （每个都捕获 `comic`）、两次 `setOnClickListener`（内部会改 clickable 标志位、
+        //   进而触发一次 `setFlags`），以及 `pressEffect` 里再 new 一个 OnTouchListener。
+        //   滚动时一屏 6 格、每帧若干次重绑，全是同一种垃圾。
+        //   改成在 ViewHolder 上按 `bindingAdapterPosition` 取当前书 ——
+        //   列表数据变了 `notifyDataSetChanged` 必然重绑，位置与内容始终一致；
+        //   动画期间位置为 NO_POSITION 时直接忽略这一次点击（旧写法会点到已经换掉的书面）。
+        v.setOnClickListener {
+            val p = h.bindingAdapterPosition
+            if (p != RecyclerView.NO_POSITION) items.getOrNull(p)?.let(onClick)
+        }
+        v.setOnLongClickListener {
+            val p = h.bindingAdapterPosition
+            if (p != RecyclerView.NO_POSITION) items.getOrNull(p)?.let(onLongClick)
+            true
+        }
+        Feedback.pressEffect(v)
+        return h
     }
 
     override fun getItemCount() = items.size
@@ -127,9 +146,7 @@ class LibraryAdapter(
             }
         }
 
-        holder.itemView.setOnClickListener { onClick(comic) }
-        holder.itemView.setOnLongClickListener { onLongClick(comic); true }
-        Feedback.pressEffect(holder.itemView)
+        // 点击 / 长按 / 按压反馈在 `onCreateViewHolder` 里只装一次（见那里的注释）
     }
 
     /**

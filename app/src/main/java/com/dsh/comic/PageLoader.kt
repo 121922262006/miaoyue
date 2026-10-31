@@ -378,8 +378,7 @@ object CoverLoader {
      * 磁盘封面文件名（**internal**：私密库审计的单测要按 key 反查文件是否在，见 [diskStatsFor]）。
      */
     internal fun fileOf(ctx: android.content.Context, key: String, sizePx: Int): File {
-        val h = java.security.MessageDigest.getInstance("MD5")
-            .digest("$key@$sizePx".toByteArray()).joinToString("") { "%02x".format(it) }
+        val h = Hex.md5("$key@$sizePx")
         return File(dir(ctx), "$h.png")
     }
 

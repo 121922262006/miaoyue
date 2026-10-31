@@ -30,9 +30,7 @@ object FeedRepository {
     private fun dir(ctx: Context): File =
         File(ctx.filesDir, "feeds").apply { if (!exists()) mkdirs() }
 
-    private fun hash(url: String): String =
-        MessageDigest.getInstance("MD5").digest(url.toByteArray())
-            .joinToString("") { "%02x".format(it) }
+    private fun hash(url: String): String = Hex.md5(url)
 
     fun cacheFile(ctx: Context, url: String) = File(dir(ctx), hash(url) + ".xml")
     fun timeFile(ctx: Context, url: String) = File(dir(ctx), hash(url) + ".time")

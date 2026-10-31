@@ -15,9 +15,7 @@ object ArticleCache {
     private fun dir(ctx: Context): File =
         File(ctx.filesDir, "articles").apply { if (!exists()) mkdirs() }
 
-    private fun key(guid: String): String =
-        MessageDigest.getInstance("MD5").digest(guid.toByteArray())
-            .joinToString("") { "%02x".format(it) }
+    private fun key(guid: String): String = Hex.md5(guid)
 
     fun file(ctx: Context, guid: String) = File(dir(ctx), key(guid) + ".html")
 

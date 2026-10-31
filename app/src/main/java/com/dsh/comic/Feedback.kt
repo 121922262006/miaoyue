@@ -181,8 +181,21 @@ object Feedback {
         }
     }
 
-    /** 按压缩放反馈：手指按下缩到 0.97，抬起弹回 */
+    /**
+     * 按压缩放反馈：手指按下缩到 0.97，抬起弹回。
+     *
+     * ★ 2026-10-31：**幂等**。这个方法在三个 RecyclerView 的 `onBindViewHolder` 里被
+     * 逐格调用（`LibraryAdapter` / `FeedActivity` / `RemoteActivity`），而它内部是
+     * `setOnTouchListener { ... }` —— 每次 bind 都 new 一个 lambda 再塞进去，
+     * 效果却完全一样（滚动时纯属制造垃圾，一屏 6 格 × 每帧若干次重绑）。
+     * 用 `setTag(id, sentinel)` 记住"装过了"，第二次直接返回。
+     *
+     * ⚠ 用 `setTag(int, Object)` 而不是 `setTag(Object)`：后者会和业务自己用的
+     *   `view.tag` 撞车（`LibraryAdapter` 就把 `comic.key` 存在 `cover.tag` 上）。
+     */
     fun pressEffect(v: View) {
+        if (v.getTag(R.id.tag_press_effect) != null) return
+        v.setTag(R.id.tag_press_effect, PRESS_INSTALLED)
         v.setOnTouchListener { view, e ->
             when (e.actionMasked) {
                 android.view.MotionEvent.ACTION_DOWN ->
@@ -194,6 +207,9 @@ object Feedback {
             false
         }
     }
+
+    /** "已经装过按压反馈"的标记（共享同一个实例，避免每次 `setTag(true)` 装箱） */
+    private val PRESS_INSTALLED = Any()
 
     /** 页签切换的横向位移量（dp）：短到看不出是"滑动"，但方向能读出来。 */
     const val TAB_SLIDE_DP = 14

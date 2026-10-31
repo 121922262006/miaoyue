@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  只给代码用的 tag 键（不是布局里的控件 id）。
+
+  为什么需要它：`View.setTag(int, Object)` 要一个 id 资源当键，而这些键只出现在 Kotlin 里，
+  没有对应的 XML 控件。放在这里由 aapt 生成 `R.id.xxx`。
+
+  目前只有一个：`tag_press_effect` —— 见 `Feedback.pressEffect`（用 tag 记住
+  "这个 View 已经装过按压反馈"，避免每次 bind 都新建一个 OnTouchListener）。
+-->
+<resources>
+    <item name="tag_press_effect" type="id" />
+</resources>

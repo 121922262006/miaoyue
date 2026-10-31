@@ -227,6 +227,7 @@ class ZoomImageView @JvmOverloads constructor(
         set(value) {
             if (field == value) return
             field = value
+            suppressedStatus = null   // 档位变了，缓存的状态对象失效
             invalidateEnhanced()
             // A1：改档的瞬间就把"这一页现在能不能超分"讲清楚 ——
             // 用户开完没效果时最想看的就是这句话（09 文档 §1.2③）
@@ -271,6 +272,24 @@ class ZoomImageView @JvmOverloads constructor(
      * 宿主在采用离线页时置 true（见 `PageAdapter.loadInto`）。
      */
     var enhanceSuppressed: Boolean = false
+        set(value) {
+            if (field == value) return
+            field = value
+            suppressedStatus = null   // 状态要重算（见 [suppressedStatus]）
+        }
+
+    /**
+     * 「离线预增强页」的状态对象（缓存）。
+     *
+     * ★ 2026-10-31：`onDraw → ensureEnhanced` 对这类页**每帧**都会走
+     * `publishStatus(SuperRes.applied(...))`，而 `applied()` 每次都 new 一个
+     * `EnhanceStatus`（data class，还带一次 `minGainFor` 计算），然后立刻拿去和
+     * `lastStatus` 比相等、丢掉。同一档位下这个对象是**常量**，建一次就够。
+     *
+     * 注：缓存里的 `gain` 是第一次建它时的倍率。对"已增强"状态，`SuperRes.describe()`
+     * 用的是 `scale` / `appliedLevel`，不读 `gain`，所以倍率变化不会让文案出错。
+     */
+    private var suppressedStatus: SuperRes.EnhanceStatus? = null
 
     /**
      * [enhanced] 是否**由缓存持有**（B1）。
@@ -310,6 +329,20 @@ class ZoomImageView @JvmOverloads constructor(
      * 每帧都要 new 一个数组（60fps 下纯属浪费）。
      */
     private var curScale = 1f
+
+    /**
+     * 读矩阵用的临时数组（复用）。
+     *
+     * ★ 2026-10-31：`isZoomed` / `currentScale` / `canPanVertically` / `canPanHorizontally`
+     *   原来各自 `FloatArray(9).also { matrix.getValues(it) }` —— 一次 `ACTION_MOVE`
+     *   会经过 `onTouchEvent → isZoomed`、`handleEdgeDrag → isZoomed`、
+     *   `onScroll → isZoomed + canPanVertically + canPanHorizontally`，
+     *   累计 **7~9 个 `FloatArray(9)`**（每个 56 字节 + 对象头）。按住拖一秒就是几十 KB 纯垃圾，
+     *   而且全部发生在「手指 → 画面」这条最敏感的路径上。
+     *   这四个函数都是"读一下就走"的叶子函数、彼此不嵌套，共用两个 scratch 数组是安全的。
+     */
+    private val valsM = FloatArray(9)
+    private val valsFit = FloatArray(9)
 
     /**
      * 当前显示倍率（B2）：邻页预热要读它，用**本页的倍率**估算邻页倍率
@@ -398,7 +431,11 @@ class ZoomImageView @JvmOverloads constructor(
         if (src.isRecycled) return
         // C1：离线预增强页不再实时增强（否则等于锐化两遍）
         if (enhanceSuppressed) {
-            publishStatus(SuperRes.applied(superResLevel, superResLevel, 1f, curScale))
+            // 每帧都会走到这里（onDraw 驱动）→ 状态对象只建一次，别每帧 new（见 [suppressedStatus]）
+            val s = suppressedStatus
+                ?: SuperRes.applied(superResLevel, superResLevel, 1f, curScale)
+                    .also { suppressedStatus = it }
+            publishStatus(s)
             return
         }
 
@@ -527,12 +564,12 @@ class ZoomImageView @JvmOverloads constructor(
     private var clipH = 0f
 
     val isZoomed: Boolean
-        get() = run {
-            if (bitmap != null) {
-                val cur = FloatArray(9).also { matrix.getValues(it) }[Matrix.MSCALE_X]
-                val fit = FloatArray(9).also { fitMatrix.getValues(it) }[Matrix.MSCALE_X]
-                cur > fit * 1.02f
-            } else false
+        get() {
+            if (bitmap == null) return false
+            // 复用 scratch 数组（见 [valsM]）：这个方法每个 MotionEvent 会被调 1~2 次
+            matrix.getValues(valsM)
+            fitMatrix.getValues(valsFit)
+            return valsM[Matrix.MSCALE_X] > valsFit[Matrix.MSCALE_X] * 1.02f
         }
 
     private val scaleDetector = ScaleGestureDetector(context,
@@ -796,7 +833,10 @@ class ZoomImageView @JvmOverloads constructor(
         }
     }
 
-    private fun currentScale(): Float = FloatArray(9).also { matrix.getValues(it) }[Matrix.MSCALE_X]
+    private fun currentScale(): Float {
+        matrix.getValues(valsM)
+        return valsM[Matrix.MSCALE_X]
+    }
 
     /** 限制平移：放大后图片不能被拖出屏幕外（留 25% 余量） */
     private fun clamp() {
@@ -833,8 +873,8 @@ class ZoomImageView @JvmOverloads constructor(
         val bmp = bitmap ?: return false
         if (width == 0 || height == 0) return false
         if (sliceSegments > 1) return false
-        val v = FloatArray(9).also { fitMatrix.getValues(it) }
-        val drawnH = bmp.height * v[Matrix.MSCALE_Y]
+        fitMatrix.getValues(valsFit)
+        val drawnH = bmp.height * valsFit[Matrix.MSCALE_Y]
         return drawnH > height + 1f
     }
 
@@ -848,8 +888,8 @@ class ZoomImageView @JvmOverloads constructor(
         val bmp = bitmap ?: return false
         if (width == 0 || height == 0) return false
         if (sliceSegments > 1) return false
-        val v = FloatArray(9).also { fitMatrix.getValues(it) }
-        val drawnW = bmp.width * v[Matrix.MSCALE_X]
+        fitMatrix.getValues(valsFit)
+        val drawnW = bmp.width * valsFit[Matrix.MSCALE_X]
         return drawnW > width + 1f
     }
 

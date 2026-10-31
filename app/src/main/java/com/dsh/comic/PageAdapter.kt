@@ -127,7 +127,19 @@ class PageAdapter(
             return HeaderVH(v)
         }
         val v = LayoutInflater.from(parent.context).inflate(R.layout.item_page, parent, false)
-        return VH(v)
+        val h = VH(v)
+        // ★ 2026-10-31：这三个回调**不依赖页号**（只捕获 adapter 自己的字段），
+        //   原来每次 bind 都重新 new 一遍 —— 连续滚动时每屏 1~2 页、每帧都在重绑。
+        //   挪到建 VH 时装一次即可。`onSliceChanged` 捕获的是 position，仍留在 bindPage。
+        h.iv.onLongPress = { onLongPress() }
+        h.iv.onEdgeVerticalDrag = { side, dy -> onEdgeDrag(side, dy) }
+        // 传归一化坐标（0..1），避免依赖 displayMetrics 与控件实际尺寸不一致
+        h.iv.onTap = { x, y ->
+            val w = if (h.iv.width > 0) h.iv.width.toFloat() else 1f
+            val ht = if (h.iv.height > 0) h.iv.height.toFloat() else 1f
+            onTap(x / w, y / ht)
+        }
+        return h
     }
 
     /** 跨章模式是否生效：连续滚动 + 单列 + 窗口里有章。任一不满足就走旧行为。 */
@@ -252,15 +264,8 @@ class PageAdapter(
         iv.onEnhanceStatus = onEnhanceStatus
         // 恢复该页上次停留的段位（视图回收后不能丢）
         iv.restoreSlice(sliceIndexOf(position))
+        // ⚠ 只有这个回调与页号有关，必须每次 bind 重设（其余三个已在 onCreateViewHolder 装好）
         iv.onSliceChanged = { idx -> setSliceIndexOf(position, idx) }
-        iv.onLongPress = { onLongPress() }
-        iv.onEdgeVerticalDrag = { side, dy -> onEdgeDrag(side, dy) }
-        // 传归一化坐标（0..1），避免依赖 displayMetrics 与控件实际尺寸不一致
-        iv.onTap = { x, y ->
-            val w = if (iv.width > 0) iv.width.toFloat() else 1f
-            val h = if (iv.height > 0) iv.height.toFloat() else 1f
-            onTap(x / w, y / h)
-        }
         iv.tag = position
 
         // 先清掉上一轮的失败态（视图回收后复用，不清理会留着重试提示）

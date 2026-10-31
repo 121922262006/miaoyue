@@ -67,10 +67,7 @@ object OfflineEnhance {
      * 为什么哈希而不是直接用 key：key 是**路径/URL 派生**的，含 `/`、`:`、`?` 等，
      * 直接当目录名在部分文件系统上非法（与 `CoverLoader.fileOf` 同一套理由）。
      */
-    fun dirName(comicKey: String): String =
-        java.security.MessageDigest.getInstance("MD5")
-            .digest(comicKey.toByteArray())
-            .joinToString("") { "%02x".format(it) }
+    fun dirName(comicKey: String): String = Hex.md5(comicKey)
 
     /**
      * 档位子目录名（**默认后端**专用，路径保持 `L<档位>` 不变）。

@@ -41,9 +41,7 @@ object ComicCache {
     fun dir(ctx: Context): File = File(ctx.filesDir, "comics").apply { if (!exists()) mkdirs() }
     private fun indexFile(ctx: Context) = File(dir(ctx), INDEX)
 
-    fun idOf(comic: Comic): String =
-        MessageDigest.getInstance("MD5").digest(comic.uri.toString().toByteArray())
-            .joinToString("") { "%02x".format(it) }
+    fun idOf(comic: Comic): String = Hex.md5(comic.uri.toString())
 
     // ---------------- 索引 ----------------
 
@@ -534,9 +532,7 @@ object ComicCache {
     // ---------------- 远程来源 ----------------
 
     /** 远程下载的落点：id 由远程地址算出，保证同一本书重复下载不会堆副本 */
-    fun remoteId(originUrl: String): String =
-        MessageDigest.getInstance("MD5").digest(originUrl.toByteArray())
-            .joinToString("") { "%02x".format(it) }
+    fun remoteId(originUrl: String): String = Hex.md5(originUrl)
 
     fun remoteTarget(ctx: Context, originUrl: String, kind: Comic.Kind): File =
         File(dir(ctx), remoteId(originUrl) + extOf(kind.name))
