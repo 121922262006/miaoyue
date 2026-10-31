@@ -81,7 +81,7 @@ class StartupTasksTest {
     // ---------------- jobs ----------------
 
     @Test
-    fun `清单是这几件事且名字不重复`() {
+    fun `清单是这四件事且名字不重复`() {
         val names = StartupTasks.jobs(ctx).map { it.name }
         assertEquals(
             listOf(
@@ -89,10 +89,6 @@ class StartupTasksTest {
                 "auto-backup-reschedule",
                 "offline-enhance-enqueue",
                 "online-update-reschedule",
-                // ★ 2026-10-31：本地 LLM 预热从 App.onCreate 搬进来，**必须排最后** ——
-                //   它要吃掉 ~1GB 内存和 4 个核，抢在首屏前面会把首帧拖长
-                //   （真机实测 Davey 1099ms）。顺序断言就是这条约束的守卫。
-                "llm-warmup",
             ),
             names,
         )
@@ -105,7 +101,7 @@ class StartupTasksTest {
         // 如果哪天有人在 jobs() 里直接调 Follow.list(ctx) 再包一层，
         // 主线程就又背上了读盘 —— 而这个退化在功能上完全看不出来。
         val jobs = StartupTasks.jobs(ctx)
-        assertEquals(5, jobs.size)
+        assertEquals(4, jobs.size)
         // 组装完没有任何可观察副作用：文件系统里不会多出东西
         val before = ctx.filesDir.list()?.size ?: 0
         StartupTasks.jobs(ctx)

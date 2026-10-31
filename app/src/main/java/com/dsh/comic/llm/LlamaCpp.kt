@@ -3,8 +3,6 @@ package com.dsh.comic.llm
 import android.content.Context
 import com.dsh.comic.Prefs
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.GlobalScope
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -73,9 +71,14 @@ object LlamaCppNative {
  * 与 NoopTranslator 的行为完全一致，上层零感知。
  *
  * ## 生命周期
- * - 加载：[prepare]（幂等、可并发，内部互斥）。触发点有两处：
- *   App 启动时后台预热（已下载模型就绪）＋ 首次翻译前的兜底加载（见 MangaOcr）。
- * - 释放：进程退出由系统回收；设置里删除/换模型时走 [close] 后重新 [prepare]。
+ * - 加载：**只有** [prepare]（幂等、可并发，内部互斥）。触发点是"第一次真的要翻译"——
+ *   `MangaOcr` 在每次翻译前会 `takeIf { !it.isReady() }?.prepare()`。
+ *   ★ 2026-11-01：**不再有启动预热**。预热一次要常驻 ~1GB 原生内存（真机
+ *   `Native Heap 951 MB`），而这个 App 本体只要几十 MB —— 为一个偶尔才用的功能
+ *   常驻 1GB，在 4~6 GB 的机器上等于把自己排到 LMK 第一顺位。代价是本次进程里
+ *   第一次翻译多等约 1.5 秒。
+ * - 释放：[close]（删/换模型）、[releaseIfIdle]（`App.onTrimMemory` 在
+ *   界面不可见或系统吃紧时调用），进程退出由系统回收。
  */
 object LlamaCppTranslator : LlmTranslator {
 
@@ -97,6 +100,16 @@ object LlamaCppTranslator : LlmTranslator {
     private const val MAX_TOKENS = 320
 
     private val loadMutex = Mutex()
+
+    /**
+     * 正在进行的推理数。
+     *
+     * ★ 2026-11-01：为了 [releaseIfIdle] 能安全地"没人用就把模型还给系统"。
+     *   `close()` 会调 native 的 `free()`，如果这时另一个线程正在 `complete()` 里，
+     *   就是**释放后使用** —— 原生层的 use-after-free，表现为随机崩溃或读到大块垃圾。
+     *   `loadMutex` 管不住这条路径（[translate] 不持锁），所以单独数一个计数。
+     */
+    private val inFlight = java.util.concurrent.atomic.AtomicInteger(0)
 
     @Volatile
     private var ready = false
@@ -151,22 +164,56 @@ object LlamaCppTranslator : LlmTranslator {
     override suspend fun translate(lines: List<String>, prompt: LlmPrompt.Bundle): List<String>? =
         withContext(Dispatchers.IO) {
             if (!ready) return@withContext null
-            val raw = runCatching {
-                LlamaCppNative.complete(prompt.system, prompt.user, MAX_TOKENS)
-            }.getOrNull()
-            // 推理统计落盘（files/llm/last_infer.txt）：EMUI 真机吞应用 logcat，
-            // 排障只能看文件。覆盖写，只留最近一次；complete 失败也要记录。
-            runCatching {
-                LlamaCppNative.lastStats()?.let { stats ->
-                    java.io.File(LlmRuntime.modelDir(), "last_infer.txt").writeText(
-                        "${System.currentTimeMillis()}\n$stats\npromptChars=${prompt.user.length}\n"
-                    )
+            // 计数必须在**真正调 native 之前**加，之后减 —— releaseIfIdle 靠它判断
+            // "现在有没有人在用 native 句柄"（见 inFlight 的注释）。
+            inFlight.incrementAndGet()
+            try {
+                val raw = runCatching {
+                    LlamaCppNative.complete(prompt.system, prompt.user, MAX_TOKENS)
+                }.getOrNull()
+                // 推理统计落盘（files/llm/last_infer.txt）：EMUI 真机吞应用 logcat，
+                // 排障只能看文件。覆盖写，只留最近一次；complete 失败也要记录。
+                runCatching {
+                    LlamaCppNative.lastStats()?.let { stats ->
+                        java.io.File(LlmRuntime.modelDir(), "last_infer.txt").writeText(
+                            "${System.currentTimeMillis()}\n$stats\npromptChars=${prompt.user.length}\n"
+                        )
+                    }
                 }
+                if (raw == null) return@withContext null
+                // 行数校验在这里做：错位的译文不能进缓存（LlmPrompt.parseOutput 的契约）
+                LlmPrompt.parseOutput(raw, lines.size)
+            } finally {
+                inFlight.decrementAndGet()
             }
-            if (raw == null) return@withContext null
-            // 行数校验在这里做：错位的译文不能进缓存（LlmPrompt.parseOutput 的契约）
-            LlmPrompt.parseOutput(raw, lines.size)
         }
+
+    /**
+     * 没有任何推理在跑、也没在加载时，把模型还给系统。返回是否真的释放了。
+     *
+     * ★ 2026-11-01：给 `App.onTrimMemory` 用。这是整个进程最大的一块内存
+     *   （真机 ~951 MB），而"界面不可见 / 系统吃紧"时它毫无用处。
+     *
+     * 两道保险：
+     * 1. `inFlight != 0` → 正在推理，不能释放（否则 native 层 use-after-free）；
+     * 2. `tryLock` 拿不到 `loadMutex` → 正在 [prepare] 加载，等它跑完再说。
+     *
+     * 释放后 [isReady] 变 false，下一次翻译由 `MangaOcr` 就地 `prepare()` 补回来。
+     */
+    fun releaseIfIdle(): Boolean {
+        if (!ready) return false
+        if (inFlight.get() != 0) return false
+        if (!loadMutex.tryLock()) return false
+        try {
+            // 拿到锁之后再确认一次：等锁的这段时间里可能刚好来了一次推理
+            if (!ready || inFlight.get() != 0) return false
+            close()
+            android.util.Log.i("LlamaCpp", "releaseIfIdle -> freed")
+            return true
+        } finally {
+            loadMutex.unlock()
+        }
+    }
 
     override fun close() {
         // 只在库真的加载过时才调 free()：没加载时调它会抛 UnsatisfiedLinkError
@@ -202,14 +249,16 @@ object LlmRuntime {
     }
 
     /**
-     * 启动预热：已选且已下载的模型在后台线程加载。
-     * 失败静默 —— 翻译时 [LlmBackends.active] 返回 null 走在线，用户无感。
+     * 内存紧张 / 界面不可见时把已加载的模型还给系统。返回是否真的释放了。
+     *
+     * ★ 2026-11-01：取代了原来的 [warmUp]（启动预热）。
+     *   预热的代价是**常驻 ~1GB**，收益只是"第一次翻译快 1.5 秒"；而按需加载本来就是
+     *   `MangaOcr` 的既有路径。这里补上相反的一半：**该还的时候要还得掉**，
+     *   否则用户翻译过一次之后，那 1GB 就一直挂到进程被杀。
+     *
+     * 由 `App.onTrimMemory` 在 `UI_HIDDEN` / `RUNNING_LOW` 及以上时调用。
      */
-    fun warmUp() {
-        val ctx = appContext ?: return
-        if (selectedModel(ctx) == null) return
-        GlobalScope.launch(Dispatchers.IO) { runCatching { LlamaCppTranslator.prepare() } }
-    }
+    fun releaseIfIdle(): Boolean = LlamaCppTranslator.releaseIfIdle()
 
     /** 换模型/删除模型后调用：先放掉旧模型再按新选择重新加载。 */
     suspend fun reload() {

@@ -3,6 +3,7 @@ package com.dsh.comic
 import android.app.Application
 import android.content.ComponentCallbacks2
 import android.content.res.Configuration
+import kotlinx.coroutines.launch
 
 /**
  * 进程级初始化。
@@ -13,7 +14,7 @@ import android.content.res.Configuration
  * 2. 恢复追更排期——WorkManager 的排期虽然会持久化，但用户可能在系统里清过数据、
  *    或改过设置，启动时按当前偏好重排一次最稳妥（幂等，`UPDATE` 策略）。
  */
-class App : Application() {
+class App : Application(), androidx.work.Configuration.Provider {
     override fun onCreate() {
         super.onCreate()
         // ★ 2026-10-31：**第一件事**就是把 prefs 的 XML 解析踢起来。
@@ -22,6 +23,25 @@ class App : Application() {
         //   放在最前面，解析就能与崩溃落盘/JS 引擎安装/排期重做**重叠**掉。
         //   详见 Prefs.warm 的 KDoc。
         runCatching { Prefs.warm(this) }
+        // ★ 2026-11-01：WorkManager 改成"后台线程提前建"（manifest 里已摘掉
+        //   `androidx.work.WorkManagerInitializer`，配置见下面的 Configuration.Provider）。
+        //
+        //   为什么不干脆"等第一次用的时候再建"（纯惰性）：**实测过，不行**。
+        //   本 App 的第一次 WorkManager 调用在 `StartupTasks`（首屏之后 1.2 s），
+        //   而这台机器冷启动要 ~3 s 才 Displayed —— 于是初始化（开 SQLite +
+        //   枚举 JobScheduler）正好落进**首帧窗口**里，把一帧拖成 800 ms：
+        //     WM-Schedulers: Created SystemJobScheduler ...   (+2.4 s)
+        //     Davey! LibraryActivity duration=893ms
+        //     Skipped 38 frames!
+        //     Displayed ... +2s975ms
+        //   而原来由 ContentProvider 初始化时，这 53 ms 是**藏在启动屏下面**的
+        //   （setContentView 之前），用户看不见。
+        //   所以这里主动在 IO 线程踢一脚：初始化与 dex 加载重叠，且完全不占主线程。
+        //
+        //   净收益 = 那 53 ms 从主线程上消失；代价 = 一行。
+        AppScope.io.launch {
+            runCatching { androidx.work.WorkManager.getInstance(this@App) }
+        }
         // ★ 2026-10-30：崩溃落盘。必须**最早**装 —— 后面这些初始化本身也可能崩，
         //   装晚了就抓不到。它只追加一个文件，代价可忽略。
         runCatching { CrashLog.install(this) }
@@ -43,24 +63,23 @@ class App : Application() {
         runCatching {
             if (SuperRes.isGpuLevel(Prefs.superResLevel(this))) Anime4kGl.warmUp()
         }
-        // 本地 LLM（llama.cpp）：注册后端 + 已下载模型的后台预热。
-        // 注册是零成本的（只是往 registry 放一个对象）；预热只在用户已选中
-        // 且模型文件完整时才真的加载，否则立即返回 —— 没用本地翻译的用户
-        // 不为此付出任何内存/时间。加载失败也静默：翻译时 active() 为 null
-        // 走在线降级，行为与没装 native 时完全一致。
+        // 本地 LLM（llama.cpp）：**只挂 context + 注册后端，不加载模型**。
         //
-        // ★ 2026-10-31：**预热本身挪到了 [StartupTasks]**，这里只挂 context + 注册后端。
-        //   原因（真机 logcat 实测，不是推测）：用户装了 sakura-1.5b-q4 时，
-        //   `warmUp()` 原来在这里就 `GlobalScope.launch(Dispatchers.IO)` 直接开跑，
-        //   而它做的是「读 ~1GB 权重 + 4 个线程解量化」——
-        //     11-01 00:23:05.9  main 进入首帧布局
-        //     11-01 00:23:06.389 llama_jni: model loaded: sakura-1.5b-q4.gguf ctx=2048 threads=4
-        //     11-01 00:23:06.395 main  WaitForGcToComplete blocked NativeAlloc for 14.292ms
-        //     11-01 00:23:06.615 Davey! LibraryActivity duration=1099ms
-        //   也就是**首帧那 1.1 秒里，后台正用 4 个核啃 1GB 权重**，还顺手把主线程
-        //   拖进了一次 NativeAlloc 阻塞 GC。首屏一个字的翻译都不需要，这笔开销纯属
-        //   挡在用户和书架之间。挪到首屏之后再做，代价只是"启动 1 秒内就点开翻译"
-        //   那一次会等模型加载 —— 与没预热时完全一样。
+        // 注册是零成本的（只是往 registry 放一个对象）。
+        //
+        // ★ 2026-11-01：**启动预热彻底去掉**（上一版只是把它从 onCreate 挪到
+        //   StartupTasks 的首屏之后，这一版连那一步也不做了）。
+        //   原因：预热一次要常驻 ~1GB 原生内存 —— 真机 `dumpsys meminfo` 实测
+        //   `Native Heap 951 MB` / `TOTAL PSS 1.39 GB`，而这个 App 本体（书架 + 阅读器）
+        //   只要几十 MB。为了一个"偶尔翻一页才用一次"的功能常驻 1GB，在 4~6GB 的机器上
+        //   基本等于把自己排在 LMK 的第一顺位。
+        //   而按需加载本来就是既有设计：`MangaOcr` 在每次翻译前都会
+        //   `takeIf { !it.isReady() }?.prepare()`（幂等，`loadMutex` 保护），
+        //   注释里也早写了"App 启动预热失败/被杀后，第一次翻译就地补加载"。
+        //   代价：**本次进程里第一次翻译多等约 1.5 秒**（IO 线程上，不卡 UI）。
+        //   设置页的状态本来就分「未下载 / 已下载，待加载 / 已就绪」三档，
+        //   没预热时显示"已下载，待加载"，用户不会误以为坏了。
+        //   另外 `onTrimMemory` 会把已加载的模型还回去，见下面的 KDoc。
         runCatching {
             com.dsh.comic.llm.LlmRuntime.attach(this)
             com.dsh.comic.llm.LlmBackends.register(com.dsh.comic.llm.LlamaCppTranslator)
@@ -68,14 +87,36 @@ class App : Application() {
     }
 
     /**
-     * 内存压力：把**内存里**的封面缓存放掉（磁盘缓存不动）。
+     * WorkManager 的配置（惰性初始化用）。
+     *
+     * ★ 2026-11-01：配合 manifest 里摘掉 `androidx.work.WorkManagerInitializer`
+     * 的那条 meta-data。摘掉之后 WorkManager 不再在 ContentProvider 阶段抢着初始化
+     * （真机实测主线程省 53 ms），改为第一次 `WorkManager.getInstance()` 时才建 ——
+     * 而本 App 的第一次调用发生在 `StartupTasks`（首屏之后 1.2 s、IO 线程）。
+     *
+     * 没有这个 override 的话 `getInstance()` 会直接抛 `IllegalStateException`，
+     * 包括系统用 JobService 拉起 worker 的那条路径。
+     *
+     * 用默认配置（与原来 initializer 建出来的完全一致）：默认线程池 + `Log.INFO`。
+     */
+    override val workManagerConfiguration: androidx.work.Configuration
+        get() = androidx.work.Configuration.Builder().build()
+
+
+    /**
+     * 内存压力：把**内存里**的东西放掉（磁盘缓存一律不动）。
      *
      * 之前全 App 都没处理 `onTrimMemory` —— 切到后台、或前台内存吃紧时，
      * 那几十 MB 已解码的封面位图就一直占着，进程更容易被系统回收
      * （用户回来时书架又要重新解码一遍，反而是双输）。
      *
      * `TRIM_MEMORY_UI_HIDDEN` 表示界面已不可见、`RUNNING_LOW/CRITICAL` 表示正在吃紧，
-     * 这两种情况都值得把缓存让出去。页面缓存由 ReaderActivity 自己处理。
+     * 这两种情况都值得把内存让出去。页面缓存由 ReaderActivity 自己处理。
+     *
+     * ★ 2026-11-01：本地翻译模型也归到这里。它是整个进程最大的一块内存
+     *   （真机 `Native Heap 951 MB`），而"界面不可见 / 系统吃紧"时它毫无用处。
+     *   让出去之后，下一次翻译由 `MangaOcr` 就地 `prepare()` 补回来（约 1.5 s，
+     *   在 IO 线程上，不卡 UI）。
      */
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
@@ -87,6 +128,13 @@ class App : Application() {
             runCatching { CoverLoader.clear(null) }
             // ★ 2026-10-31：在线封面缩略图也是十几 MB 的位图（16 MB 上限），同样要让出去。
             runCatching { OnlineCover.clear() }
+            // ★ 2026-11-01：本地翻译模型（~1GB）。`releaseIfIdle` 在"正在推理"或
+            //   "正在加载"时直接返回 false —— 绝不会把 native 句柄从推理中途抽掉。
+            runCatching {
+                if (com.dsh.comic.llm.LlmRuntime.releaseIfIdle()) {
+                    android.util.Log.i("MiaoYue", "llm released (trim=$level)")
+                }
+            }
         }
     }
 

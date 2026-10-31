@@ -32,6 +32,46 @@
         android:networkSecurityConfig="@xml/network_security_config"
         android:theme="@style/Theme.Comic">
 
+        <!--
+            ★ 2026-11-01：WorkManager 不再由 ContentProvider 初始化，改成
+            **`App.onCreate` 里在 IO 线程主动建一次**（见 App.kt）。
+
+            work-runtime 自带一条 `androidx.startup` 的 meta-data，会让 WorkManager 在
+            **任何 Activity 之前**（ContentProvider 阶段）就把自己初始化好。真机实测
+            主线程为此付 53 ms：
+                958.759 WM-WrkMgrInitializer: Initializing WorkManager with default configuration.
+                958.812 WM-Schedulers: Created SystemJobScheduler and enabled SystemJobService
+
+            ⚠ 为什么不是"纯惰性、等第一次用时再建"：**实测过，更糟**。第一次调用在
+            `StartupTasks`（首屏后 1.2 s），而这台机器 ~3 s 才 Displayed，初始化正好
+            落进首帧窗口 —— `Davey! duration=893ms` / `Skipped 38 frames` 全回来了。
+            原来那 53 ms 是藏在启动屏下面的，用户看不见；挪到首帧里反而变成可见的卡顿。
+            所以在 `App.onCreate` 里用 IO 线程提前建好，与 dex 加载重叠。
+
+            ⚠ 去掉初始化器后**必须**实现 `Configuration.Provider`（见 App.kt），
+            否则 `WorkManager.getInstance()` 会抛 IllegalStateException。
+
+            安全性已核对（`javap` 反编译 work-runtime 2.9.0 确认）：
+            系统用 JobService 拉起 worker 时，`SystemJobService.onCreate` 走的是
+            `WorkManagerImpl.getInstance(Context)`，而这个静态方法里就有
+            `instanceof Configuration.Provider` → `initialize(...)` 的分支。
+            所以"后台 worker 因为 WorkManager 没初始化而静默失败"这条路不存在
+            —— 这也是唯一值得担心的退化（追更通知不响，且不报错）。
+
+            注意只摘 work 这一条，**不要**整个 provider 删掉：`androidx.startup`
+            还负责 emoji2 / profileinstaller 等，删整块会连带它们一起没了。
+        -->
+        <provider
+            android:name="androidx.startup.InitializationProvider"
+            android:authorities="${applicationId}.androidx-startup"
+            android:exported="false"
+            tools:node="merge">
+            <meta-data
+                android:name="androidx.work.WorkManagerInitializer"
+                android:value="androidx.startup"
+                tools:node="remove" />
+        </provider>
+
         <!-- 术语表（书级）：从「更多 → 术语表」或阅读器「去术语表补这些词」进入 -->
         <activity
             android:name=".GlossaryActivity"

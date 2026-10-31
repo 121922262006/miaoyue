@@ -17,7 +17,11 @@ import kotlinx.coroutines.launch
  * | 自动备份重排 | `WorkManager.getInstance` + 写 WorkManager 的 SQLite；首次还要 enqueue |
  * | 离线预增强 | `ComicCache.comics(ctx)` → **列全库 + 每本一次 `exists()`**，再**逐本** `enqueueUniqueWork`（每本一次数据库写） |
  * | 在线更新重排 | `OnlineBooks.list(ctx)` → 再读一个 JSON + 解析 |
- * | 本地 LLM 预热 | 读 ~1GB 权重 + 4 线程解量化（2026-10-31 从 `App.onCreate` 搬来） |
+ *
+ * ★ 本地 LLM 预热曾经也在这里（2026-10-31 从 `App.onCreate` 搬来，2026-11-01 又整体
+ *   撤掉）。撤掉的不是"放在哪儿"，而是**这件事本身**：一次预热要常驻 ~1GB 原生内存
+ *   （真机 `Native Heap 951 MB`），而按需加载是既有设计 —— `MangaOcr` 每次翻译前
+ *   都会 `prepare()`。详见 `App.onCreate` 里的注释。
  *
  * 这四件都是**幂等**的（每次启动重做一遍最稳妥，见各自的 KDoc），
  * 但代价随书库规模线性增长：50 本离线副本 = 50 次 stat + 50 次 WorkManager 写，
@@ -72,25 +76,13 @@ object StartupTasks {
                 OnlineUpdateWorker.reschedule(ctx)
             }
         },
-        // ★ 2026-10-31：从 `App.onCreate` 搬来。原位置在**首帧之前**就
-        //   `GlobalScope.launch` 开跑，而它干的是「读 ~1GB 权重 + 4 线程解量化」。
-        //   真机 logcat 实测：首帧布局那 1.1 秒里它正好在跑，主线程还被拖进一次
-        //   `WaitForGcToComplete blocked NativeAlloc`（14ms）。首屏一个字的翻译都不需要。
-        //   排在最后：前面几件都在碰 WorkManager 的同一份 SQLite，很快；
-        //   等它们跑完再吃内存，首屏已经落地了。
-        //   没装本地翻译的用户 `warmUp()` 会立刻返回，不付出任何代价。
-        Job("llm-warmup") {
-            com.dsh.comic.llm.LlmRuntime.warmUp()
-        },
     )
 
     /**
      * 顺序执行，单个失败不影响后续。
      *
-     * 为什么**顺序**而不是并发：前四件都在碰 WorkManager 的同一份数据库，
+     * 为什么**顺序**而不是并发：这四件都在碰 WorkManager 的同一份数据库，
      * 并发只会让 SQLite 排队，不会更快；顺序还能让日志的时间线可读。
-     * 最后的 `llm-warmup` 不碰 WorkManager，但同样要排在别人后面 ——
-     * 它要吃掉几百 MB 到 1GB 的内存和 4 个核，抢在首屏前面只会把首帧拖长。
      *
      * @return 成功执行的任务数（失败的不计），便于测试与排查
      */
