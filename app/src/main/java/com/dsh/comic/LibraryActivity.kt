@@ -37,6 +37,20 @@ class LibraryActivity : AppCompatActivity() {
         const val MODE_NONE = 0
         const val MODE_SOURCE = 1
         const val MODE_COMIC = 2
+
+        /**
+         * 搜索输入防抖（毫秒）。
+         *
+         * 为什么需要：`afterTextChanged` 每敲一个字符就 `applyFilter()` 一次，
+         * 而一次 applyFilter = 过滤 500 本 + 排序（n·log₂n ≈ 4500 次比较）+
+         * `notifyDataSetChanged` 重绑整屏 + DefaultItemAnimator 给每行做一次淡入淡出。
+         * 真机上连着打三四个字就是连续几次掉帧，肉眼看是"格子一闪一闪"。
+         *
+         * 120ms 的依据：中文输入法一次上屏的间隔通常在 150ms 以上，
+         * 拼音逐字母输入时相邻按键也在 100ms 左右 —— 取 120 既能合并掉一次连打，
+         * 又远低于人眼对"输入延迟"的感知阈值（~200ms）。
+         */
+        private const val SEARCH_DEBOUNCE_MS = 120L
     }
 
     private lateinit var grid: RecyclerView
@@ -113,6 +127,15 @@ class LibraryActivity : AppCompatActivity() {
 
     // ---- 书架搜索 / 合集筛选（2026-10-09 P1）----
     private var searchQuery: String = ""
+
+    /**
+     * 搜索防抖句柄（2026-10-31）。
+     *
+     * 只给**输入路径**用（`afterTextChanged`）。切页签、改排序、导入完成这些
+     * 仍然立即 `applyFilter()` —— 那是"用户点了一下，必须马上有反馈"，
+     * 延迟 120ms 反而像卡了。详见 [SEARCH_DEBOUNCE_MS]。
+     */
+    private var searchFilterJob: kotlinx.coroutines.Job? = null
 
     /** 当前选中的合集；空串 = 不按合集过滤 */
     private var shelfCollection: String = ""
@@ -472,6 +495,17 @@ class LibraryActivity : AppCompatActivity() {
             },
         )
         grid.layoutManager = GridLayoutManager(this, Prefs.spanCount(this))
+        // ★ 2026-10-31：关掉条目动画 + 声明固定尺寸。
+        //   为什么关动画：这个列表每次筛选/搜索/换排序都走 `notifyDataSetChanged`，
+        //   而 DefaultItemAnimator 会把它当成"全部条目都变了"，给每个可见格子做一遍
+        //   淡出+淡入 —— 500 本的库里打字搜索，肉眼看到的是"格子一闪一闪"，
+        //   而且每次淡入都要额外 bind 一遍（多一倍工作量）。
+        //   阅读器那边的 pager 早就是这个配置（ReaderActivity:2029），这里对齐。
+        //   代价：新增/删除书时没有淡入淡出。书架是"一屏很多格子"的列表，
+        //   动画本来就看不清，换来的是筛选时的干脆。
+        grid.itemAnimator = null
+        // 高度不随内容变（网格撑满屏幕），adapter 变化时可以让 RecyclerView 跳过 requestLayout
+        grid.setHasFixedSize(true)
         grid.adapter = adapter
         applySpan()
 
@@ -1069,9 +1103,9 @@ class LibraryActivity : AppCompatActivity() {
         }
     }
 
-    private fun shelfTotalVisible(): Int =
-        if (PrivateShelfLock.isUnlocked()) all.size
-        else all.count { !ShelfMeta.isPrivate(this, it.key) }
+    // 原来的 `shelfTotalVisible()` 已删（2026-10-31）：唯一调用点是 applyFilter，
+    // 而那里现在用同一份元数据快照就地算（`totalVisible`），不再单独遍历一遍全库
+    // —— 500 本的书架上，那一次多余遍历等于 1500 次 stat。
 
     private fun doSwapSource(tree: Uri) {
         batch.doSwapSource(tree) { askSwitchRoot(tree) }
@@ -1570,7 +1604,11 @@ class LibraryActivity : AppCompatActivity() {
             override fun afterTextChanged(s: android.text.Editable?) {
                 searchQuery = s?.toString() ?: ""
                 clear.visibility = if (searchQuery.isEmpty()) View.GONE else View.VISIBLE
-                applyFilter()
+                // ★ 2026-10-31：原来这里是 `applyFilter()` —— 每敲一个字符就全量过滤
+                //   + 排序 + notifyDataSetChanged，500 本的库里连着打三四个字就掉帧。
+                //   改成防抖 120ms（见 SEARCH_DEBOUNCE_MS）。输入框本身的回显不受影响，
+                //   只有"下面的书架格子"晚 120ms 刷新。
+                applyFilterDebounced()
             }
         })
         clear.setOnClickListener {
@@ -2186,16 +2224,43 @@ class LibraryActivity : AppCompatActivity() {
         subtitle.text = "每行 $next 本"
     }
 
+    /**
+     * 防抖版 [applyFilter]：只给搜索输入用。
+     *
+     * 连打时后一次会 `cancel` 掉前一次 —— 协程还没执行到 `applyFilter` 就被取消，
+     * 等于一次输入只算最后那一下。停止输入 120ms 后必定执行一次（不会漏刷新）。
+     */
+    private fun applyFilterDebounced() {
+        searchFilterJob?.cancel()
+        searchFilterJob = lifecycleScope.launch {
+            kotlinx.coroutines.delay(SEARCH_DEBOUNCE_MS)
+            applyFilter()
+        }
+    }
+
     private fun applyFilter() {
         val sort = Prefs.sortMode(this)
         val q = searchQuery.trim()
         // 查询解析只做一次：过滤循环里每本都 parse 的话，"字 幕" 这种查询会被重复拆几百遍
         val spec = ShelfSearch.parse(q)
+        // ★ 2026-10-31：元数据快照只取一次。
+        //   `ShelfMeta.get/isPrivate` 每次调用都会走 `all()`，而 `all()` 靠
+        //   (mtime,size) 校验缓存 —— **一次 3 个 stat**。原来过滤循环里每本调 1~2 次、
+        //   报数时又遍历一遍全库，500 本的书架一次 applyFilter 要打约 1500 次 stat。
+        //   这里取一份快照给「过滤 + 排序 + 报数」共用，stat 降到 3 次。
+        //   （快照只在本次调用内有效，不跨帧持有 —— 所以不存在"改了元数据书架不刷新"。）
+        val metaMap = ShelfMeta.all(this)
+        val unlocked = PrivateShelfLock.isUnlocked()
+        // 锁定态下"可见书数"要排除私密项；用同一份快照算，别再去遍历第二遍
+        val totalVisible =
+            if (unlocked) all.size
+            else all.count { metaMap[it.key]?.privateBook != true }
         val filtered = all.filter { c ->
+            val meta = metaMap[c.key]
             // 锁住时在进入搜索/合集/最近/未读条件前先排除私密项，确保标题、命中数和排序都不泄露。
-            if (!PrivateShelfLock.isUnlocked() && ShelfMeta.isPrivate(this, c.key)) return@filter false
+            if (!unlocked && meta?.privateBook == true) return@filter false
             // 标签/合集筛选（先过一遍，避免后面排序白算）
-            if (shelfCollection.isNotEmpty() && ShelfMeta.get(this, c.key).collection != shelfCollection) {
+            if (shelfCollection.isNotEmpty() && meta?.collection != shelfCollection) {
                 return@filter false
             }
             // 关键词：书名 / 标签 / 合集名（作者在扫描结果里不一定有，能匹配就匹配）
@@ -2203,7 +2268,7 @@ class LibraryActivity : AppCompatActivity() {
             when (shelfTab) {
                 FILTER_RECENT -> Prefs.openedAt(this, c.key) > 0
                 FILTER_UNREAD -> Prefs.lastPage(this, c.key) == 0
-                FILTER_PRIVATE -> ShelfMeta.isPrivate(this, c.key)
+                FILTER_PRIVATE -> meta?.privateBook == true
                 else -> true
             }
         }
@@ -2213,10 +2278,33 @@ class LibraryActivity : AppCompatActivity() {
         val openedAt: (String) -> Long = { k ->
             openedAtCache.getOrPut(k) { Prefs.openedAt(this, k) }
         }
-        // 首见/置顶同样是逐 key 查询（ShelfMeta 有 mtime 缓存，这里再缓存一层引用）
+        // 首见同样是逐 key 查询（ShelfMeta 有 mtime 缓存，这里再缓存一层引用）
         val firstSeenMap = ShelfMeta.firstSeen(this)
         val addedAt: (String) -> Long = { k -> firstSeenMap[k] ?: 0L }
-        val metaMap = ShelfMeta.all(this)
+        // ★ 2026-10-31：阅读阶段也进缓存。
+        //   比较器会被调用 n·log₂n 次（500 本 ≈ 4500 次），原来每次比较都
+        //   `Prefs.lastPage` 一次 —— 上面那句"缓存后每本只读一次"其实**不成立**，
+        //   progress 这个键一直漏在外面。缓存后每本只算一次。
+        val stageCache = HashMap<String, Int>()
+        val stageOf: (Comic) -> Int = { c ->
+            stageCache.getOrPut(c.key) {
+                val last = Prefs.lastPage(this, c.key)
+                when {
+                    ReadProgress.isFinished(last, c.pageCount) -> 2
+                    last > 0 -> 1
+                    else -> 0
+                }
+            }
+        }
+        // ★ 「最近看过自动置顶」的两个输入必须提到排序外，原因有两个：
+        //   ① `Prefs.autoPinRecent` 是 SharedPreferences 读，原来每次比较读一次；
+        //   ② `System.currentTimeMillis()` 原来每次比较都取一次 —— 排序过程中时间在走，
+        //      正好卡在窗口边界的那本书可能"前半段算窗口内、后半段算窗口外"，
+        //      比较器于是**不满足传递性**，TimSort 有概率直接抛
+        //      `IllegalArgumentException: Comparison method violates its general contract!`。
+        //      提到外面同时解决"慢"和"可能崩"（窗口 72 小时，撞上的概率极低但确实存在）。
+        val autoPin = Prefs.autoPinRecent(this)
+        val pinCutoff = System.currentTimeMillis() - AUTO_PIN_WINDOW_MS
         val list = filtered.sortedWith(
             ShelfSort.comparator(
                 mode = sort,
@@ -2225,19 +2313,9 @@ class LibraryActivity : AppCompatActivity() {
                 key = { it.key },
                 openedAt = openedAt,
                 addedAt = addedAt,
-                progress = { c ->
-                    val last = Prefs.lastPage(this, c.key)
-                    when {
-                        ReadProgress.isFinished(last, c.pageCount) -> 2
-                        last > 0 -> 1
-                        else -> 0
-                    }
-                },
+                progress = stageOf,
                 pinned = { c -> metaMap[c.key]?.pinned == true },
-                recentTop = { c ->
-                    Prefs.autoPinRecent(this) &&
-                        openedAt(c.key) >= System.currentTimeMillis() - AUTO_PIN_WINDOW_MS
-                },
+                recentTop = { c -> autoPin && openedAt(c.key) >= pinCutoff },
             )
         )
         visibleList = list
@@ -2252,9 +2330,9 @@ class LibraryActivity : AppCompatActivity() {
                 shelfTab == FILTER_PRIVATE -> "私密"
                 else -> "全部"
             }
-            subtitle.text = "$label ${list.size} 本 / 共 ${shelfTotalVisible()} 本"
+            subtitle.text = "$label ${list.size} 本 / 共 $totalVisible 本"
             if (q.isNotEmpty()) subtitle.text = "${subtitle.text} · 搜「$q」"
-        } else if (shelfTotalVisible() > 0) {
+        } else if (totalVisible > 0) {
             // 书架里可见的书存在，只是当前筛选没命中；私密书数量不参与此判断。
             subtitle.text = ""
             renderEmptyFiltered()
