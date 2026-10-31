@@ -243,24 +243,53 @@ object UiKit {
     }
 
     /** 右侧带箭头，进入子页 */
-    fun rowChevron(ctx: Context, iconRes: Int, text: String, value: String? = null, onClick: () -> Unit): View {
+    fun rowChevron(ctx: Context, iconRes: Int, text: String, value: String? = null, onClick: () -> Unit): View =
+        rowChevronPair(ctx, iconRes, text, value, onClick).first
+
+    /**
+     * 同 [rowChevron]，但把右侧 value 那个 `TextView` 一起返回。
+     *
+     * 给「值要后台算出来」的行用（目录遍历、逐本 stat 这类）：先摆一个「计算中…」，
+     * 算完再回填。**不能**在主线程算 —— 设置页每次切页都会重建，
+     * 把几千次 `stat` 压在 `onCreate`/`switchTab` 的路径上就是肉眼可见的顿。
+     */
+    fun rowChevronPair(
+        ctx: Context,
+        iconRes: Int,
+        text: String,
+        value: String? = null,
+        onClick: () -> Unit,
+    ): Pair<View, TextView> {
         val row = baseRow(ctx)
         row.addView(icon(ctx, iconRes))
         row.addView(title(ctx, text))
-        if (!value.isNullOrEmpty()) row.addView(value(ctx, value))
+        val v = value(ctx, value.orEmpty())
+        // 保持原行为：没有值就**不加**这个 TextView（空串虽不占宽，但会多一个子 View）
+        if (!value.isNullOrEmpty()) row.addView(v)
         row.addView(chevron(ctx))
         row.setOnClickListener { onClick() }
-        return row
+        return row to v
     }
 
     /** 纯动作行（无箭头无开关） */
-    fun rowAction(ctx: Context, iconRes: Int, text: String, value: String? = null, onClick: () -> Unit): View {
+    fun rowAction(ctx: Context, iconRes: Int, text: String, value: String? = null, onClick: () -> Unit): View =
+        rowActionPair(ctx, iconRes, text, value, onClick).first
+
+    /** 同 [rowAction]，但把右侧 value 那个 `TextView` 一起返回（理由见 [rowChevronPair]）。 */
+    fun rowActionPair(
+        ctx: Context,
+        iconRes: Int,
+        text: String,
+        value: String? = null,
+        onClick: () -> Unit,
+    ): Pair<View, TextView> {
         val row = baseRow(ctx)
         row.addView(icon(ctx, iconRes))
         row.addView(title(ctx, text))
-        if (!value.isNullOrEmpty()) row.addView(value(ctx, value))
+        val v = value(ctx, value.orEmpty())
+        if (!value.isNullOrEmpty()) row.addView(v)
         row.setOnClickListener { onClick() }
-        return row
+        return row to v
     }
 
     /** 信息卡（发现页的来源卡片） */

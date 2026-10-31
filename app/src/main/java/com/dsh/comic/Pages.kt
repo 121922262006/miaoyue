@@ -369,17 +369,33 @@ object Pages {
                 .setNegativeButton(android.R.string.cancel, null)
                 .show()
         })
-        val offlineMb = OfflineEnhanceStore.totalBytes(a) / (1024.0 * 1024.0)
-        box.addView(UiKit.rowChevron(a, R.drawable.ic_delete, "清除离线预增强",
-            "当前占用 %.1f MB".format(offlineMb)) {
+        // ★ 2026-10-31：占用是**三层目录遍历**（每本书一个目录、每档一个子目录、
+        //   每页一个文件），4000 页就是 4000 次 `length()`。原来同步算在 buildSettings 里，
+        //   而设置页每次切页都会重建 —— 上色跑得多的机器上，切一次设置页就顿一下。
+        //   现在先摆「计算中…」，后台算完回填（tag 做 token，防止旧的算完盖掉新的）。
+        val (offRow, offValue) = UiKit.rowChevronPair(a, R.drawable.ic_delete, "清除离线预增强",
+            "计算中…") {
             val off = Prefs.offlineEnhanceOn(a)
             // 先关排期再删文件：不然删到一半任务又把新结果写回来
             Prefs.setOfflineEnhanceOn(a, false)
             OfflineEnhanceWorker.cancelAll(a)
-            val freed = OfflineEnhanceStore.clearAll(a)
-            buildSettings(a, box)
-            a.flash("已清除 %.1f MB".format(freed / (1024.0 * 1024.0)) + if (off) "（预增强已关）" else "")
-        })
+            // 删文件同样是遍历，也不能放主线程
+            a.lifecycleScope.launch {
+                val freed = withContext(Dispatchers.IO) { OfflineEnhanceStore.clearAll(a) }
+                if (a.isDestroyed || a.isFinishing) return@launch
+                buildSettings(a, box)
+                a.flash("已清除 %.1f MB".format(freed / (1024.0 * 1024.0)) + if (off) "（预增强已关）" else "")
+            }
+        }
+        box.addView(offRow)
+        val offToken = Any()
+        offValue.tag = offToken
+        a.lifecycleScope.launch {
+            val bytes = withContext(Dispatchers.IO) { OfflineEnhanceStore.totalBytes(a) }
+            // 页面被重建过就丢弃这次结果（tag 已经不是我们的 token）
+            if (offValue.tag !== offToken || a.isDestroyed) return@launch
+            offValue.text = "当前占用 %.1f MB".format(bytes / (1024.0 * 1024.0))
+        }
         // 生肉翻译：在线译文走彩云小译（国内直连）。默认官方测试 Token，可换自己的。
         box.addView(UiKit.rowChevron(a, R.drawable.ic_translate, "翻译 API Token",
             if (Prefs.caiyunToken(a) == PageTranslator.PUBLIC_TOKEN)
@@ -1311,30 +1327,62 @@ object Pages {
 
     /** 推荐流：并发从各源发现页拉一页，过滤「已在书架 / 已缓存」，按热度+更新时间排序。 */
     private fun buildRecommendFeed(a: LibraryActivity, box: LinearLayout) {
-        box.addView(UiKit.text(a, "为你推荐", 15f, UiKit.cTitle(a), true).apply {
-            setPadding(UiKit.dp(a, 16), UiKit.dp(a, 8), UiKit.dp(a, 16), UiKit.dp(a, 2))
-        })
+        // ★ 2026-10-31：发现页改成**建一次就复用**（切页签不再重新联网拉推荐），
+        //   所以必须补一个显式的「换一批」—— 否则这一屏会一直停在
+        //   "打开 App 那一刻"的样子，用户会以为推荐坏了。
+        //
+        //   刻意**不做**「超过 N 分钟自动重建」：那会把用户刚搜出来的结果、
+        //   滚到的位置一起清掉（重建的是整页，不是这一块）。手动换一批 + 重启
+        //   两个出口，比"悄悄重置"更可预期。
+        val head = LinearLayout(a).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(UiKit.dp(a, 16), UiKit.dp(a, 8), UiKit.dp(a, 8), UiKit.dp(a, 2))
+        }
+        head.addView(
+            UiKit.text(a, "为你推荐", 15f, UiKit.cTitle(a), true),
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        )
+        val refresh = UiKit.text(a, "换一批", 13f, ContextCompat.getColor(a, R.color.accent_deep)).apply {
+            setPadding(UiKit.dp(a, 10), UiKit.dp(a, 6), UiKit.dp(a, 10), UiKit.dp(a, 6))
+            isClickable = true
+        }
+        Feedback.pressEffect(refresh)
+        head.addView(refresh)
+        box.addView(head)
+
         val feed = LinearLayout(a).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(UiKit.dp(a, 16), 0, UiKit.dp(a, 16), 0)
         }
         box.addView(feed)
-        feed.addView(UiKit.text(a, "正在从书源加载推荐…", 12f, UiKit.cValue(a)).apply {
-            setPadding(0, UiKit.dp(a, 8), 0, UiKit.dp(a, 8))
-        })
 
-        a.lifecycleScope.launch {
-            val list = runCatching { loadRecommended(a) }.getOrNull().orEmpty()
-            if (a.isDestroyed || a.isFinishing) return@launch
+        fun load() {
+            feed.tag = true   // 加载中：挡住重复点击（每个源站请求都不便宜）
             feed.removeAllViews()
-            if (list.isEmpty()) {
-                feed.addView(UiKit.text(a, "暂时没有推荐（先确认有启用的书源）", 12f, UiKit.cValue(a)).apply {
-                    setPadding(0, UiKit.dp(a, 8), 0, UiKit.dp(a, 8))
-                })
-            } else {
-                for ((s, b) in list.take(10)) feed.addView(recommendCard(a, s, b))
+            feed.addView(UiKit.text(a, "正在从书源加载推荐…", 12f, UiKit.cValue(a)).apply {
+                setPadding(0, UiKit.dp(a, 8), 0, UiKit.dp(a, 8))
+            })
+            a.lifecycleScope.launch {
+                val list = runCatching { loadRecommended(a) }.getOrNull().orEmpty()
+                feed.tag = false
+                if (a.isDestroyed || a.isFinishing) return@launch
+                feed.removeAllViews()
+                if (list.isEmpty()) {
+                    feed.addView(UiKit.text(a, "暂时没有推荐（先确认有启用的书源）", 12f, UiKit.cValue(a)).apply {
+                        setPadding(0, UiKit.dp(a, 8), 0, UiKit.dp(a, 8))
+                    })
+                } else {
+                    for ((s, b) in list.take(10)) feed.addView(recommendCard(a, s, b))
+                }
             }
         }
+
+        refresh.setOnClickListener {
+            if (feed.tag == true) return@setOnClickListener
+            load()
+        }
+        load()
     }
 
     private suspend fun loadRecommended(a: LibraryActivity): List<Pair<ComicSource, Book>> =

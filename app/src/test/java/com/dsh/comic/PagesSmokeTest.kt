@@ -173,6 +173,42 @@ class PagesSmokeTest {
         controller.pause().stop().destroy()
     }
 
+    /**
+     * 发现页必须有「换一批」。
+     *
+     * 因为发现页现在**建一次就复用**（切页签不再重新联网拉推荐，见
+     * `discoverPageIsReusedAcrossTabSwitches`），这个按钮就是推荐流唯一的刷新出口 ——
+     * 少了它，推荐会一直停在打开 App 那一刻的样子，用户会以为坏了。
+     */
+    @Test
+    fun discoverPageOffersRefreshForRecommendations() {
+        val controller = Robolectric.buildActivity(LibraryActivity::class.java).setup()
+        val a = controller.get()
+        drain()
+
+        a.switchTab(LibraryActivity.TAB_DISCOVER)
+        drain()
+
+        val box = a.tabBoxForTest(LibraryActivity.TAB_DISCOVER)
+        assertTrue(
+            "发现页缺少「换一批」—— 页面复用之后推荐流就没有刷新出口了",
+            containsText(box, "换一批"),
+        )
+
+        controller.pause().stop().destroy()
+    }
+
+    /** 递归找某个文字（页面是代码搭的，没有 id 可查） */
+    private fun containsText(v: android.view.View, s: String): Boolean {
+        if (v is android.widget.TextView && v.text?.toString() == s) return true
+        if (v is android.view.ViewGroup) {
+            for (i in 0 until v.childCount) {
+                if (containsText(v.getChildAt(i), s)) return true
+            }
+        }
+        return false
+    }
+
     /** 阅读器设置页（`ReaderPrefsActivity`）也要能起来 —— 它复用同一套 UiKit 行构件 */
     @Test
     fun readerPrefsActivityBuilds() {

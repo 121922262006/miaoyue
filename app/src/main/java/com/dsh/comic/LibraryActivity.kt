@@ -760,8 +760,10 @@ class LibraryActivity : AppCompatActivity() {
             }
             // 还原该页签的滚动位置。必须 post：刚切过来的内容还没测量，
             // 这时 scrollTo 会被旧的（更矮的）内容高度夹住，直接变成 0。
+            // ⚠ post 出去之后要再验一次 `tab == t`：用户可能在回调执行前又切走了，
+            //   否则会把「设置页的 800」滚到刚切过去的「缓存页」上（页面一进来就在半中间）。
             val y = tabScrollY[t]
-            if (y > 0) pageScroll.post { pageScroll.scrollTo(0, y) }
+            if (y > 0) pageScroll.post { if (tab == t) pageScroll.scrollTo(0, y) }
         }
 
         // 切页动画：内容淡入 + 按方向轻移，选中的图标弹一下。
