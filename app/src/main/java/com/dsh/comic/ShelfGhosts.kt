@@ -56,13 +56,43 @@ object ShelfGhosts {
 
     private fun file(ctx: Context) = File(ctx.filesDir, FILE)
 
+    /**
+     * 解析结果的内存缓存（文件路径 + mtime + size → 解析结果）。
+     *
+     * ★ 2026-10-31：`all()` 原来**每次调用都 `readText()` + JSON 解析一遍**，而它的
+     *   调用方是书架最热的路径 —— `LibraryActivity` 传给 `LibraryAdapter` 的
+     *   `ghostOf = { c -> ShelfGhosts.contains(this, c.key) }`，**每本书 bind 一次
+     *   就把整个 ghosts.json 读一遍、解析一遍**，全在 onBindViewHolder 的主线程上。
+     *   500 本的书架滚一屏就是几百次文件读。
+     *
+     *   这和 2026-10-11 修 [ShelfMeta.all] 是**同一个问题**（那边加了缓存，这边漏了）。
+     *
+     * 缓存键用 (mtime, size)：任何一次写入都会改文件，自动失效，不必手动维护失效点。
+     * 但 [save] 用的是 `AtomicWrite`（delete + rename），**同一毫秒内 mtime/size 可能
+     * 完全不变** —— 所以 [save] 写完还要手动把缓存指向新内容，否则紧接着的读会拿到旧快照。
+     */
+    private var cacheKey: String? = null
+    private var cacheValue: Map<String, Ghost> = emptyMap()
+
+    @Synchronized
     fun all(ctx: Context): Map<String, Ghost> {
         val f = file(ctx)
-        if (!f.exists()) return emptyMap()
+        if (!f.exists()) {
+            cacheKey = null; cacheValue = emptyMap()
+            return emptyMap()
+        }
+        val stamp = "${f.absolutePath}|${f.lastModified()}|${f.length()}"
+        if (stamp == cacheKey) return cacheValue
         val root = runCatching {
             com.dsh.comic.source.Json.decode(f.readText()) as? Map<*, *>
-        }.getOrNull() ?: return emptyMap()
-        val g = root["ghosts"] as? Map<*, *> ?: return emptyMap()
+        }.getOrNull()
+        if (root == null) {
+            cacheKey = stamp; cacheValue = emptyMap(); return emptyMap()
+        }
+        val g = root["ghosts"] as? Map<*, *>
+        if (g == null) {
+            cacheKey = stamp; cacheValue = emptyMap(); return emptyMap()
+        }
         val out = LinkedHashMap<String, Ghost>()
         for ((k, v) in g) {
             val key = k?.toString() ?: continue
@@ -79,6 +109,8 @@ object ShelfGhosts {
                 originUri = m["originUri"]?.toString() ?: "",
             )
         }
+        cacheKey = stamp
+        cacheValue = out
         return out
     }
 
@@ -141,5 +173,11 @@ object ShelfGhosts {
                 JSONObject().apply { put("version", VERSION); put("ghosts", ghosts) }.toString()
             )
         }
+        // ★ 写完立刻让缓存指向新内容：AtomicWrite 是 delete + rename，同一毫秒内
+        //   mtime/size 可能不变，光靠 (mtime,size) 校验会读到旧快照（同 ShelfMeta.save）。
+        //   复制一份：调用方传进来的是可变 map，别让缓存和它共享同一个实例。
+        cacheValue = java.util.LinkedHashMap(map)
+        val f = file(ctx)
+        cacheKey = "${f.absolutePath}|${f.lastModified()}|${f.length()}"
     }
 }

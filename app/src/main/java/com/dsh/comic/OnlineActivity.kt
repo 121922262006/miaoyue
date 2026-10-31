@@ -1540,7 +1540,14 @@ class OnlineActivity : AppCompatActivity() {
                             this@OnlineActivity, r.s.id, r.b.bookUrl, r.b.name,
                             r.b.coverUrl, r.total
                         )
-                        adapter.notifyDataSetChanged()
+                        // ★ 2026-10-31：这里原来调 `notifyDataSetChanged()`。
+                        //   追更只改**这一行**的按钮文字，却把整个章节列表（动辄上千行）
+                        //   全部重新 onBind 一遍 —— 点一下"追更"卡半秒就是这个原因。
+                        //   用 bindingAdapterPosition（点击时刻的位置）而不是 bind 时的
+                        //   `position`：中间列表可能已经变过，旧 position 会刷错行。
+                        val p = holder.bindingAdapterPosition
+                        if (p != RecyclerView.NO_POSITION) adapter.notifyItemChanged(p)
+                        else adapter.notifyDataSetChanged()
                     }
                 }
                 is Row.Info -> (holder as InfoVH).view.text = r.text
@@ -1622,7 +1629,6 @@ class OnlineActivity : AppCompatActivity() {
     private class InfoVH(val view: TextView) : RecyclerView.ViewHolder(view)
 }
 
-/** 搜索结果的封面缩略图：内存 LRU + OkHttp，失败就静默留在占位色块。 */
 /**
  * 「发现 → 搜漫画」跳到 [OnlineActivity] 打开详情时的 intent 契约。
  * 写入方见 `Pages.buildComicSearch`，读取方见 [OnlineActivity.onCreate]。
@@ -1636,20 +1642,70 @@ object OnlineIntent {
  * 在线封面（内存 LRU）。
  *
  * **非 private**：发现页的搜索结果卡片也要用它（同一个文件级对象，避免两套缓存）。
+ *
+ * ★ 2026-10-31：两个真问题一起修（原来都是「全尺寸解码」的后果）
+ * 1. **解码在主线程**：`load()` 里只有 `getBytes` 自己切了 IO 线程，
+ *    `BitmapFactory.decodeByteArray` 跑在调用方的 `lifecycleScope`（Main）上。
+ *    一张 800×1200 的封面主线程解码 20~60 ms，搜索结果一屏 20 张 = 明显掉帧。
+ * 2. **按条数计缓存**：`LruCache<String, Bitmap>(60)` 是 60 **张全尺寸图**，
+ *    800×1200 ARGB = 3.8 MB/张 ⇒ 理论上限 228 MB，弱机上直接 OOM。
+ *    而实际显示位置只有 44×58 dp（3x 屏 ≈ 132×174 px），多解出来的像素全浪费。
+ *
+ * 现在：解码挪到 [Dispatchers.Default]、按 [TARGET_W] 采样、缓存按**字节**计。
  */
 internal object OnlineCover {
-    private val cache = LruCache<String, Bitmap>(60)
+
+    /** 缩略图目标宽度（px）。封面控件最大 44 dp，4x 屏也只有 176 px，360 留足余量。 */
+    private const val TARGET_W = 360
+
+    /** 单张缩略图的解码内存上限（采样率的内存守卫）。360×540 只要 0.75 MB。 */
+    private const val BYTE_CAP = 2 * 1024 * 1024
+
+    /** 缓存总量（按字节）。16 MB 能放 20+ 张缩略图，也远小于任何机型的堆上限。 */
+    private const val CACHE_BYTES = 16 * 1024 * 1024
+
+    private val cache = object : LruCache<String, Bitmap>(CACHE_BYTES) {
+        override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
+    }
 
     suspend fun load(url: String): Bitmap? {
         cache.get(url)?.let { return it }
         return try {
             val bytes = HttpFetcher(HttpFetcher.defaultClient()).getBytes(url)
-            val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return null
+            // 解码是纯 CPU：放 Default，别占主线程
+            val bmp = withContext(Dispatchers.Default) { decodeThumb(bytes) } ?: return null
             cache.put(url, bmp)
             bmp
         } catch (_: Throwable) {
             null
         }
+    }
+
+    /**
+     * 内存吃紧时放掉已解码的缩略图（磁盘/网络都不动，下次用到再解）。
+     *
+     * 调用点：[App.onTrimMemory]。原来只有 `CoverLoader.clear()`，这里漏了 ——
+     * 而它自己也有 16 MB 上限。
+     */
+    fun clear() {
+        runCatching { cache.evictAll() }
+    }
+
+    /**
+     * 采样解码成缩略图。
+     *
+     * 先 `inJustDecodeBounds` 读尺寸，再按 [TARGET_W] 求 2 的幂采样率
+     * （复用 [DecodeSizing.sampleSize]，与阅读器同一套策略，含字节上限守卫）。
+     */
+    private fun decodeThumb(bytes: ByteArray): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        val sample = DecodeSizing.sampleSize(
+            bounds.outWidth, bounds.outHeight, TARGET_W, 1, BYTE_CAP
+        )
+        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
     }
 }
 

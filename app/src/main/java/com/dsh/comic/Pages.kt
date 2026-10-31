@@ -74,6 +74,24 @@ object Pages {
     // ==================================================================
     //  设置页
     // ==================================================================
+
+    /**
+     * 书库索引里的 `(书名, key)` 列表，key = `originUri` 的 lastPathSegment（与 `Comic.key` 同口径）。
+     *
+     * ★ 2026-10-31：设置页「术语表」和「上色调色板」两个入口各抄了一份
+     *   「读 `comics/index.json` + 手写 JSONArray 遍历」的 20 行代码 —— 完全一样，
+     *   改口径时漏一处就会让两个入口对不上书。收成一个函数，顺带复用 [ComicCache.list]
+     *   （它本来就解析同一个文件，字段名/缺省值只有一处）。
+     */
+    private fun libraryBookKeys(a: android.content.Context): List<Pair<String, String>> =
+        runCatching {
+            ComicCache.list(a).mapNotNull { e ->
+                val key = android.net.Uri.parse(e.originUri).lastPathSegment
+                    ?: return@mapNotNull null
+                e.title.ifBlank { "未命名" } to key
+            }
+        }.getOrDefault(emptyList())
+
     fun buildSettings(a: LibraryActivity, box: LinearLayout) {
         box.removeAllViews()
 
@@ -417,18 +435,7 @@ object Pages {
                     .orEmpty()
             }.getOrDefault(emptyList()).toSet()
             // 书库索引里每本书的 key = originUri 的 lastPathSegment（与 Comic.key 同口径）
-            val books = runCatching {
-                val f = java.io.File(a.filesDir, "comics/index.json")
-                if (!f.exists()) return@runCatching emptyList<Pair<String, String>>()
-                val arr = org.json.JSONArray(f.readText())
-                (0 until arr.length()).mapNotNull { i ->
-                    val o = arr.optJSONObject(i) ?: return@mapNotNull null
-                    val title = o.optString("title").ifBlank { "未命名" }
-                    val uri = o.optString("originUri")
-                    val key = android.net.Uri.parse(uri).lastPathSegment ?: return@mapNotNull null
-                    title to key
-                }
-            }.getOrDefault(emptyList())
+            val books = libraryBookKeys(a)
             val items = ArrayList<Pair<String, String>>()
             books.forEach { (t, k) -> items += (if (k in existing) "✓ $t" else t) to k }
             // 有术语表但书已不在书库里的，也列出来，否则用户看不到它
@@ -465,18 +472,7 @@ object Pages {
                     .orEmpty()
             }.getOrDefault(emptyList()).toSet()
             // 书库 key 与术语表同一口径：originUri 的 lastPathSegment
-            val books = runCatching {
-                val f = java.io.File(a.filesDir, "comics/index.json")
-                if (!f.exists()) return@runCatching emptyList<Pair<String, String>>()
-                val arr = org.json.JSONArray(f.readText())
-                (0 until arr.length()).mapNotNull { i ->
-                    val o = arr.optJSONObject(i) ?: return@mapNotNull null
-                    val title = o.optString("title").ifBlank { "未命名" }
-                    val uri = o.optString("originUri")
-                    val key = android.net.Uri.parse(uri).lastPathSegment ?: return@mapNotNull null
-                    title to key
-                }
-            }.getOrDefault(emptyList())
+            val books = libraryBookKeys(a)
             val items = ArrayList<Pair<String, String>>()
             books.forEach { (t, k) -> items += (if (k in existing) "✓ $t" else t) to k }
             // 色板还在但书已不在书库里的，也列出来，否则清不掉

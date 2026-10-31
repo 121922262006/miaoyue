@@ -67,6 +67,8 @@ class App : Application() {
             // 低内存时只清图片缓存；仅整个 UI 退到后台（UI_HIDDEN）才锁私密书架。
             if (level == ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) PrivateShelfLock.lock()
             runCatching { CoverLoader.clear(null) }
+            // ★ 2026-10-31：在线封面缩略图也是十几 MB 的位图（16 MB 上限），同样要让出去。
+            runCatching { OnlineCover.clear() }
         }
     }
 

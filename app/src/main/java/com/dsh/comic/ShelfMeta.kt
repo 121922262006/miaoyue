@@ -282,18 +282,42 @@ object ShelfMeta {
 
     private fun seenFile(ctx: Context) = File(ctx.filesDir, "shelf_seen.json")
 
+    /**
+     * 「首次见到这本书」的时间戳缓存（与 [all] 的缓存同一个套路，但**另一个文件**）。
+     *
+     * ★ 2026-10-31：`firstSeen()` 原来每次调用都 `readText()` + JSON 解析，而它的调用方
+     *   是书架 bind 里的 `isNewOf = { c -> ... ShelfMeta.firstSeen(this)[c.key] ... }`。
+     *   虽然 `Prefs.lastPage(...) <= 0` 是短路，但**刚导入一整个书库时每一本都是"没读过"**，
+     *   于是 500 本书 = 500 次「读文件 + 全量解析」，全在主线程的 onBindViewHolder 里。
+     *
+     *   [all] 早在 2026-10-11 就加了缓存，这里漏了 —— 同一个问题漏了第二个文件。
+     */
+    private var seenCacheKey: String? = null
+    private var seenCacheValue: Map<String, Long> = emptyMap()
+
+    @Synchronized
     fun firstSeen(ctx: Context): Map<String, Long> {
         val f = seenFile(ctx)
-        if (!f.exists()) return emptyMap()
+        if (!f.exists()) {
+            seenCacheKey = null; seenCacheValue = emptyMap()
+            return emptyMap()
+        }
+        val stamp = "${f.absolutePath}|${f.lastModified()}|${f.length()}"
+        if (stamp == seenCacheKey) return seenCacheValue
         val root = runCatching {
             com.dsh.comic.source.Json.decode(f.readText()) as? Map<*, *>
-        }.getOrNull() ?: return emptyMap()
+        }.getOrNull()
+        if (root == null) {
+            seenCacheKey = stamp; seenCacheValue = emptyMap(); return emptyMap()
+        }
         val out = HashMap<String, Long>()
         for ((k, v) in root) {
             val key = k?.toString() ?: continue
             val ts = (v as? Number)?.toLong() ?: continue
             if (key.isNotEmpty() && ts > 0) out[key] = ts
         }
+        seenCacheKey = stamp
+        seenCacheValue = out
         return out
     }
 
@@ -312,6 +336,10 @@ object ShelfMeta {
             val obj = org.json.JSONObject()
             for ((k, ts) in known) obj.put(k, ts)
             runCatching { AtomicWrite.write(seenFile(ctx), obj.toString()) }
+            // 写完同步缓存（AtomicWrite 是 delete+rename，mtime/size 可能不变）
+            seenCacheValue = known
+            val f = seenFile(ctx)
+            seenCacheKey = "${f.absolutePath}|${f.lastModified()}|${f.length()}"
         }
         return added
     }

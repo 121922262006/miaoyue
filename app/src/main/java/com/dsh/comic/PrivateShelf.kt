@@ -77,12 +77,16 @@ object PrivateShelf {
      * 否则「只装了私密书的合集」会把合集名连同"这个合集存在"这一事实一起漏出去，
      * 而合集名往往就是书名的缩写（用户建合集时图省事）。
      */
-    fun visibleCollections(ctx: Context): List<String> =
-        ShelfMeta.collections(ctx).filter { name ->
+    fun visibleCollections(ctx: Context): List<String> {
+        // ★ 2026-10-31：`declaredCollections(ctx)` 是**读文件 + 解析**，原来写在
+        //   filter 里 —— 每个合集名都读一遍同一个 shelf_collections.json。
+        //   提到循环外只读一次（合集通常十几个，文件小，但这是纯浪费）。
+        val declared = ShelfMeta.declaredCollections(ctx).toSet()
+        return ShelfMeta.collections(ctx).filter { name ->
             // 声明式合集（可能一本都没有）始终显示；派生合集只要有任一非私密书就显示
-            ShelfMeta.declaredCollections(ctx).contains(name) ||
-                ShelfMeta.keysIn(ctx, name).any { !isHidden(ctx, it) }
+            name in declared || ShelfMeta.keysIn(ctx, name).any { !isHidden(ctx, it) }
         }
+    }
 
     /** 合集里可见书的数量（"管理合集"对话框那个「（N 本）」）。 */
     fun visibleCountIn(ctx: Context, collection: String): Int =

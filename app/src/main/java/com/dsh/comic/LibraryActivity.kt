@@ -375,14 +375,26 @@ class LibraryActivity : AppCompatActivity() {
         setContentView(R.layout.activity_library)
 
         // 按"自动清理图片缓存"策略清理封面缓存与正文缓存
+        //
+        // ★ 2026-10-31：这两行原来**同步跑在 onCreate 里**，而它们是纯目录遍历
+        //   （`listFiles()` + 每个文件 stat/delete）。封面缓存按 320px 一档、
+        //   一本一文件，用久了动辄几千个文件 —— 触发清理的那一次冷启动，
+        //   第一帧就得等这几千次 stat，用户感受是"有时候点图标要愣一下"。
+        //
+        //   这与 §2.9 搬走的四件排期是同一类问题：产物首屏一个都用不到。
+        //   现在挪到后台并稍作让路；`lastClean` 在**删完之后**才写，
+        //   半路被系统杀掉只是下次重做一遍（删除是幂等的）。
         val days = Prefs.autoCleanDays(this)
         val now = System.currentTimeMillis()
         if (days > 0 && now - Prefs.lastClean(this) > days * 86_400_000L) {
-            // 按"超过 N 天"删，而不是全删（全删会让整个书架重新解码封面，
-            // 源不在线时封面还会直接消失）
-            CoverLoader.deleteOlderThan(this, days)
-            ArticleCache.deleteOlderThan(this, days)
-            Prefs.setLastClean(this, now)
+            AppScope.io.launch {
+                kotlinx.coroutines.delay(StartupTasks.DEFAULT_DELAY_MS)
+                runCatching {
+                    CoverLoader.deleteOlderThan(this@LibraryActivity, days)
+                    ArticleCache.deleteOlderThan(this@LibraryActivity, days)
+                    Prefs.setLastClean(this@LibraryActivity, System.currentTimeMillis())
+                }
+            }
         }
 
         // 追更通知的可诊断状态：Android 13+ 没授权时通知会被静默丢弃，
