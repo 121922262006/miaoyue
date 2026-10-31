@@ -133,14 +133,22 @@ object UiKit {
      * 标题是「这一行是什么」，必须一眼读完 —— 宁可末尾省略号，也不能竖着折成三行。
      * 折行的代价在真机上很难看：行高被撑破，跟上下行错位。
      */
-    private fun title(ctx: Context, text: String): TextView = TextView(ctx).apply {
+    private fun title(ctx: Context, text: String, weight: Float = 1f): TextView = TextView(ctx).apply {
         this.text = text
         setTextColor(cTitle(ctx))
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
         maxLines = 1
         ellipsize = android.text.TextUtils.TruncateAt.END
-        layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-            .apply { marginStart = dp(ctx, 16) }
+        // weight > 0：横向行里占满剩余宽度（常规用法）
+        // weight = 0：塞进垂直列里（带副标题的行），此时不能要 weight，否则列宽会塌成 0
+        layoutParams = if (weight > 0f) {
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, weight)
+                .apply { marginStart = dp(ctx, 16) }
+        } else {
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
     }
 
     /**
@@ -177,6 +185,51 @@ object UiKit {
         row.addView(sw)
         row.setOnClickListener { sw.isChecked = !sw.isChecked }
         return row
+    }
+
+    /**
+     * 带副标题的开关行。
+     *
+     * 返回 `(整行, 副标题 TextView)` —— 调用方拿副标题去更新动态文案（进度、状态）。
+     *
+     * ## 为什么不复用 [rowValue] 的右侧 value
+     * `value()` 的 `maxWidth` 是半屏、`maxLines=2`，而进度文案是
+     * 「正在处理 12/200 页，已存 9 页（还有 3 本排队）」这种长度 ——
+     * 塞右侧会把标题挤成省略号。副标题占的是标题列，宽度够、还能折两行。
+     */
+    fun rowSwitchSub(
+        ctx: Context,
+        iconRes: Int,
+        text: String,
+        sub: String,
+        checked: Boolean,
+        onChange: (Boolean) -> Unit,
+    ): Pair<View, TextView> {
+        val row = baseRow(ctx)
+        row.addView(icon(ctx, iconRes))
+        val col = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                .apply { marginStart = dp(ctx, 16) }
+        }
+        col.addView(title(ctx, text, weight = 0f))
+        val subTv = TextView(ctx).apply {
+            this.text = sub
+            setTextColor(cValue(ctx))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            maxLines = 2
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            setPadding(0, dp(ctx, 2), 0, 0)
+        }
+        col.addView(subTv)
+        row.addView(col)
+        val sw = SwitchCompat(ctx).apply {
+            isChecked = checked
+            setOnCheckedChangeListener { _, v -> onChange(v) }
+        }
+        row.addView(sw)
+        row.setOnClickListener { sw.isChecked = !sw.isChecked }
+        return row to subTv
     }
 
     /** 右侧显示当前值，可点击 */

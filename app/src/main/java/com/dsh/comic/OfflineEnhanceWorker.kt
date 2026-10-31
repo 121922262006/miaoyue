@@ -6,6 +6,7 @@ import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
+import androidx.work.WorkInfo
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 
@@ -42,8 +43,18 @@ class OfflineEnhanceWorker(ctx: Context, params: WorkerParameters) : CoroutineWo
         val backend = EnhanceBackends.current(ctx)
         val backendId = backend.id
 
+        // ★ 打不开这本书 = **永久失败**，不能 retry。
+        //   原来所有异常都走 `Result.retry()` —— 文件被删/损坏/外置存储没挂上时，
+        //   WorkManager 会按指数退避反复重试（几小时内几十次），每次都重新 open、重新失败，
+        //   白耗电，还挤占了真正能跑的书的调度窗口。
+        //   「打不开」是这本书自己的问题，重试一万次也不会变好 —— 直接 failure 收工。
+        //   下次 App 启动的 `enqueueForLibrary` 仍会重新排一次（届时文件可能已经修好）。
+        val session = runCatching { ComicSession.open(ctx, comic) }.getOrElse {
+            android.util.Log.w("OfflineEnhance", "打不开这本书，放弃（不再重试）: ${it.message}")
+            return Result.failure()
+        }
         return runCatching {
-            ComicSession.open(ctx, comic).use { s ->
+            session.use { s ->
                 val dm = ctx.resources.displayMetrics
                 val viewW = dm.widthPixels
                 val viewH = dm.heightPixels
@@ -183,11 +194,62 @@ class OfflineEnhanceWorker(ctx: Context, params: WorkerParameters) : CoroutineWo
             runCatching { WorkManager.getInstance(ctx).cancelAllWorkByTag(TAG) }
         }
 
-        /** 是否已有排期在跑/排队（设置页副标题用）。 */
-        fun isEnqueued(ctx: Context, comicKey: String): Boolean = runCatching {
-            WorkManager.getInstance(ctx)
-                .getWorkInfosForUniqueWork(workName(comicKey)).get()
-                .any { !it.state.isFinished }
-        }.getOrDefault(false)
+        /**
+         * 进度文案（**纯逻辑**，可 JVM 单测）。
+         *
+         * 抽出来的原因：真实现要问 WorkManager 拿 `ListenableFuture`（阻塞 + 需要初始化），
+         * 在单测里既慢又脆。文案本身是"几本在跑 / 几本排队 / 第几页"的纯字符串逻辑，
+         * 值得单独钉住 —— 用户看到的就是这几行字。
+         *
+         * @param running 正在跑的任务数
+         * @param queued 排队中的任务数
+         * @param done/total/saved 第一本在跑任务的进度（`running <= 0` 时忽略）
+         */
+        fun progressText(running: Int, queued: Int, done: Int, total: Int, saved: Int): String {
+            if (running <= 0 && queued <= 0) return "空闲（插电后自动开始）"
+            if (running <= 0) return "排队中 $queued 本（插电后开始）"
+            return buildString {
+                append(if (total > 0) "正在处理 $done/$total 页" else "正在处理…")
+                if (saved > 0) append("，已存 $saved 页")
+                if (queued > 0) append("（还有 $queued 本排队）")
+            }
+        }
+
+        /**
+         * 离线预增强的进度摘要（设置页副标题用）。
+         *
+         * ## 为什么要它
+         * Worker 里 `setProgress(KEY_DONE/KEY_TOTAL/KEY_SAVED)` 一直在写，
+         * 但**没有任何地方读** —— 用户完全不知道"在跑"还是"没跑"。
+         * AI 上色 4~5 秒/页、一本 200 页要十几分钟，这段时间一点反馈都没有，
+         * 很容易被当成"功能坏了"（上一轮加「AI 上色预览」解决"看不到效果"，
+         * 这一条解决"看不到进度"，是两件事）。
+         *
+         * ## ⚠ 必须在后台线程调用
+         * `getWorkInfosByTag(...).get()` 是阻塞的 `ListenableFuture`，放主线程就是 ANR。
+         *
+         * ## 为什么只报"第一本在跑的"
+         * 多本并行时各自的 `total` 不同，加在一起（done/total）没有意义。
+         * 排队数单独报，用户能知道还有多少在等。
+         */
+        fun progressSummary(ctx: Context): String = runCatching {
+            val infos = WorkManager.getInstance(ctx)
+                .getWorkInfosByTag(TAG).get()
+                .filter { !it.state.isFinished }
+            if (infos.isEmpty()) return@runCatching progressText(0, 0, 0, 0, 0)
+            val running = infos.filter { it.state == WorkInfo.State.RUNNING }
+            val queued = infos.size - running.size
+            if (running.isEmpty()) {
+                return@runCatching progressText(0, queued, 0, 0, 0)
+            }
+            val p = running.first().progress
+            progressText(
+                running = 1,
+                queued = queued,
+                done = p.getInt(KEY_DONE, 0),
+                total = p.getInt(KEY_TOTAL, 0),
+                saved = p.getInt(KEY_SAVED, 0),
+            )
+        }.getOrDefault("状态未知")
     }
 }

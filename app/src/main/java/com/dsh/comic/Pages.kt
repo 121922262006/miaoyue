@@ -33,9 +33,21 @@ import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 
 /** 发现 / 缓存 / 设置三个页面的内容构建（皮皮猫式列表） */
 object Pages {
+
+    /**
+     * 设置页「离线预增强」进度轮询的句柄。
+     *
+     * `buildSettings` 每次切开关都会 `removeAllViews()` 重建整页 —— 不取消旧的轮询，
+     * 每切一次就多一个协程在写已经不在屏幕上的 TextView，越切越多。
+     * 文件级单例（同一时刻只有一个设置页），重建前 cancel 掉。
+     */
+    private var progressPollJob: Job? = null
 
     internal val FIT_LABELS = arrayOf("整页", "适宽", "适高", "原始")
     // ★ 2026-10-11：这里**必须**和 Prefs.resolution 的合法域（0..3，见 Prefs.resolutionScale
@@ -266,29 +278,59 @@ object Pages {
             a.restoreFrom()
         })
         // C1 离线预增强：充电时把书库里的书提前增强好落盘（默认关，会占磁盘）。
-        box.addView(UiKit.rowSwitch(a, R.drawable.ic_download, "离线预增强（充电时）",
-            Prefs.offlineEnhanceOn(a)) { v ->
+        //
+        // ★ 2026-10-31：副标题改成**实时进度**。原来只有一个开关，而 Worker 里
+        //   `setProgress(KEY_DONE/KEY_TOTAL/KEY_SAVED)` 一直在写、**没有任何地方读** ——
+        //   AI 上色 4~5 秒/页、一本要十几分钟，这期间用户完全看不到"在跑还是没跑"，
+        //   很容易当成功能坏了。
+        val enhanceOn = Prefs.offlineEnhanceOn(a)
+        val (enhanceRow, enhanceSub) = UiKit.rowSwitchSub(
+            a, R.drawable.ic_download, "离线预增强（充电时）",
+            if (enhanceOn) "查询进度…" else "关闭时不会预增强",
+            enhanceOn,
+        ) { v ->
             Prefs.setOfflineEnhanceOn(a, v)
             if (v) OfflineEnhanceWorker.enqueueForLibrary(a) else OfflineEnhanceWorker.cancelAll(a)
             buildSettings(a, box)
             a.flash(if (v) "已排期：充电时预增强书库" else "离线预增强已关闭")
-        })
+        }
+        box.addView(enhanceRow)
+        if (enhanceOn) {
+            // 3 秒一刷：`.get()` 是阻塞的 ListenableFuture，必须放 IO。
+            // 先 cancel 旧协程再起新的 —— 见 progressPollJob 的注释。
+            progressPollJob?.cancel()
+            progressPollJob = a.lifecycleScope.launch {
+                while (isActive) {
+                    val t = withContext(Dispatchers.IO) {
+                        OfflineEnhanceWorker.progressSummary(a)
+                    }
+                    if (!isActive) break
+                    enhanceSub.text = t
+                    delay(3000)
+                }
+            }
+        } else {
+            progressPollJob?.cancel()
+            progressPollJob = null
+        }
         // 增强方式（后端）：锐化/放大 vs AI 上色。
         // 选择与离线任务/阅读端共用同一份（Prefs → EnhanceBackends.currentId），
         // 切换后**已有结果按后端分目录**，互不覆盖，不用重算也不会串。
         val curBackendId = EnhanceBackends.currentId(a)
         val colorOk = runCatching { ColorizeBackend.available(a) }.getOrDefault(false)
+        // ★ 2026-10-31：标签里带上**成本**。原来只写"黑白页变彩，慢"，
+        //   "慢"到什么程度、"占多少磁盘"用户完全不知道，而这是选它之前就该知道的：
+        //   4~5 秒/页意味着一本 200 页要十几分钟（分多轮），结果按 JPEG 落盘、
+        //   每页数百 KB，一本可能上百 MB。
+        val colorLabel = if (colorOk) "AI 上色（4~5 秒/页，占磁盘）" else "AI 上色（模型不可用）"
         box.addView(UiKit.rowChevron(a, R.drawable.ic_recent, "预增强方式",
             listOf(
                 OfflineEnhance.DEFAULT_BACKEND to "锐化 / 放大（快，不改内容）",
-                ColorizeBackend.id to (if (colorOk) "AI 上色（黑白页变彩，慢）" else "AI 上色（模型不可用）"),
+                ColorizeBackend.id to colorLabel,
             ).first { it.first == curBackendId }.second
         ) {
             val opts = listOf(OfflineEnhance.DEFAULT_BACKEND, ColorizeBackend.id)
-            val labels = arrayOf(
-                "锐化 / 放大（快，不改内容）",
-                if (colorOk) "AI 上色（黑白页变彩，慢）" else "AI 上色（模型不可用）",
-            )
+            val labels = arrayOf("锐化 / 放大（快，不改内容）", colorLabel)
             android.app.AlertDialog.Builder(a)
                 .setTitle("预增强方式")
                 .setSingleChoiceItems(labels, opts.indexOf(curBackendId)) { d, which ->
@@ -297,7 +339,11 @@ object Pages {
                         a.flash("模型没装上，AI 上色不可用")
                     } else {
                         Prefs.setEnhanceBackend(a, picked)
-                        a.flash("已切换：$picked（下次充电时生效，已有结果不受影响）")
+                        // ★ 原来直接拼 `$picked` —— 那是内部 id（"cpu"/"color"），
+                        //   用户会看到「已切换：color（下次充电时生效…）」。换成中文名。
+                        val pickedName =
+                            if (picked == ColorizeBackend.id) "AI 上色" else "锐化 / 放大"
+                        a.flash("已切换：$pickedName（下次充电时生效，已有结果不受影响）")
                     }
                     d.dismiss()
                     buildSettings(a, box)
