@@ -61,9 +61,30 @@ class ReaderActivity : AppCompatActivity() {
         /** 统计打点间隔：只有 RESUMED 时计时（切后台不计）。 */
         private const val STATS_TICK_MS = 10_000L
 
+        /**
+         * 进度落盘的最小间隔（2026-10-31）。
+         *
+         * [onPositionChanged] 挂在 `RecyclerView.onScrolled` 上，**每帧都会调**。
+         * 原来那里每次都写两条 SharedPreferences，而 `apply()` 每次都要把
+         * **整份 prefs XML** 重写一遍 —— 连续滚动 10 秒 ≈ 600 帧 ≈ 1200 次整文件写。
+         * 后果不只是耗电：离开页面时系统会 `QueuedWork.waitToFinish()` 等这些写落盘，
+         * 积压多时主线程直接卡住（表现为"退出阅读器时顿一下"）。
+         *
+         * 500ms 的依据：人手滚动时一屏停留远大于 0.5 秒，进度精度足够；
+         * 而且真正"确定离开"的时刻由 [onPause] 直接写当前页兜底，不会丢。
+         */
+        private const val PROGRESS_SAVE_MS = 500L
+
         /** 夜间调光档位 → 遮罩不透明度（与 ReaderSettings.DIMS 一一对应）。 */
         private val DIM_ALPHAS = floatArrayOf(0f, 0.20f, 0.35f, 0.50f, 0.65f, 0.80f)
     }
+
+    // ---- 进度写入节流（2026-10-31，规则与不变量见 ProgressThrottle 的 KDoc）----
+    private val progressThrottle = ProgressThrottle(PROGRESS_SAVE_MS)
+    // 用独立 Handler 而不是 `view.postDelayed`：后者在 View 未 attach 时会走
+    // `HandlerActionQueue` 排队等 attach，时序不直观；这里只关心"到点执行一次"。
+    private val uiHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val flushPendingRunnable = Runnable { flushPendingProgress() }
 
     private lateinit var pager: ViewPager2
 
@@ -208,6 +229,8 @@ class ReaderActivity : AppCompatActivity() {
     private var flashView: View? = null
     private var pagesSinceFlash = 0
     private var lastCountedPage = -1
+    /** 上一次真正 setText 过的页码文字；用来挡掉每帧重复 setText（见 onPositionChanged） */
+    private var lastPageLabel: String? = null
     private var statsTick: Job? = null
     /** 本段阅读开始时刻（见 [ReadingClock]）；<= 0 = 当前没在计时 */
     private var readSinceAt = 0L
@@ -1031,15 +1054,55 @@ class ReaderActivity : AppCompatActivity() {
         return (dp * resources.displayMetrics.density).toInt()
     }
 
+    /**
+     * 节流写"读到哪里"（2026-10-31）。
+     *
+     * 判据本身在 [ProgressThrottle]（纯逻辑，有单测）；这里只负责
+     * 「现在写」还是「安排一次延迟写」。
+     *
+     * "同一页就不写"是安全的：`openedAt` 的语义是"最后阅读时间"，同一页上多写几次
+     * 只是把时间戳往前推几十毫秒，对跨设备同步的先后判断没有任何影响。
+     */
+    private fun saveProgressThrottled(key: String, page: Int) {
+        if (progressThrottle.isRedundant(key, page)) return
+        val now = SystemClock.elapsedRealtime()
+        if (progressThrottle.offer(key, page, now)) {
+            writeProgress(key, page)
+        } else {
+            // 到点补写：保证"滚到第 50 页就停下不动"时那一次也不会被节流吃掉
+            uiHandler.removeCallbacks(flushPendingRunnable)
+            uiHandler.postDelayed(flushPendingRunnable, progressThrottle.pendingDelay(now))
+        }
+    }
+
+    private fun writeProgress(key: String, page: Int) {
+        Prefs.setLastPage(this, key, page)
+        Prefs.setOpenedAt(this, key, System.currentTimeMillis())
+    }
+
+    /** 把被节流挡下的那次写掉；没有就什么都不做。 */
+    private fun flushPendingProgress() {
+        val p = progressThrottle.takePending(SystemClock.elapsedRealtime()) ?: return
+        writeProgress(p.first, p.second)
+    }
+
     private fun onPositionChanged() {
         if (pageCount <= 0) return
         val changed = current != lastCountedPage
         lastCountedPage = current
         // 页码分母：窗口模式下要用**视口所在章**的页数，否则跨章后显示 "6/12"（其实是 6/6）
         val displayTotal = chapterPagesOf().let { if (it > 0) it else pageCount }
-        seek.progress = current
-        pageInfo.text = "${current + 1} / $displayTotal"
-        pageOverlay.text = "${current + 1} / $displayTotal"
+        // ★ 2026-10-31：只在页码文字**真的变了**才 setText。
+        //   本函数每帧都跑，而 `TextView.setText` 即使内容一模一样也会重建 Spannable、
+        //   走一遍文本测量并 `invalidate()` —— `pageOverlay` 还是盖在整页上的浮层，
+        //   每帧让它全屏重绘纯属浪费。下面 `subtitle` 早就是这个写法，这里补齐。
+        val pageLabel = "${current + 1} / $displayTotal"
+        if (pageLabel != lastPageLabel) {
+            lastPageLabel = pageLabel
+            seek.progress = current
+            pageInfo.text = pageLabel
+            pageOverlay.text = pageLabel
+        }
         // 顶栏副行：跨章滚动时顶栏标题会换成章名，光看标题已经不知道"这是第几话"了。
         // 连续滚动下本函数每帧都会跑，所以只在「章」或「页数」真变了才重排文字。
         if (subChapter != currentChapter || subTotal != displayTotal) {
@@ -1060,10 +1123,9 @@ class ReaderActivity : AppCompatActivity() {
         // P0-9 S3：**按视口所在章**的 key 写，不能用 session.comic.key ——
         // 跨章滚到第 2 章时 session 仍指向第 1 章，写下去就是"第 1 章的进度变成第 2 章的页号"。
         val progressKey = chapterKeyOf()
-        progressKey?.let {
-            Prefs.setLastPage(this, it, current)
-            Prefs.setOpenedAt(this, it, System.currentTimeMillis())
-        }
+        // ★ 2026-10-31：这里原来是直接 `Prefs.setLastPage/setOpenedAt` 两连写。
+        //   本函数每帧都会跑（见 PROGRESS_SAVE_MS 的说明），改成节流写。
+        progressKey?.let { saveProgressThrottled(it, current) }
         // 书级双写（S3 2.6）：章级记的是"某一章读到哪里"，这一条记"这本书读到哪里"。
         // 跨章后退出再进，「继续阅读」靠它直接落到对的章；没有它就只能记住页码，
         // 用户会回到第一章的第 5 页而不是第二章的第 5 页。
@@ -1134,7 +1196,8 @@ class ReaderActivity : AppCompatActivity() {
         // 会把第 2 章的书签加到第 1 章上去（PageBookmarks 的键就是章 key，天然分章）
         val key = chapterKeyOf() ?: return
         val nowBookmarked = PageBookmarks.toggle(this, key, current)
-        updateBookmarkLabel()
+        // 页号没变 → updateBookmarkLabel() 会被"同页直接返回"挡掉，这里直接刷状态
+        applyBookmarkState(nowBookmarked)
         Feedback.ok(
             this,
             if (nowBookmarked) "已收藏第 ${current + 1} 页" else "已取消第 ${current + 1} 页书签",
@@ -1602,10 +1665,40 @@ class ReaderActivity : AppCompatActivity() {
     }
 
     /** 按钮文案跟随当前页是否已加书签（翻页时刷新），让状态一眼可见。 */
+    // ---- 书签按钮状态缓存（2026-10-31）----
+    private var bmKey: String? = null
+    private var bmPage = -1
+    /** null = 还没设过（第一次必须真的刷一遍 View） */
+    private var bmOn: Boolean? = null
+
+    /**
+     * 刷新工具栏「书签」按钮。
+     *
+     * 本函数挂在 [onPositionChanged] 上 —— **每帧都会跑**。原来每帧都调
+     * `PageBookmarks.contains()`：它要 `getString` + 把整串页号 `split` + 逐个
+     * `toIntOrNull` + `distinct` + `sorted`（12 个书签 ≈ 12 次解析 + 4 个集合分配），
+     * 之后还要 `setText` + `setImageResource` + `setImageTintList`（三者都会 invalidate）。
+     * 页号没变时这些全是白烧的：**同一页的书签状态不可能自己变**。
+     */
     private fun updateBookmarkLabel() {
         if (!::btnBookmark.isInitialized) return
         val key = chapterKeyOf()
-        val on = key != null && PageBookmarks.contains(this, key, current)
+        // 只有 (章, 页) 变了才值得重新查；切页/换章时会自然走到下面
+        if (key == bmKey && current == bmPage) return
+        bmKey = key
+        bmPage = current
+        applyBookmarkState(key != null && PageBookmarks.contains(this, key, current))
+    }
+
+    /**
+     * 真正动 View 的那一步；状态没变就一个像素都不碰。
+     *
+     * 加/取消书签后直接调这个（而不是 [updateBookmarkLabel]）：
+     * 页号没变，走 [updateBookmarkLabel] 会被上面那道判断挡掉。
+     */
+    private fun applyBookmarkState(on: Boolean) {
+        if (bmOn == on) return
+        bmOn = on
         lbBookmark.text = if (on) "已书签" else "书签"
         icBookmark.setImageResource(if (on) R.drawable.ic_bookmark_on else R.drawable.ic_bookmark)
         icBookmark.imageTintList = ContextCompat.getColorStateList(
@@ -2582,6 +2675,9 @@ class ReaderActivity : AppCompatActivity() {
             val items = ArrayList<Pair<String, () -> Unit>>()
             items += (if (isBookmarked) "取消本页书签" else "加入页级书签") to {
                 val nowBookmarked = PageBookmarks.toggle(this@ReaderActivity, key, current)
+                // ★ 2026-10-31：这里原来**没有**刷新工具栏按钮 —— 从长按菜单加书签后，
+                //   顶栏图标要等翻页才变（看着像"没加上"）。补上。
+                applyBookmarkState(nowBookmarked)
                 Feedback.ok(
                     this@ReaderActivity,
                     if (nowBookmarked) "已收藏第 ${current + 1} 页" else "已取消第 ${current + 1} 页书签",
@@ -3088,9 +3184,12 @@ class ReaderActivity : AppCompatActivity() {
         // P0-9 S3：同样按**视口所在章**写。用 session.comic.key 的话，
         // 跨章后切后台会把第 2 章的页号记到第 1 章账上（onPositionChanged 已在对的
         // 键上写过，这里再按错键覆盖一次，等于把对的擦掉）。
+        // ★ 2026-10-31：走节流器记账 + 直接写。`onPause` 是"确定要离开"的时刻，
+        //   这一次必须落盘（不受节流限制），同时把内部状态同步过去 ——
+        //   否则回到前台后 onPositionChanged 会为**同一页**再重写一遍。
         chapterKeyOf()?.let {
-            Prefs.setLastPage(this, it, current)
-            Prefs.setOpenedAt(this, it, System.currentTimeMillis())
+            progressThrottle.markWritten(it, current, SystemClock.elapsedRealtime())
+            writeProgress(it, current)
         }
         // 书级也顺手落一次：onPause 是"确定要离开"的时刻，比滚动中的节流写更该记。
         // 要求 currentChapter >= 0：从书架直接打开的书没有章目录（chIndex=-1），
@@ -3124,6 +3223,8 @@ class ReaderActivity : AppCompatActivity() {
         super.onDestroy()
         statsTick?.cancel()
         statsTick = null
+        // 进度节流的延迟补写：Activity 都销毁了就别再往 SharedPreferences 写了
+        uiHandler.removeCallbacks(flushPendingRunnable)
         // 退出阅读器还原全局作用域，否则「本书覆盖」会污染下一次打开的书
         Prefs.setReaderScope(null)
         runCatching { session?.close() }
