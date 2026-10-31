@@ -29,8 +29,8 @@ android {
         //   已经没有真正在用的对象还会继续牺牲清晰度。
         minSdk 24
         targetSdk 34
-        versionCode 58
-        versionName "0.13.34"
+        versionCode 59
+        versionName "0.13.35"
         vectorDrawables { useSupportLibrary true }
         // ★ AI 上色带的 native 推理库（ORT）每个 ABI 都要 ~10 MB，
         //   四个 ABI 一起打会让 APK 涨到几百 MB。**只留 64 位**：
@@ -89,7 +89,17 @@ android {
 
     buildTypes {
         release {
-            minifyEnabled false
+            // ★ 2026-10-31：打开 R8（此前一直是 false，dex 约 16 MB）。
+            //   规则见 app/proguard-rules.pro —— 那边写了"不留会怎样"，
+            //   以及查过、**不需要**写的反射面（本项目 0 处 Class.forName）。
+            //   最大的两个坑：ai.onnxruntime（JNI 名字绑定，它自带的规则不够）
+            //   与 com.dsh.comic.llm.LlamaCppNative（llama_jni.cpp 按符号名导出）。
+            minifyEnabled true
+            // 资源压缩：删掉没人引用的 drawable/string。项目里 0 处 getIdentifier，
+            // 所有资源都走 R.* 直接引用，所以安全。
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'),
+                    'proguard-rules.pro'
             // ★ C2（2026-10-30）：release 用自己的证书，不再借用 debug 签名。
             //   借用 debug 签名的后果：能装、能跑，但**没法正式分发** ——
             //   debug 证书是公开的（密码就是 android），而且每台机器的 ~/.android/debug.keystore

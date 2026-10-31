@@ -369,12 +369,20 @@ class ComicCacheRobolectricTest {
 
     @Test
     fun orphansSkipsRecentlyTouchedItems() {
-        java.io.File(ComicCache.dir(ctx), "importing").apply {
+        val importing = java.io.File(ComicCache.dir(ctx), "importing").apply {
             mkdirs()
             java.io.File(this, "00000.jpg").writeBytes(ByteArray(32))
         }
         // 默认 10 分钟护栏：刚写完的目录可能是正在进行的导入/下载
         assertTrue("刚改过的项不该被当成孤儿", ComicCache.orphans(ctx).isEmpty())
+
+        // ★ 不能直接断言 `orphans(minAgeMs = 0)` 就有 1 条：判据是
+        //   `now - lastModified > minAgeMs`（ComicCache.kt:268），目录刚写完时
+        //   age 可能正好是 0，`0 > 0` 为假 → 同一毫秒内返回 0 条。
+        //   2026-10-31 门禁实测踩到过（expected:<1> but was:<0>），
+        //   前几轮全绿只是没撞上那一毫秒。
+        //   把 mtime 往回拨 2 秒，判据就与机器快慢无关。
+        assertTrue("回拨 mtime 失败", importing.setLastModified(System.currentTimeMillis() - 2_000L))
         assertEquals(1, ComicCache.orphans(ctx, minAgeMs = 0).size)
     }
 
