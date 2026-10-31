@@ -435,10 +435,17 @@ object Pages {
         // 本地翻译模型（llama.cpp JNI，完全离线）：下载/启用/删除 GGUF。
         // 选中 ≠ 生效：还要文件下载完整 + native 加载成功，任一失败翻译自动走在线降级，
         // 所以这里的状态展示按「未下载 / 已下载 / 已就绪」三档，跟 isReady 对齐。
-        box.addView(UiKit.rowChevron(a, R.drawable.ic_translate, "本地翻译模型",
-            llmModelSummary(a)) {
+        //
+        // ★ 2026-11-01：这一行的文案会**自己变**（模型被 `onTrimMemory` 释放 / 被
+        //   `MangaOcr` 就地加载）。用 rowChevronPair 把右侧 TextView 交给 Activity 存着，
+        //   状态一变就地改这一行 —— 不然用户看到的是一句谎话（见 LibraryActivity.llmRowValue）。
+        val (llmRow, llmValue) = UiKit.rowChevronPair(
+            a, R.drawable.ic_translate, "本地翻译模型", llmModelSummary(a)
+        ) {
             showLlmModelDialog(a, box)
-        })
+        }
+        a.llmRowValue = llmValue
+        box.addView(llmRow)
         // 术语表入口：设置页没有「当前书」概念，弹列表让用户挑。
         // 不能只列「已存在的术语表文件」——那样第一条永远建不出来（目录是空的就进不去，
         // 进不去就建不了，死循环）。所以改为以**书库里的书**为主，已有的打个勾。
@@ -650,7 +657,7 @@ object Pages {
     // ==================================================================
 
     /** 「本地翻译模型」那行的摘要文案。 */
-    private fun llmModelSummary(a: LibraryActivity): String {
+    fun llmModelSummary(a: LibraryActivity): String {
         val id = Prefs.llmModelId(a)
         if (id.isEmpty()) return "未启用（走在线翻译）"
         val m = LlmModelManager.bundledModels().firstOrNull { it.id == id }

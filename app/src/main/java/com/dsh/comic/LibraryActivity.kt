@@ -60,6 +60,39 @@ class LibraryActivity : AppCompatActivity() {
     private lateinit var pageShelf: View
     private lateinit var pageScroll: View
     private lateinit var pageBox: LinearLayout
+
+    /**
+     * 设置页「本地翻译模型」那一行右侧的文案 TextView（`Pages.buildSettings` 每次
+     * 重建时重新塞进来；页面没建过就是 null）。
+     *
+     * ★ 2026-11-01：这行的状态会**在没有用户操作的情况下变**——
+     *   - 切后台时 `App.onTrimMemory(UI_HIDDEN)` 把模型还给系统（1GB → 0）；
+     *   - 回到前台第一次翻译时 `MangaOcr` 就地 `prepare()` 又把它加载回来。
+     *   而 `buildSettings` 只在切页时跑，所以真机上看到过「内存里已经没有模型了，
+     *   设置页还写着『已就绪』」—— 用户据此判断"模型还在"，或者反过来以为坏了。
+     *   有了这个引用 + [llmStateListener]，状态一变就地改这一行（不重建整页）。
+     */
+    internal var llmRowValue: TextView? = null
+
+    /**
+     * 模型就绪状态变更的订阅回调。
+     *
+     * ⚠ 可能来自**任意线程**（`onTrimMemory` 不保证主线程），所以只做一件事：
+     *   `runOnUiThread` 切回主线程改一行字。
+     * ⚠ 绝不能在这里同步调 `LlmRuntime.releaseIfIdle()` / `reload()` —— 发通知的
+     *   `close()` 正持着 `loadMutex`，同步回头会自己等自己。
+     */
+    private val llmStateListener: () -> Unit = {
+        runOnUiThread { refreshLlmRow() }
+    }
+
+    /** 只改「本地翻译模型」那一行的文案，不重建设置页（重建会丢滚动位置、也白算一遍别的行）。 */
+    private fun refreshLlmRow() {
+        val tv = llmRowValue ?: return
+        if (isFinishing || isDestroyed) return
+        runCatching { tv.text = Pages.llmModelSummary(this) }
+    }
+
     /**
      * 三个非书架页各自的容器（下标 = tab 常量）。
      *
@@ -745,6 +778,23 @@ class LibraryActivity : AppCompatActivity() {
      * applyFilter` 跑完，紧接着系统就回调 `onResume`，那里又会用**同一份数据**过滤一次。
      */
     private var shelfBuiltOnCreate = false
+
+    override fun onStart() {
+        super.onStart()
+        // 订阅模型状态变更（见 llmStateListener 的注释）。
+        com.dsh.comic.llm.LlmRuntime.addStateListener(llmStateListener)
+        // ★ 补一次"错过的通知"：`onTrimMemory(UI_HIDDEN)` 是在 `onStop` **之后**才到的，
+        //   那时已经退订，所以「切后台 → 模型被释放」这条最常见路径收不到回调。
+        //   每次回到前台无条件重算一次这行文案（纯字符串拼接，几十微秒）。
+        refreshLlmRow()
+    }
+
+    override fun onStop() {
+        // 必须退订：订阅表是进程级的（LlmRuntime 是 object），不退就是 Activity 泄漏，
+        // 而且旧 Activity 会继续被回调（改一个已经不在屏幕上的 TextView）。
+        com.dsh.comic.llm.LlmRuntime.removeStateListener(llmStateListener)
+        super.onStop()
+    }
 
     override fun onResume() {
         super.onResume()

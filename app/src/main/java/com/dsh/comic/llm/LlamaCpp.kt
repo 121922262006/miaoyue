@@ -151,6 +151,8 @@ object LlamaCppTranslator : LlmTranslator {
         // 6 线程会把一半压到小核上——真机实测（Mate9SE/Kirin960）过订阅反而更慢。
         // 剩下 2 个核留给 UI/解码（这个 App 一边翻页一边推理）。
         val threads = Runtime.getRuntime().availableProcessors().coerceIn(2, 4)
+        val wasReady = ready
+        val wasModelId = loadedModelId
         val ok = withContext(Dispatchers.IO) {
             runCatching { LlamaCppNative.load(file.absolutePath, CONTEXT_SIZE, threads) }
                 .getOrDefault(false)
@@ -158,6 +160,9 @@ object LlamaCppTranslator : LlmTranslator {
         ready = ok
         loadedModelId = if (ok) model.id else null
         android.util.Log.i("LlamaCpp", "load ${model.id} -> $ok")
+        // 只在状态真的变了才通知：加载失败时 ready 本来就是 false、loadedModelId 本来是 null，
+        // 那次"失败的重试"不该让设置页白重建一次文案。
+        if (wasReady != ready || wasModelId != loadedModelId) LlmRuntime.notifyStateChanged()
         ok
     }
 
@@ -218,9 +223,17 @@ object LlamaCppTranslator : LlmTranslator {
     override fun close() {
         // 只在库真的加载过时才调 free()：没加载时调它会抛 UnsatisfiedLinkError
         // （logcat 刷一条 "No implementation found"），runCatching 吞得掉但很难看。
+        val had = ready || loadedModelId != null
         if (LlamaCppNative.isLibLoaded()) runCatching { LlamaCppNative.free() }
         ready = false
         loadedModelId = null
+        // ★ 2026-11-01：这里要发通知，但**必须在 finally 之外**——调用方
+        //   `releaseIfIdle` 是持着 `loadMutex` 进来的，通知里如果同步回头调
+        //   `prepare()` 会自己等自己（死锁）。订阅方只做「切主线程改一行文案」，
+        //   不回头碰 native，所以安全；这条约束写在 LlmRuntime.stateListeners 上。
+        //   `had` 是为了"本来就没加载"的空 close 不白喊一次（`reload()` 会先
+        //   close 再 prepare，两次通知会被 UI 合成一次刷新，无害但没必要）。
+        if (had) LlmRuntime.notifyStateChanged()
     }
 }
 
@@ -272,4 +285,48 @@ object LlmRuntime {
     /** 无 Context 场景（translate 内部）取模型目录；未初始化时退到 /data/local/tmp（写不进就算了，调用方 runCatching）。 */
     internal fun modelDir(): File =
         appContext?.let { LlmModelManager.dir(it) } ?: File("/data/local/tmp")
+
+    // ==================================================================
+    //  就绪状态变更通知
+    // ==================================================================
+
+    /**
+     * 「模型有没有加载」这件事的订阅者。
+     *
+     * ★ 2026-11-01：修一个显示滞后 —— `onTrimMemory` 里把模型释放掉之后，设置页
+     *   「本地翻译模型」那行的副标题还写着「已就绪」，要切走再切回来（整页重建）
+     *   才会变成「已下载，待加载」。用户看到的是一个**说谎的界面**：以为 1GB 还在
+     *   内存里，或者反过来以为模型坏了。
+     *
+     * 为什么不用 `StateFlow`：订阅方是设置页那几个纯 View（`Pages` 是 object、
+     * 没有 lifecycleScope 可用），为一行文案在 UI 层引入 Flow 收集器不值当。
+     * 这里就是个极简的观察者列表，够用且好测。
+     *
+     * ⚠ **回调可能在任意线程**：`releaseIfIdle` 由 `App.onTrimMemory` 触发，
+     *   而 trim 回调不保证在主线程。订阅方必须自己切线程（见
+     *   `LibraryActivity.llmStateListener`）。
+     * ⚠ **回调里不要回头同步调 [releaseIfIdle] / [reload]**：`close()` 是在持有
+     *   `loadMutex` 的情况下发通知的，同步回头会自己等自己。
+     */
+    private val stateListeners = java.util.concurrent.CopyOnWriteArrayList<() -> Unit>()
+
+    fun addStateListener(l: () -> Unit) {
+        stateListeners.addIfAbsent(l)
+    }
+
+    fun removeStateListener(l: () -> Unit) {
+        stateListeners.remove(l)
+    }
+
+    /**
+     * 通知所有订阅者「就绪状态变了」。
+     *
+     * 只在状态**真的变了**的时候由 [LlamaCppTranslator] 调用（见 `prepare`/`close`），
+     * 不是每次开关都喊。每个回调单独 `runCatching`：一个订阅方抛异常不能连累
+     * 其他订阅方，更不能把异常带回 `onTrimMemory`（那里抛异常 = 进程崩）。
+     */
+    internal fun notifyStateChanged() {
+        if (stateListeners.isEmpty()) return
+        for (l in stateListeners) runCatching { l() }
+    }
 }
