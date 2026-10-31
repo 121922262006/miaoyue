@@ -58,9 +58,15 @@ class OfflineEnhanceWorker(ctx: Context, params: WorkerParameters) : CoroutineWo
                 android.util.Log.i("OfflineEnhance", "start key=$key level=$level backend=$backendId 页数=${s.pageCount}")
                 var done = 0
                 var saved = 0
+                // 时间预算：见 RUN_BUDGET_MS 的注释（WorkManager 10 分钟硬超时）
+                val deadline = System.currentTimeMillis() + RUN_BUDGET_MS
                 for (i in 0 until s.pageCount) {
                     if (isStopped) return Result.retry()      // 被打断：下次接着来
                     if (done >= MAX_PAGES_PER_RUN) return Result.retry()
+                    if (System.currentTimeMillis() >= deadline) {
+                        android.util.Log.i("OfflineEnhance", "本轮到时间预算，交回下一轮（已处理 $done 页）")
+                        return Result.retry()
+                    }
                     if (OfflineEnhanceStore.has(ctx, key, level, i, backendId)) { done++; continue }
                     // 读尺寸可能抛（坏页/截断的压缩包）——不能让它把整本任务打成 retry 循环
                     val size = runCatching { s.pageSize(i) }.getOrNull() ?: continue
@@ -106,8 +112,25 @@ class OfflineEnhanceWorker(ctx: Context, params: WorkerParameters) : CoroutineWo
         private const val KEY_TOTAL = "total"
         private const val KEY_SAVED = "saved"
 
-        /** 单轮最多处理多少页（含跳过）；超过就交回给下一个充电窗口。 */
+        /**
+         * 单轮最多处理多少页（含跳过）；超过就交回给下一个充电窗口。
+         *
+         * ★ 这个上限**只管"页数"，管不住"时间"** —— 而 WorkManager 对单个 Worker
+         *   有 10 分钟硬超时（超时直接取消协程，不会走到下面的 `Result.retry()`）。
+         *   上色后端 4~5 s/页，120 页就是 9~10 分钟，**正好压在线上**；
+         *   低端机 8 s/页时必然超时被掐。所以另有 [RUN_BUDGET_MS] 兜住时间，
+         *   到点主动交回，让 WorkManager 正常排下一轮，而不是被它强行终止。
+         */
         const val MAX_PAGES_PER_RUN = 120
+
+        /**
+         * 单轮时间预算：留 2 分钟余量给 WorkManager 的 10 分钟硬超时。
+         *
+         * 为什么不能只靠 `isStopped`：协程被取消时 `isStopped` 可能来不及被读到
+         * （单页推理 4~5 s 内不检查），取消就直接抛 CancellationException，
+         * 这一轮已算的页不会落盘、也不会主动重排。主动交回才是可控的。
+         */
+        private const val RUN_BUDGET_MS = 8L * 60 * 1000
 
         /** 唯一工作名前缀：一本一个，互不顶替。 */
         private fun workName(comicKey: String) = "offline_enhance:${OfflineEnhance.dirName(comicKey)}"

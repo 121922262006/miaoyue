@@ -6,6 +6,7 @@ import android.graphics.Canvas
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
+import android.graphics.Rect
 import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
@@ -168,7 +169,43 @@ object ColorizeBackend : EnhanceBackend {
         throw java.io.IOException("assets 里没有可用的上色模型")
     }
 
-    override fun available(ctx: Context): Boolean = session(ctx) != null
+    /**
+     * 这台设备能不能用。
+     *
+     * ★ 必须**廉价**：这个方法会在 **UI 线程**被反复调用 ——
+     *   `EnhanceBackends.current()` 会对每个注册后端都问一遍，而设置页
+     *   （`Pages.buildSettings`）与翻页路径（`PageAdapter` 查离线落盘文件）
+     *   都在主线程调 `EnhanceBackends.currentId()`。
+     *
+     *   早期实现是 `session(ctx) != null`：第一次会在主线程**拷贝 61 MB 模型 + 建 ORT 会话**
+     *   （实测几百毫秒~2 秒，低端机更久）→ 点开设置页/首次翻页直接卡死，属 ANR 级缺陷。
+     *
+     *   现在只判「模型文件能拿到」：已落盘，或 assets 里有（打开即关，不解压）。
+     *   真正的拷贝与建会话留到 [enhance] —— 它只在离线任务的后台线程里被调。
+     *
+     *   代价：模型在、但 ORT 建会话失败时这里仍报 true，表现为「任务跑了却一页没落盘」。
+     *   为此 [session] 失败会置 [loadFailed]，之后这里立刻返回 false —— 下一次就能正确降级，
+     *   而不是永远选一个用不了的后端。
+     */
+    override fun available(ctx: Context): Boolean {
+        if (loadFailed) return false
+        return runCatching { modelAvailable(ctx) }.getOrDefault(false)
+    }
+
+    /**
+     * 廉价探测：**不拷贝、不建会话**。
+     *
+     * `assets.open()` 只是从 APK zip 里取一个 entry 的流，几十微秒；`File.length()` 是一次 stat。
+     * 两者都可以在 UI 线程跑，与「解压 61 MB」完全是两回事。
+     */
+    private fun modelAvailable(ctx: Context): Boolean {
+        for ((asset, local) in CANDIDATES) {
+            val f = File(ctx.filesDir, local)
+            if (f.exists() && f.length() > MODEL_MIN_BYTES) return true
+            if (runCatching { ctx.assets.open(asset).close() }.isSuccess) return true
+        }
+        return false
+    }
 
     /**
      * 上色后端**不看显示倍率**：它是"给页面上色"，与"页面够不够大"无关。
@@ -224,22 +261,34 @@ object ColorizeBackend : EnhanceBackend {
             return null
         }
 
-        // ② 先裁掉白边：阅读端给的是"适配屏幕后的位图"（实测 1200×1800，
-        //    比原页 446×640 的比例窄一点 → 上下留了白边），实测把整页的
-        //    灰度均值从 0.68 抬到 0.935、标准差从 0.33 压到 0.14。
+        // ② 先找"有内容"的矩形：阅读端给的是"适配屏幕后的位图"，实测四周留白会把
+        //    灰度均值从 0.68 抬到 0.935、标准差从 0.33 压到 0.14 ——
         //    带大白边喂进去，模型看到的是"一张几乎全白的图"，上色结果会淡到看不见。
-        val srcTrimmed = trimWhiteBorders(src)
+        //
+        //    ★ 只取矩形、**不裁位图**：上色后必须按这个矩形**贴回原位**。
+        //    早期实现是裁出新位图、上色后再整张拉回 src 尺寸 —— 那等于把内容
+        //    按另一个宽高比拉伸一遍（内容区比例与整页不同），线条和色块对不上，
+        //    被裁掉的白边位置还会被拉伸的内容填满。这个错位在"只看推理小图"的
+        //    验证里发现不了（`dumpDebug` 存的就是小图），只有真看落盘页才看得出来。
+        val trim = findContentRect(src)
+        val workW = trim?.width() ?: src.width
+        val workH = trim?.height() ?: src.height
+
         // ③ 灰度化 + 缩到 32 的倍数、长边 ≤ CAP（Python 端 `prep` 同口径）
-        val gray = toGray(srcTrimmed)
-        val (tw, th) = targetSize(src.width, src.height, CAP)
+        //    ★ 尺寸按**内容区**算，不是整页 —— 否则内容被缩成另一个宽高比，贴回时必变形。
+        val work = if (trim == null) src
+        else Bitmap.createBitmap(src, trim.left, trim.top, workW, workH)
+        val gray = toGray(work)
+        val (tw, th) = targetSize(workW, workH, CAP)
         val smallW = Bitmap.createScaledBitmap(gray, tw, th, true)
         val grayF = grayPixels(smallW)
-        smallW.recycle()
+        if (smallW !== gray) smallW.recycle()
         // ★ 自动色阶：应用自己存的页是"增强后"的（线条被修细，实测灰度均值 0.68→0.92、
         //   反差 std 0.33→0.20），直接喂模型会得到很淡的结果。
         //   按 1%/99% 分位把黑白拉回 0..1，等于把页恢复到"模型训练时见过的那种对比度"。
         autoLevels(grayF)
-        if (gray !== src) gray.recycle()
+        if (gray !== work) gray.recycle()
+        if (work !== src) work.recycle()
 
         // ①′ 近乎空白的页（纯白/纯黑/整页网点底）直接跳过：
         //   这类页在真实书里不少（封面内页、分部页、纯色页），
@@ -278,21 +327,53 @@ object ColorizeBackend : EnhanceBackend {
 
         // ④ [1,3,H,W] → Bitmap
         val colored = buildBitmap(chw, tw, th)
-        // ⑤ 拉回原尺寸（与 Python 端 `im.resize(gray_img.size, LANCZOS)` 一致）
-        val full = if (colored.width == src.width && colored.height == src.height) {
-            colored
-        } else {
-            val scaled = Bitmap.createScaledBitmap(colored, src.width, src.height, true)
-            colored.recycle()
-            scaled
-        }
+        // ⑤ 缩回内容区尺寸，再**贴回原页原位**（与 Python 端 `im.resize(gray_img.size, LANCZOS)` 同口径）
+        val full = composeBack(src, colored, trim) ?: return null
 
         // ⑥ 跨页色彩一致性：把本页颜色吸附到「这本书」的调色板。
         //    模型是逐页独立推理的，没有跨页记忆 —— 同一角色在第 3 页和第 12 页
         //    可能变成两种颜色，用户一眼就看出「不是一个人」。
         //    bookKey 为 null（单页临时上色）时跳过，不引入额外开销。
-        val out = req.bookKey?.let { paletteSnap(ctx, it, full) } ?: full
+        val out = req.bookKey?.let { key ->
+            val snapped = paletteSnap(ctx, key, full)
+            // applyTo 返回的是 copy，原图没人再用了 —— 不回收就是每页漏一张全尺寸位图
+            if (snapped != null && snapped !== full) full.recycle()
+            snapped
+        } ?: full
         return EnhanceOutput(out, SuperRes.LEVEL_ENHANCE, 1f)
+    }
+
+    /**
+     * 把上色结果贴回原页。
+     *
+     * @param colored 上色小图（tw×th）。**本方法接管它的所有权并负责回收**。
+     * @param trim 内容区矩形；null = 整页都是内容（不裁）
+     * @return 贴好的新位图；造画布失败（OOM）时返回 null —— 调用方应当跳过这一页，
+     *         **不能**退回"拿 src 顶替"：那会让上层把黑白原图当上色结果，更糟的是
+     *         `src` 归 `PageLoader` 的 LruCache 所有，谁 recycle 它谁就把翻页搞崩。
+     *
+     * 为什么要单独一步：上色是在「裁掉白边后的小图」上做的，直接 `createScaledBitmap`
+     * 拉回 `src` 尺寸会把内容按整页的宽高比拉伸（两者比例不同）→ 线条与色块错位。
+     * 正确做法是缩放到**内容区**尺寸、画到内容区的位置上，四周填白
+     * （被裁掉的本来就是白边，填透明会让阅读端露出背景色）。
+     */
+    fun composeBack(src: Bitmap, colored: Bitmap, trim: Rect?): Bitmap? {
+        if (trim == null) {
+            if (colored.width == src.width && colored.height == src.height) return colored
+            val scaled = Bitmap.createScaledBitmap(colored, src.width, src.height, true)
+            if (scaled !== colored) colored.recycle()
+            return scaled
+        }
+        val out = runCatching {
+            Bitmap.createBitmap(src.width, src.height, Bitmap.Config.ARGB_8888).also { bmp ->
+                val c = Canvas(bmp)
+                c.drawColor(0xFFFFFFFF.toInt())
+                c.drawBitmap(colored, null, trim, null)   // dst=trim → 自动缩放
+            }
+        }.getOrNull()
+        colored.recycle()
+        if (out == null) android.util.Log.w("Colorize", "贴回失败（画布分配不出来），跳过这页")
+        return out
     }
 
     /**
@@ -443,8 +524,12 @@ object ColorizeBackend : EnhanceBackend {
             val v = (g[i].coerceIn(0f, 1f) * 255f + 0.5f).toInt().coerceIn(0, 255)
             px[i] = 0xFF000000.toInt() or (v shl 16) or (v shl 8) or v
         }
-        Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888)
-            .compress(Bitmap.CompressFormat.PNG, 100, File(ctx.filesDir, name).outputStream())
+        // 建出来就自己负责回收：整章排障会调几十次，不回收就是几十张全尺寸位图挂在 GC 里
+        val bmp = Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888)
+        runCatching {
+            bmp.compress(Bitmap.CompressFormat.PNG, 100, File(ctx.filesDir, name).outputStream())
+        }
+        bmp.recycle()
     }
 
     private fun saveRgb(ctx: Context, name: String, chw: FloatArray, w: Int, h: Int) {
@@ -454,8 +539,11 @@ object ColorizeBackend : EnhanceBackend {
             px[i] = 0xFF000000.toInt() or
                 (clampPixel(chw[i]) shl 16) or (clampPixel(chw[n + i]) shl 8) or clampPixel(chw[2 * n + i])
         }
-        Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888)
-            .compress(Bitmap.CompressFormat.PNG, 100, File(ctx.filesDir, name).outputStream())
+        val bmp = Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888)
+        runCatching {
+            bmp.compress(Bitmap.CompressFormat.PNG, 100, File(ctx.filesDir, name).outputStream())
+        }
+        bmp.recycle()
     }
 
     /** H/W 缩放到 32 的倍数，长边不超过 cap（Python `_round32` 同口径）。 */
@@ -468,22 +556,29 @@ object ColorizeBackend : EnhanceBackend {
     private fun round32(v: Float): Int = maxOf(32, kotlin.math.round(v / 32f).toInt() * 32)
 
     /**
-     * 裁掉四周的空白边（留 2% 安全边）。判据用"这一行/列有没有比白明显暗的像素"，
-     * 阈值 0.9 是保守的：漫画底色的网点/浅灰一般在 0.75 以下，不会被当成白边裁掉。
+     * 找「有内容」的矩形（坐标相对 [src]）。返回 null 表示**整页都算内容**（不裁）。
+     *
+     * 判据用"这一行/列有没有比白明显暗的像素"，阈值 0.9 是保守的：
+     * 漫画底色的网点/浅灰一般在 0.75 以下，不会被当成白边裁掉。
+     *
+     * ★ 返回矩形而不是裁好的位图 —— 调用方上色后必须按这个矩形贴回原位
+     *   （见 [composeBack]）。返回位图的旧实现会丢掉"从哪裁的"这个信息，
+     *   于是只能整张拉伸回去，内容就错位了。
      *
      * 只在缩略图上扫（几千个像素），不在原图上逐像素扫 —— 原图 200 万像素扫一遍太亏。
      */
-    private fun trimWhiteBorders(src: Bitmap): Bitmap {
+    fun findContentRect(src: Bitmap): Rect? {
         val w = src.width
         val h = src.height
-        if (w <= 8 || h <= 8) return src
+        if (w <= 8 || h <= 8) return null
         val tw = 128
         val th = (h.toLong() * tw / w).toInt().coerceIn(8, 4096)
         val small = Bitmap.createScaledBitmap(src, tw, th, true)
         val px = IntArray(tw * th)
         val ok = runCatching { small.getPixels(px, 0, tw, 0, 0, tw, th) }.isSuccess
-        small.recycle()
-        if (!ok) return src
+        // ★ 尺寸恰好相等时 createScaledBitmap 返回**入参本身** —— 直接 recycle 会毁掉调用方的图
+        if (small !== src) small.recycle()
+        if (!ok) return null
 
         fun dark(x: Int, y: Int): Boolean {
             val c = px[y * tw + x]
@@ -492,7 +587,7 @@ object ColorizeBackend : EnhanceBackend {
         }
         var top = 0
         while (top < th && (0 until tw).none { dark(it, top) }) top++
-        if (top >= th) return src                       // 全白：没内容可裁（后面会被"空白页"判定跳过）
+        if (top >= th) return null                     // 全白：没内容可裁（后面会被"空白页"判定跳过）
         var bottom = th - 1
         while (bottom > top && (0 until tw).none { dark(it, bottom) }) bottom--
         var left = 0
@@ -501,16 +596,17 @@ object ColorizeBackend : EnhanceBackend {
         while (right > left && (top..bottom).none { dark(right, it) }) right--
 
         val m = 0.02f                                   // 安全边
-        val x0 = ((left.toFloat() / tw - m) * w).toInt().coerceAtLeast(0)
-        val y0 = ((top.toFloat() / th - m) * h).toInt().coerceAtLeast(0)
-        val x1 = ((right.toFloat() / tw + m) * w).toInt().coerceAtMost(w)
-        val y1 = ((bottom.toFloat() / th + m) * h).toInt().coerceAtMost(h)
+        val x0 = ((left.toFloat() / tw - m) * w).toInt().coerceIn(0, w)
+        val y0 = ((top.toFloat() / th - m) * h).toInt().coerceIn(0, h)
+        val x1 = ((right.toFloat() / tw + m) * w).toInt().coerceIn(0, w)
+        val y1 = ((bottom.toFloat() / th + m) * h).toInt().coerceIn(0, h)
         val cw = x1 - x0
         val ch2 = y1 - y0
-        if (cw < w * 0.5 || ch2 < h * 0.5) return src   // 裁过头了：不裁
-        val out = Bitmap.createBitmap(src, x0, y0, cw, ch2)
-        android.util.Log.i("Colorize", "裁白边 ${w}x${h} → ${cw}x${ch2}")
-        return out
+        if (cw < w * 0.5 || ch2 < h * 0.5) return null  // 裁过头了：不裁
+        if (cw <= 0 || ch2 <= 0) return null
+        if (x0 == 0 && y0 == 0 && cw == w && ch2 == h) return null   // 本来就没白边
+        android.util.Log.i("Colorize", "内容区 ${w}x${h} → ($x0,$y0)-($x1,$y1) ${cw}x$ch2")
+        return Rect(x0, y0, x1, y1)
     }
 
     /** 转成灰度图（去饱和，保留原图明暗）。 */
@@ -588,8 +684,12 @@ object ColorizeBackend : EnhanceBackend {
         val tw = small.width
         val th = small.height
         val px = IntArray(tw * th)
-        runCatching { small.getPixels(px, 0, tw, 0, 0, tw, th) }.getOrElse { small.recycle(); return 0f }
-        small.recycle()
+        // ★ 页宽已经 ≤ 缩略图宽时 progressiveThumb 返回 **src 本身**，
+        //   recycle 它会毁掉调用方还要用的位图（后续 findContentRect/toGray 全部对
+        //   已回收位图操作 → 这一页永远失败）。所有权只在"它确实是自己造的那张"时才接管。
+        runCatching { small.getPixels(px, 0, tw, 0, 0, tw, th) }
+            .getOrElse { if (small !== src) small.recycle(); return 0f }
+        if (small !== src) small.recycle()
         if (px.isEmpty()) return 0f
 
         // ★ 灰世界归一：阅读端会给位图上一层**夜间暖色滤镜**（实测白底是 (255,246,215)
