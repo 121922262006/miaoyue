@@ -778,12 +778,22 @@ class ReaderActivity : AppCompatActivity() {
         }
     }
 
-    /** 把一章接进槽位空间（追加或前插），并登记 session/loader。 */
-    private fun attachChapter(entry: ComicCache.Entry, idx: Int, forward: Boolean) {
+    /**
+     * 把一章接进槽位空间（追加或前插），并登记 session/loader。
+     *
+     * ★ 2026-10-31：改成 `suspend`，把 [ComicSession.open] 挪到 IO。
+     *   它原来是同步调用，而三个调用点全在 `lifecycleScope.launch`（= Main）里 ——
+     *   而这段代码**正好在"快滚到章节边界"时触发**，也就是用户手指正在滑的那一刻。
+     *   开 session 是实打实的 IO：ZIP 要建条目索引、文件夹要 `listFiles` + 自然序排序、
+     *   PDF 要开 `PdfRenderer`。几百页的章在慢设备上足够掉一帧。
+     */
+    private suspend fun attachChapter(entry: ComicCache.Entry, idx: Int, forward: Boolean) {
         val w = pageWindow ?: return
         if (w.contains(idx)) return
         val c = ComicCache.toComic(this, entry)
-        val s = runCatching { ComicSession.open(this, c) }.getOrNull() ?: return
+        val s = withContext(Dispatchers.IO) {
+            runCatching { ComicSession.open(this@ReaderActivity, c) }.getOrNull()
+        } ?: return
         val dm = resources.displayMetrics
         val l = PageLoader(
             s, dm.widthPixels, dm.heightPixels,
@@ -1076,8 +1086,10 @@ class ReaderActivity : AppCompatActivity() {
     }
 
     private fun writeProgress(key: String, page: Int) {
-        Prefs.setLastPage(this, key, page)
-        Prefs.setOpenedAt(this, key, System.currentTimeMillis())
+        // 一次 edit 写两个键：原来两连 `apply()` 会让整份 prefs 被序列化两遍
+        // （见 Prefs.setProgress 的 KDoc）。节流后这条路径每 500ms 最多一次，
+        // 合并后就是每 500ms 一次序列化而不是两次。
+        Prefs.setProgress(this, key, page, System.currentTimeMillis())
     }
 
     /** 把被节流挡下的那次写掉；没有就什么都不做。 */
@@ -1178,14 +1190,15 @@ class ReaderActivity : AppCompatActivity() {
         readPendingMs = r.pendingMs
         if (readSinceAt > 0L) readSinceAt = now
         if (r.seconds > 0) {
-            Prefs.addReadingSeconds(this, dayKey(), r.seconds.toLong())
-            Prefs.addTotals(this, r.seconds.toLong(), 0)
+            // 一次 apply 写「当日秒数 + 累计秒数」（原来是两次，见 Prefs.addStats 的 KDoc）
+            Prefs.addStats(this, dayKey(), r.seconds.toLong(), 0)
         }
     }
 
     private fun countPageRead() {
-        Prefs.addPagesRead(this, dayKey(), 1)
-        Prefs.addTotals(this, 0, 1)
+        // 每翻一页都走这里：一次 apply 写「当日页数 + 累计页数」。
+        // 原来 addPagesRead + addTotals 是两次 apply = 每翻一页序列化两遍整份 prefs。
+        Prefs.addStats(this, dayKey(), 0, 1)
     }
 
     /** 工具栏「书签」按钮：一键加/取消**当前页**书签（与长按菜单里的那条同口径）。 */
@@ -1706,8 +1719,29 @@ class ReaderActivity : AppCompatActivity() {
         )
     }
 
-    private fun dayKey(): String =
-        java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.US).format(java.util.Date())
+    /**
+     * 今天（`yyyyMMdd`，本地时区）。
+     *
+     * ★ 2026-10-31：原来是 `SimpleDateFormat(...).format(Date())` **每次新建**一个
+     *   formatter —— 光解析 pattern 再建 `Calendar` 就要几十微秒，而本方法
+     *   **每翻一页**都会被 [countPageRead] 调一次。现在复用同一个 formatter，
+     *   并把结果缓存 1 秒（翻页最快也就一秒十几次）。
+     *
+     *   跨零点时最多晚 1 秒换日 —— 对「今天读了几页」这个统计没有意义。
+     *   只在主线程调用（[countPageRead] / [flushReading] 都从主线程来），
+     *   所以复用非线程安全的 `SimpleDateFormat` 是安全的。
+     */
+    private val dayFmt = java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.US)
+    private var dayKeyCache = ""
+    private var dayKeyAtMs = 0L
+
+    private fun dayKey(): String {
+        val now = System.currentTimeMillis()
+        if (dayKeyCache.isNotEmpty() && now - dayKeyAtMs < 1_000L) return dayKeyCache
+        dayKeyAtMs = now
+        dayKeyCache = dayFmt.format(java.util.Date(now))
+        return dayKeyCache
+    }
 
     /** 夜间调光：一层黑色遮罩压暗 App 画面（**不动系统亮度**，退出即恢复）。 */
     private fun applyDim() {

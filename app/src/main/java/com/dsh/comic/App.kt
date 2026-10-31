@@ -16,6 +16,12 @@ import android.content.res.Configuration
 class App : Application() {
     override fun onCreate() {
         super.onCreate()
+        // ★ 2026-10-31：**第一件事**就是把 prefs 的 XML 解析踢起来。
+        //   它不阻塞（解析在自己的后台线程），但第一个 `get*` 会等它 ——
+        //   而本 App 的第一个 `get*` 就在下面几行的超分档位读取里。
+        //   放在最前面，解析就能与崩溃落盘/JS 引擎安装/排期重做**重叠**掉。
+        //   详见 Prefs.warm 的 KDoc。
+        runCatching { Prefs.warm(this) }
         // ★ 2026-10-30：崩溃落盘。必须**最早**装 —— 后面这些初始化本身也可能崩，
         //   装晚了就抓不到。它只追加一个文件，代价可忽略。
         runCatching { CrashLog.install(this) }

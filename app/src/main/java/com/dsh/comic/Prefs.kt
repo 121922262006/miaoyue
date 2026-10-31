@@ -45,6 +45,26 @@ object Prefs {
 
     private fun sp(c: Context) = c.getSharedPreferences(NAME, Context.MODE_PRIVATE)
 
+    /**
+     * 提前把 prefs 的 XML 加载**踢起来**（本身不阻塞）。
+     *
+     * ★ 2026-10-31：这个 App 把「每本书的阅读进度 / 阅读统计 / 书籍级设置覆盖」
+     *   全塞进同一个 `comic_reader` prefs —— 书多、章多的时候这份 XML 有几千个键，
+     *   解析是实打实的几十毫秒。
+     *
+     * `getSharedPreferences` 是**立即返回**的：真正的解析在 SharedPreferencesImpl
+     * 自己的后台线程上做，但**谁第一个 `get*` 谁就等它解析完**。而本 App 的第一个
+     * `get*` 出现在 `App.onCreate` 里（读超分档位）—— 也就是说这段解析
+     * 是**串在 Application.onCreate 中间**的，首帧白白等它。
+     *
+     * 在 `onCreate` 最前面调一次本方法，解析就能与后面的崩溃落盘安装、Rhino 安装、
+     * 追更/备份排期、LLM 后端注册**重叠**掉。代价是零（只是把一次
+     * `getSharedPreferences` 提前到更早的位置）。
+     */
+    fun warm(c: Context) {
+        sp(c)
+    }
+
     // ---- 用户选定的漫画根目录 ----
     fun treeUri(c: Context): Uri? = sp(c).getString(K_TREE, null)?.let(Uri::parse)
 
@@ -115,6 +135,22 @@ object Prefs {
     }
 
     /**
+     * 一次写掉「读到第几页」+「什么时候读的」。
+     *
+     * ★ 2026-10-31：阅读器里原来是 `setLastPage` + `setOpenedAt` **两连调用**，
+     *   也就是两次 `apply()` —— 而 `apply()` 每次都要把**整份 prefs 序列化成 XML**
+     *   交给后台线程落盘（这个 App 把全部书的进度/统计/书级设置塞在同一个 prefs 里，
+     *   几千个键很常见）。合进一个 `edit()` 后，这条最热的写路径开销直接减半，
+     *   也少一次 `QueuedWork` 记账（`onPause` 的 `waitToFinish` 要等它们）。
+     *
+     * 两个键**必须同时更新**：`ProgressMerge` 靠 `opened_at_*` 判断"哪边的进度更新"，
+     * 只写页码不写时间会让换源/跨设备合并选错方向。
+     */
+    fun setProgress(c: Context, key: String, page: Int, ts: Long) {
+        sp(c).edit().putInt(K_LAST + key, page).putLong(K_OPEN + key, ts).apply()
+    }
+
+    /**
      * 清除全部阅读进度。
      *
      * @param mayRemove 可选过滤：返回 false 的 key **保留**。
@@ -142,27 +178,53 @@ object Prefs {
     // 为什么需要：一部条漫 + 一部页漫混着看时，「全局一套设置」必然有一边难受
     // （条漫要纵向连续 + 适宽，页漫要左右翻页 + 整页）。
     //
-    // 做法：ReaderActivity 打开书时把 `scopeKey` 设成本书的 key；
+    // 做法：ReaderActivity 打开书时把作用域（[Scope]）设成本书的 key；
     // 若这本书开了覆盖（`bk_<key>_override_enabled`），读写就落到 `bk_<key>_<name>`；
     // 否则照旧走全局键。**作用域是进程级静态字段**——阅读器同一时刻只有一本在开，
     // 这样不用把 scope 参数一路透传到 ReaderSettings / PageAdapter。
 
+    /**
+     * 当前阅读作用域的**快照**：书 key / `bk_` 前缀 / 覆盖开关缓存。
+     *
+     * ★ 2026-10-31：这三样必须**一起**换。分开存的话，换书的瞬间别的线程可能读到
+     *   「新书的前缀 + 旧书的开关」，于是把上一本的画面设置套到这一本上 ——
+     *   这种 bug 只在"换书正好撞上另一个线程读设置"时出现，几乎不可能复现。
+     *   打包成一个不可变对象后，一次 volatile 读就拿到全部，天然一致。
+     */
+    private class Scope(val key: String?, val prefix: String?, @Volatile var on: Boolean?)
+
     @Volatile
-    private var scopeKey: String? = null
+    private var scope = Scope(null, null, null)
 
     /** 阅读器打开某本书时调用；退出时传 null 还原全局 */
     fun setReaderScope(key: String?) {
-        scopeKey = key
+        // 前缀在这里拼**一次**就够了：原来每个 getter 都现拼 `"bk_${key}_$name"`，
+        // 而阅读器一次绑定要读十几个设置（见 PageAdapter.bindPage）。
+        // 覆盖关闭（绝大多数情况）时，下面连一次拼接都不会发生。
+        scope = Scope(key, key?.let { "bk_${it}_" }, null)
     }
 
-    fun readerScope(): String? = scopeKey
-
-    private fun bookKey(name: String): String? = scopeKey?.let { "bk_${it}_$name" }
+    fun readerScope(): String? = scope.key
 
     /** 本书是否开启覆盖 */
-    fun bookOverrideOn(c: Context): Boolean {
-        val k = bookKey(OVERRIDE_ENABLED) ?: return false
-        return sp(c).getBoolean(k, false)
+    fun bookOverrideOn(c: Context): Boolean = overrideActive(scope, c)
+
+    /**
+     * 本书覆盖是否生效。
+     *
+     * 未进阅读器（前缀为 null）时恒 false，**不碰 SP** —— 这是阅读器之外
+     * 所有界面的路径，它们本来就没有本书层。
+     *
+     * 开关本身缓存进 [Scope.on]：原来每读一个设置要碰两遍 SharedPreferences
+     * （一遍查开关、一遍查值）。开关在一次会话里只可能被用户手动翻一次，
+     * 写入点只有 [setBookOverride] 与 [resetReadingSettings]，两处都会更新本缓存。
+     */
+    private fun overrideActive(s: Scope, c: Context): Boolean {
+        val prefix = s.prefix ?: return false
+        s.on?.let { return it }
+        val v = sp(c).getBoolean(prefix + OVERRIDE_ENABLED, false)
+        s.on = v
+        return v
     }
 
     /**
@@ -177,18 +239,21 @@ object Prefs {
      *      用户「关掉 → 再打开」时，本书设置**必然**被重置成全局值（数据已经被删了），
      *      表现为"我刚调好的本书画面设置莫名其妙没了"。保留成"休眠"值，
      *      重新打开就能原样恢复；`bookOverrideOn` 为 false 时这些键不会被读取。
-     *   ② 拷贝时读的是**当前生效值**（走 `getIntSetting`/`getBoolSetting`，它们会先看
-     *      bookKey），而不是全局键的原始存储值 —— 后者在"已经开着覆盖"时是错的。
+     *   ② 播种**只在本书还没有这个键时**发生（`!contains(bk)`），播的是**全局键**的
+     *      当前值。两件事合起来就是：新开的覆盖从"用户现在看到的样子"起步；
+     *      而关过一次（休眠值还在）的书重新打开时，走的是"已有键 → 跳过"分支，
+     *      休眠值原样恢复，不会被全局值覆盖。
+     *      （原注释写成"走 getter 读当前生效值"，与实现对不上 —— 实现读的是全局键，
+     *        行为是对的，注释错了。2026-10-31 更正。）
      */
     fun setBookOverride(c: Context, on: Boolean) {
-        val key = scopeKey ?: return
+        val key = scope.key ?: return
         val e = sp(c).edit()
         e.putBoolean("bk_${key}_$OVERRIDE_ENABLED", on)
         if (on) {
-            // 一律以「当前生效值」为起点。注意：刚打开时 bookOverrideOn 还是 false，
-            // 所以下面这些 getter 返回的就是全局值 —— 正是我们要的"从现在的样子开始"。
-            // 若这本之前关过一次（休眠值还在），getter 也够不到它们，因此这里再补一层：
-            // 有休眠值就用休眠值，没有才用生效值。
+            // 播种规则：本书还没有这个键时，从**全局键**的当前值起步。
+            // 覆盖关闭时"生效值"就等于全局值，所以这正是"从现在的样子开始"；
+            // 而已有休眠值的键会被 `contains` 挡住，重新打开时原样恢复。
             fun seedInt(name: String, globalKey: String, def: Int) {
                 val bk = "bk_${key}_$name"
                 if (!sp(c).contains(bk)) e.putInt(bk, sp(c).getInt(globalKey, def))
@@ -219,29 +284,41 @@ object Prefs {
         }
         // 关闭时不删任何 bk_* —— 见上面 ① 的说明。
         e.apply()
+        // 这次写入就是权威答案：开关缓存同步掉，下次 getter 不必再读一遍 SP。
+        scope.on = on
     }
 
     private fun getIntSetting(c: Context, globalKey: String, name: String, def: Int): Int {
-        val bk = bookKey(name)
-        return if (bk != null && bookOverrideOn(c)) sp(c).getInt(bk, sp(c).getInt(globalKey, def))
-        else sp(c).getInt(globalKey, def)
+        val s = scope
+        val prefix = s.prefix
+        return if (prefix != null && overrideActive(s, c)) {
+            sp(c).getInt(prefix + name, sp(c).getInt(globalKey, def))
+        } else {
+            sp(c).getInt(globalKey, def)
+        }
     }
 
     private fun setIntSetting(c: Context, globalKey: String, name: String, v: Int) {
-        val bk = bookKey(name)
-        val key = if (bk != null && bookOverrideOn(c)) bk else globalKey
+        val s = scope
+        val prefix = s.prefix
+        val key = if (prefix != null && overrideActive(s, c)) prefix + name else globalKey
         sp(c).edit().putInt(key, v).apply()
     }
 
     private fun getBoolSetting(c: Context, globalKey: String, name: String, def: Boolean): Boolean {
-        val bk = bookKey(name)
-        return if (bk != null && bookOverrideOn(c)) sp(c).getBoolean(bk, sp(c).getBoolean(globalKey, def))
-        else sp(c).getBoolean(globalKey, def)
+        val s = scope
+        val prefix = s.prefix
+        return if (prefix != null && overrideActive(s, c)) {
+            sp(c).getBoolean(prefix + name, sp(c).getBoolean(globalKey, def))
+        } else {
+            sp(c).getBoolean(globalKey, def)
+        }
     }
 
     private fun setBoolSetting(c: Context, globalKey: String, name: String, v: Boolean) {
-        val bk = bookKey(name)
-        val key = if (bk != null && bookOverrideOn(c)) bk else globalKey
+        val s = scope
+        val prefix = s.prefix
+        val key = if (prefix != null && overrideActive(s, c)) prefix + name else globalKey
         sp(c).edit().putBoolean(key, v).apply()
     }
 
@@ -662,19 +739,14 @@ object Prefs {
     fun setRepoCheckAt(c: Context, v: Long) { sp(c).edit().putLong(K_REPO_CHECK_AT, v).apply() }
 
     // ---- 阅读统计 ----
-    /** 某天的阅读秒数（key 形如 `stat_sec_20261009`）。 */
-    fun addReadingSeconds(c: Context, day: String, seconds: Long) {
-        val k = "stat_sec_$day"
-        sp(c).edit().putLong(k, sp(c).getLong(k, 0L) + seconds).apply()
-    }
+    //
+    // ★ 2026-10-31：写入口**只有 [addStats] 一个**。
+    //   原来这里有 `addReadingSeconds` / `addPagesRead` / `addTotals` 三个，
+    //   阅读器每次都成对调用（当日 + 累计）= 每次翻页/结算**两次 `apply()`**，
+    //   而 `apply()` 会把整份 prefs 序列化成 XML。三个函数已随合并删除，
+    //   免得以后有人照着旧写法再写成两遍。
 
     fun readingSeconds(c: Context, day: String): Long = sp(c).getLong("stat_sec_$day", 0L)
-
-    /** 某天翻过的页数。 */
-    fun addPagesRead(c: Context, day: String, pages: Int) {
-        val k = "stat_pages_$day"
-        sp(c).edit().putInt(k, sp(c).getInt(k, 0) + pages).apply()
-    }
 
     fun pagesRead(c: Context, day: String): Int = sp(c).getInt("stat_pages_$day", 0)
 
@@ -682,10 +754,29 @@ object Prefs {
     fun totalReadingSeconds(c: Context): Long = sp(c).getLong("stat_sec_total", 0L)
     fun totalPagesRead(c: Context): Int = sp(c).getInt("stat_pages_total", 0)
 
-    fun addTotals(c: Context, seconds: Long, pages: Int) {
+    /**
+     * 记一次阅读统计：当日 + 累计，**一次 `apply()` 写掉**。
+     *
+     * ★ 2026-10-31：原来阅读器是「当日」和「累计」两次调用（`addReadingSeconds` +
+     *   `addTotals`，或 `addPagesRead` + `addTotals`），也就是**两次 `apply()`**
+     *   —— 而每次 `apply()` 都要把**整份 prefs 序列化成 XML**。
+     *   翻页是阅读器里最高频的动作（[ReaderActivity.countPageRead] 每翻一页一次），
+     *   合并之后这条路径的序列化次数直接减半。
+     *
+     * @param seconds 本次结算的阅读秒数；0 = 只记页数
+     * @param pages 本次翻过的页数；0 = 只记时长
+     */
+    fun addStats(c: Context, day: String, seconds: Long, pages: Int) {
+        if (seconds <= 0 && pages <= 0) return   // 没有要记的，别白写一次盘
         val e = sp(c).edit()
-        if (seconds > 0) e.putLong("stat_sec_total", totalReadingSeconds(c) + seconds)
-        if (pages > 0) e.putInt("stat_pages_total", totalPagesRead(c) + pages)
+        if (seconds > 0) {
+            e.putLong("stat_sec_$day", readingSeconds(c, day) + seconds)
+            e.putLong("stat_sec_total", totalReadingSeconds(c) + seconds)
+        }
+        if (pages > 0) {
+            e.putInt("stat_pages_$day", pagesRead(c, day) + pages)
+            e.putInt("stat_pages_total", totalPagesRead(c) + pages)
+        }
         e.apply()
     }
 
@@ -912,6 +1003,9 @@ object Prefs {
             ).forEach { e.remove("bk_${key}_$it") }
         }
         e.apply()
+        // 覆盖开关本身也被删掉了 → 缓存必须跟着变成"关"，否则本次会话里
+        // 还会继续读那些刚被删的 bk_* 键（读到的是 def，表现为"恢复了但没生效"）。
+        scope.on = false
     }
 
     // ---- 订阅源（以本地为准：可自由添加 / 禁用 / 删除）----

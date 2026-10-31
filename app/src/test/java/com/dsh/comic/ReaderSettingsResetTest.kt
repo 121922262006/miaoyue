@@ -2,9 +2,11 @@ package com.dsh.comic
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -22,6 +24,24 @@ import org.robolectric.annotation.Config
 class ReaderSettingsResetTest {
 
     private val ctx: Context = ApplicationProvider.getApplicationContext()
+
+    /**
+     * 每个用例都从「不在任何书里」开始。
+     *
+     * 原来只靠 [resetClearsBookOverrideLayerToo] 自己在末尾复位作用域 ——
+     * 那条用例一旦断言失败（正是它该失败的时候），作用域就留在 bookA，
+     * 后面所有用例都会带着本书覆盖层跑，报出一堆与真实原因无关的失败。
+     * 而 `Prefs` 的作用域是**进程级静态字段**，Robolectric 不会替你清。
+     */
+    @Before
+    fun resetScope() {
+        Prefs.setReaderScope(null)
+    }
+
+    @After
+    fun clearScope() {
+        Prefs.setReaderScope(null)
+    }
 
     /** 把一大批设置拨成"明显非默认"，模拟用户调乱后的状态。 */
     private fun messUp() {

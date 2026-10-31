@@ -237,7 +237,12 @@ class PageAdapter(
         // 墨水屏单色：灰度渲染（黑白电纸书上减少彩转灰的噪点观感、残影也更淡）
         iv.colorFilter = if (Prefs.einkGray(activity)) GRAY_FILTER else null
         // 画质增强（超分）：放大到超过原图分辨率时后台锐化（见 SuperRes / ZoomImageView）
-        iv.superResLevel = Prefs.superResLevel(activity)
+        //
+        // ★ 2026-10-31：这一次读的值直接透传给 [loadInto]，别让它再读一遍 ——
+        //   同一次绑定里同一个设置读两遍没有意义，而且两遍之间理论上可能被改
+        //   （`iv.superResLevel` 用的是第一遍的值、落盘查找用的是第二遍的，会打架）。
+        val srLevel = Prefs.superResLevel(activity)
+        iv.superResLevel = srLevel
         iv.gpuMinGain = gpuMinGain()
         // C1：视图会被复用，先复位"离线页"标记；真正的离线页在 loadInto 里再置 true
         iv.enhanceSuppressed = false
@@ -283,7 +288,7 @@ class PageAdapter(
             return
         }
 
-        loadInto(holder, position, l, shown, chPrefix, chPages)
+        loadInto(holder, position, l, shown, chPrefix, chPages, srLevel = srLevel)
     }
 
     /**
@@ -340,6 +345,11 @@ class PageAdapter(
         chPrefix: String = "",
         chPages: Int = -1,
         forceStatic: Boolean = false,
+        /**
+         * 本次绑定用的超分档位。宿主 [bindPage] 已经读过一次就传进来，
+         * 避免同一次绑定里重复读 prefs；其余调用点（重试、动画页回退）走默认值现读。
+         */
+        srLevel: Int = Prefs.superResLevel(activity),
     ) {
         val iv = holder.iv
         // 动画 WebP：专用显示路径 —— 位图管线（超分/裁边/预览/切段）只认静态位图，
@@ -376,7 +386,7 @@ class PageAdapter(
         // 可见页就闪一帧黑（滚动时看起来一闪一闪）。同步 set bitmap 只是
         // LruCache 查找 + 重拟合，主线程安全。预览/全清的异步路径对缓存未命中照旧。
         // C1 离线预增强用户不走这条：落盘结果可能比缓存里的全清更好，交给下面的完整路径。
-        if (Prefs.superResLevel(activity) == SuperRes.LEVEL_OFF) {
+        if (srLevel == SuperRes.LEVEL_OFF) {
             val cached = l.getIfCached(shown)
             if (cached != null) {
                 holder.decodeJob?.cancel()
@@ -408,7 +418,7 @@ class PageAdapter(
         val job = activity.lifecycleScope.launch {
             // C1：这一页若已有**离线预增强**的落盘结果，直接读它 ——
             // 比实时解码+实时超分更清晰（已按阅读增益增强），也省掉一次算力。
-            val lvl = Prefs.superResLevel(activity)
+            val lvl = srLevel
             val stored = if (lvl != SuperRes.LEVEL_OFF) {
                 // 后端 id 必须与离线任务写入时一致（EnhanceBackends.currentId 是唯一来源）
                 OfflineEnhanceStore.fileOrNull(

@@ -190,6 +190,50 @@ class PrefsRobolectricTest {
         assertEquals(1, Prefs.fitMode(ctx))
     }
 
+    /**
+     * ★ 2026-10-31：「覆盖开关」现在是**进程级缓存**的（见 `Prefs.overrideOn`），
+     * 这条用例专门钉住它的失效时机。
+     *
+     * 不做失效的话，[Prefs.setReaderScope] 换书之后还会拿上一本的 `true` 去读
+     * 这一本的 `bk_<新书>_fit` —— 读到的是默认值，表现为**换一本书后画面设置莫名回到出厂**，
+     * 而且只有"上一本开过本书覆盖"时才复现，用户很难描述清楚。
+     */
+    @Test
+    fun overrideFlagDoesNotLeakAcrossBooks() {
+        Prefs.setFitMode(ctx, 1)                 // 全局 = 1
+        Prefs.setReaderScope("书甲")
+        Prefs.setBookOverride(ctx, true)
+        Prefs.setFitMode(ctx, 3)                 // 书甲：3
+        assertTrue("书甲开着覆盖", Prefs.bookOverrideOn(ctx))
+        assertEquals(3, Prefs.fitMode(ctx))
+
+        Prefs.setReaderScope("书乙")             // 换书 → 开关必须重读
+        assertFalse("书乙没开覆盖，不能继承书甲的状态", Prefs.bookOverrideOn(ctx))
+        assertEquals("书乙应读全局值", 1, Prefs.fitMode(ctx))
+
+        Prefs.setReaderScope("书甲")             // 换回来 → 书甲的覆盖还在
+        assertTrue(Prefs.bookOverrideOn(ctx))
+        assertEquals(3, Prefs.fitMode(ctx))
+    }
+
+    /**
+     * 退出阅读器（scope → null）之后，一切设置都必须落回全局层。
+     *
+     * 缓存最容易在这里出错：`overrideOn` 留着 `true`，而 `overridePrefix` 已经没了 ——
+     * 若 getter 只判开关不判前缀，就会去拼 `null + name`。
+     */
+    @Test
+    fun leavingReaderFallsBackToGlobal() {
+        Prefs.setFitMode(ctx, 1)
+        Prefs.setReaderScope("书丙")
+        Prefs.setBookOverride(ctx, true)
+        Prefs.setFitMode(ctx, 3)
+
+        Prefs.setReaderScope(null)
+        assertFalse(Prefs.bookOverrideOn(ctx))
+        assertEquals(1, Prefs.fitMode(ctx))
+    }
+
     // ============ 清除类操作的边界 ============
 
     @Test
@@ -208,6 +252,57 @@ class PrefsRobolectricTest {
         Prefs.clearAllProgress(ctx)
         assertEquals(0, Prefs.lastPage(ctx, "书A"))
         assertEquals(0L, Prefs.openedAt(ctx, "书A"))
+    }
+
+    /**
+     * `setProgress` 是「页码 + 时间」的**单次写**（见其 KDoc：两次 `apply()`
+     * 会让整份 prefs 被序列化两遍）。这里钉住它确实两个键都写了 ——
+     * 漏写时间会让 [ProgressMerge] 在换源/跨设备合并时选错方向。
+     */
+    @Test
+    fun setProgressWritesBothPageAndTime() {
+        Prefs.setProgress(ctx, "书A", 7, 1234L)
+        assertEquals(7, Prefs.lastPage(ctx, "书A"))
+        assertEquals(1234L, Prefs.openedAt(ctx, "书A"))
+    }
+
+    // ============ 阅读统计（单次写）============
+
+    /**
+     * `addStats` 把「当日 + 累计」合成一次 `apply()`（见其 KDoc）。
+     *
+     * 合并的**风险**是漏写其中一半：翻页路径只传 pages、结算路径只传 seconds，
+     * 一旦某个分支把另一半也顺手覆盖成 0，统计就会莫名其妙地不涨。
+     * 这里把三条路径（都传 / 只页数 / 只时长）逐个钉住，并确认互不踩踏。
+     */
+    @Test
+    fun addStatsWritesDayAndTotalInOneGo() {
+        Prefs.addStats(ctx, "20261031", seconds = 30, pages = 2)
+        assertEquals(30L, Prefs.readingSeconds(ctx, "20261031"))
+        assertEquals(30L, Prefs.totalReadingSeconds(ctx))
+        assertEquals(2, Prefs.pagesRead(ctx, "20261031"))
+        assertEquals(2, Prefs.totalPagesRead(ctx))
+
+        // 只加页数（翻页路径）→ 时长一动不动
+        Prefs.addStats(ctx, "20261031", seconds = 0, pages = 1)
+        assertEquals("只加页数不该动时长", 30L, Prefs.readingSeconds(ctx, "20261031"))
+        assertEquals(30L, Prefs.totalReadingSeconds(ctx))
+        assertEquals(3, Prefs.pagesRead(ctx, "20261031"))
+        assertEquals(3, Prefs.totalPagesRead(ctx))
+
+        // 只加时长（结算路径）→ 页数一动不动
+        Prefs.addStats(ctx, "20261031", seconds = 5, pages = 0)
+        assertEquals(35L, Prefs.readingSeconds(ctx, "20261031"))
+        assertEquals(35L, Prefs.totalReadingSeconds(ctx))
+        assertEquals("只加时长不该动页数", 3, Prefs.pagesRead(ctx, "20261031"))
+        assertEquals(3, Prefs.totalPagesRead(ctx))
+    }
+
+    @Test
+    fun addStatsWithNothingToAddIsNoop() {
+        Prefs.addStats(ctx, "20261031", seconds = 0, pages = 0)
+        assertEquals(0L, Prefs.totalReadingSeconds(ctx))
+        assertEquals(0, Prefs.totalPagesRead(ctx))
     }
 
     // ============ 已保存搜索（P1-6）============
