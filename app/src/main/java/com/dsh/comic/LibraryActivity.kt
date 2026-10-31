@@ -125,6 +125,16 @@ class LibraryActivity : AppCompatActivity() {
     /** 当前书架筛选后可见的列表（全选要用） */
     private var visibleList: List<Comic> = emptyList()
 
+    /**
+     * 「阅读日期」格式化器（继续阅读横幅）。
+     *
+     * ★ 2026-10-31：原来每次渲染都 `new SimpleDateFormat("yyyy/MM/dd HH:mm", Locale.getDefault())`。
+     * 这个横幅在 `applyFilter()` 里渲染，也就是**每敲一个字、每切一次标签**都要重建一次
+     * 格式化器（连带 Locale 查表与 pattern 编译）。只在主线程用，复用一个实例是安全的。
+     */
+    private val headerDateFmt =
+        java.text.SimpleDateFormat("yyyy/MM/dd HH:mm", java.util.Locale.getDefault())
+
     // ---- 书架搜索 / 合集筛选（2026-10-09 P1）----
     private var searchQuery: String = ""
 
@@ -754,11 +764,17 @@ class LibraryActivity : AppCompatActivity() {
         // 设置页第一屏就顶着一条跟设置毫无关系的胶囊，真机截图确认过。
         findViewById<View>(R.id.shelf_filter_row).visibility =
             if (isShelf) View.VISIBLE else View.GONE
-        continueRow.visibility =
-            if (isShelf && Prefs.showHeaderCover(this) && lastRead() != null) View.VISIBLE else View.GONE
+        // ★ 2026-10-31：这里原来还会调一次 `lastRead()` —— 那是**全库扫一遍**
+        //   （每本一次 `ShelfMeta.isPrivate` = 3 次 stat + 两次 `Prefs.openedAt`）。
+        //   而紧接着下面 `TAB_SHELF` 分支的 `applyFilter()` 里 `updateContinueHint()`
+        //   又要算一遍，切一次书架标签等于扫两遍全库。
+        //   现在只收起非书架页，书架页交给 `applyFilter → updateContinueHint` 统一决定。
+        if (!isShelf) continueRow.visibility = View.GONE
         // 头图高度跟着"有没有继续阅读"走（见 updateContinueHint 的注释）：
         // 这里不能只切 continueRow 的可见性，否则切页回来会出现
-        // 「继续阅读横幅塞在 168dp 的短头图里」或「占位块占着 250dp」
+        // 「继续阅读横幅塞在 168dp 的短头图里」或「占位块占着 250dp」。
+        // 书架页这一步用的是上一帧的状态，紧接着的 applyFilter 会校正；
+        // 两者在同一个消息里跑完，绘制前已经是最终值（setHeaderHeight 自身也做了等值早退）。
         setHeaderHeight(if (continueRow.visibility == View.VISIBLE) 250 else 168)
         findViewById<ImageButton>(R.id.btn_scan).visibility = if (isShelf) View.VISIBLE else View.GONE
 
@@ -858,7 +874,7 @@ class LibraryActivity : AppCompatActivity() {
         rebuildSearchChips()
         applyFilter()
     }
-    fun refreshHeader() = updateContinueHint()
+    fun refreshHeader() = updateContinueHint(lastRead())
     fun pickFolder() = pickTree.launch(null)
 
     /** 打开订阅源的文章列表；可带上初始筛选和"直接展开搜索框" */
@@ -2259,6 +2275,21 @@ class LibraryActivity : AppCompatActivity() {
         //   （快照只在本次调用内有效，不跨帧持有 —— 所以不存在"改了元数据书架不刷新"。）
         val metaMap = ShelfMeta.all(this)
         val unlocked = PrivateShelfLock.isUnlocked()
+        // ★ 2026-10-31：两个高频键（最近打开时间、读到第几页）**一次读完**，
+        //   每本各 1 次 SP 读，之后全是内存查表。共用方有五处：
+        //   ① 「最近」/「未读」标签的过滤；② 排序比较器（n·log₂n 次比较，500 本约 4500 次）；
+        //   ③ 「最近看过自动置顶」的判定；④ 阅读阶段（`stageOf`）；
+        //   ⑤ 「继续阅读」横幅的挑选（它本来就要扫一遍全库）。
+        //   原来这五处各读各的，其中 ②④ 一直漏在缓存外面 ——
+        //   500 本的书架一次 applyFilter 要读 2000+ 次 SharedPreferences。
+        val openedAtCache = HashMap<String, Long>(all.size * 2)
+        val lastPageCache = HashMap<String, Int>(all.size * 2)
+        for (c in all) {
+            openedAtCache[c.key] = Prefs.openedAt(this, c.key)
+            lastPageCache[c.key] = Prefs.lastPage(this, c.key)
+        }
+        val openedAt: (String) -> Long = { openedAtCache[it] ?: 0L }
+        val lastPageOf: (String) -> Int = { lastPageCache[it] ?: 0 }
         // 锁定态下"可见书数"要排除私密项；用同一份快照算，别再去遍历第二遍
         val totalVisible =
             if (unlocked) all.size
@@ -2274,29 +2305,34 @@ class LibraryActivity : AppCompatActivity() {
             // 关键词：书名 / 标签 / 合集名（作者在扫描结果里不一定有，能匹配就匹配）
             if (!spec.isEmpty && !matches(c, spec)) return@filter false
             when (shelfTab) {
-                FILTER_RECENT -> Prefs.openedAt(this, c.key) > 0
-                FILTER_UNREAD -> Prefs.lastPage(this, c.key) == 0
+                FILTER_RECENT -> openedAt(c.key) > 0
+                FILTER_UNREAD -> lastPageOf(c.key) == 0
                 FILTER_PRIVATE -> meta?.privateBook == true
                 else -> true
             }
         }
-        // 排序键缓存：几百本书的 sortedWith 会做上千次比较，原先每次比较都读一遍
-        // SharedPreferences（`SORT_RECENT` 还读两次），等于几千次磁盘读。缓存后每本只读一次。
-        val openedAtCache = HashMap<String, Long>()
-        val openedAt: (String) -> Long = { k ->
-            openedAtCache.getOrPut(k) { Prefs.openedAt(this, k) }
-        }
+        // ★ 2026-10-31：排序键原来靠 getOrPut 懒加载，只覆盖"真正比较到"的书，
+        //   现在改成上面那次预读，比较器里全是内存查表。
+        // 「继续阅读」候选：全库最近打开、且当前可显示的一本。
+        // 元数据用上面的快照（0 次 stat）、时间戳用上面的缓存（0 次 SP 读），一次遍历。
+        // ⚠ 必须用**全库** `all` 而不是 `filtered`：搜索时横幅仍要显示上次读到哪，
+        //   换成筛选结果会突然跳成"搜索命中的那本"。
+        val continueComic = ContinueRead.pick(
+            all,
+            hidden = { c -> !unlocked && metaMap[c.key]?.privateBook == true },
+            openedAt = { c -> openedAt(c.key) },
+        )
         // 首见同样是逐 key 查询（ShelfMeta 有 mtime 缓存，这里再缓存一层引用）
         val firstSeenMap = ShelfMeta.firstSeen(this)
         val addedAt: (String) -> Long = { k -> firstSeenMap[k] ?: 0L }
-        // ★ 2026-10-31：阅读阶段也进缓存。
+        // ★ 2026-10-31：阅读阶段也走 lastPageCache。
         //   比较器会被调用 n·log₂n 次（500 本 ≈ 4500 次），原来每次比较都
         //   `Prefs.lastPage` 一次 —— 上面那句"缓存后每本只读一次"其实**不成立**，
-        //   progress 这个键一直漏在外面。缓存后每本只算一次。
+        //   progress 这个键一直漏在外面。
         val stageCache = HashMap<String, Int>()
         val stageOf: (Comic) -> Int = { c ->
             stageCache.getOrPut(c.key) {
-                val last = Prefs.lastPage(this, c.key)
+                val last = lastPageOf(c.key)
                 when {
                     ReadProgress.isFinished(last, c.pageCount) -> 2
                     last > 0 -> 1
@@ -2347,7 +2383,7 @@ class LibraryActivity : AppCompatActivity() {
         } else {
             renderEmpty(if (Prefs.treeUri(this) == null) EmptyKind.NO_FOLDER else EmptyKind.NOT_FOUND)
         }
-        updateContinueHint()
+        updateContinueHint(continueComic)
     }
 
     /** 筛选后为空：给一句解释 + 一个「看全部」的出口 */
@@ -2371,13 +2407,34 @@ class LibraryActivity : AppCompatActivity() {
 
     // ================= 继续阅读 =================
 
-    private fun lastRead(): Comic? =
-        all.filter { (PrivateShelfLock.isUnlocked() || !ShelfMeta.isPrivate(this, it.key)) && Prefs.openedAt(this, it.key) > 0 }
-            .maxByOrNull { Prefs.openedAt(this, it.key) }
+    /**
+     * 全库最近打开的一本（锁定时跳过私密书）。
+     *
+     * ⚠ 每调一次都会走 `ShelfMeta.all()` 的 `(mtime, size)` 校验，**不要放进循环或按键路径**。
+     * 书架筛选那条热路径请用 [ContinueRead.pick] 配合已经算好的快照（见 [applyFilter]）；
+     * 这里只服务两个低频入口：点「继续阅读」、以及外部主动刷新头图。
+     */
+    private fun lastRead(): Comic? {
+        val metaMap = ShelfMeta.all(this)
+        val unlocked = PrivateShelfLock.isUnlocked()
+        return ContinueRead.pick(
+            all,
+            hidden = { c -> !unlocked && metaMap[c.key]?.privateBook == true },
+            openedAt = { c -> Prefs.openedAt(this, c.key) },
+        )
+    }
 
-    private fun updateContinueHint() {
+    /**
+     * 渲染「继续阅读」横幅。
+     *
+     * @param c0 候选（[ContinueRead.pick] 的结果）；null = 没有可显示的阅读记录。
+     *   ★ 2026-10-31：候选改由调用方传入。原来这里自己调 `lastRead()`，
+     *   而 `applyFilter()` 每敲一个字、每切一次标签都会走到这里 ——
+     *   等于每次都在主线程上扫一遍全库（500 本 ≈ 1500 次 stat + 1000 次 SP 读）。
+     */
+    private fun updateContinueHint(c0: Comic?) {
         val placeholder = findViewById<View>(R.id.header_placeholder)
-        val c = if (Prefs.showHeaderCover(this)) lastRead() else null
+        val c = if (Prefs.showHeaderCover(this)) c0 else null
         if (c == null || tab != TAB_SHELF) {
             continueRow.visibility = View.GONE
             placeholder.visibility = View.VISIBLE
@@ -2397,7 +2454,10 @@ class LibraryActivity : AppCompatActivity() {
         setHeaderHeight(250)
 
         findViewById<TextView>(R.id.continue_hint).text = c.title
-        val page = Prefs.lastPage(this, c.key) + 1
+        // ★ 2026-10-31：`lastPage` 只读一次。原来这里读了两次（页码文案 + 进度百分比），
+        //   每次都是一次 SP 读 + 一次键名拼接，而这段代码每次按键都会重跑。
+        val lastPage = Prefs.lastPage(this, c.key)
+        val page = lastPage + 1
         findViewById<TextView>(R.id.continue_page).text = buildString {
             append("上次读到 第 ")
             append(page)
@@ -2406,14 +2466,11 @@ class LibraryActivity : AppCompatActivity() {
         }
 
         // 进度胶囊 + 阅读日期（皮皮猫横幅右下那块）
-        val pct = if (c.pageCount > 0)
-            (Prefs.lastPage(this, c.key) * 100 / c.pageCount).coerceIn(0, 100)
-        else 0
+        val pct = if (c.pageCount > 0) (lastPage * 100 / c.pageCount).coerceIn(0, 100) else 0
         findViewById<TextView>(R.id.continue_pct).text = "进度 $pct%"
         val at = Prefs.openedAt(this, c.key)
         findViewById<TextView>(R.id.continue_date).text = if (at > 0)
-            "阅读日期 " + java.text.SimpleDateFormat("yyyy/MM/dd HH:mm", java.util.Locale.getDefault())
-                .format(java.util.Date(at))
+            "阅读日期 " + headerDateFmt.format(java.util.Date(at))
         else ""
 
         // 整幅封面铺满
