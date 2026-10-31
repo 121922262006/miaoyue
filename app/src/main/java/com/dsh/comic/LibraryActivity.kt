@@ -484,14 +484,22 @@ class LibraryActivity : AppCompatActivity() {
             },
             selecting = { batchMode == MODE_COMIC },
             selectedKeys = { selectedComics },
-            titleOf = { c -> ShelfMeta.get(this, c.key).title.ifEmpty { c.title } },
-            privateOf = { c -> ShelfMeta.isPrivate(this, c.key) },
+            // ★ 2026-10-31：这四个 lambda 在 `onBindViewHolder` 里**每格各调一次**，
+            //   而它们背后是三个 JSON store，每次读都要 stat 三遍（exists + mtime + size）
+            //   —— 一格 12 次 stat，全在主线程。这里统一传 `revalidate = false`：
+            //   在 400ms 窗口内直接吃缓存。
+            //   安全性：本进程内的写入（put/save/noteFirstSeen/restore…）都是**写完直接
+            //   更新缓存**的，所以用户自己的操作立刻可见；被节流的只有"绕过 API 直接改文件"，
+            //   那种改动晚 400ms 被发现没有任何可观察后果。
+            titleOf = { c -> ShelfMeta.get(this, c.key, revalidate = false).title.ifEmpty { c.title } },
+            privateOf = { c -> ShelfMeta.isPrivate(this, c.key, revalidate = false) },
             queryOf = { searchQuery },
             waterfall = { Prefs.waterfall(this) },
-            ghostOf = { c -> ShelfGhosts.contains(this, c.key) },
+            ghostOf = { c -> ShelfGhosts.contains(this, c.key, revalidate = false) },
             isNewOf = { c ->
                 Prefs.lastPage(this, c.key) <= 0 &&
-                    System.currentTimeMillis() - (ShelfMeta.firstSeen(this)[c.key] ?: 0L) < 7L * 86_400_000
+                    System.currentTimeMillis() -
+                    (ShelfMeta.firstSeen(this, revalidate = false)[c.key] ?: 0L) < 7L * 86_400_000
             },
         )
         grid.layoutManager = GridLayoutManager(this, Prefs.spanCount(this))

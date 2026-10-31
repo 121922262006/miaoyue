@@ -96,17 +96,26 @@ class LibraryAdapter(
         }
 
         holder.cover.tag = comic.key
-        holder.cover.setImageBitmap(null)
-        // 先按占位比例撑住高度，避免图片加载完才跳动
-        applyCoverHeight(holder, null)
 
-        // ★ 2026-10-11：尺寸档必须与下面 load() 的 320 一致，否则这里永远读不到
-        //   内存缓存（内存键 = "key@sizePx"），每次都白跑一趟磁盘/回源。
+        // ★ 2026-10-31：**先查缓存，再决定要不要清空**。
+        //   原来是"无条件 `setImageBitmap(null)` + 占位高度"，命中缓存后再设一次真图 ——
+        //   于是每个命中缓存的格子白跑一次 `setImageDrawable(null)`
+        //   （清 drawable + invalidate，尺寸变化时还要 requestLayout）
+        //   和一次 `applyCoverHeight`（里面读 `Prefs.spanCount` 并写 layoutParams）。
+        //   命中缓存时"占位"这一步本来就没有意义 —— 瀑布流下占位比例是常量 1.45、
+        //   真图是实际比例，先占位再收反而多一次 requestLayout。
+        //
+        // ★ 2026-10-11：尺寸档必须与下面 load() 的 GRID_COVER_SIZE 一致，否则这里永远
+        //   读不到内存缓存（内存键 = "key@sizePx"），每次都白跑一趟磁盘/回源。
         val cached = CoverLoader.cached(comic.key, CoverLoader.GRID_COVER_SIZE)
         if (cached != null) {
             holder.cover.setImageBitmap(cached)
             applyCoverHeight(holder, cached)
         } else {
+            // 未命中：视图是复用的，必须先清掉上一本书的图，再按占位比例撑住高度，
+            // 避免图片加载完才跳动。
+            holder.cover.setImageBitmap(null)
+            applyCoverHeight(holder, null)
             activity.lifecycleScope.launch {
                 val bmp = withContext(Dispatchers.IO) {
                     runCatching { CoverLoader.load(activity, comic, CoverLoader.GRID_COVER_SIZE) }.getOrNull()

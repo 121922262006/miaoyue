@@ -128,4 +128,45 @@ class ShelfCacheTest {
         assertEquals("两批都要在", 2, m.size)
         assertNotNull(m["b"])
     }
+
+    // ------------------------------------------------------------------
+    //  指纹检查的节流（2026-10-31）
+    // ------------------------------------------------------------------
+
+    /**
+     * ★ 2026-10-31：`all()` / `firstSeen()` / `ShelfGhosts.all()` 多了 `revalidate` 参数。
+     * **默认 true = 老行为**（每次 stat，外部改动立刻可见，`ShelfMetaRobolectricTest`
+     * 的 `externalFileChangeInvalidatesCache` / `deleteFileMakesAllEmptyAgain` 守着它）；
+     * 书架 bind 路径显式传 `false`，在 400ms 窗口内直接吃缓存。
+     *
+     * 这条守的是节流那条路径的**边界语义**，两边都要成立：
+     * - 窗口内**不重新 stat** → 外部改动看不见（省下来的就是这几百次 stat）；
+     * - 窗口外必须**重新校验** → 外部改动要能看见。
+     *
+     * 为什么"外部改动"要单独测：本进程内的写入（`put` / `restore` / `noteFirstSeen`）
+     * 都是**写完直接更新缓存**的，不受节流影响（上面几条用例已覆盖）；
+     * 会被节流影响的只有"绕过 API 直接改文件"这一种情况。
+     */
+    @Test
+    fun throttledReadKeepsCacheWithinWindowThenRevalidates() {
+        val c = ctx()
+        ShelfMeta.put(c, "k1", ShelfMeta.Meta(title = "旧"))
+        assertEquals("旧", ShelfMeta.get(c, "k1").title)   // 建缓存，记下 checkedAt
+
+        // 绕过 ShelfMeta 直接改文件，并保证 (mtime, size) 一定变
+        val f = java.io.File(c.filesDir, "shelf_meta.json")
+        f.writeText(ShelfMetaCodec.encode(mapOf("k1" to ShelfMeta.Meta(title = "新"))))
+        f.setLastModified(f.lastModified() + 5_000L)
+
+        assertEquals(
+            "revalidate=false 在窗口内不该重新 stat，应仍拿到缓存里的旧值",
+            "旧", ShelfMeta.get(c, "k1", revalidate = false).title
+        )
+
+        Thread.sleep(450)   // 越过 STAT_TTL_MS
+        assertEquals(
+            "窗口外必须重新校验，外部改动要能看见",
+            "新", ShelfMeta.get(c, "k1", revalidate = false).title
+        )
+    }
 }

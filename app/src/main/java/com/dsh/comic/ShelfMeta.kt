@@ -71,11 +71,62 @@ object ShelfMeta {
     private var cacheKey: String? = null
     private var cacheValue: Map<String, Meta> = emptyMap()
 
+    /**
+     * 上一次做指纹检查的时刻。
+     *
+     * ★ 2026-10-31：**指纹检查本身也是成本**，而且被书架放大了。
+     *   书架 `onBindViewHolder` 一格就要读三个 store —— 书名（[get] → [all]）、
+     *   私密（[isPrivate] → [get] → [all]）、新书角标（[firstSeen]），
+     *   再加上 `ShelfGhosts.contains` —— 合计**每格 9~12 次 `stat`**
+     *   （每次 `exists` + `lastModified` + `length`），全落在主线程上；
+     *   滚动时每帧 1~3 格。
+     *
+     *   所以 [all] / [firstSeen] 多了一个 `revalidate` 参数：**默认 true = 老行为**
+     *   （每次调用都 stat，外部改动立刻可见）；书架 bind 路径显式传 `false`，
+     *   在 [STAT_TTL_MS] 窗口内直接吃缓存。见 [STAT_TTL_MS] 的说明。
+     */
+    @Volatile
+    private var checkedAt = 0L
+
+    /**
+     * 缓存对应的是**哪个文件**。
+     *
+     * 节流窗口必须连路径一起判：`ShelfMeta` 是 `object`，缓存是**进程级静态字段**。
+     * 只看 `checkedAt` 的话，换了 `filesDir`（设备保护存储 / 单测的沙箱目录）之后
+     * 仍会在窗口内命中**上一个目录**的快照 —— 单测里表现为用例互相串味，
+     * 真机上如果哪天用了 `createDeviceProtectedStorageContext()` 就是读到别人的书架。
+     */
+    private var cachePath: String? = null
+
+    /**
+     * 指纹检查的节流窗口（毫秒）。400ms ≈ 24 帧：滚动期间基本等于"不检查"。
+     *
+     * 只在调用方**显式传 `revalidate = false`** 时生效（目前只有书架 bind）。
+     * 为什么可以省：本进程内的所有写入（[put] / [save] / [noteFirstSeen] /
+     * `ShelfGhosts.save`）都是**写完直接更新缓存**的（它们本来就必须这样，
+     * 因为 `AtomicWrite` 是 delete + rename，同一毫秒内 mtime/size 可能完全不变）。
+     * 所以节流影响的只有"**绕过 API 直接改文件**"这一种情况 —— 那种改动晚 400ms
+     * 被发现，对界面没有任何可观察后果。
+     */
+    private const val STAT_TTL_MS = 400L
+
+    /**
+     * @param revalidate `true`（默认）= 每次都用 (mtime, size) 校验文件，外部改动立刻可见。
+     *   `false` = 在 [STAT_TTL_MS] 窗口内直接返回缓存 —— **只给 UI 的热路径用**
+     *   （书架 bind），而且仍然会判"缓存是不是这个文件的"。
+     */
     @Synchronized
-    fun all(ctx: Context): Map<String, Meta> {
+    fun all(ctx: Context, revalidate: Boolean = true): Map<String, Meta> {
         val f = file(ctx)
+        val now = System.currentTimeMillis()
+        if (!revalidate && cacheKey != null && cachePath == f.absolutePath &&
+            now - checkedAt < STAT_TTL_MS
+        ) {
+            return cacheValue
+        }
+        checkedAt = now
         if (!f.exists()) {
-            cacheKey = null; cacheValue = emptyMap()
+            cacheKey = null; cachePath = null; cacheValue = emptyMap()
             return emptyMap()
         }
         val stamp = "${f.absolutePath}|${f.lastModified()}|${f.length()}"
@@ -83,6 +134,7 @@ object ShelfMeta {
         val text = runCatching { f.readText() }.getOrNull() ?: return cacheValue
         val parsed = ShelfMetaCodec.decode(text)
         cacheKey = stamp
+        cachePath = f.absolutePath
         cacheValue = parsed
         return parsed
     }
@@ -101,9 +153,11 @@ object ShelfMeta {
         cacheValue = map
         val f = file(ctx)
         cacheKey = "${f.absolutePath}|${f.lastModified()}|${f.length()}"
+        cachePath = f.absolutePath
     }
 
-    fun get(ctx: Context, key: String): Meta = all(ctx)[key] ?: Meta()
+    fun get(ctx: Context, key: String, revalidate: Boolean = true): Meta =
+        all(ctx, revalidate)[key] ?: Meta()
     /** 直接写入一本书的附加信息（刮削改显示标题/标签时用） */
     @Synchronized
     fun put(ctx: Context, key: String, meta: Meta) {
@@ -176,7 +230,8 @@ object ShelfMeta {
     fun privateKeys(ctx: Context): Set<String> =
         all(ctx).filterValues { it.privateBook }.keys
 
-    fun isPrivate(ctx: Context, key: String): Boolean = get(ctx, key).privateBook
+    fun isPrivate(ctx: Context, key: String, revalidate: Boolean = true): Boolean =
+        get(ctx, key, revalidate).privateBook
 
     /** 现有合集名（去重 + 自然序）。有书派生 ∪ 手动声明的空合集（2026-10-25）。 */
     fun collections(ctx: Context): List<String> =
@@ -295,11 +350,25 @@ object ShelfMeta {
     private var seenCacheKey: String? = null
     private var seenCacheValue: Map<String, Long> = emptyMap()
 
+    /** 同 [checkedAt]：首见时间表也支持 `revalidate = false`（书架 bind 路径用）。 */
+    @Volatile
+    private var seenCheckedAt = 0L
+
+    /** 同 [cachePath]：节流窗口必须连文件路径一起判，否则换了目录仍会命中旧快照。 */
+    private var seenCachePath: String? = null
+
     @Synchronized
-    fun firstSeen(ctx: Context): Map<String, Long> {
+    fun firstSeen(ctx: Context, revalidate: Boolean = true): Map<String, Long> {
         val f = seenFile(ctx)
+        val now = System.currentTimeMillis()
+        if (!revalidate && seenCacheKey != null && seenCachePath == f.absolutePath &&
+            now - seenCheckedAt < STAT_TTL_MS
+        ) {
+            return seenCacheValue
+        }
+        seenCheckedAt = now
         if (!f.exists()) {
-            seenCacheKey = null; seenCacheValue = emptyMap()
+            seenCacheKey = null; seenCachePath = null; seenCacheValue = emptyMap()
             return emptyMap()
         }
         val stamp = "${f.absolutePath}|${f.lastModified()}|${f.length()}"
@@ -308,7 +377,8 @@ object ShelfMeta {
             com.dsh.comic.source.Json.decode(f.readText()) as? Map<*, *>
         }.getOrNull()
         if (root == null) {
-            seenCacheKey = stamp; seenCacheValue = emptyMap(); return emptyMap()
+            seenCacheKey = stamp; seenCachePath = f.absolutePath
+            seenCacheValue = emptyMap(); return emptyMap()
         }
         val out = HashMap<String, Long>()
         for ((k, v) in root) {
@@ -317,6 +387,7 @@ object ShelfMeta {
             if (key.isNotEmpty() && ts > 0) out[key] = ts
         }
         seenCacheKey = stamp
+        seenCachePath = f.absolutePath
         seenCacheValue = out
         return out
     }
@@ -340,6 +411,7 @@ object ShelfMeta {
             seenCacheValue = known
             val f = seenFile(ctx)
             seenCacheKey = "${f.absolutePath}|${f.lastModified()}|${f.length()}"
+            seenCachePath = f.absolutePath
         }
         return added
     }

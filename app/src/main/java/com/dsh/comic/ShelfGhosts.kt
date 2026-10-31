@@ -26,6 +26,12 @@ object ShelfGhosts {
     private const val FILE = "shelf_ghosts.json"
     private const val VERSION = 1
 
+    /**
+     * 指纹检查的节流窗口（毫秒）。与 `ShelfMeta.STAT_TTL_MS` **保持同一个值** ——
+     * 两者被同一条书架 bind 路径连着调用，窗口不一致只会让"谁先过期"变得难以推理。
+     */
+    private const val STAT_TTL_MS = 400L
+
     data class Ghost(
         val id: String,        // = 原缓存条目 id（键连续性的锚点）
         val title: String,
@@ -74,11 +80,29 @@ object ShelfGhosts {
     private var cacheKey: String? = null
     private var cacheValue: Map<String, Ghost> = emptyMap()
 
+    /**
+     * 同 `ShelfMeta.checkedAt`：指纹检查本身也要 stat 三次，而书架
+     * `onBindViewHolder` 每格都会经 [contains] 走到这里。
+     * 只有调用方显式传 `revalidate = false`（书架 bind）时才走节流窗口。
+     */
+    @Volatile
+    private var checkedAt = 0L
+
+    /** 同 `ShelfMeta.cachePath`：节流窗口必须连文件路径一起判（缓存是进程级静态字段）。 */
+    private var cachePath: String? = null
+
     @Synchronized
-    fun all(ctx: Context): Map<String, Ghost> {
+    fun all(ctx: Context, revalidate: Boolean = true): Map<String, Ghost> {
         val f = file(ctx)
+        val now = System.currentTimeMillis()
+        if (!revalidate && cacheKey != null && cachePath == f.absolutePath &&
+            now - checkedAt < STAT_TTL_MS
+        ) {
+            return cacheValue
+        }
+        checkedAt = now
         if (!f.exists()) {
-            cacheKey = null; cacheValue = emptyMap()
+            cacheKey = null; cachePath = null; cacheValue = emptyMap()
             return emptyMap()
         }
         val stamp = "${f.absolutePath}|${f.lastModified()}|${f.length()}"
@@ -87,11 +111,13 @@ object ShelfGhosts {
             com.dsh.comic.source.Json.decode(f.readText()) as? Map<*, *>
         }.getOrNull()
         if (root == null) {
-            cacheKey = stamp; cacheValue = emptyMap(); return emptyMap()
+            cacheKey = stamp; cachePath = f.absolutePath
+            cacheValue = emptyMap(); return emptyMap()
         }
         val g = root["ghosts"] as? Map<*, *>
         if (g == null) {
-            cacheKey = stamp; cacheValue = emptyMap(); return emptyMap()
+            cacheKey = stamp; cachePath = f.absolutePath
+            cacheValue = emptyMap(); return emptyMap()
         }
         val out = LinkedHashMap<String, Ghost>()
         for ((k, v) in g) {
@@ -110,13 +136,16 @@ object ShelfGhosts {
             )
         }
         cacheKey = stamp
+        cachePath = f.absolutePath
         cacheValue = out
         return out
     }
 
-    fun get(ctx: Context, key: String): Ghost? = all(ctx)[key]
+    fun get(ctx: Context, key: String, revalidate: Boolean = true): Ghost? =
+        all(ctx, revalidate)[key]
 
-    fun contains(ctx: Context, key: String): Boolean = all(ctx).containsKey(key)
+    fun contains(ctx: Context, key: String, revalidate: Boolean = true): Boolean =
+        all(ctx, revalidate).containsKey(key)
 
     /** 删离线副本前调用：把条目快照成收藏位（幂等，保留最早一次的 addedAt）。 */
     @Synchronized
@@ -179,5 +208,6 @@ object ShelfGhosts {
         cacheValue = java.util.LinkedHashMap(map)
         val f = file(ctx)
         cacheKey = "${f.absolutePath}|${f.lastModified()}|${f.length()}"
+        cachePath = f.absolutePath
     }
 }
