@@ -387,12 +387,16 @@ class LibraryActivity : AppCompatActivity() {
         val days = Prefs.autoCleanDays(this)
         val now = System.currentTimeMillis()
         if (days > 0 && now - Prefs.lastClean(this) > days * 86_400_000L) {
+            // ⚠ 协程跑在**进程级** scope 上，可能比 Activity 活得久（延迟 + 遍历最多两秒）。
+            //   所以只捕获 applicationContext，绝不捕获 `this` —— 否则用户在这两秒里
+            //   退出/旋屏，Activity 会被一个后台任务钉住（本项目其它 AppScope 任务同理）。
+            val appCtx = applicationContext
             AppScope.io.launch {
                 kotlinx.coroutines.delay(StartupTasks.DEFAULT_DELAY_MS)
                 runCatching {
-                    CoverLoader.deleteOlderThan(this@LibraryActivity, days)
-                    ArticleCache.deleteOlderThan(this@LibraryActivity, days)
-                    Prefs.setLastClean(this@LibraryActivity, System.currentTimeMillis())
+                    CoverLoader.deleteOlderThan(appCtx, days)
+                    ArticleCache.deleteOlderThan(appCtx, days)
+                    Prefs.setLastClean(appCtx, System.currentTimeMillis())
                 }
             }
         }
