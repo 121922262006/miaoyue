@@ -46,6 +46,24 @@ class LibraryActivity : AppCompatActivity() {
     private lateinit var pageShelf: View
     private lateinit var pageScroll: View
     private lateinit var pageBox: LinearLayout
+    /**
+     * 三个非书架页各自的容器（下标 = tab 常量）。
+     *
+     * ★ 2026-10-31：原来四个页签**共用一个 `pageBox`**，每次 `switchTab` 都
+     *   `buildXxx(this, pageBox)`，而三个 build 方法第一句都是 `box.removeAllViews()` ——
+     *   等于每次切页都把整页拆掉重建。两个后果：
+     *   1. **发现页每次切回都重新联网**：`buildDiscover` 会调 `loadRecommended`，
+     *      最多 16 个书源、并发 4，页面先闪一句「正在从书源加载推荐…」再出内容。
+     *      而源站按 IP 限速（本项目一直在刻意少打扰源站），切几次页签就白打几十个请求。
+     *   2. 滚动位置归零：在设置页翻到「关于」再切走回来，又回到顶部。
+     *
+     *   现在每个页签一个常驻容器，只切 `visibility`。发现页**建一次就复用**
+     *   （数据由 `rebuildDiscover()` 显式刷新）；缓存页与设置页每次都重建，
+     *   因为它们显示的是会变的本地数字（占用、追更数量），重建比维护失效标记更省心。
+     */
+    private val tabBoxes = arrayOfNulls<LinearLayout>(4)
+    /** 每个页签上次离开时的滚动位置（见 [tabBoxes] 的第 2 条理由）。 */
+    private val tabScrollY = IntArray(4)
     private lateinit var adapter: LibraryAdapter
     private lateinit var navItems: List<LinearLayout>
     private lateinit var navTexts: List<TextView>
@@ -156,7 +174,7 @@ class LibraryActivity : AppCompatActivity() {
                 is com.dsh.comic.llm.LlmModelManager.ImportResult.Ok -> {
                     Feedback.ok(this@LibraryActivity, "已导入：${r.model.name}", 24)
                     // 刷新设置页的模型摘要（「未下载」→「已下载，待加载」）
-                    Pages.buildSettings(this@LibraryActivity, pageBox)
+                    Pages.buildSettings(this@LibraryActivity, tabBox(TAB_SETTINGS))
                 }
                 is com.dsh.comic.llm.LlmModelManager.ImportResult.Failed ->
                     androidx.appcompat.app.AlertDialog.Builder(this@LibraryActivity)
@@ -355,6 +373,9 @@ class LibraryActivity : AppCompatActivity() {
                 contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
             Prefs.setTreeUri(this, uri)
+            // 换了书架目录，上一份扫描快照说的是**另一个文件夹**的内容 —— 先清掉，
+            // 否则扫描跑完之前会闪出一批"已经不在这台机器上"的书
+            ShelfSnapshot.clear(this)
             switchTab(TAB_SHELF)
             startScan(uri)
         }
@@ -546,6 +567,20 @@ class LibraryActivity : AppCompatActivity() {
 
         val saved = Prefs.treeUri(this)
         if (saved != null) {
+            // ★ 2026-10-31：先拿**上次扫描的快照**把书架画出来，再让真扫描在后台跑。
+            //   `LibraryScanner.scan` 是整棵 SAF 目录树遍历（每个 DocumentFile 的属性
+            //   访问都是一次 ContentResolver 查询），500 本就是上千次查询 ——
+            //   而原来这段跑完之前首屏是空的，用户看到「空白书架 + 正在扫描的模态框」。
+            //   快照里的封面走 `CoverLoader` 的磁盘缓存，所以这一屏是"立刻有内容"。
+            //   过期条目（书已被删）会在扫描完成后自动消失，最多多显示一两秒。
+            val snap = ShelfSnapshot.load(this)
+            if (snap.isNotEmpty()) {
+                // 必须同时更新 scannedComics：导入/批量等流程会拿它 mergeLibrary，
+                // 留空的话一次导入就会把这一屏快照书单清掉
+                scannedComics = snap
+                mergeLibrary(snap)
+                applyFilter()
+            }
             startScan(saved)
         } else {
             // 没有书架目录也要把「已收进喵阅」的书列出来 ——
@@ -679,12 +714,17 @@ class LibraryActivity : AppCompatActivity() {
             if (isShelf) View.VISIBLE else View.GONE
         continueRow.visibility =
             if (isShelf && Prefs.showHeaderCover(this) && lastRead() != null) View.VISIBLE else View.GONE
+        // 头图高度跟着"有没有继续阅读"走（见 updateContinueHint 的注释）：
+        // 这里不能只切 continueRow 的可见性，否则切页回来会出现
+        // 「继续阅读横幅塞在 168dp 的短头图里」或「占位块占着 250dp」
+        setHeaderHeight(if (continueRow.visibility == View.VISIBLE) 250 else 168)
         findViewById<ImageButton>(R.id.btn_scan).visibility = if (isShelf) View.VISIBLE else View.GONE
 
         for (i in navItems.indices) {
             val on = i == t
-            navTexts[i].visibility = if (on) View.VISIBLE else View.GONE
-            navIcons[i].alpha = if (on) 1f else 0.5f
+            // 标签常显（见布局里的注释）：选中态只靠颜色，不再靠显隐 ——
+            // 显隐会让图标横向跳动，而且未选中项没标签等于让用户猜。
+            navIcons[i].alpha = if (on) 1f else 0.62f
             navIcons[i].setColorFilter(
                 androidx.core.content.ContextCompat.getColor(
                     this, if (on) R.color.accent else R.color.icon_tint
@@ -697,11 +737,31 @@ class LibraryActivity : AppCompatActivity() {
             )
         }
 
+        // 记下离开时的滚动位置（只有非书架页有 pageScroll）
+        if (changed && prevTab != TAB_SHELF) tabScrollY[prevTab] = pageScroll.scrollY
+
         when (t) {
             TAB_SHELF -> { subtitle.text = ""; applyFilter() }
-            TAB_DISCOVER -> { Pages.buildDiscover(this, pageBox) }
-            TAB_CACHE -> { Pages.buildCache(this, pageBox) }
-            TAB_SETTINGS -> { Pages.buildSettings(this, pageBox) }
+            TAB_DISCOVER -> {
+                val box = tabBox(TAB_DISCOVER)
+                // 建过一次就复用：发现页会联网拉推荐，重建 = 重新打几十个源站请求
+                if (box.childCount == 0) Pages.buildDiscover(this, box)
+            }
+            // 缓存页 / 设置页每次重建：显示的是会变的本地数字（占用、追更数量），
+            // 重建一次几十毫秒，比维护一堆失效标记可靠
+            TAB_CACHE -> Pages.buildCache(this, tabBox(TAB_CACHE))
+            TAB_SETTINGS -> Pages.buildSettings(this, tabBox(TAB_SETTINGS))
+        }
+
+        if (!isShelf) {
+            // 四个容器叠在 pageBox 里，只显示当前这个
+            for (i in TAB_DISCOVER..TAB_SETTINGS) {
+                tabBoxes[i]?.visibility = if (i == t) View.VISIBLE else View.GONE
+            }
+            // 还原该页签的滚动位置。必须 post：刚切过来的内容还没测量，
+            // 这时 scrollTo 会被旧的（更矮的）内容高度夹住，直接变成 0。
+            val y = tabScrollY[t]
+            if (y > 0) pageScroll.post { pageScroll.scrollTo(0, y) }
         }
 
         // 切页动画：内容淡入 + 按方向轻移，选中的图标弹一下。
@@ -716,9 +776,36 @@ class LibraryActivity : AppCompatActivity() {
         }
     }
 
+    /**
+     * 取某个非书架页的容器（首次调用时创建并挂进 [pageBox]）。
+     *
+     * 见 [tabBoxes] 的注释：四个页签各自一个常驻容器，切页只切 visibility。
+     */
+    private fun tabBox(t: Int): LinearLayout {
+        tabBoxes[t]?.let { return it }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            )
+        }
+        pageBox.addView(box)
+        tabBoxes[t] = box
+        return box
+    }
+
     /** 供 Pages 调用 */
     /** 供发现页过滤「已在书架的书」。 */
     fun shelfTitles(): Set<String> = all.map { it.title }.toHashSet()
+
+    /**
+     * 测试用：取某个非书架页的容器。
+     *
+     * 只为了让 `PagesSmokeTest` 能断言「切走再切回来复用同一个容器」——
+     * 那正是"发现页不再重复联网"的判据。
+     */
+    internal fun tabBoxForTest(t: Int): LinearLayout = tabBox(t)
 
     fun refreshShelf() {
         // 「加入时间」排序的数据源：第一次见到这个 key 就记一笔（换机后从现在起算）
@@ -758,7 +845,7 @@ class LibraryActivity : AppCompatActivity() {
         }
     }
 
-    fun rebuildDiscover() = Pages.buildDiscover(this, pageBox)
+    fun rebuildDiscover() = Pages.buildDiscover(this, tabBox(TAB_DISCOVER))
 
     /**
      * 非书架页（发现/缓存/设置）的滚动位置。后台对账修正数字后会重建整页，
@@ -811,7 +898,7 @@ class LibraryActivity : AppCompatActivity() {
             override fun warn(msg: String) = warn78(msg)
             override fun info(msg: String) = Feedback.info(this@LibraryActivity, msg, bottomMarginDp = 78)
             override fun onCacheTab(): Boolean = tab == TAB_CACHE
-            override fun rebuildCachePage() = Pages.buildCache(this@LibraryActivity, pageBox)
+            override fun rebuildCachePage() = Pages.buildCache(this@LibraryActivity, tabBox(TAB_CACHE))
         })
 
         scrapes = ScrapeController(this, lifecycleScope, object : ScrapeController.Host {
@@ -1170,14 +1257,22 @@ class LibraryActivity : AppCompatActivity() {
         if (scanning) return
         scanning = true
         switchTab(TAB_SHELF)
-        showEmpty(false)
+        // ★ 2026-10-31：**屏幕上已经有内容时不弹模态框**。
+        //   启动路径现在会先铺快照（见 onCreate），此时再挡一个"正在扫描漫画…"
+        //   等于让用户盯着一份已经能看、但点不动的书架。改成只把标题栏那行字
+        //   换成「正在扫描…」，扫完自动消失。
+        //   只有"什么都没有"（首次选目录、快照丢了）时才值得用模态框占住屏幕。
+        val blocking = all.isEmpty()
+        if (blocking) showEmpty(false)
         subtitle.text = "正在扫描…"
-        val loader = Feedback.loading(this, "正在扫描漫画…")
+        val loader = if (blocking) Feedback.loading(this, "正在扫描漫画…") else null
         lifecycleScope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching { LibraryScanner.scan(this@LibraryActivity, tree) }
+                    // 扫描成功就落一份快照，供下次冷启动秒开（写盘也在 IO 线程）
+                    .onSuccess { ShelfSnapshot.save(this@LibraryActivity, it) }
             }
-            loader.dismiss()
+            loader?.dismiss()
             scanning = false
 
             val list = result.getOrNull()
@@ -1788,6 +1883,21 @@ class LibraryActivity : AppCompatActivity() {
     }
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
+    /**
+     * 调头图高度（dp）。
+     *
+     * 只在**真的变了**的时候改 LayoutParams：`updateContinueHint` 每次
+     * `refreshHeader` 都会调，无脑赋值会让 CoordinatorLayout 每帧重排。
+     */
+    private fun setHeaderHeight(dpValue: Int) {
+        val header: View = findViewById(R.id.header)
+        val lp = header.layoutParams ?: return
+        val target = dp(dpValue)
+        if (lp.height == target) return
+        lp.height = target
+        header.layoutParams = lp
+    }
+
     // ================= 重复书检测（P1-⑬） =================
 
     /**
@@ -2186,10 +2296,17 @@ class LibraryActivity : AppCompatActivity() {
             findViewById<TextView>(R.id.header_hint).text =
                 if (all.isEmpty()) "选一个漫画文件夹，或从皮皮猫导入"
                 else "点一本书开始读，这里会显示上次看到哪"
+            // ★ 2026-10-31：没有"继续阅读"时把头图**收短**。
+            //   头图本来是给整幅封面用的（250dp），但没有阅读记录时它只是
+            //   一块写着 App 名的色块 —— 在 640dp 高的机器上，它 + 标签行 + 搜索框
+            //   加起来占掉首屏七成，用户打开只看到不到一行书。
+            //   收短后首屏能多露出一行多封面；有阅读记录时仍用原来的 250dp。
+            setHeaderHeight(168)
             return
         }
         continueRow.visibility = View.VISIBLE
         placeholder.visibility = View.GONE
+        setHeaderHeight(250)
 
         findViewById<TextView>(R.id.continue_hint).text = c.title
         val page = Prefs.lastPage(this, c.key) + 1

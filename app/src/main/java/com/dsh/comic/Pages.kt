@@ -1449,7 +1449,7 @@ object Pages {
         val tags = b.kind.split(',', '，', '/', '|', ' ').filter { it.isNotBlank() }.take(3)
         if (tags.isNotEmpty()) {
             val tr = LinearLayout(a).apply { orientation = LinearLayout.HORIZONTAL }
-            for (t in tags) tr.addView(UiKit.text(a, t, 10f, ContextCompat.getColor(a, R.color.accent_deep)).apply {
+            for (t in tags) tr.addView(UiKit.text(a, t, 11f, ContextCompat.getColor(a, R.color.accent_deep)).apply {
                 setPadding(UiKit.dp(a, 5), UiKit.dp(a, 1), UiKit.dp(a, 5), UiKit.dp(a, 1))
                 // 原来是写死的 #FFE8E0（日间 accent_soft）。夜间那是一条亮粉底，
                 // 上面压 #9A908A 的灰字，几乎读不出来。
@@ -1461,14 +1461,15 @@ object Pages {
             info.addView(tr)
         }
         if (b.introduce.isNotBlank()) {
-            info.addView(UiKit.text(a, b.introduce.replace('\n', ' ').take(40), 10f, UiKit.cValue(a)).apply {
+            info.addView(UiKit.text(a, b.introduce.replace('\n', ' ').take(40), 11f, UiKit.cValue(a)).apply {
                 setPadding(0, UiKit.dp(a, 2), 0, 0)
                 maxLines = 1
                 ellipsize = android.text.TextUtils.TruncateAt.END
             })
         }
         info.addView(
-            UiKit.text(a, "热度 ${HotStats.hits(a, b.name)} · ${b.updateTime.ifBlank { s.name }}", 9f, UiKit.cValue(a))
+            // 9sp 在 360dp 屏上基本读不出来（Material 的最小正文是 11sp），原来是全 App 最小的一处
+            UiKit.text(a, "热度 ${HotStats.hits(a, b.name)} · ${b.updateTime.ifBlank { s.name }}", 11f, UiKit.cValue(a))
         )
         card.addView(info, LinearLayout.LayoutParams(
             0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f

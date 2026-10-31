@@ -618,7 +618,15 @@
             app:tint="#FF9A9A9A" />
     </LinearLayout>
 
-    <!-- ===== 底部导航：四项，仅选中项显示文字 ===== -->
+    <!-- ===== 底部导航：四项 =====
+         2026-10-31：原来**只有选中项显示文字**，未选中的三项是纯图标。
+         两个问题：
+         1. 第一次打开时用户看到三个没有标签的图标（书架/发现/缓存/设置），
+            得逐个点开才知道是什么 —— 底部导航的价值恰恰是"不用点就知道"；
+         2. 选中项的文字出现/消失会让该图标**横向跳动**，切页时四个图标一起挪，
+            看着像卡了一下。
+         四项 × 90dp（360dp 屏）装「24dp 图标 + 6dp + 2 字标签」绰绰有余，
+         所以改成常显，选中态只靠颜色（见 switchTab）。 -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="56dp"
@@ -650,7 +658,7 @@
                 android:layout_marginStart="6dp"
                 android:text="书架"
                 android:textColor="@color/text_title"
-                android:textSize="14sp" />
+                android:textSize="13sp" />
         </LinearLayout>
 
         <LinearLayout
@@ -676,8 +684,7 @@
                 android:layout_marginStart="6dp"
                 android:text="发现"
                 android:textColor="@color/text_title"
-                android:textSize="14sp"
-                android:visibility="gone" />
+                android:textSize="13sp" />
         </LinearLayout>
 
         <LinearLayout
@@ -703,8 +710,7 @@
                 android:layout_marginStart="6dp"
                 android:text="缓存"
                 android:textColor="@color/text_title"
-                android:textSize="14sp"
-                android:visibility="gone" />
+                android:textSize="13sp" />
         </LinearLayout>
 
         <LinearLayout
@@ -730,8 +736,7 @@
                 android:layout_marginStart="6dp"
                 android:text="设置"
                 android:textColor="@color/text_title"
-                android:textSize="14sp"
-                android:visibility="gone" />
+                android:textSize="13sp" />
         </LinearLayout>
     </LinearLayout>
 

@@ -4,6 +4,8 @@ import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -98,6 +100,75 @@ class PagesSmokeTest {
 
         a.switchTab(LibraryActivity.TAB_CACHE)
         drain()
+
+        controller.pause().stop().destroy()
+    }
+
+    /**
+     * 切走再切回发现页，必须**复用同一个容器**。
+     *
+     * 这条守的是 2026-10-31 的一个真问题：四个页签原来共用一个 `pageBox`，
+     * 每次 `switchTab` 都 `removeAllViews()` 重建，而 `buildDiscover` 会
+     * `loadRecommended`（最多 16 个源、并发 4）—— 用户来回切几次页签，
+     * 就白打几十个源站请求，还要先闪一句「正在从书源加载推荐…」。
+     *
+     * 判据用「同一个实例」而不是「内容一样」：内容一样可能是重建后恰好相同，
+     * 只有实例相同才能证明**没有重建**。
+     */
+    @Test
+    fun discoverPageIsReusedAcrossTabSwitches() {
+        val controller = Robolectric.buildActivity(LibraryActivity::class.java).setup()
+        val a = controller.get()
+        drain()
+
+        a.switchTab(LibraryActivity.TAB_DISCOVER)
+        drain()
+        val first = a.tabBoxForTest(LibraryActivity.TAB_DISCOVER)
+        assertTrue("发现页首次进入必须有内容", first.childCount > 0)
+
+        a.switchTab(LibraryActivity.TAB_SHELF)
+        drain()
+        a.switchTab(LibraryActivity.TAB_DISCOVER)
+        drain()
+
+        val again = a.tabBoxForTest(LibraryActivity.TAB_DISCOVER)
+        assertSame("切回来必须复用同一个容器，否则等于重新联网拉推荐", first, again)
+        assertTrue("复用之后内容还得在", again.childCount > 0)
+
+        controller.pause().stop().destroy()
+    }
+
+    /**
+     * 底部导航四项的文字**常显**。
+     *
+     * 原来是「仅选中项显示文字」，未选中的三项是纯图标 —— 第一次打开得逐个点开
+     * 才知道是什么；而且文字显隐会让图标横向跳动。现在改成常显、只靠颜色区分选中态，
+     * 这条挡的是"有人图省事又把 visibility 改成 gone"。
+     */
+    @Test
+    fun bottomNavLabelsAreAlwaysVisible() {
+        val controller = Robolectric.buildActivity(LibraryActivity::class.java).setup()
+        val a = controller.get()
+        drain()
+
+        val ids = listOf(
+            R.id.nav_shelf_text, R.id.nav_discover_text,
+            R.id.nav_cache_text, R.id.nav_settings_text,
+        )
+        for (id in ids) {
+            assertEquals(
+                "未选中页签的标签也必须显示（否则用户只能靠猜图标）",
+                android.view.View.VISIBLE,
+                a.findViewById<android.view.View>(id).visibility,
+            )
+        }
+
+        // 切到设置页，其余三项的标签同样不该消失
+        a.switchTab(LibraryActivity.TAB_SETTINGS)
+        drain()
+        for (id in ids) {
+            assertEquals(android.view.View.VISIBLE, a.findViewById<android.view.View>(id).visibility)
+        }
 
         controller.pause().stop().destroy()
     }
