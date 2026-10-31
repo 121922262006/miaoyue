@@ -2590,6 +2590,10 @@ class ReaderActivity : AppCompatActivity() {
             }
             items += "书签列表（${bookmarks.size}）" to { showPageBookmarks(key, total) }
             items += "保存这一页" to { saveCurrentPage() }
+            // AI 上色预览（2026-10-31）：AI 上色挂在「离线预增强」上、约束是充电，
+            // 切完选项不插电什么都不会发生 —— 用户无从判断它能不能用。这里给个
+            // 4~5 秒就能看到答案的入口，顺带把"为什么跳过"说清楚。
+            items += "AI 上色预览（这一页）" to { previewColorize() }
             items += "跳到第 N 页（共 $total 页）" to { askJumpToPage(total) }
             // 章节目录已是底栏一级按钮（多章书），长按菜单不再重复挂入口
             items += "检查重复页" to { checkDuplicatePages() }
@@ -2616,6 +2620,148 @@ class ReaderActivity : AppCompatActivity() {
                 .show()
             UiKit.padBottom(menu.listView, this@ReaderActivity)
         }
+    }
+
+    // ================= AI 上色预览（2026-10-31） =================
+
+    /**
+     * 长按菜单「AI 上色预览（这一页）」：当场跑一页，把结果贴给用户看。
+     *
+     * ## 为什么需要这个入口
+     * AI 上色挂在「离线预增强」管线上，而那条管线的约束是**充电**
+     * （`OfflineEnhanceWorker` 里 `setRequiresCharging(true)`）。切完
+     * 「预增强方式 → AI 上色」如果不插电，**什么都不会发生，也没有任何进度提示** ——
+     * 用户只能理解成"这个功能是坏的"。这个入口 4~5 秒给答案。
+     *
+     * ## 行为
+     * - 取**当前页的高清图**（[PageLoader.getForOcr]，与 OCR 同口径；比阅读缓存那版清楚）
+     * - 后台跑 [ColorizeBackend.enhance]，期间显示**可取消**的进度框
+     * - 成功弹结果 + 耗时；失败说清楚原因（彩页 / 空白 / 模型加载失败 / 推理失败）
+     * - **不落盘**：纯预览。满意了再去设置里开离线预增强
+     * - 传 `bookKey`：与正式上色走同一套跨页调色板，否则预览颜色和最终结果对不上
+     *
+     * ## 为什么用 `getForOcr` 而不是 `get`
+     * `get` 返回的是 `LruCache` 里的图，**回收它会让翻页崩**；`getForOcr` 每次新建、
+     * 所有权归调用方，用完自己 recycle。上色是"整页处理"，用高清版才看得出效果。
+     */
+    private fun previewColorize() {
+        // 跨章时 loader 要取当前章的那一个（与整章翻译同一口径，见 :1172）
+        val l = chapterLoaders[currentChapter] ?: loader
+        if (l == null) {
+            Feedback.info(this, "还没打开页面", 26)
+            return
+        }
+        val page = current
+        val bk = bookKeyOf()
+        val ctx = applicationContext
+        // 上色后端不看档位，但 EnhanceRequest 要一个合法值：关档时按「增强」给
+        val level = Prefs.superResLevel(this).let {
+            if (it == SuperRes.LEVEL_OFF) SuperRes.LEVEL_ENHANCE else it
+        }
+
+        var job: Job? = null
+        val progress = androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("AI 上色预览")
+            .setMessage(
+                "正在上色第 ${page + 1} 页…\n\n" +
+                    "首次使用要先部署 61 MB 模型，可能要十几秒；之后每页约 4~5 秒。"
+            )
+            .setNegativeButton("取消") { _, _ -> job?.cancel() }
+            .setOnCancelListener { job?.cancel() }
+            .create()
+        progress.show()
+
+        job = lifecycleScope.launch {
+            val t0 = System.currentTimeMillis()
+            var out: EnhanceOutput? = null
+            try {
+                out = withContext(Dispatchers.IO) {
+                    val src = runCatching { l.getForOcr(page) }.getOrNull()
+                        ?: return@withContext null
+                    try {
+                        ColorizeBackend.enhance(
+                            ctx, src,
+                            EnhanceRequest(
+                                level = level,
+                                gain = 1f,
+                                maxPixels = SuperResRenderer.maxPixels(),
+                                visible = null,
+                                bookKey = bk,
+                            )
+                        )
+                    } finally {
+                        // getForOcr 的所有权归调用方：不回收就是每次预览漏一张 2000 长边的图
+                        if (!src.isRecycled) src.recycle()
+                    }
+                }
+            } catch (c: CancellationException) {
+                // 用户点了取消：finally 里收掉进度框，这里不再弹任何东西
+                throw c
+            } finally {
+                runCatching { if (progress.isShowing) progress.dismiss() }
+            }
+            val ms = System.currentTimeMillis() - t0
+            if (isFinishing || isDestroyed) {
+                out?.bitmap?.recycle()
+                return@launch
+            }
+            if (out == null) {
+                showColorizeSkip(
+                    ColorizeBackend.lastSkipReason ?: "上色没有产出（原因未知，看日志 Colorize）"
+                )
+            } else {
+                showColorizeResult(out.bitmap, ms)
+            }
+        }
+    }
+
+    /** 预览成功：把上色后的整页贴出来，标题带耗时。 */
+    private fun showColorizeResult(bmp: Bitmap, ms: Long) {
+        val dm = resources.displayMetrics
+        // 限高：全尺寸页直接塞进对话框会把按钮顶出屏幕
+        val maxH = (dm.heightPixels * 0.70f).toInt()
+        val iv = android.widget.ImageView(this).apply {
+            setImageBitmap(bmp)
+            scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+            setBackgroundColor(0xFF000000.toInt())   // 黑底，才看得出页的边界
+        }
+        val wrap = android.widget.FrameLayout(this).apply {
+            setPadding(
+                UiKit.dp(this@ReaderActivity, 6), UiKit.dp(this@ReaderActivity, 6),
+                UiKit.dp(this@ReaderActivity, 6), 0,
+            )
+            addView(
+                iv,
+                android.widget.FrameLayout.LayoutParams(
+                    android.widget.FrameLayout.LayoutParams.MATCH_PARENT, maxH
+                )
+            )
+        }
+        val d = androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("AI 上色 · %.1f 秒".format(ms / 1000f))
+            .setMessage(
+                "满意的话：设置 → 离线预增强 → 预增强方式 → AI 上色，插电后会整本处理。\n" +
+                    "预览不落盘；正式上色会做全书色彩统一，颜色可能略有差异。"
+            )
+            .setView(wrap)
+            .setPositiveButton("知道了", null)
+            .create()
+        // 全尺寸 ARGB ≈ 8 MB，关掉就还，别等 GC
+        d.setOnDismissListener { runCatching { if (!bmp.isRecycled) bmp.recycle() } }
+        d.show()
+    }
+
+    /** 预览没出结果：说清楚是"正常跳过"还是"真坏了" —— 这两种必须能分开。 */
+    private fun showColorizeSkip(reason: String) {
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("这一页没有上色")
+            .setMessage(
+                "$reason\n\n" +
+                    "AI 上色只处理黑白页：已经是彩色的页、几乎空白的页会被跳过 —— " +
+                    "模型会在彩色页上二次上色（实测会把条漫显著改色），所以彩页必须跳过。"
+            )
+            .setPositiveButton("知道了", null)
+            .show()
     }
 
     /** 当前书的页级书签列表：点条目跳转，清空操作有二次确认。 */

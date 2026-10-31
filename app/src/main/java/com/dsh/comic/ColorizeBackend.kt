@@ -109,6 +109,31 @@ object ColorizeBackend : EnhanceBackend {
     @Volatile
     private var loadFailed = false
 
+    /**
+     * 上一次 [enhance] 为什么没出结果；null = 上一次是成功的。
+     *
+     * ## 为什么需要它
+     * [EnhanceBackend.enhance] 的契约是"返回 null = 这次没算成，调用方跳过这一页"，
+     * 对离线任务足够了 —— 它只要跳过。但 **当场预览**必须区分原因：
+     * 「这页已经是彩色的」和「模型加载失败」是两件事，前者是正常跳过、后者是真坏了。
+     * 不给原因的话，用户点了没反应，只能理解为"功能不能用"。
+     *
+     * ## 局限（已知且接受）
+     * 这是 object 上的单值，多个 Worker 并发跑不同书时会互相覆盖。
+     * 但离线任务只在充电时跑，预览时几乎不可能撞上；即使撞上，错的也只是提示文案，
+     * 不影响任何实际结果。
+     */
+    @Volatile
+    var lastSkipReason: String? = null
+        private set
+
+    /** 记下跳过原因并返回 null —— 统一出口，免得某个分支忘了赋值。 */
+    private fun skip(reason: String): EnhanceOutput? {
+        lastSkipReason = reason
+        android.util.Log.i("Colorize", "跳过：$reason")
+        return null
+    }
+
     /** ORT 会话（进程内复用；初始化几百毫秒，不能每页重建）。 */
     @Synchronized
     private fun session(ctx: Context): OrtSession? {
@@ -236,7 +261,11 @@ object ColorizeBackend : EnhanceBackend {
     private const val MAX_SOURCE_PIXELS = 8_000_000L
 
     override fun enhance(ctx: Context, src: Bitmap, req: EnhanceRequest): EnhanceOutput? {
-        val sess = session(ctx) ?: return null
+        lastSkipReason = null
+        val sess = session(ctx) ?: return skip(
+            if (loadFailed) "模型加载失败（ORT 建会话失败，看日志 Colorize）"
+            else "模型不可用（assets 里没找到上色模型）"
+        )
 
         // ① 已经是彩色的页：跳过（见类注释结论 2）
         val ch0 = chromaOf(src)
@@ -257,8 +286,7 @@ object ColorizeBackend : EnhanceBackend {
             if (thumb !== src) thumb.recycle()
         }
         if (ch0 > COLORED_CHROMA) {
-            android.util.Log.i("Colorize", "跳过：已有彩度 $ch0 > $COLORED_CHROMA")
-            return null
+            return skip("这页已经是彩色的（彩度 %.0f，阈值 %.0f），不需要上色".format(ch0, COLORED_CHROMA))
         }
 
         // ② 先找"有内容"的矩形：阅读端给的是"适配屏幕后的位图"，实测四周留白会把
@@ -295,8 +323,7 @@ object ColorizeBackend : EnhanceBackend {
         //   跑一次推理要几秒而结果仍然是"没东西可上色"，纯属浪费电。
         val std = contrastOf(grayF)
         if (std < MIN_CONTENT_STD) {
-            android.util.Log.i("Colorize", "跳过：近乎空白 std=$std")
-            return null
+            return skip("这页几乎是空白的（对比度 %.3f），没有可上色的内容".format(std))
         }
 
         // ③ 组装 [1,5,H,W]（NCHW）；无提示 → ch1..ch4 保持 0
@@ -318,8 +345,7 @@ object ColorizeBackend : EnhanceBackend {
                 }
             }
         } catch (t: Throwable) {
-            android.util.Log.w("Colorize", "推理失败：${t.message}")
-            return null
+            return skip("推理失败：${t.message ?: t.javaClass.simpleName}")
         }
         // 计时：性能是这个功能能不能用的前提，必须能量化（本机 512 长边 ≈ 4 s/页）
         android.util.Log.i("Colorize", "推理 ${tw}x${th} 用时 ${System.currentTimeMillis() - t0} ms")
@@ -328,7 +354,7 @@ object ColorizeBackend : EnhanceBackend {
         // ④ [1,3,H,W] → Bitmap
         val colored = buildBitmap(chw, tw, th)
         // ⑤ 缩回内容区尺寸，再**贴回原页原位**（与 Python 端 `im.resize(gray_img.size, LANCZOS)` 同口径）
-        val full = composeBack(src, colored, trim) ?: return null
+        val full = composeBack(src, colored, trim) ?: return skip("贴回原页失败（内存不足）")
 
         // ⑥ 跨页色彩一致性：把本页颜色吸附到「这本书」的调色板。
         //    模型是逐页独立推理的，没有跨页记忆 —— 同一角色在第 3 页和第 12 页

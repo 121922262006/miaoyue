@@ -2,6 +2,7 @@ package com.dsh.comic
 
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
@@ -166,5 +167,27 @@ class ReaderDialogsSmokeTest {
             ),
         )
         call(launch(), "showDuplicateReport", groups)
+    }
+
+    // ------------------------------------------------------------------
+    //  AI 上色预览（2026-10-31）
+    //
+    //  只测"两个出口的对话框能建出来" —— 真正的推理在 JVM 上跑不了
+    //  （ORT 是 Android ABI 的 native 库，`System.loadLibrary` 在测试 JVM 上必然失败），
+    //  那部分只能真机验证。但"点了没反应"最常见的形态恰恰是**对话框构建时崩**
+    //  （布局参数 / 位图 / 主题色），这两条守住它。
+    // ------------------------------------------------------------------
+
+    /** 跳过分支：彩页 / 空白页 / 模型加载失败都要能弹出来说明原因。 */
+    @Test
+    fun colorizeSkipDialogBuilds() {
+        call(launch(), "showColorizeSkip", "这页已经是彩色的（彩度 38，阈值 30），不需要上色")
+    }
+
+    /** 成功分支：标题带耗时、视图固定高度（不限高会把按钮顶出屏幕）。 */
+    @Test
+    fun colorizeResultDialogBuilds() {
+        val bmp = Bitmap.createBitmap(64, 96, Bitmap.Config.ARGB_8888)
+        call(launch(), "showColorizeResult", bmp, 4300L)
     }
 }
