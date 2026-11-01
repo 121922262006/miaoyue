@@ -14,6 +14,7 @@ import com.dsh.comic.color.PaletteStore
 import java.io.File
 import java.nio.FloatBuffer
 import java.util.Collections
+import kotlin.math.roundToInt
 
 /**
  * 「AI 上色」增强后端 —— 把黑白漫画页上色。
@@ -129,6 +130,38 @@ object ColorizeBackend : EnhanceBackend {
      * 而白页/纯色页接近 0 —— 阈值留得很宽，误杀风险低，省下的是实打实的推理时间。
      */
     private const val MIN_CONTENT_STD = 0.03f
+
+    /**
+     * 暗部抑制的上下界（亮度 0~1 口径）。见 [composeKeepLuma] 的注释。
+     *
+     * `k = smoothstep(0.06, 0.35, Y/255)`：
+     *  - `Y < 15`（0.06×255）→ k=0，**完全不加色度**，黑线保持纯黑；
+     *  - `Y > 89`（0.35×255）→ k=1，全额加色，中间调与亮部的颜色一点不少。
+     *
+     * 为什么必须有这一段：YCbCr 重组里 `R = Y + 1.402·Cr`，Y 再小色度也照加，
+     * 双线性放大渗到黑线上的色度会把线染成暗红/发紫。实测（8 张真黑白页，
+     * "Y<70 的像素上的平均彩度"）：只保亮度是 9.7~13.9，加了抑制是 2.4~5.4。
+     *
+     * 两个数都是**看着调的**，不是算出来的 —— 但它们的作用是二值式的
+     * （黑线要么干净要么不干净），对取值不敏感：0.06/0.35 与 0.10/0.45
+     * 在 8 张页上肉眼无差别（黑线彩度 3.7 vs 1.6）。
+     */
+    private const val GUARD_LO = 0.06f
+    private const val GUARD_HI = 0.35f
+
+    /**
+     * 亮度 → 色度抑制系数，预计算成 256 项查表。
+     *
+     * 每页要算 100 万~200 万像素，逐像素做一次除法 + smoothstep 太浪费；
+     * 亮度本来就是 0~255 的整数，查表结果完全等价（只差 `toInt()` 的截断）。
+     */
+    private val GUARD = FloatArray(256) { i ->
+        val t = ((i / 255f - GUARD_LO) / (GUARD_HI - GUARD_LO)).coerceIn(0f, 1f)
+        t * t * (3f - 2f * t)                       // smoothstep
+    }
+
+    /** 亮度（0~255）→ 色度抑制系数（0~1）。暴露给单测：钉住两端与单调性。 */
+    internal fun chromaGuard(lum: Int): Float = GUARD[lum.coerceIn(0, 255)]
 
     @Volatile
     private var session: OrtSession? = null
@@ -436,27 +469,144 @@ object ColorizeBackend : EnhanceBackend {
      *
      * 为什么要单独一步：上色是在「裁掉白边后的小图」上做的，直接 `createScaledBitmap`
      * 拉回 `src` 尺寸会把内容按整页的宽高比拉伸（两者比例不同）→ 线条与色块错位。
-     * 正确做法是缩放到**内容区**尺寸、画到内容区的位置上，四周填白
-     * （被裁掉的本来就是白边，填透明会让阅读端露出背景色）。
+     * 正确做法是把色度铺到**内容区**、其余位置保留原图像素。
+     *
+     * ★ 2026-11-01：从"整张缩放"改成 [composeKeepLuma]（亮度取原图、色度取模型）。
+     *   原来的写法会把 512 的推理结果整张放大，线稿跟着糊 —— 这是用户反馈
+     *   "上色质量有些差"的主因，不是模型本身的问题。详见 [composeKeepLuma] 的注释。
      */
     fun composeBack(src: Bitmap, colored: Bitmap, trim: Rect?): Bitmap? {
-        if (trim == null) {
-            if (colored.width == src.width && colored.height == src.height) return colored
-            val scaled = Bitmap.createScaledBitmap(colored, src.width, src.height, true)
-            if (scaled !== colored) colored.recycle()
-            return scaled
-        }
-        val out = runCatching {
-            Bitmap.createBitmap(src.width, src.height, Bitmap.Config.ARGB_8888).also { bmp ->
-                val c = Canvas(bmp)
-                c.drawColor(0xFFFFFFFF.toInt())
-                c.drawBitmap(colored, null, trim, null)   // dst=trim → 自动缩放
-            }
-        }.getOrNull()
+        val rect = trim ?: Rect(0, 0, src.width, src.height)
+        val out = runCatching { composeKeepLuma(src, colored, rect) }.getOrNull()
         colored.recycle()
         if (out == null) android.util.Log.w("Colorize", "贴回失败（画布分配不出来），跳过这页")
         return out
     }
+
+    /**
+     * 贴回：**亮度取原图、色度取模型**（YCbCr 重组），而不是把上色小图整张放大。
+     *
+     * ## 为什么必须这样（2026-11-01，用户反馈"上色质量有些差"）
+     *
+     * 原来是 `drawBitmap(colored, null, rect, null)` —— 把 512 长边的上色结果
+     * **整张双线性放大**到全页。线稿是黑线（高频），一放大就糊成灰边、字发虚、
+     * 色块溢到白纸上。
+     *
+     * 原理：上色模型真正提供的是"这块该是什么颜色"（低频信息），而线稿的明暗
+     * （高频信息）**原图里本来就有**，且比 512 的推理结果精确得多。
+     * 把两者拆开再拼回去，等于免费拿回全分辨率 —— 不需要提高推理分辨率
+     * （那要 4 倍时间），也不需要额外一次推理。
+     *
+     * ## 只保亮度还不够：黑线会被染色（必须有暗部抑制）
+     *
+     * 重组公式里 `R = Y + 1.402·Cr`，**Y 很小时色度照样加**。模型在 512 上算出来的
+     * 色度经过双线性放大，会从旁边的色块渗到黑线上 —— 黑线（Y≈20）配上 Cr=+40
+     * 就成了暗红。PC 上量了 8 张真黑白页（`tools/colorize_compose_eval.py`，
+     * cap=512，指标是"Y<70 的像素上的平均彩度"，越小越干净）：
+     *
+     * | 页 | A 整张缩放（旧） | B 只保亮度 | C 保亮度 + 暗部抑制 |
+     * |---|---|---|---|
+     * | hr_03 | 14.9 | 13.7 | **3.7** |
+     * | hr_04 | 11.9 | 10.5 | **2.4** |
+     * | hr_05 | 12.0 | 10.8 | **2.6** |
+     * | hr_07 | 10.9 | 9.7 | **2.4** |
+     * | hr_08 | 14.6 | 13.9 | **5.4** |
+     *
+     * 所以光有 B 会把"线糊"换成"线发紫"（肉眼看很明显，白底黑线上的紫边）。
+     * C 的 `k = smoothstep(GUARD_LO, GUARD_HI, Y/255)` 让 Y<15 的像素**完全不加色度**，
+     * Y>89 的像素全额加 —— 黑线恢复纯黑，中间调与亮部的颜色一点不少。
+     *
+     * 代价：整体彩度比 A 低 ~20%（21.0→16.9 / 26.8→22.9）。A 的彩度是**虚高**的
+     * （颜色糊满了整页、连黑线都染），C 的颜色只在它该在的地方。这个降幅是接受的，
+     * 没有再加"饱和增益"补偿：模型本身的色度已经够，增益会带来过饱和风险。
+     * 想试就在 `tools/colorize_guard_eval.py` 里改 `gain`（实测 gain=1.2 能把彩度
+     * 拉回 A 的水平且看着仍自然，但那是审美判断，没有证据支持，不进包）。
+     *
+     * ## 已知副作用（不是这里引入的债）
+     * 保亮度等于**丢弃源图的色度**。黑白页无所谓，但**彩页漏过彩度闸**时
+     * （见 [COLORED_CHROMA] 那段：粉彩画风的彩页最低只量到 16，与黑白页噪声带重叠），
+     * 原有颜色会被模型的色度整个替换，而且因为亮度还是浅的，看起来比旧做法更"艳"。
+     * 这是彩度判据的债，等换判据（书级抽样）时一起解决。
+     *
+     * 不变量（`ColorizeComposeTest` 钉着）：
+     *  1. **色度全中性时，输出必须与原图逐像素一致** —— YCbCr 往返不能带任何色偏/亮度偏移
+     *     （踩过：`toInt()` 截断会让 128 灰变 127，整页悄悄变暗一级）；
+     *  2. `rect` 外的像素原样保留（被裁掉的是白边，不能被"白底 + 色度"染成彩色）。
+     *
+     * @param rect 内容区（`trim` 为 null 时就是整页）
+     */
+    private fun composeKeepLuma(src: Bitmap, colored: Bitmap, rect: Rect): Bitmap {
+        val w = src.width
+        val h = src.height
+
+        // ① 上色小图 → 纯色度图：R 存 Cb、G 存 Cr（都带 +128 偏移），B 不用。
+        //   ★ alpha 必须全 255：Canvas 内部按**预乘 alpha** 过滤，半透明会把色度乘暗。
+        //   ★ 用 roundToInt 而不是 toInt：截断对负值朝 0 取整，会给 Cb/Cr 引入 0.5 的偏置。
+        val cw = colored.width
+        val chh = colored.height
+        val chroma = Bitmap.createBitmap(cw, chh, Bitmap.Config.ARGB_8888)
+        val cRow = IntArray(cw)
+        for (y in 0 until chh) {
+            colored.getPixels(cRow, 0, cw, 0, y, cw, 1)
+            for (x in 0 until cw) {
+                val c = cRow[x]
+                val r = (c shr 16) and 0xFF
+                val g = (c shr 8) and 0xFF
+                val b = c and 0xFF
+                val cb = (-0.168736f * r - 0.331264f * g + 0.5f * b + 128f)
+                    .roundToInt().coerceIn(0, 255)
+                val cr = (0.5f * r - 0.418688f * g - 0.081312f * b + 128f)
+                    .roundToInt().coerceIn(0, 255)
+                cRow[x] = (0xFF shl 24) or (cb shl 16) or (cr shl 8)
+            }
+            chroma.setPixels(cRow, 0, cw, 0, y, cw, 1)
+        }
+
+        // ② 色度双线性放大到内容区。**只放大色度** —— 这正是"线不糊"的全部来源。
+        //   不铺底色：下面逐行会把每个像素都覆盖掉（矩形外的行搬原图、矩形内逐像素重组），
+        //   所以这里画成什么样都无所谓，只需要 rect 那一块的色度是对的。
+        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        Canvas(out).drawBitmap(chroma, null, rect, Paint(Paint.FILTER_BITMAP_FLAG))
+        chroma.recycle()
+
+        // ③ 逐行重组：亮度取 src（全分辨率），色度取放大后的 chroma
+        val sRow = IntArray(w)
+        val cRow2 = IntArray(w)
+        val oRow = IntArray(w)
+        val left = rect.left.coerceIn(0, w)
+        val right = rect.right.coerceIn(0, w)
+        val top = rect.top.coerceIn(0, h)
+        val bottom = rect.bottom.coerceIn(0, h)
+        for (y in 0 until h) {
+            src.getPixels(sRow, 0, w, 0, y, w, 1)
+            if (y < top || y >= bottom) {
+                out.setPixels(sRow, 0, w, 0, y, w, 1)
+                continue
+            }
+            out.getPixels(cRow2, 0, w, 0, y, w, 1)
+            for (x in 0 until w) {
+                val s = sRow[x]
+                if (x < left || x >= right) { oRow[x] = s; continue }
+                val sr = (s shr 16) and 0xFF
+                val sg = (s shr 8) and 0xFF
+                val sb = s and 0xFF
+                val lum = 0.299f * sr + 0.587f * sg + 0.114f * sb
+                val c = cRow2[x]
+                val k = chromaGuard(lum.toInt())
+                val cb = (((c shr 16) and 0xFF) - 128) * k
+                val cr = (((c shr 8) and 0xFF) - 128) * k
+                val r = to255(lum + 1.402f * cr)
+                val g = to255(lum - 0.344136f * cb - 0.714136f * cr)
+                val b = to255(lum + 1.772f * cb)
+                oRow[x] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+            }
+            out.setPixels(oRow, 0, w, 0, y, w, 1)
+        }
+        return out
+    }
+
+    /** 四舍五入到 0..255（**不能**用 `toInt()`：截断会让灰 128 变成 127）。 */
+    private fun to255(v: Float): Int = (v + 0.5f).toInt().coerceIn(0, 255)
 
     /**
      * 把一页的颜色吸附到本书调色板。

@@ -10,7 +10,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -141,6 +140,12 @@ class ColorizeGeometryTest {
      *    **(5,5) 也会是红的** —— 白边被拉伸的内容填掉了，而且内容被拉伸变形。
      *
      * 所以断言"角落必须是白的"就能钉死这个错位。
+     *
+     * ★ 2026-11-01：贴回改成 [ColorizeBackend.composeKeepLuma]（保亮度）后，
+     *   内容区中心不再是**纯**红 —— 红色只提供色度，亮度取原图那个灰 (0x80)。
+     *   所以中心是"亮红"≈(255,52,52) 而不是 (255,0,0)。断言改成"红得明确"，
+     *   而不是钉死某个 RGB 值：这里要守的是**位置**，颜色精确值由
+     *   `ColorizeComposeTest` 那组用例守。
      */
     @Test
     fun composeBackPutsColorInsideContentRectOnly() {
@@ -154,7 +159,12 @@ class ColorizeGeometryTest {
 
         assertEquals("输出必须还是原页尺寸", 200, out.width)
         assertEquals(300, out.height)
-        assertEquals("内容区中心该是上色结果", red, out.getPixel(100, 150))
+        val center = out.getPixel(100, 150)
+        val cr = (center shr 16) and 0xFF
+        val cg = (center shr 8) and 0xFF
+        val cb = center and 0xFF
+        assertTrue("内容区中心该是上色结果（红），实际 R=$cr G=$cg B=$cb", cr > 240)
+        assertTrue("内容区中心该是上色结果（红），实际 R=$cr G=$cg B=$cb", cg < 90 && cb < 90)
         assertEquals("左上白边必须还是白的（错位的判据）", white, out.getPixel(5, 5))
         assertEquals("左下白边必须还是白的", white, out.getPixel(5, 295))
         assertEquals("右上白边必须还是白的", white, out.getPixel(195, 5))
@@ -180,24 +190,39 @@ class ColorizeGeometryTest {
 
     @Test
     fun composeBackWithoutTrimScalesToWholePage() {
+        // 灰底整页（不裁）：上色结果是蓝的，那么整页都该偏蓝
         val src = Bitmap.createBitmap(200, 300, Bitmap.Config.ARGB_8888)
-        Canvas(src).drawColor(white)
+        Canvas(src).drawColor(gray)
         val colored = Bitmap.createBitmap(100, 150, Bitmap.Config.ARGB_8888)
         Canvas(colored).drawColor(blue)
 
         val out = ColorizeBackend.composeBack(src, colored, null)!!
         assertEquals(200, out.width)
         assertEquals(300, out.height)
-        assertEquals("整页都是内容时角落也该是上色结果", blue, out.getPixel(1, 1))
+        val corner = out.getPixel(1, 1)
+        val r = (corner shr 16) and 0xFF
+        val g = (corner shr 8) and 0xFF
+        val b = corner and 0xFF
+        assertTrue("整页都是内容时角落也该是上色结果（蓝），实际 R=$r G=$g B=$b",
+            b > 200 && b - r > 60 && b - g > 60)
     }
 
+    /**
+     * ★ 2026-11-01：贴回改成保亮度后，`composeBack` **不再**有"尺寸已相同就原样返回"
+     * 这条捷径 —— 它必须逐像素重组（亮度取原图），所以永远返回新位图。
+     * 这条用例守的是所有权：`colored` 被接管并回收，返回的**不是**同一张。
+     */
     @Test
-    fun composeBackReturnsColoredAsIsWhenSizeAlreadyMatches() {
+    fun composeBackAlwaysReturnsFreshBitmapAndRecyclesColored() {
         val src = Bitmap.createBitmap(100, 150, Bitmap.Config.ARGB_8888)
+        Canvas(src).drawColor(gray)
         val colored = Bitmap.createBitmap(100, 150, Bitmap.Config.ARGB_8888)
         Canvas(colored).drawColor(red)
-        val out = ColorizeBackend.composeBack(src, colored, null)
-        assertSame("尺寸已相同就不该再缩一遍（省一次分配）", colored, out)
+        val out = ColorizeBackend.composeBack(src, colored, null)!!
+        assertTrue("不能把 colored 自己当结果返回（它会被回收）", out !== colored)
+        assertTrue("colored 必须被回收", colored.isRecycled)
+        assertEquals(100, out.width)
+        assertEquals(150, out.height)
     }
 
     // ------------------------------------------------------------------
