@@ -2808,6 +2808,8 @@ class ReaderActivity : AppCompatActivity() {
         job = lifecycleScope.launch {
             val t0 = System.currentTimeMillis()
             var out: EnhanceOutput? = null
+            // 在 IO 线程里**紧接着**读，避免别的线程（并发的离线任务）把它改掉
+            var unsure = false
             try {
                 out = withContext(Dispatchers.IO) {
                     val src = runCatching { l.getForOcr(page) }.getOrNull()
@@ -2821,8 +2823,12 @@ class ReaderActivity : AppCompatActivity() {
                                 maxPixels = SuperResRenderer.maxPixels(),
                                 visible = null,
                                 bookKey = bk,
+                                // ★ 用户在阅读器里**专门为这一页**点的预览：彩度落在
+                                //   模糊区（见 ColorizeBackend.GATE_MONO）时照样上色，
+                                //   而不是像批量预增强那样保守跳过。
+                                userAsked = true,
                             )
-                        )
+                        ).also { unsure = ColorizeBackend.lastChromaUnsure }
                     } finally {
                         // getForOcr 的所有权归调用方：不回收就是每次预览漏一张 2000 长边的图
                         if (!src.isRecycled) src.recycle()
@@ -2844,13 +2850,19 @@ class ReaderActivity : AppCompatActivity() {
                     ColorizeBackend.lastSkipReason ?: "上色没有产出（原因未知，看日志 Colorize）"
                 )
             } else {
-                showColorizeResult(out.bitmap, ms)
+                showColorizeResult(out.bitmap, ms, unsure)
             }
         }
     }
 
-    /** 预览成功：把上色后的整页贴出来，标题带耗时。 */
-    private fun showColorizeResult(bmp: Bitmap, ms: Long) {
+    /**
+     * 预览成功：把上色后的整页贴出来，标题带耗时。
+     *
+     * @param unsure 这页的彩度落在模糊区（可能是淡彩页，也可能是黑白页夹着彩色小字）。
+     *   此时照样上色了，但必须**说一句** —— 否则用户会以为原页本来就是黑的，
+     *   而实际可能是模型把一页淡彩重画了一遍。
+     */
+    private fun showColorizeResult(bmp: Bitmap, ms: Long, unsure: Boolean) {
         val dm = resources.displayMetrics
         // 限高：全尺寸页直接塞进对话框会把按钮顶出屏幕
         val maxH = (dm.heightPixels * 0.70f).toInt()
@@ -2874,7 +2886,11 @@ class ReaderActivity : AppCompatActivity() {
         val d = androidx.appcompat.app.AlertDialog.Builder(this)
             .setTitle("AI 上色 · %.1f 秒".format(ms / 1000f))
             .setMessage(
-                "满意的话：设置 → 离线预增强 → 预增强方式 → AI 上色，插电后会整本处理。\n" +
+                (if (unsure) {
+                    "⚠ 这页可能本来就有少量颜色（彩度落在模糊区间）。你是主动点的预览，" +
+                        "所以照做了 —— 如果它原本是淡彩页，这里的颜色是被模型重画的。\n\n"
+                } else "") +
+                    "满意的话：设置 → 离线预增强 → 预增强方式 → AI 上色，插电后会整本处理。\n" +
                     "预览不落盘；正式上色会做全书色彩统一，颜色可能略有差异。"
             )
             .setView(wrap)

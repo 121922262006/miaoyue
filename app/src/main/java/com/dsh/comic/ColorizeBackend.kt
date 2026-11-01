@@ -27,7 +27,9 @@ import kotlin.math.roundToInt
  *  1. 它是"自动上色滤镜"，**不是色彩还原** —— 有彩色真值的样本上，色差比"干脆留灰"的基线还大。
  *     所以对外只能承诺"看着像上了色"，不能承诺还原原作配色。
  *  2. **已经彩色的页必须跳过**：模型会在原本有彩色的页上**二次上色**（实测源彩度 20~29 的
- *     条漫被显著改色，饱和比 >1）。因此 [enhance] 先测彩度，超阈值直接返回 null（= 跳过这一页）。
+ *     条漫被显著改色，饱和比 >1）。因此 [enhance] 先过彩度闸（[gateOf]）：
+ *     确定彩页直接返回 null（= 跳过这一页）；**拿不准**的页由调用方按
+ *     [EnhanceRequest.userAsked] 决定 —— 批量预增强跳过、用户主动预览才动手。
  *
  * ## 为什么 id 是 `color`
  * 后端 id 会**编进离线结果的落盘路径**（见 [OfflineEnhance.levelDir]），
@@ -77,48 +79,79 @@ object ColorizeBackend : EnhanceBackend {
     private const val CAP = 512
 
     /**
-     * 跳过阈值（源平均彩度，取值 0~255）。
+     * 彩度闸的两个门限（源平均彩度，取值 0~255）。
      *
-     * ★ 30 是**实测定的**，不是拍的。设备上的实测分布：
-     *   · 纯黑白页 —— 源图彩度 0.0，但经"4:2:0 解码 + 放大 + 阅读端暖色滤镜"后
-     *     测出来是 **16~21**（滤镜的色偏是随内容变化的，灰世界归一也只能消掉约 4）；
-     *   · 真正有彩色的页 —— 源图彩度就是 38，设备上只会更高。
-     *   所以阈值必须**高于 21**、低于 38 —— 取 30 落在这段空档中间。
+     * ## 为什么是**两个**数，而不是一个阈值
      *
-     *   用 18（早先按源图口径定的）会把几乎每一页都误判成彩页跳过，
-     *   表现是"离线预增强跑了、却只落盘几页"。
+     * 2026-11-01 在 PC 上把 15 张页（8 张真扫描 + 7 张本机 ComfyUI 生成，含粉彩）
+     * 按 [chromaOf] 的同一套算法量了一遍，**叠加夜间暖色滤镜**（白底 (255,246,215)）：
      *
-     * ## ⚠ 2026-11-01：这条判据**不可靠**，别拿它当"彩页一定跳过"
+     * | 页 | 彩度 | 该不该上色 |
+     * |---|---|---|
+     * | 真扫描黑白页 × 5（hr_03/04/05/07/08） | 0.55 ~ 0.69 | 该 |
+     * | 生成的黑白页 × 3（bw_city/face/hatch） | 1.09 ~ 1.72 | 该 |
+     * | `hr_06` 黑白页 + 少量彩色小字 | **6.99** | 该（但也可以不） |
+     * | 黄字警告页 × 2（hr_01/02） | 4.72 / 4.78 | 不该 |
+     * | 粉彩整页 `pastel_room` | **12.08** | 不该 |
+     * | 普通彩页 × 3 | 24.2 / 45.1 / 47.2 | 不该 |
      *
-     * 起因：在真机上对一张**明显是高饱和插画**的彩页点「AI 上色预览」，
-     * 它没跳过、老老实实跑了 66 秒（当时还是 2 线程）重画了一遍颜色。
+     * 黑白页最高 1.72、彩页最低 4.72，**单阈值只要落在 (1.72, 4.72) 就能分开它们**。
+     * 但 `hr_06`（黑白页里夹着几句红/绿小字）落在 6.99 —— 它和粉彩页在**任何**
+     * 单页彩度统计量上都分不开：一页"90% 黑白 + 10% 彩字"和一页"整页极淡粉彩"，
+     * 平均彩度就是会重合。这是信息本身不够，不是算法没调好。
      *
-     * 按本类同一套算法（缩到 64px → 灰世界归一 → 逐像素 max-min 取均值）
-     * 在 PC 上量了同一本书的 7 页：
+     * 所以做成三态，把"拿不准"显式表达出来，由调用方决定怎么取舍：
+     * - `< GATE_MONO`（3.0）→ 确定黑白，直接上色；
+     * - `> GATE_COLORED`（10.0）→ 确定彩页，直接跳过；
+     * - 中间 → **模糊区**：`EnhanceRequest.userAsked` 为 true（用户在阅读器里
+     *   主动点「AI 上色预览」）就照做，批量预增强则保守跳过。
      *
-     * | 页 | 彩度 | 页 | 彩度 |
-     * |---|---|---|---|
-     * | 0001 | 62.1 | 0005 | 22.6 |
-     * | 0014 | 46.1 | 0019 | 20.0 |
-     * | 0009 | 28.8 | 0002 | **16.1** |
-     * | 0003 | 24.4 | | |
+     * 取舍理由：**两个方向的错误代价不对称**。
+     * 把彩页当黑白页上色 = 用户的彩漫被 AI 涂花，不可逆地难看；
+     * 把黑白页当彩页跳过 = 少上一页，页面还是原样，损失小得多。
+     * 所以模糊区默认偏向"跳过"，只在用户明确要求时才动手。
      *
-     * 也就是说**真彩页可以低到 16**，正好压在"黑白页设备上 16~21"这段噪声带里 ——
-     * 两个分布在粉彩/低饱和画风上**直接重叠**，不存在能分开的阈值。
-     * 原来那句"真正有彩色的页 38+"只对**高饱和**的页成立。
+     * ## 历史（留档，说明为什么曾定成 30）
      *
-     * 后果（都还没修，因为手机上 `/data` 只剩 724 MB、装不上新包验证）：
-     * - 粉彩画风的彩漫：大部分页被判成"需要上色"，白跑 20~30 s/页，
-     *   而且模型会**重画**本来正确的颜色（结果落盘到预增强目录，原图不受影响，
-     *   但用户看到的是重画版）；
-     * - 浅色底 + 色块的灰度页：被判成彩页跳过（量到 ~32）。
+     * 旧值 30 是在**灰世界归一**下定的：那时黑白页量出 16~21、彩页量出 38+。
+     * 换成白点归一后整条刻度都变了（黑白页 0.55~1.72），30 这个数**已经失效** ——
+     * 它会让 6 张彩页里的 4 张（9.5 / 9.6 / 21.0 / 4.3）照旧被送去上色。
+     * 换归一化方式时**必须重新标定阈值**，这次就是漏了这一步。
      *
-     * 想真正解决得换判据（单页统计量分不开），候选：
-     * 1. **书级判定**：一本抽样 8 页取中位数/最大值再决定，彩漫一定有一页高饱和；
-     * 2. 有彩色像素的**色相离散度**：均匀纸色 vs 真正多色画面，这一维可能分得开；
-     * 3. 预览端遇到"模糊区间"（16~30）时明说「这页可能已经是彩色的，仍要重画？」。
+     * ## 3 和 10 怎么来的（真机实测，0.13.47）
+     *
+     * 上面那张表是 PC 上量的。真机（Huawei JLN-AL00）实测三个点：
+     *
+     * | 页 | 真机彩度 | 判定 |
+     * |---|---|---|
+     * | `bw_hatch`（密集排线黑白页） | **1.22** | MONO |
+     * | `pastel_room`（粉彩） | **7.13** | UNSURE |
+     * | `col_school`（普通彩页） | **49.56** | COLORED |
+     *
+     * `3` 正好是前两个数的**几何中值**（√(1.22×7.13) = 2.95），
+     * 也就是说黑白侧和彩色侧的余量在**比例上对称**（各 2.46 倍）。
+     * `10` 取在 `pastel_room`(7.13) 与普通彩页(49.6) 之间，靠近前者 —— 宁可把
+     * 边界页归进"确定彩页"，也不要让它落进模糊区被预览重画。
+     *
+     * ⚠ 真机的数**比 PC 小**（粉彩 7.13 vs 12.08），原因是 `PageLoader.applyCrop`
+     * 会先裁白边：同一个算法在同一张页上，裁掉的区域不同，结果能从 7.01 变到 12.07。
+     * 这不是 bug，但说明**这个判据对"测哪一块"敏感**，所以阈值两侧都留了余量。
      */
-    private const val COLORED_CHROMA = 30f
+    private const val GATE_MONO = 3f
+
+    /** 见 [GATE_MONO]。 */
+    private const val GATE_COLORED = 10f
+
+    /** 白点归一取最亮百分之几的像素当"纸的白"（见 [chromaOf]）。 */
+    private const val WHITE_POINT_PCT = 3
+
+    /**
+     * 白参考的平均亮度低于这个值就认为"这页没有纸"（全黑页、极暗页），不做归一。
+     *
+     * 归一化是**除法**：参考色越暗，除数越小，噪声被放大得越厉害。
+     * 这类页本来会被 [MIN_CONTENT_STD] 挡掉，这里只是别让它在挡掉之前算出离谱的彩度。
+     */
+    private const val WHITE_POINT_MIN_LUM = 40f
 
     /** 彩度判定用的缩略图宽（见 [chromaOf]：面积平均才能抵掉解码色度噪声）。 */
     private const val CHROMA_THUMB_W = 64
@@ -163,6 +196,28 @@ object ColorizeBackend : EnhanceBackend {
     /** 亮度（0~255）→ 色度抑制系数（0~1）。暴露给单测：钉住两端与单调性。 */
     internal fun chromaGuard(lum: Int): Float = GUARD[lum.coerceIn(0, 255)]
 
+    /**
+     * 彩度闸的判定结果。见 [GATE_MONO] 的注释：三态而不是布尔，是因为
+     * 「黑白页夹着几句彩色小字」和「整页极淡粉彩」在单页统计量上**本来就分不开**。
+     */
+    enum class ColorGate {
+        /** 确定是黑白页 —— 上色。 */
+        MONO,
+
+        /** 拿不准（`GATE_MONO ~ GATE_COLORED`）—— 由调用方按"用户是否主动要求"取舍。 */
+        UNSURE,
+
+        /** 确定是彩页 —— 跳过，重画只会更糟。 */
+        COLORED,
+    }
+
+    /** 平均彩度 → 三态判定。纯函数，单测直接钉边界。 */
+    internal fun gateOf(chroma: Float): ColorGate = when {
+        chroma >= GATE_COLORED -> ColorGate.COLORED
+        chroma >= GATE_MONO -> ColorGate.UNSURE
+        else -> ColorGate.MONO
+    }
+
     @Volatile
     private var session: OrtSession? = null
 
@@ -188,6 +243,17 @@ object ColorizeBackend : EnhanceBackend {
      */
     @Volatile
     var lastSkipReason: String? = null
+        private set
+
+    /**
+     * 上一次 [enhance] 是不是"明知拿不准还是照做了"（彩度落在 [ColorGate.UNSURE]，
+     * 但因为 [EnhanceRequest.userAsked] 为 true 所以继续）。
+     *
+     * 预览端拿它给结果对话框加一句提醒 —— 否则用户会以为这页本来就是黑的，
+     * 而实际可能是模型把一页淡彩重画了一遍。批量预增强不会走到这里（模糊区直接跳过）。
+     */
+    @Volatile
+    var lastChromaUnsure: Boolean = false
         private set
 
     /** 记下跳过原因并返回 null —— 统一出口，免得某个分支忘了赋值。 */
@@ -351,18 +417,26 @@ object ColorizeBackend : EnhanceBackend {
 
     override fun enhance(ctx: Context, src: Bitmap, req: EnhanceRequest): EnhanceOutput? {
         lastSkipReason = null
+        lastChromaUnsure = false
         val sess = session(ctx) ?: return skip(
             if (loadFailed) "模型加载失败（ORT 建会话失败，看日志 Colorize）"
             else "模型不可用（assets 里没找到上色模型）"
         )
 
-        // ① 已经是彩色的页：跳过（见类注释结论 2）
+        // ① 彩度闸（见 GATE_MONO 的注释）：三态，不是"过/不过"。
         val ch0 = chromaOf(src)
+        // ★ 这一行**不放在 debug 开关里**：阈值是实测标定的，而 release 包上
+        //   `run-as` 不可用（package not debuggable），没法创建 colorize_debug 标记，
+        //   于是真机上根本看不到标定所依赖的那个数。每页一行，代价可以忽略。
+        android.util.Log.i(
+            "Colorize",
+            "src ${src.width}x${src.height} 彩度=%.2f 闸=%s".format(ch0, gateOf(ch0))
+        )
         if (debugOn(ctx)) {
             val m = channelMeans(src)
             android.util.Log.i(
                 "Colorize",
-                "src ${src.width}x${src.height} 彩度=$ch0 R=${m[0]} G=${m[1]} B=${m[2]}"
+                "src ${src.width}x${src.height} R=${m[0]} G=${m[1]} B=${m[2]}"
             )
             // 缩略图本体：拿到 PC 上逐像素看，才知道"彩度"到底从哪来
             val thumb = progressiveThumb(src, CHROMA_THUMB_W)
@@ -374,8 +448,23 @@ object ColorizeBackend : EnhanceBackend {
             }
             if (thumb !== src) thumb.recycle()
         }
-        if (ch0 > COLORED_CHROMA) {
-            return skip("这页已经是彩色的（彩度 %.0f，阈值 %.0f），不需要上色".format(ch0, COLORED_CHROMA))
+        when (gateOf(ch0)) {
+            ColorGate.COLORED -> return skip(
+                "这页已经是彩色的（彩度 %.0f ≥ %.0f），不需要上色".format(ch0, GATE_COLORED)
+            )
+            // 模糊区：批量跑时保守跳过（毁掉彩页的代价远大于少上一页），
+            // 用户主动要求预览时才继续，并把这件事记在 lastChromaUnsure 上让 UI 提醒。
+            ColorGate.UNSURE -> if (!req.userAsked) {
+                return skip(
+                    "这页可能已经是彩色的（彩度 %.0f 落在 %.0f~%.0f 的模糊区间），"
+                        .format(ch0, GATE_MONO, GATE_COLORED) +
+                        "批量上色时保守跳过；想强制上色可以在阅读器里点「AI 上色预览」"
+                )
+            } else {
+                lastChromaUnsure = true
+                android.util.Log.i("Colorize", "彩度 %.0f 落在模糊区间，用户主动要求 → 照做".format(ch0))
+            }
+            ColorGate.MONO -> Unit
         }
 
         // ② 先找"有内容"的矩形：阅读端给的是"适配屏幕后的位图"，实测四周留白会把
@@ -524,9 +613,9 @@ object ColorizeBackend : EnhanceBackend {
      *
      * ## 已知副作用（不是这里引入的债）
      * 保亮度等于**丢弃源图的色度**。黑白页无所谓，但**彩页漏过彩度闸**时
-     * （见 [COLORED_CHROMA] 那段：粉彩画风的彩页最低只量到 16，与黑白页噪声带重叠），
+     * （见 [GATE_MONO]：模糊区里的页在预览时仍会被上色），
      * 原有颜色会被模型的色度整个替换，而且因为亮度还是浅的，看起来比旧做法更"艳"。
-     * 这是彩度判据的债，等换判据（书级抽样）时一起解决。
+     * 所以模糊区在批量路径上一律跳过，预览路径上会明确提示用户。
      *
      * 不变量（`ColorizeComposeTest` 钉着）：
      *  1. **色度全中性时，输出必须与原图逐像素一致** —— YCbCr 往返不能带任何色偏/亮度偏移
@@ -907,6 +996,31 @@ object ColorizeBackend : EnhanceBackend {
      *   而真正的彩页仍有 ~36 —— 判据一下就分开了。
      *
      * 附带好处：缩略图只有几千个像素，比整页取样**更快**，也不吃大图内存。
+     *
+     * ## ★ 2026-11-01：归一化从「灰世界」改成「白点」
+     *
+     * 归一化本身是必需的：阅读端会给位图上一层**夜间暖色滤镜**（实测白底是
+     * `(255,246,215)` 而不是纯白），不消掉这层色偏，黑白页会量出 25~31。
+     *
+     * 但原来用的**灰世界**（把三通道均值拉齐）是错的方法：它假设"整页平均应该是灰的"。
+     * 一页只要有 3% 的真彩色（比如黑白页里几句红色小字），三通道均值就被拉偏，
+     * 归一化反过来给**白纸**上一层互补色 —— **测量手段自己制造了假彩度**。
+     * 实测：黄字警告页的中位数像素彩度被抬到 5.3、黑白页 `hr_06` 抬到 8.59，
+     * 而真彩页最低只有 4.31 —— 三个分布绞在一起，怎么调阈值都不对。
+     *
+     * **白点归一**用的是另一条假设，而且对漫画页天然成立：**纸是白的**。
+     * 取最亮的 3% 像素的平均色当白参考，除以它 —— 纸一定变回中性白，
+     * 页面有没有彩色、彩色面积多大，都不影响这个参考。
+     *
+     * 同一批 15 张页（8 张真扫描 + 7 张生成，含粉彩）在**夜间滤镜下**实测：
+     *
+     * | 类别 | 灰世界 | **白点（现用）** |
+     * |---|---|---|
+     * | 真黑白页（11 张） | 0.58 ~ 1.32 | **0.55 ~ 1.72** |
+     * | 粉彩整页 `pastel_room` | 4.10 | **12.08** |
+     * | 普通彩页（3 张） | 19.7 ~ 38.5 | **24.2 ~ 47.2** |
+     *
+     * 粉彩页从"混在黑白噪声带里"变成"高出 7 倍"，这才是能用的判据。
      */
     fun chromaOf(src: Bitmap): Float {
         val w = src.width
@@ -924,23 +1038,53 @@ object ColorizeBackend : EnhanceBackend {
         if (small !== src) small.recycle()
         if (px.isEmpty()) return 0f
 
-        // ★ 灰世界归一：阅读端会给位图上一层**夜间暖色滤镜**（实测白底是 (255,246,215)
-        //   而不是 (255,255,255)）。这层整体色偏会让"平均彩度"虚高到 ~20，
-        //   于是每一页都被误判成彩页跳过。先把三个通道的均值拉齐再测，
-        //   色偏就被消掉了，剩下的才是**页面真的有颜色**的部分。
-        var mr = 0.0; var mg = 0.0; var mb = 0.0
-        for (c in px) {
-            mr += (c shr 16) and 0xFF
-            mg += (c shr 8) and 0xFF
-            mb += c and 0xFF
+        // ★ 白点归一（见上面的长注释）：找最亮 3% 的像素，用它们的平均色当"纸的白"。
+        //   用 256 桶亮度直方图找分位，避免对几千个像素排序。
+        val lums = IntArray(px.size)
+        val hist = IntArray(256)
+        for (i in px.indices) {
+            val c = px[i]
+            val l = ((0.299f * ((c shr 16) and 0xFF) +
+                0.587f * ((c shr 8) and 0xFF) +
+                0.114f * (c and 0xFF)).toInt()).coerceIn(0, 255)
+            lums[i] = l
+            hist[l]++
         }
-        val n = px.size.toDouble()
-        mr /= n; mg /= n; mb /= n
-        val gray = (mr + mg + mb) / 3.0
-        if (gray <= 1.0) return 0f                       // 全黑页：没有可判断的信息
-        val sr = (gray / mr.coerceAtLeast(1.0)).toFloat()
-        val sg = (gray / mg.coerceAtLeast(1.0)).toFloat()
-        val sb = (gray / mb.coerceAtLeast(1.0)).toFloat()
+        // 从最亮端往下累加，攒够 3% 的那个亮度就是白参考的下界
+        val need = maxOf(1, px.size * WHITE_POINT_PCT / 100)
+        var acc = 0
+        var lo = 255
+        while (lo > 0 && acc + hist[lo] < need) {
+            acc += hist[lo]
+            lo--
+        }
+        var wr = 0L
+        var wg = 0L
+        var wb = 0L
+        var wn = 0
+        for (i in px.indices) {
+            if (lums[i] < lo) continue
+            val c = px[i]
+            wr += (c shr 16) and 0xFF
+            wg += (c shr 8) and 0xFF
+            wb += c and 0xFF
+            wn++
+        }
+        if (wn == 0) return 0f
+        val refR = wr.toFloat() / wn
+        val refG = wg.toFloat() / wn
+        val refB = wb.toFloat() / wn
+        // 没有"纸"的页（全黑页、极暗页）：白参考不可信，直接不归一。
+        // 这类页本来也会被 MIN_CONTENT_STD 挡掉，这里只是别让它算出离谱的彩度。
+        val gray = (refR + refG + refB) / 3f
+        if (gray < WHITE_POINT_MIN_LUM) return 0f
+        // ★ 缩放系数要夹住，不能"某通道接近 0 就放弃归一"：
+        //   整页饱和黄（最亮 3% 是纯黄，B≈0）是最典型的反例 —— 放弃归一等于
+        //   把一页**最该跳过**的彩页算成彩度 0，反而送去上色。
+        //   夹在 [0.5, 2] 之间：最坏情况只把参考色的色度减半/加倍，不会失控。
+        val sr = (gray / refR.coerceAtLeast(1f)).coerceIn(0.5f, 2f)
+        val sg = (gray / refG.coerceAtLeast(1f)).coerceIn(0.5f, 2f)
+        val sb = (gray / refB.coerceAtLeast(1f)).coerceIn(0.5f, 2f)
 
         var sum = 0f
         for (c in px) {

@@ -82,6 +82,18 @@ data class EnhanceRequest(
      * 全书共用的色板上。为 null 时后端应跳过一致性处理（例如单页临时上色）。
      */
     val bookKey: String? = null,
+    /**
+     * 用户是不是**为了这一页**主动点了处理（阅读器里的「AI 上色预览」）。
+     *
+     * 只影响"拿不准"时的取舍：上色后端的彩度闸是三态的（见
+     * `ColorizeBackend.GATE_MONO`），落在模糊区时 ——
+     * - `true`（用户主动要）→ 照做，因为用户就是要看这页；
+     * - `false`（离线批量）→ 跳过，因为"毁掉一本彩漫"比"少上一页"严重得多。
+     *
+     * 默认 false 是刻意的：批量路径（`OfflineEnhanceWorker`）会写盘，
+     * 误判的后果是持久的；预览不落盘，误判只是看一眼。
+     */
+    val userAsked: Boolean = false,
 )
 
 /**

@@ -181,13 +181,25 @@ class ReaderDialogsSmokeTest {
     /** 跳过分支：彩页 / 空白页 / 模型加载失败都要能弹出来说明原因。 */
     @Test
     fun colorizeSkipDialogBuilds() {
-        call(launch(), "showColorizeSkip", "这页已经是彩色的（彩度 38，阈值 30），不需要上色")
+        call(launch(), "showColorizeSkip", "这页已经是彩色的（彩度 50 ≥ 10），不需要上色")
     }
 
     /** 成功分支：标题带耗时、视图固定高度（不限高会把按钮顶出屏幕）。 */
     @Test
     fun colorizeResultDialogBuilds() {
         val bmp = Bitmap.createBitmap(64, 96, Bitmap.Config.ARGB_8888)
-        call(launch(), "showColorizeResult", bmp, 4300L)
+        call(launch(), "showColorizeResult", bmp, 4300L, false)
+    }
+
+    /**
+     * 成功分支 + "彩度落在模糊区"的提醒（0.13.47 新增的那一段文案）。
+     *
+     * 单独一条：多出来的一大段文字会把 `.setMessage()` 撑高，配上固定高度的
+     * 图片视图，在窄屏上有把按钮顶出屏幕的风险 —— 那正是这个冒烟测试要守的东西。
+     */
+    @Test
+    fun colorizeResultDialogBuildsWithUnsureNote() {
+        val bmp = Bitmap.createBitmap(64, 96, Bitmap.Config.ARGB_8888)
+        call(launch(), "showColorizeResult", bmp, 12300L, true)
     }
 }
