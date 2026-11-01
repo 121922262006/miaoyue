@@ -56,6 +56,15 @@ class PaletteStoreRefTest {
         return HueRef.degOf(cb, cr)
     }
 
+    private fun chromaOf(c: Int): Float {
+        val r = (c shr 16) and 0xFF
+        val g = (c shr 8) and 0xFF
+        val b = c and 0xFF
+        val cb = (-0.168736f * r - 0.331264f * g + 0.5f * b) / 255f
+        val cr = (0.5f * r - 0.418688f * g - 0.081312f * b) / 255f
+        return kotlin.math.hypot(cb, cr)
+    }
+
     @Test
     fun refColorComesFromTheColorPage() {
         // 造一张彩页：60% 浅蓝 + 20% 皮肤 + 20% 白
@@ -90,7 +99,7 @@ class PaletteStoreRefTest {
         assertNotNull(got)
         assertEquals(blue, got!!.refRgb)
         assertTrue(got.refTried)
-        assertEquals(3, got.schemaVersion)
+        assertEquals(4, got.schemaVersion)
         PaletteStore.clear(ctx, key)
     }
 
@@ -248,5 +257,88 @@ class PaletteStoreRefTest {
         assertEquals("应该正好看了 3 页", 3, loaded)
         assertEquals("基准色就是第三页的蓝", 324f, hueOf(ref!!), 8f)
         PaletteStore.clear(ctx, key)
+    }
+
+    // ------------------------------------------------------------------
+    //  彩度校准（2026-11-01）：鲜艳度提取 + 双统计解析 + 端到端增益
+    // ------------------------------------------------------------------
+
+    @Test
+    fun refStatsCarryChromaFromTheSamePage() {
+        // 彩页 → BookRef：招牌色与鲜艳度必须同页算出（各页各算会拼出错配的基准）
+        val n = 200
+        val b = solid(n, n, blue)
+        val ref = PaletteStore.refStatsFrom(b)
+        assertNotNull("这是彩页，应该取到统计", ref)
+        assertEquals(blue, ref!!.rgb)
+        assertNotNull("同一页应顺带算出鲜艳度", ref.chroma)
+        assertTrue("blue 的鲜艳度应在 0.1~0.2：${ref.chroma}", ref.chroma!! in 0.10f..0.20f)
+        // 灰度页没有统计
+        assertNull(PaletteStore.refStatsFrom(solid(200, 200, 0xFF808080.toInt())))
+    }
+
+    @Test
+    fun resolveBookRefPersistsChromaAndUsesCache() {
+        PaletteStore.clear(ctx, key)
+        var calls = 0
+        val ref = PaletteStore.resolveBookRef(ctx, key) {
+            calls++
+            PaletteStore.BookRef(blue, 0.17f)
+        }
+        assertNotNull(ref)
+        assertEquals(blue, ref!!.rgb)
+        assertEquals(0.17f, ref.chroma!!, 1e-6f)
+        // 二次解析走缓存：不再问 provider（与 refRgb 同一三态语义）
+        val again = PaletteStore.resolveBookRef(ctx, key) {
+            calls++
+            PaletteStore.BookRef(0xFF112233.toInt(), 0.5f)
+        }
+        assertEquals("缓存生效，provider 只跑一次", 1, calls)
+        assertEquals(blue, again!!.rgb)
+        assertEquals(0.17f, again.chroma!!, 1e-6f)
+        // 落盘 roundtrip：v4 必须把鲜艳度读回来
+        val got = PaletteStore.load(ctx, key)
+        assertEquals(0.17f, got!!.refChroma!!, 1e-6f)
+        assertEquals(4, got.schemaVersion)
+        PaletteStore.clear(ctx, key)
+    }
+
+    @Test
+    fun calibrateChromaBoostsPalePageTowardTarget() {
+        // 80% blue + 20% 白 = 淡彩页（ch≈0.125，低于作者的 0.158）
+        val n = 100
+        val r = (0.8f * 137 + 0.2f * 255).toInt()
+        val g = (0.8f * 176 + 0.2f * 255).toInt()
+        val bl = (0.8f * 228 + 0.2f * 255).toInt()
+        val pale = (0xFF shl 24) or (r shl 16) or (g shl 8) or bl
+        val b = solid(n, n, pale)
+        // 右下角留白纸 + 黑线，验证增益不碰它们
+        Canvas(b).apply {
+            drawRect(n * 0.9f, 0f, n.toFloat(), n * 0.1f, Paint().apply { color = white })
+            drawRect(0f, n * 0.9f, n * 0.1f, n.toFloat(), Paint().apply { color = 0xFF000000.toInt() })
+        }
+        val target = 0.158f   // blue 的鲜艳度（chromaTargetFrom 的量级）
+        val paperBefore = b.getPixel(n - 5, 5)
+        val lineBefore = b.getPixel(5, n - 5)
+        val hueBefore = hueOf(b.getPixel(50, 50))
+
+        val st = PaletteStore.calibrateChroma(ctx, b, target)
+        assertNotNull(st)
+        assertTrue("缺口 ~21% 应该增益：${st!!.why}", st.ok)
+        assertTrue("增益应 ~1.26：${st.gain}", st.gain in 1.20f..1.30f)
+
+        val after = b.getPixel(50, 50)
+        assertTrue("彩度应提上来：${chromaOf(after)}", chromaOf(after) > 0.14f)
+        assertEquals("色相必须一动不动", hueBefore, hueOf(after), 2f)
+        assertEquals("白纸一个像素都不许动", paperBefore, b.getPixel(n - 5, 5))
+        assertEquals("黑线一个像素都不许动", lineBefore, b.getPixel(5, n - 5))
+    }
+
+    @Test
+    fun calibrateChromaSkipsWhenAlreadyVivid() {
+        val b = solid(100, 100, blue)   // ch≈0.158，目标同量级 → 增益 <1.05
+        val st = PaletteStore.calibrateChroma(ctx, b, 0.160f)
+        assertNotNull(st)
+        assertTrue("只差 1% 必须跳过：${st!!.why}", !st.ok)
     }
 }

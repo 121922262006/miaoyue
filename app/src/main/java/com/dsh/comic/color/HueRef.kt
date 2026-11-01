@@ -421,4 +421,101 @@ object HueRef {
     private fun argbOf(r: Int, g: Int, b: Int): Int =
         (0xFF shl 24) or (r.coerceIn(0, 255) shl 16) or
             (g.coerceIn(0, 255) shl 8) or b.coerceIn(0, 255)
+
+    // ------------------------------------------------------------------
+    //  彩度校准（2026-11-01）。评测闭环（tools/eval_colorize.py）发现：模型输出
+    //  的高彩区平均彩度一致比作者真色低 23~51% —— 这是"上色淡/廉价感"的直接
+    //  来源，而且**色相类方法治不了它**。彩度缩放是色相中性的（cb/cr 同乘，
+    //  atan2 不变），所以可以放心全量提。
+    // ------------------------------------------------------------------
+
+    /** 彩度目标的统计口径下限（与 tools/eval_colorize.py 的 CH_HI 一致）。 */
+    const val CH_TARGET_LO = 0.10f
+
+    /** 增益上限。评测实测缺口 ×1.23~1.51，1.6 留了余量；再大容易出妖色。 */
+    const val GAIN_CAP = 1.6f
+
+    /** 增益低于它当无事发生：省一趟全页写回，也免得"看起来什么都没改"。 */
+    const val GAIN_SKIP = 1.05f
+
+    /** 单像素彩度的绝对提升上限：无论增益多大，一个像素最多加这么多。
+     *  防的是模型偶发的过艳像素（ch≈0.25）被乘成 0.40 的霓虹色。 */
+    const val CH_BOOST_MAX = 0.10f
+
+    /**
+     * 彩页的"作者鲜艳度"：高彩区（ch≥[CH_TARGET_LO]、Y 40..250）的平均彩度。
+     *
+     * 与 [refFrom] 同一份像素各算各的：refFrom 管"往哪个色相靠"，这里管
+     * "该有多艳"。像素少于 50 视为不是彩页（与 refFrom 的门槛同向，略宽）。
+     */
+    fun chromaTargetFrom(px: IntArray): Float? {
+        var n = 0
+        var sum = 0.0
+        for (c in px) {
+            if ((c ushr 24) < 0xFF) continue
+            val y = lumOf(c)
+            if (y < 40f || y > 250f) continue
+            val ch = chromaOf(c)
+            if (ch < CH_TARGET_LO) continue
+            sum += ch
+            n++
+        }
+        return if (n >= 50) (sum / n).toFloat() else null
+    }
+
+    /** 彩度校准的判定结果。`ok == false` 时 `why` 说明为什么不动。 */
+    data class ChromaStats(
+        val gain: Float,
+        val pageChroma: Float,
+        val target: Float,
+        val ok: Boolean,
+        val why: String,
+    )
+
+    fun chromaStatsOf(pageChroma: Float, target: Float): ChromaStats {
+        if (pageChroma <= 1e-4f) {
+            return ChromaStats(1f, pageChroma, target, false, "本页高彩区太小")
+        }
+        val gain = (target / pageChroma).coerceIn(1f, GAIN_CAP)
+        if (gain < GAIN_SKIP) {
+            return ChromaStats(gain, pageChroma, target, false,
+                "彩度只差 %.0f%%".format((target / pageChroma - 1f) * 100f))
+        }
+        return ChromaStats(gain, pageChroma, target, true, "")
+    }
+
+    /**
+     * 整行彩度 ×[gain]（色相中性），返回改动像素数。
+     *
+     * 两道保险：
+     * - **平滑底**：ch 0.01→0.04 渐入 —— 纸白/黑线的残余噪声（<0.01）一点不动，
+     *   灰边浅色上不做硬台阶；
+     * - **绝对上限** [CH_BOOST_MAX]：任何像素的彩度最多加这么多，防霓虹。
+     */
+    fun gainRow(px: IntArray, gain: Float): Int {
+        var n = 0
+        for (i in px.indices) {
+            val c = px[i]
+            if ((c ushr 24) < 0xFF) continue
+            val y = lumOf(c)
+            val cb = cbOf(c)
+            val cr = crOf(c)
+            val ch = hypot(cb, cr)
+            if (ch < 0.01f) continue
+            val t = ((ch - 0.01f) / 0.03f).coerceIn(0f, 1f)
+            val w = t * t * (3f - 2f * t)
+            var nch = ch * (1f + (gain - 1f) * w)
+            if (nch > ch + CH_BOOST_MAX) nch = ch + CH_BOOST_MAX
+            val s = nch / ch
+            val ncb = cb * s
+            val ncr = cr * s
+            val nr = (y + 1.402f * ncr * 255f + 0.5f).toInt().coerceIn(0, 255)
+            val ng = (y - 0.344136f * ncb * 255f - 0.714136f * ncr * 255f + 0.5f)
+                .toInt().coerceIn(0, 255)
+            val nb = (y + 1.772f * ncb * 255f + 0.5f).toInt().coerceIn(0, 255)
+            px[i] = (c and 0xFF000000.toInt()) or (nr shl 16) or (ng shl 8) or nb
+            n++
+        }
+        return n
+    }
 }

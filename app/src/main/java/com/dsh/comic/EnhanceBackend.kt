@@ -95,22 +95,23 @@ data class EnhanceRequest(
      */
     val userAsked: Boolean = false,
     /**
-     * 「这本书的彩页基准色」提供者，返回 ARGB；没有彩页返回 null。
+     * 「这本书的彩页基准」提供者，返回 [com.dsh.comic.color.PaletteStore.BookRef]
+     * （招牌色 + 鲜艳度，同一页算出）；没有彩页返回 null。
      *
-     * 只在本书**开始上色**时被调用（结果存进 PaletteStore 的 `refRgb`），之后每次
-     * 都是 0 次调用。为什么由调用方提供而不是后端自己找：后端手里只有一页 Bitmap，
-     * 没有书的页列表；调用方（阅读器 / 离线任务）才知道怎么取前面的页。
+     * 只在本书**开始上色**时被调用（结果存进 PaletteStore 的 `refRgb`/`refChroma`），
+     * 之后每次都是 0 次调用。为什么由调用方提供而不是后端自己找：后端手里只有一页
+     * Bitmap，没有书的页列表；调用方（阅读器 / 离线任务）才知道怎么取前面的页。
      *
      * 契约：
      * - 后端**只读**它，不持有、不回收 —— 返回值不是 Bitmap，所以没有所有权问题；
      * - 实现里通常取前几页（漫画封面就是彩页），建议直接用
-     *   [com.dsh.comic.color.PaletteStore.refColorFromPages]，两侧口径才一致；
+     *   [com.dsh.comic.color.PaletteStore.refStatsFromPages]，两侧口径才一致；
      * - 返回 null **不再**立刻被判成"这本书没有彩页"：会重试
      *   [com.dsh.comic.color.PaletteStore.REF_MAX_TRIES] 次才认输 —— 取彩页要解码一张图，
- *   偶发失败（坏页 / OOM）不该永久关掉整本书的功能；
-     * - 为 null 时后端直接跳过色相校准，**且不落任何负缓存**（没给 ≠ 没有）。
+     *   偶发失败（坏页 / OOM）不该永久关掉整本书的功能；
+     * - 为 null 时后端直接跳过校准，**且不落任何负缓存**（没给 ≠ 没有）。
      */
-    val refProvider: (() -> Int?)? = null,
+    val refProvider: (() -> com.dsh.comic.color.PaletteStore.BookRef?)? = null,
 )
 
 /**

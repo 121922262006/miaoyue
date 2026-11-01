@@ -152,7 +152,7 @@ class OfflineEnhanceWorker(ctx: Context, params: WorkerParameters) : CoroutineWo
                                 //   一页只占 1/16 内存，不会和正在增强的那页叠成内存尖峰；
                                 //   且返回的位图归 previewCache 所有，**不能回收**。
                                 refProvider = {
-                                    com.dsh.comic.color.PaletteStore.refColorFromPages(
+                                    com.dsh.comic.color.PaletteStore.refStatsFromPages(
                                         com.dsh.comic.color.PaletteStore.REF_PAGES
                                     ) { p -> loader.preview(p) }
                                 },

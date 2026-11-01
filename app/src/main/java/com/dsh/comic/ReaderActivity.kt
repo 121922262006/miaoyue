@@ -2833,7 +2833,7 @@ class ReaderActivity : AppCompatActivity() {
                                 //   取基准色只做统计，低清够用；且与离线批量路径**同一口径**，
                                 //   否则"谁先跑"会决定这本书用哪个基准色。
                                 refProvider = {
-                                    com.dsh.comic.color.PaletteStore.refColorFromPages(
+                                    com.dsh.comic.color.PaletteStore.refStatsFromPages(
                                         com.dsh.comic.color.PaletteStore.REF_PAGES
                                     ) { i -> l.preview(i) }
                                 },

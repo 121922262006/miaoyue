@@ -596,11 +596,11 @@ object ColorizeBackend : EnhanceBackend {
         // ⑤ 缩回内容区尺寸，再**贴回原页原位**（与 Python 端 `im.resize(gray_img.size, LANCZOS)` 同口径）
         val full = composeBack(src, colored, trim) ?: return skip("贴回原页失败（内存不足）")
 
-        // ⑥ 跨页色彩一致性：用**这本书的彩页**当基准，校准本页的发色/衣服色。
-        //    模型逐页独立推理、没见过彩页，对同一角色会自己"编"发色 ——
-        //    真书实测彩页是浅蓝发、黑白页被涂成橙棕发，这不是画质问题而是猜错了。
+        // ⑥ 跨页色彩一致性：用**这本书的彩页**当基准做两级校准 ——
+        //    ①彩度（把"上色淡"提上来，色相中性）→ ②色相（发色往彩页靠）。
+        //    模型逐页独立推理、没见过彩页，对同一角色会自己"编"发色/猜淡彩度。
         //    bookKey 为 null（单页临时上色）时跳过，不引入额外开销。
-        val out = if (req.bookKey != null) hueCalibrate(ctx, req, full) else null
+        val out = if (req.bookKey != null) bookCalibrate(ctx, req, full) else null
         return EnhanceOutput(out ?: full, SuperRes.LEVEL_ENHANCE, 1f)
     }
 
@@ -941,15 +941,28 @@ object ColorizeBackend : EnhanceBackend {
      *
      * @return 校准后的位图（**与入参同一个对象**）；没校准/失败时返回 null（调用方用原图）
      */
-    private fun hueCalibrate(ctx: Context, req: EnhanceRequest, bmp: Bitmap): Bitmap? =
+    /**
+     * 彩页基准校准的总入口：**彩度先行，色相在后**（同一份 [PaletteStore.BookRef]）。
+     *
+     * 为什么彩度在前：色相校准（[PaletteStore.calibrate]）会把过闸像素覆写成基准
+     * 幅值（≈0.20），若在其后再做彩度增益会冲到 0.30 的妖色；先增益则被覆写回
+     * 0.20，天然有界。而彩度增益抬高的 p99 不会破坏色相闸门 —— 闸门本来就钳在
+     * `GATE_MIN..GATE_MAX`。
+     *
+     * 两者都可能判定"跳过"（见各自 Stats.why），跳过不是错误 —— 就地返回原位图。
+     */
+    private fun bookCalibrate(ctx: Context, req: EnhanceRequest, bmp: Bitmap): Bitmap? =
         runCatching {
             val key = req.bookKey ?: return@runCatching null
-            val ref = PaletteStore.resolveRef(ctx, key, req.refProvider)
+            val ref = PaletteStore.resolveBookRef(ctx, key, req.refProvider)
                 ?: return@runCatching null
-            val st = PaletteStore.calibrate(ctx, bmp, ref) ?: return@runCatching null
+            ref.chroma?.let { t ->
+                PaletteStore.calibrateChroma(ctx, bmp, t)
+            }
+            val rgb = ref.rgb ?: return@runCatching bmp
+            val st = PaletteStore.calibrate(ctx, bmp, rgb) ?: return@runCatching bmp
             if (!st.ok) {
                 android.util.Log.i("Colorize", "色相校准跳过：${st.why}")
-                return@runCatching null
             }
             bmp
         }.getOrNull()

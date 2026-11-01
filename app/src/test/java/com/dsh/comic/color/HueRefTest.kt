@@ -276,4 +276,73 @@ class HueRefTest {
         assertEquals(324f, hueOf(px[0]), 8f)
         assertEquals(skin, px[n / 20])
     }
+
+    // ------------------------------------------------------------------
+    //  彩度校准（2026-11-01）：目标统计 / 增益判定 / gainRow 三条不变量
+    // ------------------------------------------------------------------
+
+    @Test
+    fun chromaTargetMeasuresAuthorVividness() {
+        // 半页鲜艳蓝 + 半页白纸：目标 = 蓝像素的平均彩度（白纸被 Y/ch 口径双双排除）
+        val px = IntArray(200 * 100)
+        java.util.Arrays.fill(px, 0, px.size / 2, blue)
+        java.util.Arrays.fill(px, px.size / 2, px.size, 0xFFFFFFFF.toInt())
+        val t = HueRef.chromaTargetFrom(px)
+        assertNotNull(t)
+        assertEquals(chromaOf(blue), t!!, 0.01f)
+        // 全灰页 → 不是彩页
+        val gray = IntArray(200 * 200) { 0xFF808080.toInt() }
+        assertNull(HueRef.chromaTargetFrom(gray))
+    }
+
+    @Test
+    fun chromaGainJudgementClampsAndSkips() {
+        // 缺口 30% → 原样通过
+        val st = HueRef.chromaStatsOf(0.10f, 0.13f)
+        assertTrue(st.ok)
+        assertEquals(1.30f, st.gain, 0.001f)
+        // 缺口 4 倍 → 钳在 GAIN_CAP
+        val st2 = HueRef.chromaStatsOf(0.05f, 0.20f)
+        assertEquals(HueRef.GAIN_CAP, st2.gain, 0.001f)
+        // 只差 2% → 跳过（低于 GAIN_SKIP）
+        val st3 = HueRef.chromaStatsOf(0.150f, 0.153f)
+        assertTrue("微小缺口不该动整页：${st3.why}", !st3.ok)
+    }
+
+    @Test
+    fun gainRowBoostsChromaKeepsHueProtectsExtremes() {
+        val px = intArrayOf(hairWarm, 0xFFFFFFFF.toInt(), 0xFF000000.toInt(), 0xFF808080.toInt())
+        val hueBefore = hueOf(px[0])
+        val n = HueRef.gainRow(px, 1.5f)
+        assertEquals("返回值是**改动**像素数：灰/白/黑被跳过不计", 1, n)
+        assertTrue(
+            "彩的必须更彩：${chromaOf(px[0])} → ${chromaOf(hairWarm)}",
+            chromaOf(px[0]) > chromaOf(hairWarm),
+        )
+        assertEquals("色相一个度都不许动", hueBefore, hueOf(px[0]), 2f)
+        // 亮度近似守恒：浮点域严格不变，但 8-bit 回写每通道 ±0.5 的量化
+        // 会把重算亮度最多推 ~0.5 —— 容差给一个 LSB 的量级
+        assertEquals("亮度不许变（±1 LSB）", lumOf(hairWarm), lumOf(px[0]), 0.6f)
+        // 白纸/黑线/中灰：彩度≈0，必须原样
+        assertEquals(0xFFFFFFFF.toInt(), px[1])
+        assertEquals(0xFF000000.toInt(), px[2])
+        assertEquals(0xFF808080.toInt(), px[3])
+    }
+
+    @Test
+    fun gainRowAdditiveCapPreventsNeon() {
+        // 人造高彩像素：×GAIN_CAP 会被 CH_BOOST_MAX 压住，不许冲出霓虹色
+        val vivid = argbLocal(90, 40, 220)
+        val ch0 = chromaOf(vivid)
+        val px = intArrayOf(vivid)
+        HueRef.gainRow(px, HueRef.GAIN_CAP)
+        val ch1 = chromaOf(px[0])
+        assertTrue(
+            "彩度最多加 ${HueRef.CH_BOOST_MAX}：$ch0 → $ch1",
+            ch1 <= ch0 + HueRef.CH_BOOST_MAX + 0.005f,
+        )
+    }
+
+    private fun argbLocal(r: Int, g: Int, b: Int): Int =
+        (0xFF shl 24) or (r shl 16) or (g shl 8) or b
 }

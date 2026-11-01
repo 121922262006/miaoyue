@@ -42,6 +42,12 @@ object PaletteStore {
          */
         val refRgb: Int? = null,
         /**
+         * 彩页的"作者鲜艳度"（高彩区平均彩度，见 [HueRef.chromaTargetFrom]）。
+         * 与 [refRgb] 同一次提取、同一页算出；null = 没算过（旧版本文件会整条
+         * 重提取，因为 schemaVersion 拒读）。
+         */
+        val refChroma: Float? = null,
+        /**
          * 已经**放弃**找彩页基准色了（试满 [REF_MAX_TRIES] 次都没找到）。
          *
          * 必须有这个字段：[refRgb] 为 null 有两种意思 ——「还没找」和「找过了，没有彩页」。
@@ -63,11 +69,12 @@ object PaletteStore {
     /**
      * 3：加了 [BookPalette.refTries]（负缓存可重试），并修掉"第一次拿到基准的那一页
      * 反而不校准"。
+     * 4：加了 [BookPalette.refChroma]（作者鲜艳度，彩度校准用）。
      *
      * 版本一变旧文件 `load` 直接返回 null → 重新提取，不会读出错色的基准。
      * 代价只是每本书重解一次彩页（一次 IO，几毫秒），可以接受。
      */
-    private const val SCHEMA_VERSION = 3
+    private const val SCHEMA_VERSION = 4
 
     /**
      * 找彩页最多试几次（每次发生在"上色一页"的时候）。
@@ -126,6 +133,8 @@ object PaletteStore {
                 })
                 // -1 = 没有参考色（无符号存储，和 colors 同一策略）
                 put("refRgb", palette.refRgb?.let { it.toLong() and 0xFFFFFFFFL } ?: -1L)
+                // -1.0 = 没算过鲜艳度
+                put("refChroma", palette.refChroma?.toDouble() ?: -1.0)
                 put("refTried", palette.refTried)
                 put("refTries", palette.refTries)
             }
@@ -149,6 +158,8 @@ object PaletteStore {
             }
             val refLong = root.optLong("refRgb", -1L)
             val refRgb = if (refLong in 0..0xFFFFFFFFL) refLong.toInt() else null
+            val refChroma = root.optDouble("refChroma", -1.0)
+                ?.takeIf { it in 0.0..1.0 }?.toFloat()
             val refTried = root.optBoolean("refTried", false)
             val refTries = root.optInt("refTries", 0)
             // 没有主色也没有参考色、连找都没找过 = 空记录，当作没建过。
@@ -163,6 +174,7 @@ object PaletteStore {
                 samplePages = root.optInt("samplePages", 0),
                 updatedAt = root.optLong("updatedAt", 0L),
                 refRgb = refRgb,
+                refChroma = refChroma,
                 refTried = refTried,
                 refTries = refTries,
                 schemaVersion = v,
@@ -246,15 +258,18 @@ object PaletteStore {
         return out
     }
 
+    /** 一本书的彩页基准：招牌色（色相校准用）+ 作者鲜艳度（彩度校准用）。 */
+    data class BookRef(val rgb: Int?, val chroma: Float?)
+
     /**
-     * 从一张**彩页**里取"这本书的招牌色"（ARGB）。
+     * 从一张**彩页**里取基准统计（招牌色 + 鲜艳度）。
      *
-     * 只在本书第一次上色时调一次（结果存进 [BookPalette.refRgb]）。降采样到长边 384
-     * 再统计 —— 主色是统计量，全分辨率纯属白耗。
+     * 只在本书第一次上色时调一次（结果存进 [BookPalette.refRgb]/[BookPalette.refChroma]）。
+     * 降采样到长边 384 再统计 —— 主色是统计量，全分辨率纯属白耗。
      *
      * @return 不是彩页（高彩像素太少/占比太低）时返回 null
      */
-    fun refColorFrom(page: Bitmap): Int? {
+    fun refStatsFrom(page: Bitmap): BookRef? {
         val small = halveToLongEdge(page, REF_LONG_EDGE)
         val w = small.width
         val h = small.height
@@ -266,8 +281,12 @@ object PaletteStore {
         val ok = runCatching { small.getPixels(px, 0, w, 0, 0, w, h) }.isSuccess
         if (small !== page) small.recycle()
         if (!ok) return null
-        return HueRef.refFrom(px)?.rgb
+        val rgb = HueRef.refFrom(px)?.rgb ?: return null
+        return BookRef(rgb, HueRef.chromaTargetFrom(px))
     }
+
+    /** 兼容壳：只要招牌色的旧入口。 */
+    fun refColorFrom(page: Bitmap): Int? = refStatsFrom(page)?.rgb
 
     /**
      * 从一本书的**前 [REF_PAGES] 页**里找彩页基准色。
@@ -286,10 +305,14 @@ object PaletteStore {
      * @param load 取第 i 页；**返回的位图所有权归 [load] 自己，这里只读不回收**
      * @return 第一个能当彩页的基准色；都没有返回 null
      */
-    fun refColorFromPages(count: Int, load: (Int) -> Bitmap?): Int? {
+    fun refColorFromPages(count: Int, load: (Int) -> Bitmap?): Int? =
+        refStatsFromPages(count, load)?.rgb
+
+    /** 同 [refColorFromPages]，但把同一页算出的鲜艳度一起带回来。 */
+    fun refStatsFromPages(count: Int, load: (Int) -> Bitmap?): BookRef? {
         for (i in 0 until count) {
             val b = runCatching { load(i) }.getOrNull() ?: continue
-            val ref = runCatching { refColorFrom(b) }.getOrNull()
+            val ref = runCatching { refStatsFrom(b) }.getOrNull()
             if (ref != null) return ref
         }
         return null
@@ -312,14 +335,21 @@ object PaletteStore {
      *
      * @param provider 由调用方提供（后端只有一页 Bitmap，不知道这本书有哪些页）
      */
-    fun resolveRef(ctx: Context, bookKey: String, provider: (() -> Int?)?): Int? {
+    fun resolveRef(ctx: Context, bookKey: String, provider: (() -> Int?)?): Int? =
+        resolveBookRef(ctx, bookKey, provider?.let { p -> { BookRef(p(), null) } })?.rgb
+
+    /**
+     * 决定"这一页能不能拿到彩页基准"，并维护三态 —— [resolveRef] 的双统计版。
+     * 招牌色与鲜艳度**同一页、同一次**提取（provider 一次跑完两样都拿回来）。
+     */
+    fun resolveBookRef(ctx: Context, bookKey: String, provider: (() -> BookRef?)?): BookRef? {
         val pal = load(ctx, bookKey)
-        pal?.refRgb?.let { return it }
+        pal?.refRgb?.let { return BookRef(it, pal.refChroma) }
         if (pal != null && pal.refTried) return null
         val get = provider ?: return null
         val tries = (pal?.refTries ?: 0) + 1
         val ref = runCatching { get() }.getOrNull()
-        val giveUp = ref != null || tries >= REF_MAX_TRIES
+        val giveUp = ref?.rgb != null || tries >= REF_MAX_TRIES
         save(
             ctx, bookKey,
             BookPalette(
@@ -327,20 +357,82 @@ object PaletteStore {
                 colors = pal?.colors ?: emptyList(),
                 samplePages = pal?.samplePages ?: 0,
                 updatedAt = System.currentTimeMillis(),
-                refRgb = ref,
+                refRgb = ref?.rgb,
+                refChroma = ref?.chroma,
                 refTried = giveUp,
                 refTries = tries,
             )
         )
         android.util.Log.i(
             "Colorize",
-            if (ref == null) {
+            if (ref?.rgb == null) {
                 "本书第 $tries 次找彩页：没找到" + if (giveUp) "（不再重试）" else "（下次上色再试）"
             } else {
-                "本书彩页基准色 #%06X".format(ref and 0xFFFFFF)
+                "本书彩页基准色 #%06X 鲜艳度 %.3f"
+                    .format(ref.rgb and 0xFFFFFF, ref.chroma ?: 0f)
             }
         )
         return ref
+    }
+
+    /**
+     * 彩度校准：把本页高彩区的平均彩度对齐 [target]（彩页鲜艳度）。
+     *
+     * ## 为什么必须做（2026-11-01 评测结论）
+     * `tools/eval_colorize.py` 实测模型输出的高彩彩度一致比作者真色低 23~51%，
+     * 这是"上色淡/廉价感"的直接来源；色相类方法（[calibrate]）治不了它，
+     * 因为彩度缩放是色相中性的 —— 正好各管各的。
+     *
+     * 两趟逐行，与 [calibrate] 同构：① 统计本页彩度 → 判定增益；② 整页
+     * [HueRef.gainRow]（内含纸白/黑线保护与防霓虹上限）。
+     *
+     * ★ 与色相校准的顺序必须**彩度在前**：色相校准会把过闸像素覆写成基准幅值
+     *   （≈0.20），若在其后再增益会冲到 0.30 的妖色；先增益则被覆写回 0.20，
+     *   天然有界。
+     */
+    fun calibrateChroma(ctx: Context, src: Bitmap, target: Float): HueRef.ChromaStats? {
+        val w = src.width
+        val h = src.height
+        if (w <= 0 || h <= 0) return null
+        val row = IntArray(w)
+        val t0 = System.nanoTime()
+
+        // ① 本页高彩区平均彩度（口径与 chromaTargetFrom 完全一致）
+        var n = 0L
+        var sum = 0.0
+        for (y in 0 until h) {
+            if (!runCatching { src.getPixels(row, 0, w, 0, y, w, 1) }.isSuccess) continue
+            for (c in row) {
+                if ((c ushr 24) < 0xFF) continue
+                val yy = HueRef.lumOf(c)
+                if (yy < 40f || yy > 250f) continue
+                val ch = HueRef.chromaOf(c)
+                if (ch < HueRef.CH_TARGET_LO) continue
+                sum += ch
+                n++
+            }
+        }
+        if (n < 50L) return HueRef.ChromaStats(1f, 0f, target, false, "本页高彩区太小")
+        val st = HueRef.chromaStatsOf((sum / n).toFloat(), target)
+        if (!st.ok) {
+            android.util.Log.i("Colorize", "彩度校准跳过：${st.why}")
+            return st
+        }
+
+        // ② 整行增益写回
+        var changed = 0
+        for (y in 0 until h) {
+            if (!runCatching { src.getPixels(row, 0, w, 0, y, w, 1) }.isSuccess) continue
+            changed += HueRef.gainRow(row, st.gain)
+            runCatching { src.setPixels(row, 0, w, 0, y, w, 1) }
+        }
+        android.util.Log.i(
+            "Colorize",
+            "彩度校准：目标 %.3f 本页 %.3f → ×%.2f（改 %d 像素）耗时 %d ms"
+                .format(target, st.pageChroma, st.gain, changed,
+                    (System.nanoTime() - t0) / 1_000_000)
+        )
+        return st
     }
 
     /**
