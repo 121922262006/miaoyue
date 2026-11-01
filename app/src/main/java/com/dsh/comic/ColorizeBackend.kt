@@ -14,7 +14,6 @@ import com.dsh.comic.color.PaletteStore
 import java.io.File
 import java.nio.FloatBuffer
 import java.util.Collections
-import kotlin.math.roundToInt
 
 /**
  * 「AI 上色」增强后端 —— 把黑白漫画页上色。
@@ -183,6 +182,19 @@ object ColorizeBackend : EnhanceBackend {
     private const val GUARD_HI = 0.35f
 
     /**
+     * 纸白保护的下界（亮度 0..1 口径）。`k_paper = 1 - smoothstep(0.95, 1.0, y)`。
+     *
+     * 见 [com.dsh.comic.color.ChromaFilter.chromaScale] 的注释：0.95 是
+     * 「施加保护后的残余彩度」与「真值彩度」之差（gap）的**内部极小值**
+     * （gap = +0.0003），两侧都单调变差，所以它不是拍出来的。
+     *
+     * 为什么要它：模型会给对话框、白纸、衬衫涂一层奶黄/淡粉 —— 真实上色里纸就是白的。
+     * PC 实测 `bw_face` 上「脸上的黄晕」完全消失，指标 `paper`（Y>235 像素的平均彩度）
+     * 从 0.050 降到 0.015（3.3 倍）。
+     */
+    private const val PAPER_LO = 0.95f
+
+    /**
      * 亮度 → 色度抑制系数，预计算成 256 项查表。
      *
      * 每页要算 100 万~200 万像素，逐像素做一次除法 + smoothstep 太浪费；
@@ -195,6 +207,22 @@ object ColorizeBackend : EnhanceBackend {
 
     /** 亮度（0~255）→ 色度抑制系数（0~1）。暴露给单测：钉住两端与单调性。 */
     internal fun chromaGuard(lum: Int): Float = GUARD[lum.coerceIn(0, 255)]
+
+    /**
+     * 亮度（0~255）→ **最终**的色度缩放系数：暗部抑制 × 纸白保护。
+     *
+     * 两个因子都只依赖亮度，所以合成一张 256 项查表 —— 每页 100~200 万像素，
+     * 逐像素做两次 smoothstep（约 10 次浮点运算）纯属浪费。
+     *
+     * 不变量（`ColorizeComposeTest` 钉着）：`chromaScale(255) == 0`
+     * （纯白完全不染色）、`chromaScale(0) == 0`（纯黑完全不染色）、
+     * 中灰为 1（中间调全额染色）。
+     */
+    private val CHROMA_K = FloatArray(256) {
+        com.dsh.comic.color.ChromaFilter.chromaScale(it, GUARD_LO, GUARD_HI, PAPER_LO)
+    }
+
+    internal fun chromaScale(lum: Int): Float = CHROMA_K[lum.coerceIn(0, 255)]
 
     /**
      * 彩度闸的判定结果。见 [GATE_MONO] 的注释：三态而不是布尔，是因为
@@ -617,62 +645,150 @@ object ColorizeBackend : EnhanceBackend {
      * 原有颜色会被模型的色度整个替换，而且因为亮度还是浅的，看起来比旧做法更"艳"。
      * 所以模糊区在批量路径上一律跳过，预览路径上会明确提示用户。
      *
+     * ## ★ 2026-11-01 第二轮：用户说"上色廉价"，又加了两步
+     *
+     * 上一轮的「保亮度 + 暗部抑制」解决了"线糊"，但用户在真机上看完说**廉价**。
+     * PC 上把 7 倍放大图逐块看过，真正的原因不是边缘对齐，而是两件事：
+     *
+     *  **(a) 色块是"雾状渐变"** —— 同一块皮肤从艳粉渐变到淡粉，真值（人画的）是干净平涂。
+     *      根因是色度被纯双线性放大了 3~4 倍，边界是云状的。
+     *      → 换成 [com.dsh.comic.color.ChromaFilter] 的**导向滤波**（`q = a·Y + b`）：
+     *      色度边界被吸附到线稿上。PC 实测 `edgeAlign`（色度梯度与亮度梯度的相关）
+     *      0.538 → **0.683**（+27%），而整页平均彩度一位不变（0.0606 → 0.0606），
+     *      说明不是靠"洗淡颜色"换来的。
+     *
+     *  **(b) 纸白被染色** —— 对话框变奶黄、白衬衫变淡粉、脸上的白变成黄晕。
+     *      根因是模型自己在纯白区域也涂了色度，而真实上色里纸就是白的。
+     *      → **纸白保护** `k = 1 - smoothstep(0.95, 1.0, Y)`，与暗部抑制合并成一张
+     *      256 项查表（[chromaScale]）。PC 实测 `paper` 指标 0.050 → **0.015**（3.3 倍），
+     *      `bw_face` 上那层"脸上的黄晕"完全消失。阈值 0.95 是量出来的，见 [PAPER_LO]。
+     *
+     * 试过但**放弃**的两条（都有实测数据，别再捡回来）：
+     *  - **色度量化到 8/12/24 色**：调色板名额被大量"接近白"的颜色占掉，饱和色被挤出去，
+     *    整页发白。比现状更差。
+     *  - **饱和增益 1.15**：能把整体彩度拉回来，但没有证据支持"更艳=更好"，
+     *    而且会让过饱和更明显。审美判断不进包。
+     *
      * 不变量（`ColorizeComposeTest` 钉着）：
      *  1. **色度全中性时，输出必须与原图逐像素一致** —— YCbCr 往返不能带任何色偏/亮度偏移
-     *     （踩过：`toInt()` 截断会让 128 灰变 127，整页悄悄变暗一级）；
-     *  2. `rect` 外的像素原样保留（被裁掉的是白边，不能被"白底 + 色度"染成彩色）。
+     *     （踩过：`toInt()` 截断会让 128 灰变 127，整页悄悄变暗一级）。
+     *     导向滤波在引导平坦处 `a=0, b=mean(P)=0`，所以这条仍然成立；
+     *  2. `rect` 外的像素原样保留（被裁掉的是白边，不能被"白底 + 色度"染成彩色）；
+     *  3. **纯白区域不能被染色**（纸白保护），且**中灰必须拿到全额颜色**（不能矫枉过正）。
      *
      * @param rect 内容区（`trim` 为 null 时就是整页）
      */
     private fun composeKeepLuma(src: Bitmap, colored: Bitmap, rect: Rect): Bitmap {
         val w = src.width
         val h = src.height
+        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
 
-        // ① 上色小图 → 纯色度图：R 存 Cb、G 存 Cr（都带 +128 偏移），B 不用。
-        //   ★ alpha 必须全 255：Canvas 内部按**预乘 alpha** 过滤，半透明会把色度乘暗。
-        //   ★ 用 roundToInt 而不是 toInt：截断对负值朝 0 取整，会给 Cb/Cr 引入 0.5 的偏置。
+        val left = rect.left.coerceIn(0, w)
+        val right = rect.right.coerceIn(0, w)
+        val top = rect.top.coerceIn(0, h)
+        val bottom = rect.bottom.coerceIn(0, h)
+        val rw = right - left
+        val rh = bottom - top
         val cw = colored.width
         val chh = colored.height
-        val chroma = Bitmap.createBitmap(cw, chh, Bitmap.Config.ARGB_8888)
+        if (rw <= 0 || rh <= 0 || cw <= 0 || chh <= 0) {
+            // 退化成"原图照抄"：仍然要走一遍，不能返回 src（所有权在 PageLoader 的缓存里）
+            val row = IntArray(w)
+            for (y in 0 until h) {
+                src.getPixels(row, 0, w, 0, y, w, 1)
+                out.setPixels(row, 0, w, 0, y, w, 1)
+            }
+            return out
+        }
+
+        // ① 上色小图 → 低分辨率色度（±0.5 归一化口径，与导向滤波的引导同一量纲）。
+        //   ★ 不再用"R 存 Cb / G 存 Cr 的中间位图 + Canvas 放大"那套：
+        //     放大出来的色度边界是云状的（用户说的"廉价感"来源之一）。
+        //     现在色度只在这里取一次，放大由 ④ 的导向滤波完成。
+        val n = cw * chh
+        val cbLow = FloatArray(n)
+        val crLow = FloatArray(n)
         val cRow = IntArray(cw)
         for (y in 0 until chh) {
             colored.getPixels(cRow, 0, cw, 0, y, cw, 1)
+            val off = y * cw
             for (x in 0 until cw) {
                 val c = cRow[x]
                 val r = (c shr 16) and 0xFF
                 val g = (c shr 8) and 0xFF
                 val b = c and 0xFF
-                val cb = (-0.168736f * r - 0.331264f * g + 0.5f * b + 128f)
-                    .roundToInt().coerceIn(0, 255)
-                val cr = (0.5f * r - 0.418688f * g - 0.081312f * b + 128f)
-                    .roundToInt().coerceIn(0, 255)
-                cRow[x] = (0xFF shl 24) or (cb shl 16) or (cr shl 8)
+                cbLow[off + x] = (-0.168736f * r - 0.331264f * g + 0.5f * b) / 255f
+                crLow[off + x] = (0.5f * r - 0.418688f * g - 0.081312f * b) / 255f
             }
-            chroma.setPixels(cRow, 0, cw, 0, y, cw, 1)
         }
 
-        // ② 色度双线性放大到内容区。**只放大色度** —— 这正是"线不糊"的全部来源。
-        //   不铺底色：下面逐行会把每个像素都覆盖掉（矩形外的行搬原图、矩形内逐像素重组），
-        //   所以这里画成什么样都无所谓，只需要 rect 那一块的色度是对的。
-        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        Canvas(out).drawBitmap(chroma, null, rect, Paint(Paint.FILTER_BITMAP_FLAG))
-        chroma.recycle()
+        // ② 低分辨率引导：内容区 → (cw×chh) 的亮度（0..1）。
+        //   ★ 必须是**同一内容区**的亮度，不能拿整页缩略图：两者宽高比不同，方差/协方差对不上。
+        //   ★ 逐行取样而不是 createBitmap + createScaledBitmap：后者要多开一张内容区大小
+        //     的位图（大页 8~16 MB），只为取 18 万个样本不值。
+        val guide = FloatArray(n)
+        val srcRow = IntArray(rw)
+        for (j in 0 until chh) {
+            val sy = top + ((j + 0.5f) * rh / chh).toInt().coerceIn(0, rh - 1)
+            src.getPixels(srcRow, 0, rw, left, sy, rw, 1)
+            val off = j * cw
+            for (i in 0 until cw) {
+                val sx = ((i + 0.5f) * rw / cw).toInt().coerceIn(0, rw - 1)
+                val c = srcRow[sx]
+                guide[off + i] = (0.299f * ((c shr 16) and 0xFF) +
+                    0.587f * ((c shr 8) and 0xFF) +
+                    0.114f * (c and 0xFF)) / 255f
+            }
+        }
 
-        // ③ 逐行重组：亮度取 src（全分辨率），色度取放大后的 chroma
+        // ③ 导向滤波的线性系数（低分辨率算）。见 ChromaFilter 的类注释：
+        //   低分辨率算不只是省内存（150 MB → 4 MB），实测 edgeAlign 还更高。
+        val aCb = FloatArray(n)
+        val bCb = FloatArray(n)
+        val aCr = FloatArray(n)
+        val bCr = FloatArray(n)
+        val scratch = FloatArray(n)
+        val cf = com.dsh.comic.color.ChromaFilter
+        cf.coeffs(guide, cbLow, cw, chh, cf.R, cf.EPS, aCb, bCb, scratch)
+        cf.coeffs(guide, crLow, cw, chh, cf.R, cf.EPS, aCr, bCr, scratch)
+        // 低分辨率侧的缓冲到此为止，后面的全分辨率循环一个都不再需要
+        val rowAB = FloatArray(cw)
+        val rowBB = FloatArray(cw)
+        val rowAC = FloatArray(cw)
+        val rowBC = FloatArray(cw)
+
+        // ④ 横向采样索引（每页算一次）。中心对齐的双线性：
+        //   `u = (i + 0.5) * cw / rw - 0.5` —— 这是"像素中心对像素中心"的口径，
+        //   与 PIL 的 resize 一致，也是 PC 端验证时用的。
+        val x0 = IntArray(rw)
+        val x1 = IntArray(rw)
+        val fx = FloatArray(rw)
+        for (i in 0 until rw) {
+            val u = ((i + 0.5f) * cw / rw - 0.5f).coerceIn(0f, (cw - 1).toFloat())
+            val i0 = u.toInt()
+            x0[i] = i0
+            x1[i] = (i0 + 1).coerceAtMost(cw - 1)
+            fx[i] = u - i0
+        }
+
+        // ⑤ 逐行重组：亮度取 src（全分辨率），色度 = `a↑·Y + b↑` 再乘抑制系数
         val sRow = IntArray(w)
-        val cRow2 = IntArray(w)
         val oRow = IntArray(w)
-        val left = rect.left.coerceIn(0, w)
-        val right = rect.right.coerceIn(0, w)
-        val top = rect.top.coerceIn(0, h)
-        val bottom = rect.bottom.coerceIn(0, h)
         for (y in 0 until h) {
             src.getPixels(sRow, 0, w, 0, y, w, 1)
             if (y < top || y >= bottom) {
                 out.setPixels(sRow, 0, w, 0, y, w, 1)
                 continue
             }
-            out.getPixels(cRow2, 0, w, 0, y, w, 1)
+            val v = ((y - top + 0.5f) * chh / rh - 0.5f).coerceIn(0f, (chh - 1).toFloat())
+            val j0 = v.toInt()
+            val j1 = (j0 + 1).coerceAtMost(chh - 1)
+            val fy = v - j0
+            cf.blendRow(aCb, cw, j0, j1, fy, rowAB)
+            cf.blendRow(bCb, cw, j0, j1, fy, rowBB)
+            cf.blendRow(aCr, cw, j0, j1, fy, rowAC)
+            cf.blendRow(bCr, cw, j0, j1, fy, rowBC)
+
             for (x in 0 until w) {
                 val s = sRow[x]
                 if (x < left || x >= right) { oRow[x] = s; continue }
@@ -680,14 +796,23 @@ object ColorizeBackend : EnhanceBackend {
                 val sg = (s shr 8) and 0xFF
                 val sb = s and 0xFF
                 val lum = 0.299f * sr + 0.587f * sg + 0.114f * sb
-                val c = cRow2[x]
-                val k = chromaGuard(lum.toInt())
-                val cb = (((c shr 16) and 0xFF) - 128) * k
-                val cr = (((c shr 8) and 0xFF) - 128) * k
+                val i = x - left
+                val i0 = x0[i]
+                val i1 = x1[i]
+                val t = fx[i]
+                val g = lum / 255f
+                val cbv = (rowAB[i0] + (rowAB[i1] - rowAB[i0]) * t) * g +
+                    (rowBB[i0] + (rowBB[i1] - rowBB[i0]) * t)
+                val crv = (rowAC[i0] + (rowAC[i1] - rowAC[i0]) * t) * g +
+                    (rowBC[i0] + (rowBC[i1] - rowBC[i0]) * t)
+                val k = chromaScale(lum.toInt())
+                // 色度从 ±0.5 归一化口径换回 ±127.5 的 YCbCr 单位
+                val cb = cbv * 255f * k
+                val cr = crv * 255f * k
                 val r = to255(lum + 1.402f * cr)
-                val g = to255(lum - 0.344136f * cb - 0.714136f * cr)
+                val gg = to255(lum - 0.344136f * cb - 0.714136f * cr)
                 val b = to255(lum + 1.772f * cb)
-                oRow[x] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+                oRow[x] = (0xFF shl 24) or (r shl 16) or (gg shl 8) or b
             }
             out.setPixels(oRow, 0, w, 0, y, w, 1)
         }

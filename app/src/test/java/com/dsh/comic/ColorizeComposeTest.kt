@@ -216,16 +216,23 @@ class ColorizeComposeTest {
      *  - 新实现：亮度取原图，条纹**一位不少地保留**（黑条纹仍是纯黑）。
      *
      * 所以断言"黑条纹的每个像素仍然是 0"就能钉死这条。
+     *
+     * ★ 2026-11-01 改：亮条纹从 255 改成 **200**。
+     *   加了纸白保护（[ColorizeBackend.PAPER_LO]）以后，纯白会被**故意**收掉色度 ——
+     *   原来的断言 `R > 240` 对"纯白"和"被染红的白"**都成立**，用例会变成假绿。
+     *   200 低于纸白阈值（242），必须拿到颜色，而且断言改成看 `R - B`（红蓝差），
+     *   纯白时它是 0，染上红才会拉开。
      */
     @Test
     fun keepsThinBlackLinesInsteadOfBlurringThemIntoTheColor() {
         val w = 120
         val h = 80
+        val lit = 200
         val src = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val px = IntArray(w * h)
         for (y in 0 until h) {
             for (x in 0 until w) {
-                val v = if (x % 2 == 0) 0 else 255
+                val v = if (x % 2 == 0) 0 else lit
                 px[y * w + x] = (0xFF shl 24) or (v shl 16) or (v shl 8) or v
             }
         }
@@ -246,11 +253,15 @@ class ColorizeComposeTest {
         assertTrue("黑条纹必须还是黑的（实际最亮 $worstDark）—— 大于 10 说明线稿被色度糊掉了",
             worstDark <= 10)
 
-        // 白条纹：颜色要落上去（不能整页只剩灰），且亮度仍然很高
+        // 亮条纹：必须真的被染红（R 明显高于 B），不能只是"亮度还在"
         val c = out.getPixel(1, 40)
-        assertTrue("白条纹必须拿到颜色，实际 R=${(c shr 16) and 0xFF} G=${(c shr 8) and 0xFF}",
-            ((c shr 16) and 0xFF) > 240)
-        assertTrue("白条纹的亮度不能掉下来（原图是 255）", lum(c) > 150)
+        val r = (c shr 16) and 0xFF
+        val g = (c shr 8) and 0xFF
+        val b = c and 0xFF
+        assertTrue("亮条纹必须拿到红色（实际 R=$r G=$g B=$b）—— R-B=${r - b} 太小说明没上色",
+            r - b > 60)
+        assertTrue("亮条纹的亮度不能掉下来（原图是 $lit，实际 $r）", r >= lit)
+        assertTrue("绿通道不该被抬起来（实际 G=$g）", g < r - 40)
     }
 
     // ------------------------------------------------------------------
@@ -324,5 +335,215 @@ class ColorizeComposeTest {
         assertTrue("内容区右半该偏蓝，实际 R=$rr B=$rb", rb > 200 && rb - rr > 100)
         assertEquals("内容区外必须还是原图的白", white, out.getPixel(10, 10))
         assertEquals("内容区外必须还是原图的白", white, out.getPixel(10, 290))
+    }
+
+    // ------------------------------------------------------------------
+    //  不变量 4：纸白保护 —— 纯白不能被染色
+    // ------------------------------------------------------------------
+
+    /**
+     * ★ "对话框变奶黄 / 白衬衫变淡粉 / 脸上的白变成黄晕"的回归。
+     *
+     * 用户 2026-11-01 说上色"廉价"，PC 上 7 倍放大逐块看，最刺眼的一条就是这个：
+     * 模型在**本来就纯白**的区域也涂了一层色度。真实上色里纸就是白的。
+     *
+     * 这里整页纯白、模型给高饱和红 —— 输出必须几乎仍是纯白。
+     * 断的是**逐通道色差**（max-min），纯白时它是 0，被染色时立刻拉开。
+     */
+    @Test
+    fun doesNotTintPaperWhiteWithModelChroma() {
+        val src = solid(120, 160, white)
+        val colored = solid(60, 80, red)
+
+        val out = ColorizeBackend.composeBack(src, colored, null)!!
+
+        var worst = 0
+        var worstAt = ""
+        for (y in 0 until out.height step 5) {
+            for (x in 0 until out.width step 5) {
+                val c = out.getPixel(x, y)
+                val r = (c shr 16) and 0xFF
+                val g = (c shr 8) and 0xFF
+                val b = c and 0xFF
+                val spread = maxOf(r, g, b) - minOf(r, g, b)
+                if (spread > worst) {
+                    worst = spread
+                    worstAt = "($x,$y) = R$r G$g B$b"
+                }
+            }
+        }
+        assertTrue(
+            "纯白区域不能被上色结果染色（最差处 $worstAt，色差 $worst）—— " +
+                "大于 6 说明纸白保护没生效，对话框/白衬衫会变成奶黄色",
+            worst <= 6
+        )
+    }
+
+    /**
+     * 反向约束：纸白保护**不能过头**。
+     *
+     * 亮度 240（0.941）低于阈值 0.95，还不该开始削 —— 这类"浅灰底/浅色衣服"
+     * 在漫画里到处都是，削掉就等于把颜色抹了。
+     *
+     * 上一条如果不加这条，把系数写成"亮度 > 200 就归零"也能通过。
+     */
+    @Test
+    fun keepsColorOnLightGrayJustBelowThePaperThreshold() {
+        val lightGray = 0xFFF0F0F0.toInt()      // 240 / 255 = 0.941 < 0.95
+        val src = solid(120, 160, lightGray)
+        val colored = solid(60, 80, red)
+
+        val out = ColorizeBackend.composeBack(src, colored, null)!!
+        val c = out.getPixel(60, 80)
+        val r = (c shr 16) and 0xFF
+        val g = (c shr 8) and 0xFF
+        val b = c and 0xFF
+        assertTrue(
+            "浅灰（240）还不该被纸白保护削掉颜色，实际 R=$r G=$g B=$b —— R-B=${r - b} 太小",
+            r - b > 60
+        )
+        assertTrue("绿通道不该被抬起来（实际 G=$g）", g < r - 40)
+    }
+
+    // ------------------------------------------------------------------
+    //  不变量 5：导向滤波 —— 引导必须真的参与
+    // ------------------------------------------------------------------
+
+    /** 把 0..255 的灰度做成不透明像素。 */
+    private fun gray(v: Int): Int = (0xFF shl 24) or (v shl 16) or (v shl 8) or v
+
+    /**
+     * 造一张"上色结果"：左半红、右半蓝（色度阶跃在正中间）。
+     */
+    private fun halfRedHalfBlue(w: Int, h: Int): Bitmap {
+        val b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        Canvas(b).apply {
+            drawColor(blue)
+            drawRect(0f, 0f, w / 2f, h.toFloat(), Paint().apply { color = red })
+        }
+        return b
+    }
+
+    /**
+     * 沿中线量「红→蓝过渡带有多宽」（R-B 落在 30%~70% 之间的列数）。
+     * 越窄 = 色度边界越锐 = 越贴合线稿。整行一个颜色时返回 [n]（没有过渡可言）。
+     */
+    private fun transitionWidth(out: Bitmap): Int {
+        val s = chromaProfile(out)
+        val lo = s.min()
+        val hi = s.max()
+        if (hi - lo < 20) return out.width
+        val a = lo + (hi - lo) * 0.3f
+        val b = lo + (hi - lo) * 0.7f
+        return s.count { it in a.toInt()..b.toInt() }
+    }
+
+    /** 中线上的「红 - 蓝」剖面（红为正、蓝为负，与亮度无关）。 */
+    private fun chromaProfile(out: Bitmap): IntArray {
+        val y = out.height / 2
+        val s = IntArray(out.width)
+        for (x in 0 until out.width) {
+            val c = out.getPixel(x, y)
+            s[x] = ((c shr 16) and 0xFF) - (c and 0xFF)
+        }
+        return s
+    }
+
+    /** 色度跳变最剧烈的那一列 —— 就是"色度边界"的位置。 */
+    private fun sharpestColumn(out: Bitmap): Int {
+        val s = chromaProfile(out)
+        var best = 0
+        var at = 0
+        for (x in 0 until s.size - 1) {
+            val d = Math.abs(s[x + 1] - s[x])
+            if (d > best) { best = d; at = x }
+        }
+        return at
+    }
+
+    /**
+     * ★ 引导必须真的被用上：**同一张上色结果，源图的明暗结构不同，输出必须不同**。
+     *
+     * 这条挡的是"把 `q` 写成 `b`"（只做平滑、根本没用引导）的退化 ——
+     * 那种实现下，上面所有"线稿没糊""白纸没染色"的用例**依然全绿**，
+     * 因为亮度本来就来自原图、纸白保护也不依赖引导。只有这条会红。
+     *
+     * 构造：上色结果左红右蓝（色度阶跃在正中，对应全页 x=48）。
+     *  - A 页：整页均匀中灰 → 引导平坦 → 没有边缘可吸，色度按均值滤波摊开（过渡带宽）；
+     *  - B 页：左灰 100 / 右灰 160，阶跃**正好落在色度阶跃上** → 引导有边缘 →
+     *    色度过渡被吸附到这条边缘上（过渡带窄、跳变位置回到 x≈48）。
+     */
+    @Test
+    fun lumaGuideSharpensChromaTransitionAtAnEdge() {
+        val w = 96
+        val h = 96
+        val edge = 48
+        val colored = halfRedHalfBlue(24, 24)
+        // ★ 必须**先**复制：composeBack 会接管并回收传入的位图（所有权约定见它的注释）
+        val colored2 = Bitmap.createBitmap(colored)
+
+        val flat = solid(w, h, midGray)
+        val stepped = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        Canvas(stepped).apply {
+            drawColor(gray(100))
+            drawRect(edge.toFloat(), 0f, w.toFloat(), h.toFloat(), Paint().apply { color = gray(160) })
+        }
+
+        val outFlat = ColorizeBackend.composeBack(flat, colored, null)!!
+        val outStep = ColorizeBackend.composeBack(stepped, colored2, null)!!
+
+        val wFlat = transitionWidth(outFlat)
+        val wStep = transitionWidth(outStep)
+        assertTrue(
+            "引导有边缘时必须把色度过渡收窄（$wStep 列 vs 平坦时 $wFlat 列）—— " +
+                "若两者相等，说明导向滤波根本没用到引导（退化成均值平滑）",
+            wStep < wFlat
+        )
+
+        // 收窄不能靠"整页涂平"：两端必须仍然饱和
+        val l = outStep.getPixel(6, h / 2)
+        val r = outStep.getPixel(w - 6, h / 2)
+        val lr = (l shr 16) and 0xFF
+        val lb = l and 0xFF
+        val rr = (r shr 16) and 0xFF
+        val rb = r and 0xFF
+        assertTrue("左端必须仍是饱和红（实际 R=$lr B=$lb）", lr - lb > 150)
+        assertTrue("右端必须仍是饱和蓝（实际 R=$rr B=$rb）", rb - rr > 100)
+
+        // ★ 最关键的一条：色度跳变要**落到源图的亮度阶跃上**
+        val at = sharpestColumn(outStep)
+        assertTrue(
+                "色度跳变必须落在源图的亮度阶跃（x=$edge）附近，实际在 x=$at —— " +
+                "差得远说明色度边界没被吸附到线稿上，这就是「廉价感」的来源",
+            Math.abs(at - edge) <= 4
+        )
+    }
+
+    /**
+     * 引导平坦时**不能把颜色洗掉**。
+     *
+     * 没有边缘可吸时，正确行为是 `a = 0`、`q = 局部均值` —— 颜色原样保留。
+     * 如果实现里 `a` 被算成一个非零常数，`q = a·Y + b` 会跟着亮度走，
+     * 整页的颜色被"重画"成另一套（PC 端把半径调到 r=20 就能看到这个退化：
+     * `meanC` 掉 4.5%、`corr` 掉到 0.865）。
+     *
+     * 这里断言：整页均匀中灰、上色结果左红右蓝 → 两侧都必须**饱和**，
+     * 即远离边界的地方不能被冲淡。
+     */
+    @Test
+    fun flatGuideDoesNotWashOutColor() {
+        val w = 96
+        val h = 96
+        val colored = halfRedHalfBlue(24, 24)
+        val out = ColorizeBackend.composeBack(solid(w, h, midGray), colored, null)!!
+
+        val left = out.getPixel(6, h / 2)
+        val right = out.getPixel(w - 6, h / 2)
+        val lr = (left shr 16) and 0xFF
+        val lb = left and 0xFF
+        val rr = (right shr 16) and 0xFF
+        val rb = right and 0xFF
+        assertTrue("远离边界处必须仍是饱和红（实际 R=$lr B=$lb）", lr - lb > 150)
+        assertTrue("远离边界处必须仍是饱和蓝（实际 R=$rr B=$rb）", rb - rr > 100)
     }
 }
