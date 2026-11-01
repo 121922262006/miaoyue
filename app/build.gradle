@@ -29,8 +29,8 @@ android {
         //   已经没有真正在用的对象还会继续牺牲清晰度。
         minSdk 24
         targetSdk 34
-        versionCode 75
-        versionName "0.13.51"
+        versionCode 76
+        versionName "0.13.52"
         vectorDrawables { useSupportLibrary true }
         // ★ AI 上色带的 native 推理库（ORT）每个 ABI 都要 ~10 MB，
         //   四个 ABI 一起打会让 APK 涨到几百 MB。**只留 64 位**：

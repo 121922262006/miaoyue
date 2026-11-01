@@ -42,21 +42,43 @@ object PaletteStore {
          */
         val refRgb: Int? = null,
         /**
-         * 有没有**找过**彩页基准色。
+         * 已经**放弃**找彩页基准色了（试满 [REF_MAX_TRIES] 次都没找到）。
          *
          * 必须有这个字段：[refRgb] 为 null 有两种意思 ——「还没找」和「找过了，没有彩页」。
          * 分不开的话，没有彩页的书每上一页都会去解一次首页（几十毫秒 × 全本页数），
          * 而且日志会刷满。
          */
         val refTried: Boolean = false,
+        /**
+         * 已经试了几次找彩页。
+         *
+         * 为什么不能只用一个布尔：取彩页要**解码一张图**，这一步会偶发失败
+         * （压缩包坏页、`getForOcr` 一次分配 24 MB 撞 OOM）。一次偶发失败就把整本书
+         * 的校准永久关掉，用户看到的是"这书时好时坏" —— 给几次重试机会再认输。
+         */
+        val refTries: Int = 0,
         val schemaVersion: Int = SCHEMA_VERSION,
     )
 
     /**
-     * 2：加了 [BookPalette.refRgb]，且上色管线从"吸附"改成"色相校准"。
+     * 3：加了 [BookPalette.refTries]（负缓存可重试），并修掉"第一次拿到基准的那一页
+     * 反而不校准"。
+     *
      * 版本一变旧文件 `load` 直接返回 null → 重新提取，不会读出错色的基准。
+     * 代价只是每本书重解一次彩页（一次 IO，几毫秒），可以接受。
      */
-    private const val SCHEMA_VERSION = 2
+    private const val SCHEMA_VERSION = 3
+
+    /**
+     * 找彩页最多试几次（每次发生在"上色一页"的时候）。
+     *
+     * 3 次：偶发的解码失败通常下一次就好了；真有问题的书（纯黑白本）多试两次
+     * 也只多解两张图，比起"整本书的功能被一次 OOM 关掉"便宜太多。
+     */
+    const val REF_MAX_TRIES = 3
+
+    /** 找彩页时最多看前几页（有的本子封面后才是彩页）。两侧调用方必须用同一个数。 */
+    const val REF_PAGES = 3
 
     /** 降采样目标：每页长边 ≤ 256。再大样本更多但主色不变，白耗内存和时间。 */
     private const val EXTRACT_LONG_EDGE = 256
@@ -105,6 +127,7 @@ object PaletteStore {
                 // -1 = 没有参考色（无符号存储，和 colors 同一策略）
                 put("refRgb", palette.refRgb?.let { it.toLong() and 0xFFFFFFFFL } ?: -1L)
                 put("refTried", palette.refTried)
+                put("refTries", palette.refTries)
             }
             AtomicWrite.write(file(ctx, bookKey), root.toString())
         }
@@ -127,8 +150,13 @@ object PaletteStore {
             val refLong = root.optLong("refRgb", -1L)
             val refRgb = if (refLong in 0..0xFFFFFFFFL) refLong.toInt() else null
             val refTried = root.optBoolean("refTried", false)
-            // 没有主色也没有参考色、连找都没找过 = 空记录，当作没建过
-            if (colors.isEmpty() && refRgb == null && !refTried) return@runCatching null
+            val refTries = root.optInt("refTries", 0)
+            // 没有主色也没有参考色、连找都没找过 = 空记录，当作没建过。
+            // ★ refTries 也要算"有内容"：只试过 1 次没找到（refTried=false）的记录
+            //   如果被当成空记录丢掉，重试次数永远停在 1，就退化成无限重试了。
+            if (colors.isEmpty() && refRgb == null && !refTried && refTries == 0) {
+                return@runCatching null
+            }
             BookPalette(
                 bookKey = root.optString("bookKey").ifEmpty { bookKey },
                 colors = colors,
@@ -136,6 +164,7 @@ object PaletteStore {
                 updatedAt = root.optLong("updatedAt", 0L),
                 refRgb = refRgb,
                 refTried = refTried,
+                refTries = refTries,
                 schemaVersion = v,
             )
         }.getOrNull()
@@ -241,6 +270,80 @@ object PaletteStore {
     }
 
     /**
+     * 从一本书的**前 [REF_PAGES] 页**里找彩页基准色。
+     *
+     * ## 为什么两侧必须共用这一个函数
+     * 预览路径和离线批量路径各写一份的话，"谁先跑"就决定了这本书用哪个基准色 ——
+     * 同一本书同一页，先预览再离线 与 先离线再预览 会得到两种颜色。这类 bug
+     * 不会报错，只会让用户觉得"颜色不稳定"。
+     *
+     * ## 为什么给的是 `preview()`（低清）而不是全清
+     * 取基准色只做统计：`refFrom` 会自己降到长边 384 再数。而 `inSampleSize` 是
+     * **抽样**（取原图上真实的像素值），比连续折半的**面积平均**更保真 —— 折半会把
+     * 发丝和黑线混在一起，彩度被拉低，基准色反而变淡。低清还顺带省掉 3 × 24 MB 的峰值。
+     *
+     * @param count 看前几页（一般传 [REF_PAGES]）
+     * @param load 取第 i 页；**返回的位图所有权归 [load] 自己，这里只读不回收**
+     * @return 第一个能当彩页的基准色；都没有返回 null
+     */
+    fun refColorFromPages(count: Int, load: (Int) -> Bitmap?): Int? {
+        for (i in 0 until count) {
+            val b = runCatching { load(i) }.getOrNull() ?: continue
+            val ref = runCatching { refColorFrom(b) }.getOrNull()
+            if (ref != null) return ref
+        }
+        return null
+    }
+
+    /**
+     * 决定"这一页能不能拿到彩页基准色"，并维护三态。
+     *
+     * | 现状 | 行为 |
+     * |---|---|
+     * | 已有 [BookPalette.refRgb] | 直接返回，**不问** provider |
+     * | 已放弃（`refTried`） | 返回 null，不问 provider |
+     * | provider 为 null | 返回 null 且**不落盘** —— 调用方没给 ≠ 这本书没有彩页 |
+     * | 试过但没找到 | 再试，试满 [REF_MAX_TRIES] 次才认输 |
+     *
+     * ## ★ 拿到的那一次也要返回
+     * 旧实现在这里 `return null`（"这一页没有基准可依"），结果是**一本书的第一页
+     * 永远不校准**：用户第一次预览某页看到的是"什么都没变"，得再预览一次才有效果。
+     * 基准色这一刻就在手上，没有任何理由不用。
+     *
+     * @param provider 由调用方提供（后端只有一页 Bitmap，不知道这本书有哪些页）
+     */
+    fun resolveRef(ctx: Context, bookKey: String, provider: (() -> Int?)?): Int? {
+        val pal = load(ctx, bookKey)
+        pal?.refRgb?.let { return it }
+        if (pal != null && pal.refTried) return null
+        val get = provider ?: return null
+        val tries = (pal?.refTries ?: 0) + 1
+        val ref = runCatching { get() }.getOrNull()
+        val giveUp = ref != null || tries >= REF_MAX_TRIES
+        save(
+            ctx, bookKey,
+            BookPalette(
+                bookKey = bookKey,
+                colors = pal?.colors ?: emptyList(),
+                samplePages = pal?.samplePages ?: 0,
+                updatedAt = System.currentTimeMillis(),
+                refRgb = ref,
+                refTried = giveUp,
+                refTries = tries,
+            )
+        )
+        android.util.Log.i(
+            "Colorize",
+            if (ref == null) {
+                "本书第 $tries 次找彩页：没找到" + if (giveUp) "（不再重试）" else "（下次上色再试）"
+            } else {
+                "本书彩页基准色 #%06X".format(ref and 0xFFFFFF)
+            }
+        )
+        return ref
+    }
+
+    /**
      * 彩度闸的排障旋钮：`<external files>/hue_gate` 里写一个 0.02~0.30 的数，
      * 就覆盖自适应算出来的闸门。
      *
@@ -273,6 +376,7 @@ object PaletteStore {
         if (w <= 0 || h <= 0) return null
         val row = IntArray(w)
         val acc = HueRef.PageAcc()
+        val t0 = System.nanoTime()
 
         // ① 彩度直方图 → p99
         var rows = 0
@@ -303,10 +407,11 @@ object PaletteStore {
         }
         android.util.Log.i(
             "Colorize",
-            "色相校准：主峰 %.0f° 段宽 %.0f° 高彩 %.1f%% Δ%.0f° p99 %.3f 闸 %.3f → 涂 %d 像素(%.1f%%)"
+            "色相校准：主峰 %.0f° 段宽 %.0f° 高彩 %.1f%% Δ%.0f° p99 %.3f 闸 %.3f → 涂 %d 像素(%.1f%%) 耗时 %d ms"
                 .format(
                     st.peakDeg, st.bandDeg, 100 * st.hiFrac, st.deltaDeg, st.p99, lo,
-                    painted, 100f * painted / (w.toFloat() * h)
+                    painted, 100f * painted / (w.toFloat() * h),
+                    (System.nanoTime() - t0) / 1_000_000
                 )
         )
         return st

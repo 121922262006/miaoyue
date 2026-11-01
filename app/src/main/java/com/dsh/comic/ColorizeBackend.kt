@@ -930,10 +930,11 @@ object ColorizeBackend : EnhanceBackend {
      * 彩页是作者画的真彩，才可信。
      *
      * ## 三态（`refRgb`）
-     * - 文件不存在 → 第一次：向调用方要一张彩页（[EnhanceRequest.refProvider]）取基准色，
-     *   存下来（找不到也存 null），**本页不校准**（这一页没有基准可依）。
-     * - `refRgb == null` → 这本书没有彩页，整个功能静默关闭，不再重试。
-     * - `refRgb != null` → 正常校准。
+     * 判断逻辑在 [PaletteStore.resolveRef]（那里有单测），这里只负责接线：
+     * - 没有基准色（没彩页 / 还没找到 / 调用方没提供）→ 本页不校准，**功能静默关闭**
+     * - 有基准色 → 正常校准
+     *
+     * ★ 拿到基准色的那一次**也校准这一页**（见 `resolveRef` 的注释）。
      *
      * 刻意**不逐页更新基准**：更新会让基准随内容漂移，「全书统一」就名存实亡。
      * 想重来就在设置里清掉这本书的色板。
@@ -943,29 +944,8 @@ object ColorizeBackend : EnhanceBackend {
     private fun hueCalibrate(ctx: Context, req: EnhanceRequest, bmp: Bitmap): Bitmap? =
         runCatching {
             val key = req.bookKey ?: return@runCatching null
-            val pal = PaletteStore.load(ctx, key)
-            if (pal == null) {
-                // 第一次：取彩页基准色。★ 取不到就存 null（"别再找了"），否则每页都要解首页
-                val ref = runCatching { req.refProvider?.invoke() }.getOrNull()
-                PaletteStore.save(
-                    ctx, key,
-                    PaletteStore.BookPalette(
-                        bookKey = key,
-                        colors = emptyList(),
-                        samplePages = 0,
-                        updatedAt = System.currentTimeMillis(),
-                        refRgb = ref,
-                        refTried = true,
-                    )
-                )
-                android.util.Log.i(
-                    "Colorize",
-                    if (ref == null) "本书没有彩页，关闭色相校准"
-                    else "本书彩页基准色 #%06X".format(ref and 0xFFFFFF)
-                )
-                return@runCatching null
-            }
-            val ref = pal.refRgb ?: return@runCatching null
+            val ref = PaletteStore.resolveRef(ctx, key, req.refProvider)
+                ?: return@runCatching null
             val st = PaletteStore.calibrate(ctx, bmp, ref) ?: return@runCatching null
             if (!st.ok) {
                 android.util.Log.i("Colorize", "色相校准跳过：${st.why}")

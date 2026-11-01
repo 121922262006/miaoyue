@@ -95,15 +95,15 @@ class OfflineEnhanceWorker(ctx: Context, params: WorkerParameters) : CoroutineWo
                             // bookKey 给上色后端做跨页色彩一致性（同一角色全书同色）
                             EnhanceRequest(
                                 level, gain, cap, visible = null, bookKey = key,
-                                // 彩页基准色：封面（第 0 页）。只在本书第一次上色时调一次。
-                                // loader.get() 返回的是 LruCache 里的图，**不能回收**
-                                // —— 这里只读（refColorFrom 只统计像素），符合契约。
+                                // 彩页基准色：封面（第 0 页）通常就是彩页，但有的本子
+                                // 封面后才是 —— 所以和预览路径一样看前 REF_PAGES 页。
+                                // ★ 用 preview()：低清抽样（取原图真实像素，不折半混合），
+                                //   一页只占 1/16 内存，不会和正在增强的那页叠成内存尖峰；
+                                //   且返回的位图归 previewCache 所有，**不能回收**。
                                 refProvider = {
-                                    runCatching {
-                                        loader.get(0)?.let {
-                                            com.dsh.comic.color.PaletteStore.refColorFrom(it)
-                                        }
-                                    }.getOrNull()
+                                    com.dsh.comic.color.PaletteStore.refColorFromPages(
+                                        com.dsh.comic.color.PaletteStore.REF_PAGES
+                                    ) { p -> loader.preview(p) }
                                 },
                             )
                         )

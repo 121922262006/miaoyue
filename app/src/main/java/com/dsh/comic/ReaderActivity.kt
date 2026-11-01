@@ -2829,21 +2829,13 @@ class ReaderActivity : AppCompatActivity() {
                                 userAsked = true,
                                 // 彩页基准色：漫画的封面（第 0 页）通常就是彩页。
                                 // 只在本书第一次上色时被调用一次，之后走缓存。
+                                // ★ 用 preview()（低清抽样）而不是 getForOcr()：
+                                //   取基准色只做统计，低清够用；且与离线批量路径**同一口径**，
+                                //   否则"谁先跑"会决定这本书用哪个基准色。
                                 refProvider = {
-                                    var ref: Int? = null
-                                    for (i in 0 until minOf(3, pageCount)) {
-                                        val b = runCatching { l.getForOcr(i) }.getOrNull() ?: continue
-                                        // getForOcr 的所有权归调用方 —— 这里必须自己回收
-                                        try {
-                                            ref = runCatching {
-                                                com.dsh.comic.color.PaletteStore.refColorFrom(b)
-                                            }.getOrNull()
-                                        } finally {
-                                            if (!b.isRecycled) b.recycle()
-                                        }
-                                        if (ref != null) break
-                                    }
-                                    ref
+                                    com.dsh.comic.color.PaletteStore.refColorFromPages(
+                                        com.dsh.comic.color.PaletteStore.REF_PAGES
+                                    ) { i -> l.preview(i) }
                                 },
                             )
                         ).also { unsure = ColorizeBackend.lastChromaUnsure }

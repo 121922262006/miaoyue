@@ -90,7 +90,7 @@ class PaletteStoreRefTest {
         assertNotNull(got)
         assertEquals(blue, got!!.refRgb)
         assertTrue(got.refTried)
-        assertEquals(2, got.schemaVersion)
+        assertEquals(3, got.schemaVersion)
         PaletteStore.clear(ctx, key)
     }
 
@@ -158,6 +158,95 @@ class PaletteStoreRefTest {
         assertNotNull(st)
         assertTrue("整页色调必须挡住", !st!!.ok)
         assertEquals("没通过判定就不许改像素", before, b.getPixel(20, 150))
+        PaletteStore.clear(ctx, key)
+    }
+
+    // ------------------------------------------------------------------
+    //  resolveRef：三态 + 可重试
+    // ------------------------------------------------------------------
+
+    /** 每次调用都记一笔，用来验证"到底问了几次"。 */
+    private class Counter(val answer: Int?) {
+        var calls = 0
+        fun provider(): Int? { calls++; return answer }
+    }
+
+    @Test
+    fun theCallThatLearnsTheRefStillReturnsIt() {
+        // ★ 0.13.51 的 bug：第一次拿到基准色却 `return null`，于是**一本书的第一页
+        //   永远不校准** —— 用户第一次预览看到"什么都没变"，再预览一次才有反应。
+        PaletteStore.clear(ctx, key)
+        val c = Counter(blue)
+        assertEquals("拿到基准色的这一次就要能用", blue, PaletteStore.resolveRef(ctx, key, c::provider))
+        assertEquals(1, c.calls)
+        // 而且落盘了：第二次不该再问
+        assertEquals(blue, PaletteStore.resolveRef(ctx, key, c::provider))
+        assertEquals(1, c.calls)
+        PaletteStore.clear(ctx, key)
+    }
+
+    @Test
+    fun aBookWithNoColorPageIsRetriedThenGivenUp() {
+        // 取彩页要解一张图，偶发失败（坏页 / OOM）不该永久关掉整本书的功能。
+        PaletteStore.clear(ctx, key)
+        val c = Counter(null)
+        repeat(PaletteStore.REF_MAX_TRIES) {
+            assertNull(PaletteStore.resolveRef(ctx, key, c::provider))
+        }
+        assertEquals("试满 REF_MAX_TRIES 次", PaletteStore.REF_MAX_TRIES, c.calls)
+        // 试满之后认输：再问也不去解图了（否则没有彩页的书每页都白解一次）
+        assertNull(PaletteStore.resolveRef(ctx, key, c::provider))
+        assertEquals("认输后不许再问 provider", PaletteStore.REF_MAX_TRIES, c.calls)
+        val got = PaletteStore.load(ctx, key)
+        assertNotNull(got)
+        assertTrue("必须记住'已放弃'", got!!.refTried)
+        PaletteStore.clear(ctx, key)
+    }
+
+    @Test
+    fun aTransientFailureKeepsTheTryCountAndComesBackForMore() {
+        PaletteStore.clear(ctx, key)
+        val fail = Counter(null)
+        assertNull(PaletteStore.resolveRef(ctx, key, fail::provider))
+        // 第 1 次没找到：不能认输，记录还得在（refTried=false + refTries=1）
+        val mid = PaletteStore.load(ctx, key)
+        assertNotNull("只试过 1 次的记录不能被当成空记录丢掉", mid)
+        assertEquals(1, mid!!.refTries)
+        assertTrue("还有重试机会", !mid.refTried)
+        // 第 2 次成功了
+        val ok = Counter(blue)
+        assertEquals(blue, PaletteStore.resolveRef(ctx, key, ok::provider))
+        assertEquals("第二次必须真的去问", 1, ok.calls)
+        PaletteStore.clear(ctx, key)
+    }
+
+    @Test
+    fun missingProviderDoesNotBurnTheBook() {
+        // ★ 隐患：调用方漏传 provider 时若也落负缓存，这本书的校准就被**永久**废掉，
+        //   而且没有任何报错 —— 之后补上 provider 也不会再试。
+        PaletteStore.clear(ctx, key)
+        assertNull(PaletteStore.resolveRef(ctx, key, null))
+        assertNull("没提供者 ≠ 没有彩页：不许落盘", PaletteStore.load(ctx, key))
+        // 之后补上 provider，照常工作
+        val c = Counter(blue)
+        assertEquals(blue, PaletteStore.resolveRef(ctx, key, c::provider))
+        PaletteStore.clear(ctx, key)
+    }
+
+    @Test
+    fun refColorFromPagesSkipsPagesThatAreNotColor() {
+        // 前两页是黑白页，第三页才是彩页 —— 必须继续往后找，而不是在首页就放弃
+        PaletteStore.clear(ctx, key)
+        val gray = solid(160, 160, 0xFF8A8A8A.toInt())
+        val color = solid(160, 160, blue)
+        var loaded = 0
+        val ref = PaletteStore.refColorFromPages(PaletteStore.REF_PAGES) { i ->
+            loaded++
+            if (i < 2) gray else color
+        }
+        assertNotNull("第三页是彩页，应该找得到", ref)
+        assertEquals("应该正好看了 3 页", 3, loaded)
+        assertEquals("基准色就是第三页的蓝", 324f, hueOf(ref!!), 8f)
         PaletteStore.clear(ctx, key)
     }
 }
