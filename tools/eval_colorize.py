@@ -289,6 +289,81 @@ def apply_palette(img_u8, ref_rgb, k=4):
     return out, '转%d簇 %.0f°→%.0f°' % (len(oc), oc[0]['hue'], rc[0]['hue'])
 
 
+def apply_palette_v2(img_u8, ref_rgb, k=4):
+    """色板迁移 v2：三先验匹配 + 兼容性护栏 + 限幅旋转。
+
+    v1 的教训（页 1 把粉发转成绿发、worst 54°→90°）：裸色相近邻匹配不管
+    幅值和亮度 —— 一个"彩度差 4 倍"的配对转出来就是妖色。v2 规则：
+    - 匹配代价 = |Δhue| + 幅值惩罚(|log2 比| ×40°) + 亮度惩罚(ΔY/255 ×100°)
+    - **护栏**：|Δhue|>90° 或幅值比超出 [0.5,2] 或 |ΔY|>80 的配对**不转**
+      （宁可保持模型原色，也不制造错误的确信）
+    - 旋转角限幅 ±75°
+    """
+    y, cb, cr = ycc_full(img_u8.astype(np.float64))
+    ch = np.hypot(cb, cr)
+    m_out = (y >= 40) & (y <= 250) & (ch >= CH_HI)
+    if m_out.sum() < 100:
+        return img_u8, 'skip:高彩像素不足'
+
+    _, rcb, rcr = ycc_full(ref_rgb.astype(np.float64))
+    rch = np.hypot(rcb, rcr)
+    ry = lum_of(ref_rgb.astype(np.float64))
+    m_ref = rch >= CH_HI
+    if m_ref.sum() < 100:
+        return img_u8, 'skip:参考页高彩不足'
+
+    oc = clusters_of(cb[m_out], cr[m_out], y[m_out], k)
+    rc = clusters_of(rcb[m_ref], rcr[m_ref], ry[m_ref], k)
+    if not oc or not rc:
+        return img_u8, 'skip:簇退化'
+
+    # 全配对代价 → 全局贪心（低代价先用），再用护栏过滤
+    cand = []
+    for i, o in enumerate(oc):
+        for j, r in enumerate(rc):
+            dh = abs(ang_diff(r['hue'], o['hue']))
+            mag = abs(math.log2(max(r['ch'], 1e-4) / max(o['ch'], 1e-4)))
+            dy = abs(r['y'] - o['y']) / 255.0
+            cand.append((dh + mag * 40.0 + dy * 100.0, i, j, dh, mag, dy))
+    cand.sort()
+    used_o, used_r, rot = set(), set(), {}
+    for cost, i, j, dh, mag, dy in cand:
+        if i in used_o or j in used_r:
+            continue
+        used_o.add(i)
+        used_r.add(j)
+        if dh > 90.0 or mag > 1.0 or dy > 80.0 / 255.0:
+            continue                                  # 护栏：不兼容就不转
+        d = ang_diff(rc[j]['hue'], oc[i]['hue'])
+        rot[i] = max(-75.0, min(75.0, d))
+
+    lab, centers = kmeans_cbcr(cb[m_out], cr[m_out], k)
+    delta = np.zeros(m_out.sum())
+    for j in range(k):
+        m = lab == j
+        if not m.any():
+            continue
+        hue = math.degrees(math.atan2(centers[j][1], centers[j][0])) % 360.0
+        d = rot.get(j)
+        if d is None:                                  # 簇心属于哪个输出簇就用哪个的旋转
+            best = min(oc, key=lambda o: abs(ang_diff(o['hue'], hue)))
+            d = rot.get(oc.index(best), 0.0)
+        delta[m] = d
+
+    ang = np.degrees(np.arctan2(cr[m_out], cb[m_out])) + delta
+    mag = ch[m_out]
+    ncb, ncr = np.copy(cb), np.copy(cr)
+    rad = np.radians(ang)
+    ncb[m_out] = np.cos(rad) * mag
+    ncr[m_out] = np.sin(rad) * mag
+    r = y + 1.402 * ncr * 255.0
+    g = y - 0.344136 * ncb * 255.0 - 0.714136 * ncr * 255.0
+    b = y + 1.772 * ncb * 255.0
+    out = np.clip(np.stack([r, g, b], -1), 0, 255).astype(np.uint8)
+    nrot = sum(1 for i in used_o if i in rot)
+    return out, '转%d/%d簇（护栏拦下%d）' % (nrot, len(oc), len(used_o) - nrot)
+
+
 # ---------------------------------------------------------------- 指标
 def smoothstep(e0, e1, x):
     t = np.clip((x - e0) / max(e1 - e0, 1e-6), 0.0, 1.0)
@@ -404,28 +479,31 @@ def main():
         gain, note_g = apply_gain(comp, ref_rgb)
         single, note_s = apply_single(gain, ref_single_hue(ref_rgb))
         palette, note_p = apply_palette(gain, ref_rgb, args.k)
+        palette2, note_p2 = apply_palette_v2(gain, ref_rgb, args.k)
 
         rows = []
         for tag, arr in (('raw', raw_full), ('compose', comp), ('gain', gain),
-                         ('single', single), ('palette', palette)):
+                         ('single', single), ('palette1', palette), ('palette2', palette2)):
             mm = metrics(arr, gt)
             if mm is None:
                 continue
             rows.append((tag, mm))
         print('\n== 真值页%d（%s） 参考=其它彩页并集 ==' % (idx + 1, name))
-        print('  single: %s | palette: %s | gain: %s' % (note_s, note_p, note_g))
-        print('  %-8s 色相差  最差大簇(≥10%%)       高彩彩度(出/真)  渗色' % '方法')
+        print('  single: %s | palette1: %s | palette2: %s | gain: %s'
+              % (note_s, note_p, note_p2, note_g))
+        print('  %-9s 色相差  最差大簇(≥10%%)       高彩彩度(出/真)  渗色' % '方法')
         for tag, mm in rows:
             wd, wh, wo = mm['worst']
             wtxt = '%.0f→%.0f(%.0f°)' % (wh, wo, wd) if wh is not None else '—'
-            print('  %-8s %+6.1f°  %-16s  %.3f / %.3f    %.3f'
+            print('  %-9s %+6.1f°  %-16s  %.3f / %.3f    %.3f'
                   % (tag, mm['delta'], wtxt, mm['ch_o'], mm['ch_g'], mm['bleed']))
 
         if args.out is not False:
             h, w = gt.shape[:2]
             small = lambda a: np.asarray(Image.fromarray(a).resize((w // 2, h // 2)))
-            grid = np.concatenate([small(raw_full), small(comp), small(single),
-                                   small(palette), small(gain), small(gt)], 1)
+            grid = np.concatenate([small(raw_full), small(comp), small(gain),
+                                   small(single), small(palette), small(palette2),
+                                   small(gt)], 1)
             Image.fromarray(grid).save(os.path.join(outdir, 'case_p%d.png' % (idx + 1)))
 
 
