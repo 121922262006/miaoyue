@@ -225,6 +225,27 @@ object ColorizeBackend : EnhanceBackend {
     internal fun chromaScale(lum: Int): Float = CHROMA_K[lum.coerceIn(0, 255)]
 
     /**
+     * 局部对比度（0..255）→ 线条去色的额外抑制系数。
+     *
+     * 见 [com.dsh.comic.color.ChromaFilter.lineScale]：`detail` 是
+     * 「局部亮度均值 − 该像素亮度」，正数表示比邻域暗（= 线稿）。
+     */
+    private val LINE_K = FloatArray(256) {
+        com.dsh.comic.color.ChromaFilter.lineScale(it.toFloat())
+    }
+
+    /**
+     * 一个 ARGB 像素的亮度（0..255 的**浮点**）。
+     *
+     * `composeKeepLuma` 里算 `detail`（局部均值 − 本像素亮度）与重组 YCbCr 都走它，
+     * **必须是同一份公式**：两边各写一遍，将来改系数时只改一处，`detail` 会悄悄偏 1~2 级。
+     * 不用 `toInt()` 截断：`detail` 的两个操作数都要同一口径，否则截断误差会变成系统性偏移。
+     */
+    private fun lumOf(c: Int): Float =
+        0.299f * ((c shr 16) and 0xFF) + 0.587f * ((c shr 8) and 0xFF) +
+            0.114f * (c and 0xFF)
+
+    /**
      * 彩度闸的判定结果。见 [GATE_MONO] 的注释：三态而不是布尔，是因为
      * 「黑白页夹着几句彩色小字」和「整页极淡粉彩」在单页统计量上**本来就分不开**。
      */
@@ -669,12 +690,37 @@ object ColorizeBackend : EnhanceBackend {
      *  - **饱和增益 1.15**：能把整体彩度拉回来，但没有证据支持"更艳=更好"，
      *    而且会让过饱和更明显。审美判断不进包。
      *
+     * ## ★ 2026-11-01 第三轮：白脸上只剩一圈橙色轮廓线
+     *
+     * (a)(b) 落地后再看图，`bw_face` 上出现一个反效果：纸白保护把**皮肤漂成纯白**，
+     * 而模型涂在轮廓线上的肤色没被削掉 → **橙色线条成了脸上唯一的颜色**，比之前更扎眼。
+     *
+     * 为什么暗部抑制没拦住：它只看**绝对亮度**（Y<89 才开始削），而漫画的草稿线、
+     * 分格线、铅笔质感线条常常是**中灰**（Y 100~180）。实测这些线像素的平均彩度
+     * 是 **40~42**，与填充区完全相同 —— 绝对亮度分不开"中灰的线"和"中灰的填充"。
+     *
+     * 改用**局部对比度**：`detail = 局部亮度均值 − 本像素亮度`（正数 = 比邻域暗 = 线），
+     * `k_line = 1 - smoothstep(20, 60, detail)`。它天然满足三条：
+     *  - 平涂区即使亮度不高，局部也是平的 → `detail ≈ 0`，颜色一点不少；
+     *  - 网点：黑点 `detail` 大（本来就被暗部抑制归零），白点 `detail` 为负，
+     *    中间调 `detail ≈ 0` → **网点区照常上色**（这一点专门看过图）；
+     *  - 整体偏暗的区域（纯黑西装）内部 `detail ≈ 0`，不会被误判成线。
+     *
+     * PC 实测（5 页平均，`tools/blotch_eval.py`）：`bleed`（Y<70 像素的平均彩度）
+     * **0.0257 → 0.0101**（2.5 倍），`edgeAlign` 反而从 0.658 升到 **0.690**；
+     * `meanC` 降 17%，但降掉的正是"涂在线条上的那一份"。
+     *
+     * 实现上是 `(2·DET_R+1)` 行环形缓冲（横向前缀和 + 纵向求和），
+     * 只要 `13 × 内容区宽 × 4 B ≈ 43 KB`，**与页高无关**（见 ⑤ 的注释）。
+     *
      * 不变量（`ColorizeComposeTest` 钉着）：
      *  1. **色度全中性时，输出必须与原图逐像素一致** —— YCbCr 往返不能带任何色偏/亮度偏移
      *     （踩过：`toInt()` 截断会让 128 灰变 127，整页悄悄变暗一级）。
      *     导向滤波在引导平坦处 `a=0, b=mean(P)=0`，所以这条仍然成立；
      *  2. `rect` 外的像素原样保留（被裁掉的是白边，不能被"白底 + 色度"染成彩色）；
-     *  3. **纯白区域不能被染色**（纸白保护），且**中灰必须拿到全额颜色**（不能矫枉过正）。
+     *  3. **纯白区域不能被染色**（纸白保护），且**中灰必须拿到全额颜色**（不能矫枉过正）；
+     *  4. **比邻域暗的像素（线）必须去色**，而**同样亮度但平坦的区域必须保住颜色**
+     *     —— 这一条是"局部对比度"这个判据的全部意义，测它必须两个方向一起测。
      *
      * @param rect 内容区（`trim` 为 null 时就是整页）
      */
@@ -771,7 +817,21 @@ object ColorizeBackend : EnhanceBackend {
             fx[i] = u - i0
         }
 
-        // ⑤ 逐行重组：亮度取 src（全分辨率），色度 = `a↑·Y + b↑` 再乘抑制系数
+        // ⑤ 线条去色要用的「局部亮度均值」。
+        //   ★ 为什么是环形缓冲而不是"整页一张局部均值图"：后者大页要多 8~16 MB
+        //     （1080×2388 就是 10 MB），而这里只要 `(2·DET_R+1) × 内容区宽 × 4 B`
+        //     （832 宽的页约 43 KB），**与页高无关**。算法细节与两个坑见
+        //     [com.dsh.comic.color.ChromaFilter.LocalMeanBuffer] 的注释。
+        val detRow = IntArray(rw)
+        val localMean = FloatArray(rw)
+        val lm = com.dsh.comic.color.ChromaFilter.LocalMeanBuffer(rw, cf.DET_R, top, bottom - 1)
+        val rowLum = com.dsh.comic.color.ChromaFilter.LocalMeanBuffer.RowLum { row, out ->
+            src.getPixels(detRow, 0, rw, left, row, rw, 1)
+            for (i in 0 until rw) out[i] = lumOf(detRow[i])
+        }
+        lm.start(rowLum)
+
+        // ⑥ 逐行重组：亮度取 src（全分辨率），色度 = `a↑·Y + b↑` 再乘两个抑制系数
         val sRow = IntArray(w)
         val oRow = IntArray(w)
         for (y in 0 until h) {
@@ -780,6 +840,7 @@ object ColorizeBackend : EnhanceBackend {
                 out.setPixels(sRow, 0, w, 0, y, w, 1)
                 continue
             }
+            lm.mean(localMean)
             val v = ((y - top + 0.5f) * chh / rh - 0.5f).coerceIn(0f, (chh - 1).toFloat())
             val j0 = v.toInt()
             val j1 = (j0 + 1).coerceAtMost(chh - 1)
@@ -792,10 +853,7 @@ object ColorizeBackend : EnhanceBackend {
             for (x in 0 until w) {
                 val s = sRow[x]
                 if (x < left || x >= right) { oRow[x] = s; continue }
-                val sr = (s shr 16) and 0xFF
-                val sg = (s shr 8) and 0xFF
-                val sb = s and 0xFF
-                val lum = 0.299f * sr + 0.587f * sg + 0.114f * sb
+                val lum = lumOf(s)
                 val i = x - left
                 val i0 = x0[i]
                 val i1 = x1[i]
@@ -805,7 +863,9 @@ object ColorizeBackend : EnhanceBackend {
                     (rowBB[i0] + (rowBB[i1] - rowBB[i0]) * t)
                 val crv = (rowAC[i0] + (rowAC[i1] - rowAC[i0]) * t) * g +
                     (rowBC[i0] + (rowBC[i1] - rowBC[i0]) * t)
-                val k = chromaScale(lum.toInt())
+                // 两个抑制系数：亮度（暗部 + 纸白）× 局部对比度（线条）
+                val k = chromaScale(lum.toInt()) *
+                    LINE_K[(localMean[i] - lum).toInt().coerceIn(0, 255)]
                 // 色度从 ±0.5 归一化口径换回 ±127.5 的 YCbCr 单位
                 val cb = cbv * 255f * k
                 val cr = crv * 255f * k
@@ -815,6 +875,8 @@ object ColorizeBackend : EnhanceBackend {
                 oRow[x] = (0xFF shl 24) or (r shl 16) or (gg shl 8) or b
             }
             out.setPixels(oRow, 0, w, 0, y, w, 1)
+            // 局部均值的窗口下移一行（最后一行不用再滑）
+            if (y + 1 < bottom) lm.advance(rowLum)
         }
         return out
     }

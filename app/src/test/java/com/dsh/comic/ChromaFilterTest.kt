@@ -211,4 +211,139 @@ class ChromaFilterTest {
                 ChromaFilter.chromaScale(i, 0.06f, 0.35f, 0.95f), 1e-6f)
         }
     }
+
+    // ------------------------------------------------------------------
+    //  线条去色：lineScale
+    // ------------------------------------------------------------------
+
+    /**
+     * 两端与单调性。`detail` 是「局部亮度均值 − 本像素亮度」：
+     *  - ≤ [ChromaFilter.DET_LO]（20）→ 视为平涂，**一点色都不能削**；
+     *  - ≥ [ChromaFilter.DET_HI]（60）→ 视为线稿，**色度完全收掉**；
+     *  - 中间单调下降（不能有凹陷，否则会出现"比邻域暗一点反而更艳"）。
+     */
+    @Test
+    fun lineScaleKeepsFlatAreasAndRemovesLinesCompletely() {
+        assertEquals("平涂区（detail=0）必须满额", 1f, ChromaFilter.lineScale(0f), 1e-6f)
+        assertEquals("刚好到 DET_LO 还是满额", 1f, ChromaFilter.lineScale(ChromaFilter.DET_LO), 1e-6f)
+        assertEquals("detail=60 必须完全去色", 0f, ChromaFilter.lineScale(ChromaFilter.DET_HI), 1e-6f)
+        assertEquals("更暗的线也必须完全去色（不能溢出成负数）", 0f, ChromaFilter.lineScale(255f), 1e-6f)
+        // 比邻域**亮**的像素（白点、高光）detail 为负 → 同样满额，不能被当成线
+        assertEquals("比邻域亮的像素不能被去色", 1f, ChromaFilter.lineScale(-30f), 1e-6f)
+
+        var prev = 1f
+        for (d in 0..80) {
+            val v = ChromaFilter.lineScale(d.toFloat())
+            assertTrue("必须随 detail 单调不增（$d → $v，上一个 $prev）", v <= prev + 1e-6f)
+            assertTrue("必须在 0..1（$d → $v）", v in 0f..1f)
+            prev = v
+        }
+    }
+
+    // ------------------------------------------------------------------
+    //  局部亮度均值：LocalMeanBuffer（滑窗 + 边界复制）
+    // ------------------------------------------------------------------
+
+    /** 暴力枚举的方窗均值（clamp-to-edge），当作标准答案。 */
+    private fun bruteMean(g: FloatArray, w: Int, h: Int, r: Int, y: Int, x: Int): Float {
+        var s = 0f
+        var c = 0
+        for (dy in -r..r) {
+            val yy = (y + dy).coerceIn(0, h - 1)
+            for (dx in -r..r) {
+                s += g[yy * w + (x + dx).coerceIn(0, w - 1)]
+                c++
+            }
+        }
+        return s / c
+    }
+
+    /**
+     * 逐行滑动的局部均值必须**逐像素**等于暴力枚举的方窗均值。
+     *
+     * 这条挡的是两类错法，它们都"看着没事"：
+     *  - **先填后减**：被淘汰的行与新增的行槽位相同，先填就把新值当旧值减掉了，
+     *    `sum` 会单调漂移 —— 表现为"线条去色越靠页面下方越不准"；
+     *  - **边界少算几行**：内容区上下 6 行内的均值会偏高，`detail` 变成负数，
+     *    那附近的线不去色（而且只差几行，翻页时基本看不出来）。
+     */
+    private fun assertMatchesBruteForce(g: FloatArray, w: Int, h: Int, r: Int) {
+        val buf = ChromaFilter.LocalMeanBuffer(w, r, 0, h - 1)
+        val reader = ChromaFilter.LocalMeanBuffer.RowLum { row, out ->
+            for (i in 0 until w) out[i] = g[row * w + i]
+        }
+        buf.start(reader)
+        val got = FloatArray(w)
+        for (y in 0 until h) {
+            buf.mean(got)
+            for (x in 0 until w) {
+                assertEquals(
+                    "局部均值在 ($x,$y) 处与暴力枚举不一致（r=$r, ${w}x$h）",
+                    bruteMean(g, w, h, r, y, x), got[x], 1e-2f
+                )
+            }
+            if (y < h - 1) buf.advance(reader)
+        }
+    }
+
+    /** 内容区比窗口高：正常的滑动路径。线性梯度最能暴露"漂移"。 */
+    @Test
+    fun localMeanMatchesBruteForceOnLinearRamp() {
+        val w = 9
+        val h = 37
+        val g = FloatArray(w * h) { ((it % w) * 3 + (it / w) * 5).toFloat() }
+        assertMatchesBruteForce(g, w, h, 6)
+    }
+
+    /** 内容区比窗口高：无规律数据，防止"线性数据刚好互相抵消"。 */
+    @Test
+    fun localMeanMatchesBruteForceOnIrregularData() {
+        val w = 11
+        val h = 41
+        val g = FloatArray(w * h) { ((it * 37 + 11) % 251).toFloat() }
+        assertMatchesBruteForce(g, w, h, 6)
+    }
+
+    /**
+     * ★ 内容区比窗口**矮**：窗口上下都要靠"复制首/末行"补齐。
+     *
+     * 这是最容易写错的分支 —— 如果改成"越界就不算"，短内容区（条漫的窄格、
+     * 只含一行字的格子）的均值会偏高，那里的线一根都不去色。
+     */
+    @Test
+    fun localMeanMatchesBruteForceWhenContentIsShorterThanWindow() {
+        val w = 8
+        val h = 4
+        val g = FloatArray(w * h) { ((it * 53 + 7) % 199).toFloat() }
+        assertMatchesBruteForce(g, w, h, 6)
+    }
+
+    /** 半径 0（只看本行）必须是恒等映射。 */
+    @Test
+    fun localMeanWithZeroRadiusIsIdentity() {
+        val w = 6
+        val h = 5
+        val g = FloatArray(w * h) { (it * 17 % 91).toFloat() }
+        assertMatchesBruteForce(g, w, h, 0)
+    }
+
+    /**
+     * 常数图必须处处输出该常数（含边界）—— 边界处理写成"少算几行"时，
+     * 四角会偏，这一条会立刻红。
+     */
+    @Test
+    fun localMeanOfConstantStaysConstantEverywhere() {
+        val w = 10
+        val h = 13
+        val g = FloatArray(w * h) { 77f }
+        val buf = ChromaFilter.LocalMeanBuffer(w, 6, 0, h - 1)
+        val reader = ChromaFilter.LocalMeanBuffer.RowLum { _, out -> for (i in 0 until w) out[i] = 77f }
+        buf.start(reader)
+        val got = FloatArray(w)
+        for (y in 0 until h) {
+            buf.mean(got)
+            for (x in 0 until w) assertEquals("常数图在 ($x,$y) 处必须仍是 77", 77f, got[x], 1e-3f)
+            if (y < h - 1) buf.advance(reader)
+        }
+    }
 }

@@ -546,4 +546,145 @@ class ColorizeComposeTest {
         assertTrue("远离边界处必须仍是饱和红（实际 R=$lr B=$lb）", lr - lb > 150)
         assertTrue("远离边界处必须仍是饱和蓝（实际 R=$rr B=$rb）", rb - rr > 100)
     }
+
+    // ------------------------------------------------------------------
+    //  不变量 6：线条去色 —— 中灰的线不能被上色
+    // ------------------------------------------------------------------
+
+    /** 三通道色差（max-min）。灰阶时是 0，被染色就拉开。 */
+    private fun spread(c: Int): Int {
+        val r = (c shr 16) and 0xFF
+        val g = (c shr 8) and 0xFF
+        val b = c and 0xFF
+        return maxOf(r, g, b) - minOf(r, g, b)
+    }
+
+    /** 红蓝差（只对"红"这一种色度有意义，且纯灰时为 0）。 */
+    private fun redBlue(c: Int): Int = ((c shr 16) and 0xFF) - (c and 0xFF)
+
+    /**
+     * ★ "白脸 + 橙色轮廓线"的回归。
+     *
+     * 纸白保护把皮肤漂成纯白之后，模型涂在**轮廓线**上的肤色成了脸上唯一的颜色，
+     * 比不保护还刺眼。而暗部抑制拦不住它：它只看绝对亮度（Y<89 才削），
+     * 漫画的草稿线/分格线常常是**中灰**（实测 Y 100~180 的线像素彩度 40~42，
+     * 与填充区完全相同）。
+     *
+     * 这里造一条最朴素的对照：背景 230、竖线 140，两者都远高于暗部抑制、
+     * 都低于纸白阈值 —— 也就是**两个抑制因子都管不到**的那一段。
+     * 唯一能分开它们的就是局部对比度。
+     */
+    @Test
+    fun decolorizesMidGrayLinesDarkerThanTheirNeighborhood() {
+        val w = 120
+        val h = 80
+        val bg = 230
+        val ink = 140
+        val src = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val px = IntArray(w * h)
+        for (y in 0 until h) {
+            for (x in 0 until w) {
+                px[y * w + x] = gray(if (x % 6 == 0) ink else bg)
+            }
+        }
+        src.setPixels(px, 0, w, 0, 0, w, h)
+
+        val out = ColorizeBackend.composeBack(src, solid(30, 20, red), null)!!
+
+        // 线：必须几乎无色（x=0 是边界，窗口被 clamp 削弱，从 6 开始取样）
+        var worstLine = 0
+        var worstAt = ""
+        for (x in 6 until w step 6) {
+            for (y in 0 until h step 9) {
+                val c = out.getPixel(x, y)
+                if (spread(c) > worstLine) {
+                    worstLine = spread(c)
+                    worstAt = "($x,$y) = ${Integer.toHexString(c)}"
+                }
+            }
+        }
+        assertTrue(
+            "中灰线条必须被去色（最差处 $worstAt，色差 $worstLine）—— " +
+                "大于 8 说明线条去色没生效，白脸上会留一圈橙色轮廓",
+            worstLine <= 8
+        )
+
+        // 填充区（距线 3 px，同一个局部窗口里既有线又有填充）：颜色一点不能少
+        val fill = out.getPixel(3, 40)
+        assertTrue(
+            "线条旁边的填充区必须保住颜色（实际 ${Integer.toHexString(fill)}，" +
+                "R-B=${redBlue(fill)}）",
+            redBlue(fill) > 60
+        )
+    }
+
+    /**
+     * 横向的线也必须抓到 —— 这条专门钉**纵向**窗口。
+     *
+     * 只做横向窗口（`DET_R=0` 那个退化）时，竖线能抓到、横线完全抓不到，
+     * 而横线（分格线、地平线、对话框边框）在漫画里一样多。
+     * 这条会红 = 纵向窗口没在工作。
+     */
+    @Test
+    fun decolorizesHorizontalLinesToo() {
+        val w = 120
+        val h = 80
+        val bg = 230
+        val ink = 140
+        val src = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val px = IntArray(w * h)
+        for (y in 0 until h) {
+            for (x in 0 until w) {
+                // 间距 20 > 窗口高度 13，保证窗口里最多只有一条线（不然会被稀释）
+                px[y * w + x] = gray(if (y % 20 == 0) ink else bg)
+            }
+        }
+        src.setPixels(px, 0, w, 0, 0, w, h)
+
+        val out = ColorizeBackend.composeBack(src, solid(30, 20, red), null)!!
+
+        var worstLine = 0
+        var worstAt = ""
+        for (y in 20 until h step 20) {
+            for (x in 0 until w step 11) {
+                val c = out.getPixel(x, y)
+                if (spread(c) > worstLine) {
+                    worstLine = spread(c)
+                    worstAt = "($x,$y) = ${Integer.toHexString(c)}"
+                }
+            }
+        }
+        assertTrue(
+            "横向线条也必须被去色（最差处 $worstAt，色差 $worstLine）—— " +
+                "大于 8 说明纵向窗口没在工作，只做了横向",
+            worstLine <= 8
+        )
+
+        val fill = out.getPixel(60, 23)
+        assertTrue(
+            "横线旁边的填充区必须保住颜色（实际 ${Integer.toHexString(fill)}）",
+            redBlue(fill) > 60
+        )
+    }
+
+    /**
+     * 反向约束：**和线条一样亮度的平涂区必须保住全额颜色**。
+     *
+     * 上一条如果不加这条，"亮度低于 200 就归零"也能通过 ——
+     * 那样整页的中间调全被去色，上色功能等于关掉一半。
+     * 这里用**和上一条的线完全相同的亮度（140）**，唯一的差别是"局部平不平"。
+     */
+    @Test
+    fun keepsColorOnFlatAreaAtTheSameLuminanceAsTheLine() {
+        val src = solid(120, 160, gray(140))
+        val out = ColorizeBackend.composeBack(src, solid(60, 80, red), null)!!
+
+        val c = out.getPixel(60, 80)
+        assertTrue(
+            "亮度 140 的平涂区必须拿到全额颜色（实际 ${Integer.toHexString(c)}，" +
+                "R-B=${redBlue(c)}）—— 这里和上一条的线亮度完全相同，" +
+                "差别只在「局部是否平坦」，所以它红说明判据退化成「亮度阈值」了",
+            redBlue(c) > 150
+        )
+    }
 }

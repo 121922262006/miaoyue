@@ -214,4 +214,172 @@ internal object ChromaFilter {
         val paper = 1f - tp * tp * (3f - 2f * tp)
         return dark * paper
     }
+
+    // ------------------------------------------------------------------
+    //  线条去色（2026-11-01 第三轮）
+    // ------------------------------------------------------------------
+
+    /**
+     * 求「局部亮度均值」时的窗口半径（全分辨率像素）。窗口是 `(2R+1)²`。
+     *
+     * 6 是按"漫画的线宽"定的：分格线/轮廓线通常 1~4 px，`(2·6+1)=13` 的窗口
+     * 能把线整根包住、又不会被两侧的填充区淹没。
+     *
+     * ★ 实测**垂直半径几乎不影响指标**（`tools/blotch_eval.py` 那轮扫过
+     * ±0 / ±1 / ±2 / ±3 / ±6：bleed 0.0101 / 0.0101 / 0.0100 / 0.0100 / 0.0099）。
+     * 但 ±0（只做横向）**抓不到水平线**，所以仍取 ±6 求稳 —— 内存代价只有
+     * `13 × 内容区宽 × 4 B`（832 宽的页约 43 KB），与页高无关。
+     */
+    const val DET_R = 6
+
+    /** 局部对比度低于这个值（0..255 亮度刻度）视为"平涂区"，不动它的颜色。 */
+    const val DET_LO = 20f
+
+    /** 局部对比度高于这个值视为"线稿"，色度**完全**收掉。 */
+    const val DET_HI = 60f
+
+    /**
+     * 线条去色：`detail` = 局部亮度均值 − 该像素亮度（**正数 = 比邻域暗 = 线**）。
+     *
+     * ## 为什么需要它（0.13.48 之后仍然难看的那一块）
+     *
+     * 暗部抑制只看**绝对亮度**（Y<89 才开始削）。但漫画里的线不都是黑的：
+     * 草稿线、网点过渡、铅笔质感的分格线常常是**中灰**（Y 100~180）。
+     * 实测 `bw_face` 上，局部比邻域暗 >25 的像素在 Y 60~180 区间的平均彩度是
+     * **40~42**，和填充区一模一样 —— 于是整张脸的轮廓线被涂成橙色，
+     * 而纸白保护又把脸漂成纯白，**橙色线条成了脸上唯一的颜色**，非常刺眼。
+     *
+     * 绝对亮度分不开"中灰的线"和"中灰的填充"，**局部对比度可以**：
+     *  - 线像素比邻域暗 → `detail` 大；
+     *  - 平涂区即使亮度不高，局部也是平的 → `detail ≈ 0`；
+     *  - 网点：黑点的 `detail` 大（但它本来就被暗部抑制归零），
+     *    白点的 `detail` 是负数，中间调像素 `detail ≈ 0` → **网点仍然上色**。
+     *
+     * ## 实测（5 页平均，`tools/blotch_eval.py`）
+     *
+     * | 配置 | bleed（暗部彩度，越低越好） | edgeAlign | meanC |
+     * |---|---|---|---|
+     * | 不去色（0.13.48） | 0.0257 | 0.658 | 0.0667 |
+     * | **20~60（现用）** | **0.0101** | **0.690** | 0.0556 |
+     * | 10~40（更激进） | 0.0090 | 0.675 | 0.0516 |
+     * | 5~25（过头） | 0.0082 | 0.648 | 0.0484 |
+     *
+     * `bleed` 降 2.5 倍、`edgeAlign` 还升了；`meanC` 降 17%，但降掉的正是
+     * "涂在线条上的那一份"，填充区的饱和度肉眼没变（见
+     * `docs/screenshots/AI上色-线条去色-0.13.49.jpg`）。
+     * 更激进的 10~40 只多换来 11% 的 bleed，却多掉 7% 的彩度，不划算。
+     *
+     * ⚠ 别把它当成"边缘检测"去调：`detail` 是**相对**量，一片整体偏暗的区域
+     * （比如纯黑西装）内部 `detail ≈ 0`，不会被误判成线。
+     */
+    fun lineScale(detail: Float): Float {
+        val t = ((detail - DET_LO) / (DET_HI - DET_LO)).coerceIn(0f, 1f)
+        return 1f - t * t * (3f - 2f * t)
+    }
+
+    /**
+     * 逐行滚动的**局部亮度均值**：方窗 `(2·radius+1)²`，只缓存 `2·radius+1` 行。
+     *
+     * ## 为什么要单独一个类
+     *
+     * 这是 [lineScale] 的输入。它必须是**精确**的方窗均值 —— 一旦算错，
+     * `detail` 会整片偏移，表现是"线条去色时灵时不灵"，而肉眼看不出是哪一行错的。
+     *
+     * 朴素写法是在全分辨率上开一张局部均值图（8 MP 的页要 32 MB），
+     * 或者每像素重算 `13×13=169` 次（一张页 3 亿次加法）。
+     * 这里用「横向滑窗 + 纵向滑窗」：每行 O(width)，内存 `(2r+1)×width×4 B`
+     * （832 宽的页约 43 KB），**与页高无关**。
+     *
+     * ## 三个必须踩对的地方（都有 `ChromaFilterTest` 用暴力枚举对照钉着）
+     *
+     * 1. **先减后填**：[advance] 里被淘汰的行和新增的行**槽位相同**（相差 `2r+1`）。
+     *    先填再减，等于拿新值当旧值减掉，`sum` 会越滑越偏，而且偏差是单调累积的。
+     * 2. **窗口越过首/末行时复制该行**（clamp-to-edge），而不是少算几行。
+     *    少算会让内容区上下边缘 6 行内的均值偏高，`detail` 变成负的 → 那里的线不去色。
+     *    复制还让"滑窗加减"在边界处依然精确 —— 否则窗口形状会跳变。
+     * 3. **横向同理，且除数是固定的 `2r+1`**（复制边界像素，不是"窗口收缩"）。
+     *    两种写法只在最外侧 r 列不同，但必须和 [boxFilter] / PC 原型
+     *    （`tools/colorize_quality_eval.py` 的 `box_filter`，`np.pad(mode="edge")`）一致。
+     *
+     * @param width 内容区宽度（列数）
+     * @param radius 窗口半径；`radius=0` 时退化为"只看本行"
+     * @param lo 首个有效行（含），[start] 时窗口的中心
+     * @param hi 末个有效行（含）
+     */
+    class LocalMeanBuffer(
+        private val width: Int,
+        private val radius: Int,
+        private val lo: Int,
+        private val hi: Int,
+    ) {
+        /** 读第 `row` 行亮度写进 `out[0 until width]` 的回调（每行只调一次）。 */
+        fun interface RowLum {
+            fun read(row: Int, out: FloatArray)
+        }
+
+        private val n = 2 * radius + 1
+        private val hm = FloatArray(n * width)      // 横向窗口均值，按 (行号 mod n) 分槽
+        private val sum = FloatArray(width)         // n 行的纵向和
+        private val lum = FloatArray(width)         // 当前行的亮度
+        private var step = 0                        // 窗口相对 lo 下移了几行
+
+        private fun slot(row: Int): Int = ((row % n) + n) % n
+
+        /**
+         * 读一行、算它的横向窗口均值、写进它的槽。
+         *
+         * ★ 边界是**复制**（clamp-to-edge，除数恒为 `2r+1`），不是"窗口收缩、除数变小"。
+         *   两者只在最外侧 r 列不同，但必须和 [boxFilter] / PC 原型
+         *   （`tools/colorize_quality_eval.py` 的 `box_filter`，`np.pad(mode="edge")`）一致 ——
+         *   否则内容区左右各 6 列的 `detail` 会偏，那里的竖线去不干净。
+         */
+        private fun fill(row: Int, read: RowLum) {
+            read.read(row, lum)
+            val off = slot(row) * width
+            var s = 0f
+            for (j in -radius..radius) s += lum[j.coerceIn(0, width - 1)]
+            for (i in 0 until width) {
+                hm[off + i] = s / n
+                s -= lum[(i - radius).coerceIn(0, width - 1)]
+                s += lum[(i + radius + 1).coerceIn(0, width - 1)]
+            }
+        }
+
+        private fun copyRow(from: Int, to: Int) {
+            System.arraycopy(hm, slot(from) * width, hm, slot(to) * width, width)
+        }
+
+        /** 把窗口初始化到第 [lo] 行。之后每行调一次 [advance]。 */
+        fun start(read: RowLum) {
+            java.util.Arrays.fill(sum, 0f)
+            step = 0
+            fill(lo, read)
+            for (k in 1..radius) copyRow(lo, lo - k)
+            val last = (lo + radius).coerceAtMost(hi)
+            for (r in lo + 1..last) fill(r, read)
+            for (r in last + 1..lo + radius) copyRow(last, r)
+            for (r in lo - radius..lo + radius) {
+                val off = slot(r) * width
+                for (i in 0 until width) sum[i] += hm[off + i]
+            }
+        }
+
+        /** 当前窗口（第 `lo + step` 行）的局部均值，写进 [out]（长度须 ≥ width）。 */
+        fun mean(out: FloatArray) {
+            val inv = 1f / n
+            for (i in 0 until width) out[i] = sum[i] * inv
+        }
+
+        /** 窗口下移一行。**必须先减旧行再填新行**（两者槽位相同）。 */
+        fun advance(read: RowLum) {
+            val add = lo + step + 1 + radius
+            val drop = lo + step - radius
+            val dropOff = slot(drop) * width
+            for (i in 0 until width) sum[i] -= hm[dropOff + i]
+            if (add <= hi) fill(add, read) else copyRow(hi, add)
+            val addOff = slot(add) * width
+            for (i in 0 until width) sum[i] += hm[addOff + i]
+            step++
+        }
+    }
 }
