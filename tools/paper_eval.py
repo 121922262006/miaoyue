@@ -97,17 +97,26 @@ def paper_k(y, c, c_lo, c_hi, lo=L.PAPER_LO):
 
 
 def infer_all(sess, files, cap, cache=None):
-    """推理并缓存（后处理很便宜，推理很贵；调参要反复跑后处理）。"""
+    """推理并缓存（后处理很便宜，推理很贵；调参要反复跑后处理）。
+
+    ★ 缓存按**页名**取，不按下标。按下标取的话，只要 `--pages` 换一组
+    顺序/子集就会静默拿到别的页的数据（改一个参数、结论全错，且看不出来）。
+    老缓存没有 `names` 键，退回下标匹配。
+    """
     if cache and os.path.exists(cache):
         z = np.load(cache, allow_pickle=True)
+        idx = None
+        if "names" in z:
+            idx = {str(n): i for i, n in enumerate(z["names"])}
         out = []
         for i, f in enumerate(files):
-            if "y%d" % i not in z:
+            k = idx.get(os.path.basename(f)) if idx is not None else i
+            if k is None or "y%d" % k not in z:
                 out = []
                 break
-            out.append(dict(name=os.path.basename(f), size=tuple(z["sz%d" % i]),
-                            y=z["y%d" % i], cbl=z["cb%d" % i], crl=z["cr%d" % i],
-                            gl=z["gl%d" % i], gray=z["g%d" % i]))
+            out.append(dict(name=os.path.basename(f), size=tuple(z["sz%d" % k]),
+                            y=z["y%d" % k], cbl=z["cb%d" % k], crl=z["cr%d" % k],
+                            gl=z["gl%d" % k], gray=z["g%d" % k]))
         if out:
             print("复用缓存 %s（%d 页）" % (cache, len(out)))
             return out
@@ -129,7 +138,7 @@ def infer_all(sess, files, cap, cache=None):
         print("  推理 %2d/%d %-22s %s" % (i + 1, len(files), os.path.basename(f)[:22],
                                           im.size), flush=True)
     if cache:
-        d = {}
+        d = {"names": np.array([r["name"] for r in out])}
         for i, r in enumerate(out):
             d["y%d" % i] = r["y"]
             d["cb%d" % i] = r["cbl"]

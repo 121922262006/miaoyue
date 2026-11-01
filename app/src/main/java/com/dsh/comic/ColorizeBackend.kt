@@ -46,11 +46,10 @@ object ColorizeBackend : EnhanceBackend {
 
     override val id: String = "color"
 
-    /** 调色板色数：10 色够覆盖一部漫画的主要配色，再多会互相抢。 */
-    private const val PALETTE_K = 10
-
-    /** 吸附强度：0.35 是「看得出统一、又不至于把渐变压平成色块」的折中。 */
-    private const val PALETTE_STRENGTH = 0.35f
+    // 0.13.51：`PALETTE_K` / `PALETTE_STRENGTH`（k-means 吸附的两个参数）删掉了 ——
+    // 吸附路线实测无效（redmean 距离 227 被门限全挡、最近邻改不了色相），
+    // 换成 `HueRef` 的彩页色相校准。`Palette` / `PaletteStore.applyTo` 作为
+    // 通用工具保留（有单测），但上色管线不再调用。
 
     /**
      * 模型（assets 路径 → 私有目录文件名）。
@@ -597,17 +596,12 @@ object ColorizeBackend : EnhanceBackend {
         // ⑤ 缩回内容区尺寸，再**贴回原页原位**（与 Python 端 `im.resize(gray_img.size, LANCZOS)` 同口径）
         val full = composeBack(src, colored, trim) ?: return skip("贴回原页失败（内存不足）")
 
-        // ⑥ 跨页色彩一致性：把本页颜色吸附到「这本书」的调色板。
-        //    模型是逐页独立推理的，没有跨页记忆 —— 同一角色在第 3 页和第 12 页
-        //    可能变成两种颜色，用户一眼就看出「不是一个人」。
+        // ⑥ 跨页色彩一致性：用**这本书的彩页**当基准，校准本页的发色/衣服色。
+        //    模型逐页独立推理、没见过彩页，对同一角色会自己"编"发色 ——
+        //    真书实测彩页是浅蓝发、黑白页被涂成橙棕发，这不是画质问题而是猜错了。
         //    bookKey 为 null（单页临时上色）时跳过，不引入额外开销。
-        val out = req.bookKey?.let { key ->
-            val snapped = paletteSnap(ctx, key, full)
-            // applyTo 返回的是 copy，原图没人再用了 —— 不回收就是每页漏一张全尺寸位图
-            if (snapped != null && snapped !== full) full.recycle()
-            snapped
-        } ?: full
-        return EnhanceOutput(out, SuperRes.LEVEL_ENHANCE, 1f)
+        val out = if (req.bookKey != null) hueCalibrate(ctx, req, full) else null
+        return EnhanceOutput(out ?: full, SuperRes.LEVEL_ENHANCE, 1f)
     }
 
     /**
@@ -928,34 +922,57 @@ object ColorizeBackend : EnhanceBackend {
     private fun to255(v: Float): Int = (v + 0.5f).toInt().coerceIn(0, 255)
 
     /**
-     * 把一页的颜色吸附到本书调色板。
+     * 用**彩页**的色相基准校准这一页（就地修改 [bmp]）。
      *
-     * 首次遇到这本书时用这一页**建板**（10 色），之后所有页都吸附过去 ——
-     * **刻意不逐页更新色板**：更新会让基准随内容漂移，「全书统一」就名存实亡了。
-     * 想重建就在设置里清掉这本书的色板。
+     * ## 为什么基准必须来自彩页，不能来自本页
+     * 旧实现首次遇到这本书时用**这一页自己**建 k-means 色板 —— 那是模型猜的颜色，
+     * 拿它当基准等于"以错为准"：模型给橙棕发，色板就记成橙棕，后面所有页都往橙棕靠。
+     * 彩页是作者画的真彩，才可信。
      *
-     * @return 吸附后的新位图；没有色板/失败时返回 null（调用方用原图）
+     * ## 三态（`refRgb`）
+     * - 文件不存在 → 第一次：向调用方要一张彩页（[EnhanceRequest.refProvider]）取基准色，
+     *   存下来（找不到也存 null），**本页不校准**（这一页没有基准可依）。
+     * - `refRgb == null` → 这本书没有彩页，整个功能静默关闭，不再重试。
+     * - `refRgb != null` → 正常校准。
+     *
+     * 刻意**不逐页更新基准**：更新会让基准随内容漂移，「全书统一」就名存实亡。
+     * 想重来就在设置里清掉这本书的色板。
+     *
+     * @return 校准后的位图（**与入参同一个对象**）；没校准/失败时返回 null（调用方用原图）
      */
-    private fun paletteSnap(ctx: Context, bookKey: String, bmp: Bitmap): Bitmap? = runCatching {
-        val pal = PaletteStore.load(ctx, bookKey)
-        if (pal == null) {
-            // 首次：本页建板。本页自己没基准可依，原样返回。
-            val colors = PaletteStore.extractFrom(listOf(bmp), PALETTE_K)
-            if (colors.isEmpty()) return@runCatching null
-            PaletteStore.save(
-                ctx, bookKey,
-                PaletteStore.BookPalette(
-                    bookKey = bookKey,
-                    colors = colors,
-                    samplePages = 1,
-                    updatedAt = System.currentTimeMillis(),
+    private fun hueCalibrate(ctx: Context, req: EnhanceRequest, bmp: Bitmap): Bitmap? =
+        runCatching {
+            val key = req.bookKey ?: return@runCatching null
+            val pal = PaletteStore.load(ctx, key)
+            if (pal == null) {
+                // 第一次：取彩页基准色。★ 取不到就存 null（"别再找了"），否则每页都要解首页
+                val ref = runCatching { req.refProvider?.invoke() }.getOrNull()
+                PaletteStore.save(
+                    ctx, key,
+                    PaletteStore.BookPalette(
+                        bookKey = key,
+                        colors = emptyList(),
+                        samplePages = 0,
+                        updatedAt = System.currentTimeMillis(),
+                        refRgb = ref,
+                        refTried = true,
+                    )
                 )
-            )
-            android.util.Log.i("Colorize", "建板 $bookKey：${colors.size} 色")
-            return@runCatching null
-        }
-        PaletteStore.applyTo(bmp, pal.colors, PALETTE_STRENGTH)
-    }.getOrNull()
+                android.util.Log.i(
+                    "Colorize",
+                    if (ref == null) "本书没有彩页，关闭色相校准"
+                    else "本书彩页基准色 #%06X".format(ref and 0xFFFFFF)
+                )
+                return@runCatching null
+            }
+            val ref = pal.refRgb ?: return@runCatching null
+            val st = PaletteStore.calibrate(ctx, bmp, ref) ?: return@runCatching null
+            if (!st.ok) {
+                android.util.Log.i("Colorize", "色相校准跳过：${st.why}")
+                return@runCatching null
+            }
+            bmp
+        }.getOrNull()
 
     // ------------------------------------------------------------------
     //  排障：touch filesDir/colorize_debug 后会把「输入灰度 / 输入张量首通道 /

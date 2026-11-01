@@ -2827,6 +2827,24 @@ class ReaderActivity : AppCompatActivity() {
                                 //   模糊区（见 ColorizeBackend.GATE_MONO）时照样上色，
                                 //   而不是像批量预增强那样保守跳过。
                                 userAsked = true,
+                                // 彩页基准色：漫画的封面（第 0 页）通常就是彩页。
+                                // 只在本书第一次上色时被调用一次，之后走缓存。
+                                refProvider = {
+                                    var ref: Int? = null
+                                    for (i in 0 until minOf(3, pageCount)) {
+                                        val b = runCatching { l.getForOcr(i) }.getOrNull() ?: continue
+                                        // getForOcr 的所有权归调用方 —— 这里必须自己回收
+                                        try {
+                                            ref = runCatching {
+                                                com.dsh.comic.color.PaletteStore.refColorFrom(b)
+                                            }.getOrNull()
+                                        } finally {
+                                            if (!b.isRecycled) b.recycle()
+                                        }
+                                        if (ref != null) break
+                                    }
+                                    ref
+                                },
                             )
                         ).also { unsure = ColorizeBackend.lastChromaUnsure }
                     } finally {

@@ -93,7 +93,19 @@ class OfflineEnhanceWorker(ctx: Context, params: WorkerParameters) : CoroutineWo
                         backend.enhance(
                             ctx, bmp,
                             // bookKey 给上色后端做跨页色彩一致性（同一角色全书同色）
-                            EnhanceRequest(level, gain, cap, visible = null, bookKey = key)
+                            EnhanceRequest(
+                                level, gain, cap, visible = null, bookKey = key,
+                                // 彩页基准色：封面（第 0 页）。只在本书第一次上色时调一次。
+                                // loader.get() 返回的是 LruCache 里的图，**不能回收**
+                                // —— 这里只读（refColorFrom 只统计像素），符合契约。
+                                refProvider = {
+                                    runCatching {
+                                        loader.get(0)?.let {
+                                            com.dsh.comic.color.PaletteStore.refColorFrom(it)
+                                        }
+                                    }.getOrNull()
+                                },
+                            )
                         )
                     }.getOrNull() ?: continue
                     // 只有"真的做了增强"才落盘：原样返回的存下来等于把没增强的图当增强版
