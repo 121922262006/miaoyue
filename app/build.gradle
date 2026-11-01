@@ -110,6 +110,19 @@ android {
             // 正式包：阅读器不可被外部应用拉起（防别的 App 直接塞 uri 进来读私密内容）
             manifestPlaceholders["readerExported"] = "false"
         }
+        // ★ 2026-11-01：取证专用变体。**release 的配置原样复制，只多一个 debuggable**。
+        //   为什么需要它：`ColorizeBackend.dumpDebug()` 要把真机的模型输入/输出拉到 PC 上量色相，
+        //   而 release 包 `package not debuggable` → `run-as` 不可用、marker 文件建不出来。
+        //   用 debug 变体的话签名是 debug 证书，覆盖安装必须先卸载 → 书架/进度全丢；
+        //   这里沿用 release 证书，可以 `install -r` 直接盖上去，数据不动。
+        //   debuggable 只影响速度和 jdwp，**不影响任何数值**（色相/彩度量与 release 一致）。
+        probe {
+            initWith release
+            debuggable true
+            signingConfig hasReleaseKey ? signingConfigs.release : signingConfigs.debug
+            // 与 debug 一致：放开阅读器，方便用 am start 直接跳书/跳页取证
+            manifestPlaceholders["readerExported"] = "true"
+        }
         debug {
             // 单测覆盖率：跑 `gradle createDebugUnitTestCoverageReport` 出报告。
             // **刻意不进提交前门禁**——门禁要保持 2~6 秒，覆盖率是"想知道哪里没测到"时才看。
