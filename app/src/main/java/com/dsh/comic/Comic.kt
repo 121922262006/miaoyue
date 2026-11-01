@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import androidx.documentfile.provider.DocumentFile
 import java.io.File
+import java.io.IOException
 import java.util.Locale
 
 /** 一本书（一个 cbz/zip/pdf，或一个装满图片的文件夹） */
@@ -47,9 +48,26 @@ object LibraryScanner {
      *  - .cbz/.zip/.cbr/.rar/.pdf 文件 → 一本
      *  - 直接包含图片的文件夹 → 一本（不再往里递归）
      *  - 其它文件夹 → 继续递归
+     *
+     * @throws IOException 根目录**根本打不开**（授权失效 / 目录被删）。
+     *   ⚠️ 必须区分"空目录"和"打不开"：两者的表现都是 0 本，但含义完全相反。
+     *   原来这里 `?: return emptyList()`，于是一次权限失效看起来就像"文件夹是空的"，
+     *   用户看到的是「找到 0 本漫画」，而书架上还摆着 25 本缓存书 —— 完全无从判断。
+     *   根目录打不开是**环境问题**，得让调用方去提示用户重新授权；
+     *   子目录打不开才是可以忽略的（一个坏子目录不该毁掉整次扫描）。
      */
     fun scan(context: Context, treeUri: Uri, onProgress: (Int) -> Unit = {}): List<Comic> {
-        val root = DocumentFile.fromTreeUri(context, treeUri) ?: return emptyList()
+        val root = DocumentFile.fromTreeUri(context, treeUri)
+            ?: throw IOException("打不开书架目录（授权已失效）")
+        if (!root.exists() || !root.canRead()) {
+            throw IOException("书架目录不可读（授权已失效或目录已被删除）")
+        }
+        // 再验一次"真能列出来"：`canRead()` 说能、`listFiles()` 却返回 null 的 ROM 是有的
+        // （授权被回收后 DocumentFile 的属性来自缓存，不会实时刷新）。
+        // 这一句是整个"扫描返回 0 本"谜团的分界线：null = 打不开，空数组 = 真的是空文件夹。
+        if (runCatching { root.listFiles() }.getOrNull() == null) {
+            throw IOException("书架目录列不出来（授权已失效）")
+        }
         val out = ArrayList<Comic>()
         var visited = 0
         walk(context, root, out) { visited++; if (visited % 20 == 0) onProgress(out.size) }

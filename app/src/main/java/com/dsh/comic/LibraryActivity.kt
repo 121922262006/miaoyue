@@ -438,6 +438,9 @@ class LibraryActivity : AppCompatActivity() {
             runCatching {
                 contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
+            // 用户刚重新选过：清掉"已提示过"的记号，万一这次仍然没拿到权限，
+            // 下一轮扫描还要能再告诉他一次（而不是静默变成 0 本）
+            regrantAskedFor = null
             Prefs.setTreeUri(this, uri)
             // 换了书架目录，上一份扫描快照说的是**另一个文件夹**的内容 —— 先清掉，
             // 否则扫描跑完之前会闪出一批"已经不在这台机器上"的书
@@ -1403,6 +1406,17 @@ class LibraryActivity : AppCompatActivity() {
 
     private fun startScan(tree: Uri) {
         if (scanning) return
+        // ★ 授权失效就别扫了。
+        //   实测（Huawei JLN-AL00）：重装 / 清除数据 / 撤销授权之后，`Prefs.treeUri`
+        //   还留着，但系统的持久化 URI 授权已经没了 —— 扫描**不报错**、老老实实返回
+        //   0 本，界面只弹一句「找到 0 本漫画」。而书架此时还摆着 25 本"已收进喵阅"的
+        //   缓存书，用户看到的是"我的书都在啊，为什么扫不出新的" —— 完全无从判断。
+        //   更隐蔽的是：这条路径下**任何**新推进来的文件都不会出现，看起来就像
+        //   "扫描器不认某个文件"（这个误判在交接文档里挂了三轮）。
+        if (!hasTreeGrant(tree)) {
+            askRegrant(tree)
+            return
+        }
         scanning = true
         // ★ 2026-10-31：已经停在书架页时，这次 switchTab 只是为了摆正选中态 ——
         //   它内部的 `applyFilter()` 会把**当前这份**书单再完整过滤一遍，而扫描
@@ -1433,11 +1447,15 @@ class LibraryActivity : AppCompatActivity() {
                 subtitle.text = ""
                 mergeLibrary(scannedComics)
                 applyFilter()
-                if (all.isEmpty()) {
+                // 目录打不开 = 授权问题，单独引导；其它异常照旧报错并**带上原因**
+                // （原来只说"扫描失败，显示的是已有内容"，用户永远不知道是为什么）
+                if (!hasTreeGrant(tree)) {
+                    askRegrant(tree)
+                } else if (all.isEmpty()) {
                     showEmpty(true)
                     renderEmpty(EmptyKind.FAILED, result.exceptionOrNull()?.message ?: "")
                 } else {
-                    toastErr("扫描失败，显示的是已有内容")
+                    toastErr("扫描失败：${result.exceptionOrNull()?.message ?: "未知错误"}")
                 }
                 return@launch
             }
@@ -1453,6 +1471,57 @@ class LibraryActivity : AppCompatActivity() {
                 toastOk("找到 ${list.size} 本漫画")
             }
         }
+    }
+
+    /**
+     * 书架目录的**持久化授权**还在不在。
+     *
+     * `Prefs.treeUri` 只记了个字符串，不代表系统还给权限 —— 重装、清除数据、
+     * 用户在系统设置里撤销，都会让 URI 留着而授权没了。此时
+     * `DocumentFile.listFiles()` 返回 null，扫描老老实实返回 0 本，
+     * 界面上却只表现为"扫不出书"，和"文件夹是空的"完全分不开。
+     *
+     * 查不出来（个别 ROM 的 ContentResolver 会抛）时返回 true：宁可多扫一次，
+     * 也别把权限正常的人挡在门外 —— 那种情况下 [LibraryScanner.scan] 抛的
+     * IOException 会带着原因走到失败分支，用户仍然看得到。
+     */
+    private fun hasTreeGrant(tree: Uri): Boolean = runCatching {
+        contentResolver.persistedUriPermissions.any {
+            it.isReadPermission && it.uri.toString() == tree.toString()
+        }
+    }.getOrDefault(true)
+
+    /** 同一次运行里，同一个失效目录只提示一次（用户点"以后再说"就别再烦他）。 */
+    private var regrantAskedFor: String? = null
+
+    /**
+     * 告诉用户"书架目录的授权失效了"，并给一键重选的入口。
+     *
+     * 为什么值得一个对话框：这条路径下**任何**新推进来的漫画都不会出现在书架上，
+     * 而书架因为"已收进喵阅"的缓存副本仍然显示得满满当当 —— 用户只会得出
+     * "这个 App 扫不出新书"的结论。实测这条误判在交接文档里挂了三轮才查清。
+     */
+    private fun askRegrant(tree: Uri) {
+        val key = tree.toString()
+        if (regrantAskedFor == key) return
+        regrantAskedFor = key
+        subtitle.text = ""
+        val name = runCatching { tree.lastPathSegment?.substringAfterLast(':') }.getOrNull()
+            ?.takeIf { it.isNotBlank() } ?: "书架目录"
+        android.app.AlertDialog.Builder(this)
+            .setTitle("书架目录打不开了")
+            .setMessage(
+                "系统已经收回了对「$name」的访问权限。\n\n" +
+                    "重装 App、清除数据、或者在系统设置里撤销授权之后会这样。" +
+                    "重新选一次同一个文件夹就好 —— 已经下载到本机的书不受影响，" +
+                    "但**这个目录里新放进去的书扫不出来**。"
+            )
+            .setPositiveButton("重新选择文件夹") { _, _ ->
+                regrantAskedFor = null
+                pickTree.launch(null)
+            }
+            .setNegativeButton("以后再说", null)
+            .show()
     }
 
     /**

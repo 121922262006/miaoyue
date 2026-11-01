@@ -26,7 +26,9 @@ class OfflineEnhanceProgressTest {
         done: Int = 0,
         total: Int = 0,
         saved: Int = 0,
-    ): String = OfflineEnhanceWorker.progressText(running, queued, done, total, saved)
+        book: Int = 0,
+        books: Int = 0,
+    ): String = OfflineEnhanceWorker.progressText(running, queued, done, total, saved, book, books)
 
     @Test
     fun idleWhenNothingScheduled() {
@@ -79,5 +81,35 @@ class OfflineEnhanceProgressTest {
         // 防御：调用方传负数是 bug，但不该拼出「正在处理 -1/-1」
         val s = text(running = -1, queued = 2, done = 0, total = 0, saved = 0)
         assertEquals("排队中 2 本（插电后开始）", s)
+    }
+
+    // ---- 整库串行后的「第几本」 -------------------------------------------
+    //
+    // 原来一本一个 Worker，WorkManager 会把它们**全放进线程池**并行跑
+    // （真机实测最大并发 11 本，单页 12 s → 85 s）。改成整库一个 Worker 之后，
+    // 队列里永远只有 1 个任务，`排队中 N 本` 这句话就没意义了 —— 用户需要的是
+    // 「这 24 本里的第几本」，否则「正在处理 12/69 页」会一直停在那儿，
+    // 看不出前面还剩多少。
+
+    @Test
+    fun bookPositionIsShownWhenKnown() {
+        assertEquals(
+            "正在处理 第 3/24 本 · 12/69 页，已存 9 页",
+            text(running = 1, done = 12, total = 69, saved = 9, book = 3, books = 24)
+        )
+    }
+
+    @Test
+    fun bookPositionIsShownEvenBeforeTotalIsKnown() {
+        // 刚换到下一本、页数还没写进 progress：不能退回「正在处理…」把位置也丢了
+        assertEquals("正在处理 第 3/24 本", text(running = 1, book = 3, books = 24))
+    }
+
+    @Test
+    fun bookPositionIsOmittedWhenUnknown() {
+        // 旧版本排下的任务没有这两个字段 → 退回原样，不能拼出「第 0/0 本」
+        val s = text(running = 1, done = 12, total = 69, saved = 9)
+        assertEquals("正在处理 12/69 页，已存 9 页", s)
+        assertFalse(s.contains("本 ·"))
     }
 }

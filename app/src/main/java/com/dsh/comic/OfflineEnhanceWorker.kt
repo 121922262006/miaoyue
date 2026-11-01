@@ -33,25 +33,78 @@ class OfflineEnhanceWorker(ctx: Context, params: WorkerParameters) : CoroutineWo
     override suspend fun doWork(): Result {
         val ctx = applicationContext
         if (!Prefs.offlineEnhanceOn(ctx)) return Result.success()
-        val key = inputData.getString(KEY_COMIC) ?: return Result.success()
+        // ★ 2026-11-01：入参从「一本书」改成「一串书」，由**一个** Worker 串行跑完。
+        //   见 [enqueueForLibrary] 的注释：原来一本一个 Worker，WorkManager 的默认
+        //   线程池把它们全放进来了（真机实测最大并发 **11 本**），11 份推理抢同一颗
+        //   CPU，单页从 **12 s 变成 85 s**（7 倍），8 分钟预算连一本都跑不完。
+        //   兼容旧排期：老版本排进去的请求只带 KEY_COMIC 一个 key。
+        val keys = inputData.getStringArray(KEY_COMICS)
+            ?: listOfNotNull(inputData.getString(KEY_COMIC)).toTypedArray()
+        if (keys.isEmpty()) return Result.success()
         val level = Prefs.superResLevel(ctx)
         if (level == SuperRes.LEVEL_OFF) return Result.success()
 
-        val comic = ComicCache.comics(ctx).firstOrNull { it.key == key } ?: return Result.success()
         // 后端在这里定一次：**落盘与阅读端读取必须用同一个 id**，
         // 否则会出现"任务明明跑了、阅读时却读不到"（写进了 A 目录、读的是 B 目录）。
         val backend = EnhanceBackends.current(ctx)
         val backendId = backend.id
+        val byKey = runCatching { ComicCache.comics(ctx).associateBy { it.key } }
+            .getOrDefault(emptyMap())
 
+        // 时间预算见 RUN_BUDGET_MS 的注释（WorkManager 10 分钟硬超时）。
+        // ★ 预算现在是**整轮共享**的（不再每本一份）：原来每本 8 分钟，24 本加起来
+        //   能跑 3 小时，而 WorkManager 对单个 Worker 只有 10 分钟 —— 那套预算
+        //   在并行时根本轮不到生效，串行后才有意义。
+        val deadline = System.currentTimeMillis() + RUN_BUDGET_MS
+        var savedTotal = 0
+        var booksTouched = 0
+
+        for (key in keys) {
+            if (isStopped) return Result.retry()      // 被打断：下次接着来
+            if (System.currentTimeMillis() >= deadline) {
+                android.util.Log.i(
+                    "OfflineEnhance",
+                    "本轮到时间预算，交回下一轮（已处理 $booksTouched 本 / 共 ${keys.size} 本，落盘 $savedTotal 页）"
+                )
+                return Result.retry()
+            }
+            val comic = byKey[key] ?: continue
+            booksTouched++
+            savedTotal += runBook(
+                ctx, comic, key, level, backend, backendId, deadline,
+                bookIdx = booksTouched, bookCount = keys.size,
+            )
+        }
+        android.util.Log.i("OfflineEnhance", "整库跑完：$booksTouched 本，本轮落盘 $savedTotal 页")
+        return Result.success()
+    }
+
+    /**
+     * 跑一本书，返回本轮落盘的页数。
+     *
+     * 内部**不再返回 [Result]**：一本书打不开或中途出错，只跳过这一本，
+     * 不能把整批打成 failure/retry —— 串行之后一本书出错会连累后面所有书。
+     */
+    private suspend fun runBook(
+        ctx: android.content.Context,
+        comic: Comic,
+        key: String,
+        level: Int,
+        backend: EnhanceBackend,
+        backendId: String,
+        deadline: Long,
+        bookIdx: Int,
+        bookCount: Int,
+    ): Int {
         // ★ 打不开这本书 = **永久失败**，不能 retry。
         //   原来所有异常都走 `Result.retry()` —— 文件被删/损坏/外置存储没挂上时，
         //   WorkManager 会按指数退避反复重试（几小时内几十次），每次都重新 open、重新失败，
         //   白耗电，还挤占了真正能跑的书的调度窗口。
-        //   「打不开」是这本书自己的问题，重试一万次也不会变好 —— 直接 failure 收工。
+        //   「打不开」是这本书自己的问题，重试一万次也不会变好 —— 跳过它。
         //   下次 App 启动的 `enqueueForLibrary` 仍会重新排一次（届时文件可能已经修好）。
         val session = runCatching { ComicSession.open(ctx, comic) }.getOrElse {
-            android.util.Log.w("OfflineEnhance", "打不开这本书，放弃（不再重试）: ${it.message}")
-            return Result.failure()
+            android.util.Log.w("OfflineEnhance", "打不开这本书，跳过: ${it.message}")
+            return 0
         }
         return runCatching {
             session.use { s ->
@@ -69,15 +122,13 @@ class OfflineEnhanceWorker(ctx: Context, params: WorkerParameters) : CoroutineWo
                 android.util.Log.i("OfflineEnhance", "start key=$key level=$level backend=$backendId 页数=${s.pageCount}")
                 var done = 0
                 var saved = 0
-                // 时间预算：见 RUN_BUDGET_MS 的注释（WorkManager 10 分钟硬超时）
-                val deadline = System.currentTimeMillis() + RUN_BUDGET_MS
+                // ★ 预算由**整轮**统一给（[doWork] 里的 deadline），这里只读不再新起一份：
+                //   每本各给 8 分钟的话，串行 24 本就是 3 小时，而 Worker 只有 10 分钟。
                 for (i in 0 until s.pageCount) {
-                    if (isStopped) return Result.retry()      // 被打断：下次接着来
-                    if (done >= MAX_PAGES_PER_RUN) return Result.retry()
-                    if (System.currentTimeMillis() >= deadline) {
-                        android.util.Log.i("OfflineEnhance", "本轮到时间预算，交回下一轮（已处理 $done 页）")
-                        return Result.retry()
-                    }
+                    // 被打断 / 到点：直接跳出这一本，交回 [doWork] 决定整体 retry。
+                    if (isStopped) return saved
+                    if (done >= MAX_PAGES_PER_RUN) break
+                    if (System.currentTimeMillis() >= deadline) break
                     if (OfflineEnhanceStore.has(ctx, key, level, i, backendId)) { done++; continue }
                     // 读尺寸可能抛（坏页/截断的压缩包）——不能让它把整本任务打成 retry 循环
                     val size = runCatching { s.pageSize(i) }.getOrNull() ?: continue
@@ -114,26 +165,34 @@ class OfflineEnhanceWorker(ctx: Context, params: WorkerParameters) : CoroutineWo
                             done++
                             saved++
                             setProgress(
-                                workDataOf(KEY_DONE to i + 1, KEY_TOTAL to s.pageCount, KEY_SAVED to saved)
+                                workDataOf(
+                                    KEY_DONE to i + 1, KEY_TOTAL to s.pageCount, KEY_SAVED to saved,
+                                    KEY_BOOK to bookIdx, KEY_BOOKS to bookCount,
+                                )
                             )
                         }
                     }
                 }
                 loader.evictAll()
                 android.util.Log.i("OfflineEnhance", "done key=$key 本轮落盘 $saved 页")
-                Result.success()
+                saved
             }
         }.getOrElse {
-            android.util.Log.w("OfflineEnhance", "失败，稍后重试: ${it.message}")
-            Result.retry()
+            android.util.Log.w("OfflineEnhance", "这本书失败，跳过: ${it.message}")
+            0
         }
     }
 
     companion object {
         private const val KEY_COMIC = "comic"
+        private const val KEY_COMICS = "comics"
         private const val KEY_DONE = "done"
         private const val KEY_TOTAL = "total"
         private const val KEY_SAVED = "saved"
+
+        /** 整库串行后的"第几本"：`第 3/24 本`。见 [CHAIN]。 */
+        private const val KEY_BOOK = "book"
+        private const val KEY_BOOKS = "books"
 
         /**
          * 单轮最多处理多少页（含跳过）；超过就交回给下一个充电窗口。
@@ -163,19 +222,25 @@ class OfflineEnhanceWorker(ctx: Context, params: WorkerParameters) : CoroutineWo
          */
         private const val RUN_BUDGET_MS = 8L * 60 * 1000
 
-        /** 唯一工作名前缀：一本一个，互不顶替。 */
-        private fun workName(comicKey: String) = "offline_enhance:${OfflineEnhance.dirName(comicKey)}"
+        /**
+         * 整库串行的**唯一**工作名。
+         *
+         * ★ 2026-11-01：原来是「一本一个唯一工作名」，24 本 = 24 个互不相干的请求，
+         *   WorkManager 把它们**全放进默认线程池**同时跑 —— 真机实测最大并发 **11 本**，
+         *   11 份 ONNX 推理抢一颗 CPU，单页从 **12 s 变成 85 s**（7 倍）。
+         *   8 分钟预算下每本只够 5~6 页，整库等于没跑。
+         *
+         *   现在整库是**一个**请求、Worker 内部按顺序跑，WorkManager 天然只有一个实例，
+         *   不需要信号量也不需要改 WorkManager 配置。
+         */
+        private const val CHAIN = "offline_enhance:library"
 
         /** 所有本任务请求共享的 tag，用于"一键取消全部"。 */
         const val TAG = "offline_enhance"
 
-        /**
-         * 为某一本排一次（KEEP：已在排队就不重复排）。
-         * 调用方先判 [Prefs.offlineEnhanceOn]。
-         */
-        fun enqueueFor(ctx: Context, comicKey: String) {
-            val req = OneTimeWorkRequestBuilder<OfflineEnhanceWorker>()
-                .setInputData(workDataOf(KEY_COMIC to comicKey))
+        private fun request(keys: Array<String>) =
+            OneTimeWorkRequestBuilder<OfflineEnhanceWorker>()
+                .setInputData(workDataOf(KEY_COMICS to keys))
                 .setConstraints(
                     Constraints.Builder()
                         .setRequiresCharging(true)
@@ -183,9 +248,17 @@ class OfflineEnhanceWorker(ctx: Context, params: WorkerParameters) : CoroutineWo
                 )
                 .addTag(TAG)
                 .build()
+
+        /**
+         * 为某一本排一次（KEEP：已有整库任务在跑就不顶掉它）。
+         *
+         * 调用方先判 [Prefs.offlineEnhanceOn]。单本排期现在也是走同一个唯一工作名 ——
+         * 并发就是上面那个 bug 的来源，不给它留后门。
+         */
+        fun enqueueFor(ctx: Context, comicKey: String) {
             runCatching {
                 WorkManager.getInstance(ctx)
-                    .enqueueUniqueWork(workName(comicKey), ExistingWorkPolicy.KEEP, req)
+                    .enqueueUniqueWork(CHAIN, ExistingWorkPolicy.KEEP, request(arrayOf(comicKey)))
             }.onFailure {
                 android.util.Log.w("OfflineEnhance", "排期失败 $comicKey: ${it.message}")
             }.onSuccess {
@@ -193,21 +266,40 @@ class OfflineEnhanceWorker(ctx: Context, params: WorkerParameters) : CoroutineWo
             }
         }
 
-        /** 为书库里**所有**离线副本排一次（开关打开时用）。 */
+        /**
+         * 为书库里**所有**离线副本排一次（开关打开时、以及每次 App 启动时用）。
+         *
+         * ## 为什么用 KEEP 而不是 REPLACE
+         * 任务没跑完时会一直 `Result.retry()` 挂着，KEEP 让它保持不动（已落盘的页
+         * 下一轮会跳过，重启没有收益）；等它真的跑完（`Result.success()`）之后
+         * KEEP 才会排新的 —— 那时正是"想看看有没有新书"的时机。
+         */
         fun enqueueForLibrary(ctx: Context) {
             if (!Prefs.offlineEnhanceOn(ctx)) return
             val comics = runCatching { ComicCache.comics(ctx) }.getOrElse {
                 android.util.Log.w("OfflineEnhance", "enqueue: 列书失败 ${it.message}")
                 return
             }
-            android.util.Log.i("OfflineEnhance", "enqueue ${comics.size} 本")
-            comics.forEach { enqueueFor(ctx, it.key) }
+            if (comics.isEmpty()) return
+            // ★ 排队顺序 = **最近打开的书优先**。
+            //   单轮预算只有 8 分钟（慢机 ~20 s/页 → 24 页），队列长度远超一轮能跑的量，
+            //   所以"先跑哪本"直接决定用户第一眼看到什么。按 `ComicCache` 的原始顺序
+            //   （基本是扫描顺序）排的话，正在追的那本可能排在 24 本的最后 ——
+            //   要等好几个充电窗口才轮到，用户会认为"整本上色没生效"。
+            val keys = comics
+                .sortedByDescending { Prefs.openedAt(ctx, it.key) }
+                .map { it.key }.toTypedArray()
+            android.util.Log.i("OfflineEnhance", "enqueue ${keys.size} 本（串行）")
+            runCatching {
+                WorkManager.getInstance(ctx)
+                    .enqueueUniqueWork(CHAIN, ExistingWorkPolicy.KEEP, request(keys))
+            }.onFailure {
+                android.util.Log.w("OfflineEnhance", "排期失败: ${it.message}")
+            }
         }
 
-        /** 取消某本（换档位/清缓存时用）。 */
-        fun cancelFor(ctx: Context, comicKey: String) {
-            runCatching { WorkManager.getInstance(ctx).cancelUniqueWork(workName(comicKey)) }
-        }
+        /** 取消某本：整库是串行的，取消一本只能取消整条队列。 */
+        fun cancelFor(ctx: Context, comicKey: String) = cancelAll(ctx)
 
         /** 取消全部（关开关时用）。 */
         fun cancelAll(ctx: Context) {
@@ -223,13 +315,31 @@ class OfflineEnhanceWorker(ctx: Context, params: WorkerParameters) : CoroutineWo
          *
          * @param running 正在跑的任务数
          * @param queued 排队中的任务数
-         * @param done/total/saved 第一本在跑任务的进度（`running <= 0` 时忽略）
+         * @param done/total/saved 当前这本书的进度（`running <= 0` 时忽略）
+         * @param book/books 整库串行后的位置（`第 3/24 本`）；未知时传 0 就不显示。
+         *   ★ 整库串行之后「排队中 N 本」这个说法没意义了 —— 队列里只有 **1** 个任务，
+         *   而它内部要跑 24 本。不显示 `第几本` 的话，用户看到的是
+         *   「正在处理 12/69 页」一直停在那儿，不知道前面还有多少。
          */
-        fun progressText(running: Int, queued: Int, done: Int, total: Int, saved: Int): String {
+        fun progressText(
+            running: Int,
+            queued: Int,
+            done: Int,
+            total: Int,
+            saved: Int,
+            book: Int = 0,
+            books: Int = 0,
+        ): String {
             if (running <= 0 && queued <= 0) return "空闲（插电后自动开始）"
             if (running <= 0) return "排队中 $queued 本（插电后开始）"
             return buildString {
-                append(if (total > 0) "正在处理 $done/$total 页" else "正在处理…")
+                val hasBook = book > 0 && books > 0
+                if (total > 0) {
+                    append(if (hasBook) "正在处理 第 $book/$books 本 · $done/$total 页"
+                    else "正在处理 $done/$total 页")
+                } else {
+                    append(if (hasBook) "正在处理 第 $book/$books 本" else "正在处理…")
+                }
                 if (saved > 0) append("，已存 $saved 页")
                 if (queued > 0) append("（还有 $queued 本排队）")
             }
@@ -249,9 +359,9 @@ class OfflineEnhanceWorker(ctx: Context, params: WorkerParameters) : CoroutineWo
          * ## ⚠ 必须在后台线程调用
          * `getWorkInfosByTag(...).get()` 是阻塞的 `ListenableFuture`，放主线程就是 ANR。
          *
-         * ## 为什么只报"第一本在跑的"
-         * 多本并行时各自的 `total` 不同，加在一起（done/total）没有意义。
-         * 排队数单独报，用户能知道还有多少在等。
+         * ## 为什么只报"正在跑的那一个"
+         * 整库串行之后队列里只有一个任务（见 [CHAIN]），多任务只可能是旧版本排下的，
+         * 加在一起（done/total）没有意义。排队数单独报，用户能知道还有多少在等。
          */
         fun progressSummary(ctx: Context): String = runCatching {
             val infos = WorkManager.getInstance(ctx)
@@ -270,6 +380,8 @@ class OfflineEnhanceWorker(ctx: Context, params: WorkerParameters) : CoroutineWo
                 done = p.getInt(KEY_DONE, 0),
                 total = p.getInt(KEY_TOTAL, 0),
                 saved = p.getInt(KEY_SAVED, 0),
+                book = p.getInt(KEY_BOOK, 0),
+                books = p.getInt(KEY_BOOKS, 0),
             )
         }.getOrDefault("状态未知")
     }
