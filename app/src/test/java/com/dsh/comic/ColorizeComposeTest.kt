@@ -406,6 +406,94 @@ class ColorizeComposeTest {
     }
 
     // ------------------------------------------------------------------
+    //  不变量 7：纯白页的**空间**纸白保护
+    // ------------------------------------------------------------------
+
+    /**
+     * 纯白页：纸要削干净，**被围住的纯白要保住颜色**。
+     *
+     * 构造：800×800 全白，中间一个黑框围出一块白（= 纯白皮肤 / 白衬衫），
+     * 模型给整张图涂纯红。
+     *
+     * 期望：框外（连通到页边的纸）削干净；框内（被线条围住的白）保住颜色。
+     *
+     * ## 这条钉的是什么
+     *
+     * 现状的纸白保护只看亮度，而**纯白填充的皮肤在数值上就是纸**（都是 255），
+     * 于是数字线稿/webtoon 这类大面积纯白的页整页被抹平 —— 用户说的
+     * "上了色跟没上一样"。PC 实测 16 页数字线稿：脸部彩度只剩模型输出的 16%。
+     *
+     * 亮度维上无解（p99 自适应会让纸和皮肤一起逃出保护；彩度感知在真扫描页上
+     * 会把纸染色），只有**连通性**能分开它们 —— 这条用例就是它的最小复现。
+     *
+     * 反例：如果哪天有人把 `PaperMask` 换成"整页纯白就不削"，
+     * `outside` 会立刻被染色，这条会红。
+     */
+    @Test
+    fun keepsColorInsideEnclosedWhiteButClearsConnectedPaper() {
+        val n = 800
+        val src = solid(n, n, white)
+        val stroke = Paint().apply {
+            color = 0xFF000000.toInt()
+            style = Paint.Style.STROKE
+            strokeWidth = 4f
+            isAntiAlias = false          // 抗锯齿会造出灰边，让"是不是纸"变得模棱两可
+        }
+        Canvas(src).drawRect(260f, 260f, 540f, 540f, stroke)
+
+        val out = ColorizeBackend.composeBack(src, solid(100, 100, red), null)!!
+
+        fun spread(c: Int): Int {
+            val r = (c shr 16) and 0xFF
+            val g = (c shr 8) and 0xFF
+            val b = c and 0xFF
+            return maxOf(r, g, b) - minOf(r, g, b)
+        }
+        val inside = out.getPixel(400, 400)
+        val outside = out.getPixel(40, 40)
+        assertTrue(
+            "被线条围住的纯白（纯白皮肤/白衬衫）必须保住颜色 —— " +
+                "实际色差 ${spread(inside)}（$inside），小于 60 说明连通域掩膜没生效，" +
+                "纯白页会被整页抹平",
+            spread(inside) > 60
+        )
+        assertTrue(
+            "连通到页边的纸必须削干净 —— 实际色差 ${spread(outside)}（$outside），" +
+                "大于 6 说明纸被染色了",
+            spread(outside) <= 6
+        )
+    }
+
+    /**
+     * 页面级开关：**白占比不够就完全退回现状**。
+     *
+     * 真扫描页的皮肤带网点灰，本来就不在「纯白」里 —— 这套机制对它没用，
+     * 硬启用只会让气泡/高光染色（实测亮平区涨 31%）。
+     *
+     * 实测分布：真书 5 页 0.357~0.679，数字线稿 0.796~0.943，阈值 0.85 两边都留了余量。
+     */
+    @Test
+    fun paperMaskGatesOnWhiteFraction() {
+        val n = 400
+        val all = solid(n, n, white)
+        assertTrue(
+            "整页纯白必须启用掩膜（whiteFrac=1.0）",
+            com.dsh.comic.color.PaperMask.build(all, Rect(0, 0, n, n)) != null
+        )
+
+        val half = solid(n, n, white)
+        Canvas(half).drawRect(
+            0f, 200f, n.toFloat(), n.toFloat(),
+            Paint().apply { color = 0xFF000000.toInt() }
+        )
+        assertTrue(
+            "白占比 0.5 的页必须不启用掩膜（真扫描页在这个区间），" +
+                "否则气泡/高光会被染色",
+            com.dsh.comic.color.PaperMask.build(half, Rect(0, 0, n, n)) == null
+        )
+    }
+
+    // ------------------------------------------------------------------
     //  不变量 5：导向滤波 —— 引导必须真的参与
     // ------------------------------------------------------------------
 

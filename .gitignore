@@ -60,3 +60,13 @@ app/.cxx/
 
 # 本地 LLM 模型（真机验证用，不入库）
 tools/llm_models/
+
+# ★ 纸白连通域那一轮（2026-11-01）的本地产物。
+#   推理缓存 npz 动辄 100 MB+、bench_out 里全是中间对比图、
+#   real_book 是 69 页真书（版权 + 13 MB），都只在本机留档。
+tools/*.npz
+tools/*.xml
+tools/miaoyue-backup.json
+tools/bench_books.json
+tools/bench_out/
+tools/real_book/

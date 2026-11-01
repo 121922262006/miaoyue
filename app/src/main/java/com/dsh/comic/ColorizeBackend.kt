@@ -209,6 +209,19 @@ object ColorizeBackend : EnhanceBackend {
     internal fun chromaGuard(lum: Int): Float = GUARD[lum.coerceIn(0, 255)]
 
     /**
+     * 亮度（0~255）→ **纸白保护**系数（0..1）：`1 − smoothstep(0.95, 1.0, y)`。
+     *
+     * ★ 2026-11-01 起从 [CHROMA_K] 里**拆出来**：纯白页上「纸」和「皮肤」亮度相同，
+     *   这一维分不开，要靠 [com.dsh.comic.color.PaperMask] 的空间信息在逐像素时覆盖。
+     *   不启用掩膜的页（真扫描页、绝大多数真实漫画）仍然直接用这张表。
+     */
+    private val PAPER_K = FloatArray(256) { i ->
+        val y = i / 255f
+        val tp = ((y - PAPER_LO) / (1f - PAPER_LO)).coerceIn(0f, 1f)
+        1f - tp * tp * (3f - 2f * tp)
+    }
+
+    /**
      * 亮度（0~255）→ **最终**的色度缩放系数：暗部抑制 × 纸白保护。
      *
      * 两个因子都只依赖亮度，所以合成一张 256 项查表 —— 每页 100~200 万像素，
@@ -217,10 +230,11 @@ object ColorizeBackend : EnhanceBackend {
      * 不变量（`ColorizeComposeTest` 钉着）：`chromaScale(255) == 0`
      * （纯白完全不染色）、`chromaScale(0) == 0`（纯黑完全不染色）、
      * 中灰为 1（中间调全额染色）。
+     *
+     * ★ 纯白页启用 [com.dsh.comic.color.PaperMask] 时，主循环**不再**用这张表，
+     *   而是拆成 `GUARD[lum] × paperK` 逐像素组合。
      */
-    private val CHROMA_K = FloatArray(256) {
-        com.dsh.comic.color.ChromaFilter.chromaScale(it, GUARD_LO, GUARD_HI, PAPER_LO)
-    }
+    private val CHROMA_K = FloatArray(256) { GUARD[it] * PAPER_K[it] }
 
     internal fun chromaScale(lum: Int): Float = CHROMA_K[lum.coerceIn(0, 255)]
 
@@ -759,6 +773,11 @@ object ColorizeBackend : EnhanceBackend {
             return out
         }
 
+        // ① 纸白保护的空间掩膜（纯白页专用，见 PaperMask 的类注释）。
+        //   ★ 放在这里而不是主循环里：它要独立读一遍 src，混进逐行重组会让
+        //     `getPixels` 的偏移计算互相干扰。真扫描页在这里直接返回 null
+        //     （只花了「统计白占比」那一次扫描），后面逐位退回现状。
+        val pm = com.dsh.comic.color.PaperMask.build(src, rect)
         // ① 上色小图 → 低分辨率色度（±0.5 归一化口径，与导向滤波的引导同一量纲）。
         //   ★ 不再用"R 存 Cb / G 存 Cr 的中间位图 + Canvas 放大"那套：
         //     放大出来的色度边界是云状的（用户说的"廉价感"来源之一）。
@@ -876,7 +895,19 @@ object ColorizeBackend : EnhanceBackend {
                 val crv = (rowAC[i0] + (rowAC[i1] - rowAC[i0]) * t) * g +
                     (rowBC[i0] + (rowBC[i1] - rowBC[i0]) * t)
                 // 两个抑制系数：亮度（暗部 + 纸白）× 局部对比度（线条）
-                val k = chromaScale(lum.toInt()) *
+                //   ★ 纯白页（`pm != null`）时纸白这一维由空间掩膜决定：
+                //     PAPER 削干净、CONTENT 一点都不削、其余仍按亮度表。
+                val li = lum.toInt()
+                val paperK = if (pm != null) {
+                    when (pm.state[(y - top) * rw + i]) {
+                        com.dsh.comic.color.PaperMask.PAPER -> 0f
+                        com.dsh.comic.color.PaperMask.CONTENT -> 1f
+                        else -> PAPER_K[li]
+                    }
+                } else {
+                    PAPER_K[li]
+                }
+                val k = GUARD[li] * paperK *
                     LINE_K[(localMean[i] - lum).toInt().coerceIn(0, 255)]
                 // 色度从 ±0.5 归一化口径换回 ±127.5 的 YCbCr 单位
                 val cb = cbv * 255f * k
