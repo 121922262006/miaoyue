@@ -52,6 +52,8 @@ app/build/
 # 零散产物
 *.log
 *.tmp
+# 提交信息草稿（git commit -F 用的临时文件，别进版本库）
+tools/msg*.txt
 
 # AGP native 构建中间产物（CMake/Ninja 工作目录）
 app/.cxx/
