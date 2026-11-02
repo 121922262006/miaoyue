@@ -63,7 +63,8 @@ from eval_colorize import (  # noqa: E402
 )
 from guided_probe import MODEL  # noqa: E402
 
-CD_ROOT = r'C:/Users/17003/AppData/Local/Temp/cdxl'
+CD_ROOT = os.environ.get(
+    'CD_ROOT', r'C:/Users/17003/.zcode/workspace/default/colorize_cd')
 DEFAULT_CASES = ['case_p1', 'case_p67', 'case_p68', 'case_p69']
 
 
