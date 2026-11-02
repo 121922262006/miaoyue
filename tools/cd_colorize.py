@@ -111,6 +111,13 @@ def build_model(cd_root=CD_ROOT, ckpt=DEFAULT_CKPT, verbose=True):
         else os.path.join(cd_root, 'colorizeDiffusion')
     if not os.path.exists(os.path.join(cd_repo, 'inference.py')):
         raise SystemExit('找不到 ColorizeDiffusion 仓库：%s' % cd_repo)
+
+    # CLIP 权重已在 pretrained_models/ 缓存（3.7GB）。不设离线时 hf_hub_download
+    # 会先发 HEAD 做版本校验，代理一旦抽风就整个加载失败（实测 502 Bad Gateway）。
+    os.environ.setdefault('HF_HUB_OFFLINE', '1')
+    os.environ.setdefault('TRANSFORMERS_OFFLINE', '1')
+    os.environ.setdefault('HF_HUB_DISABLE_TELEMETRY', '1')
+
     if cd_repo not in sys.path:
         sys.path.insert(0, cd_repo)
     os.chdir(cd_repo)                                  # 仓库里的相对路径（configs/）依赖 cwd
