@@ -80,6 +80,31 @@ def unletterbox(cd512, w, h):
 
 
 # ------------------------------------------------------------------ 模型
+def check_vram(need_gib=2.5, warn_only=True):
+    """开跑前查显存余量。
+
+    踩过的坑：同一张 8GB 卡上同时有安卓模拟器和游戏时，显存被打到 7.8/8.1GB，
+    驱动开始换页，**同样的单格耗时从 4.3s 涨到 52s（20 倍）**，而温度与频率都正常，
+    从日志上看不出任何异常。所以必须在开跑前就提示，否则整本耗时无法预估。
+    """
+    import torch
+    if not torch.cuda.is_available():
+        print('[vram] 没有可用 CUDA 设备', flush=True)
+        return 0.0
+    free, total = torch.cuda.mem_get_info()
+    free_gib = free / 2**30
+    if free_gib < need_gib:
+        msg = ('[vram] 只剩 %.2fGB / %.2fGB 可用（需要约 %.1fGB）。'
+               '同卡的其他程序会占显存，显存打满后驱动换页会让单格耗时涨 20 倍。'
+               '建议先关掉占用的程序（游戏/安卓模拟器）。'
+               % (free_gib, total / 2**30, need_gib))
+        if warn_only:
+            print(msg, flush=True)
+        else:
+            raise SystemExit(msg)
+    return free_gib
+
+
 def build_model(cd_root=CD_ROOT, ckpt=DEFAULT_CKPT, verbose=True):
     """加载并半精度上卡 —— 逐条对齐已打过 7 个补丁的 inference.py。"""
     cd_repo = cd_root if os.path.exists(os.path.join(cd_root, 'inference.py')) \
@@ -289,6 +314,7 @@ def main():
     ap.add_argument('--dump-cd', action='store_true', help='额外保存 CD 原始输出（取证）')
     ap.add_argument('--panels', action='store_true', help='逐格上色（推荐：整页输入会被模型重画）')
     ap.add_argument('--panel-debug', action='store_true', help='保存分格框调试图')
+    ap.add_argument('--strict-vram', action='store_true', help='显存不足直接退出（批处理用）')
     ap.add_argument('--cd-root', default=CD_ROOT)
     ap.add_argument('--ckpt', default=DEFAULT_CKPT)
     args = ap.parse_args()
@@ -330,6 +356,7 @@ def main():
     print('参考彩页: %s %dx%d' % (ref_desc, ref_rgb.shape[1], ref_rgb.shape[0]))
     print('待上色 %d 页，steps=%d cfg=%.1f' % (len(todo), args.steps, args.gs), flush=True)
 
+    check_vram(warn_only=not args.strict_vram)
     model = build_model(args.cd_root, args.ckpt)
 
     stem = os.path.splitext(os.path.basename(args.book or args.page))[0]

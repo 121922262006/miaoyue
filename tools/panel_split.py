@@ -195,6 +195,12 @@ def load_page(path):
     return np.asarray(Image.open(path).convert('RGB'), np.uint8)
 
 
+def load_page_bytes(data):
+    """从 CBZ 里读出的字节流直接解出 RGB 数组。"""
+    import io
+    return np.asarray(Image.open(io.BytesIO(data)).convert('RGB'), np.uint8)
+
+
 def _report(rgb, boxes, debug_path=None):
     print('页 %dx%d → %d 格' % (rgb.shape[1], rgb.shape[0], len(boxes)))
     for i, (x0, y0, x1, y1) in enumerate(boxes):
