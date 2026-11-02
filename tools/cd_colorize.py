@@ -157,17 +157,83 @@ def cd_colorize(model, sketch_pil, ref_pil, steps=20, gs=5.0, seed=0,
 
 
 # ------------------------------------------------------------------ 合成
-def finalize(page_rgb, cd_page, ref_rgb, gain=True):
-    """CD 色度 → keep-luma 贴回 → p75 彩度增益。返回 (图, 说明)。"""
+def colorize_panels(model, page_rgb, ref_rgb, boxes, steps=20, gs=5.0, seed=0,
+                    verbose=True, on_panel=None):
+    """逐格上色：每格单独喂 CD，把还原后的色度贴回整页画布。
+
+    为什么必须逐格（`docs/评测-20261102-真黑白页首测.md`）：CD 不认识分格线，
+    整页输入它会把整页当一张插图重画——换五官、加边框、连台词都重编，
+    而它按自己重画的那张脸分配颜色，取色度时就与原画错位（实测出现蓝脸）。
+    逐格后构型对得上，颜色归属才正确。
+
+    返回 (整页 CD 画布, [(格子编号, 尺寸, 耗时秒), ...])。
+    未覆盖区域留白（色度为 0），贴回时只保留原页亮度，不会被染色。
+    """
+    h, w = page_rgb.shape[:2]
+    canvas = np.full((h, w, 3), 255, np.uint8)
+    timings = []
+    for i, (x0, y0, x1, y1) in enumerate(boxes, 1):
+        crop = page_rgb[y0:y1, x0:x1]
+        sketch = np.asarray(Image.fromarray(crop).convert('L').convert('RGB'), np.uint8)
+        t0 = time.time()
+        cd512 = cd_colorize(model, Image.fromarray(sketch), Image.fromarray(ref_rgb),
+                            steps=steps, gs=gs, seed=seed)
+        canvas[y0:y1, x0:x1] = unletterbox(cd512, x1 - x0, y1 - y0)
+        dt = time.time() - t0
+        timings.append((i, (x1 - x0, y1 - y0), dt))
+        if verbose:
+            print('    格%-2d %3dx%-3d %5.1fs' % (i, x1 - x0, y1 - y0, dt), flush=True)
+        if on_panel:
+            on_panel(i, canvas[y0:y1, x0:x1])
+    return canvas, timings
+
+
+def paper_bias(cd_page, page_rgb, lo=245, min_px=2000):
+    """CD 把「纸」画成的色度偏置（白纸在 CD 眼里常是冷白）。
+
+    以**原页**近白像素为取样区，取 CD 画布上这些像素的色度中位数 =
+    模型给纸的固定色偏。中位数而非均值，避免少量彩色误入拉偏。
+    """
+    sys.path.insert(0, HERE)
+    from eval_colorize import ycc_full
+    y = np.asarray(Image.fromarray(page_rgb).convert('L'), np.float64)
+    m = y >= lo
+    if m.sum() < min_px:
+        return 0.0, 0.0, 0
+    _, cb, cr = ycc_full(cd_page.astype(np.float64))
+    return float(np.median(cb[m])), float(np.median(cr[m])), int(m.sum())
+
+
+def shift_chroma(cd_page, dcb, dcr):
+    """整页色度平移，保持各自亮度不变。"""
+    sys.path.insert(0, HERE)
+    from eval_colorize import ycc_full
+    y, cb, cr = ycc_full(cd_page.astype(np.float64))
+    cb, cr = cb - dcb, cr - dcr
+    r = y + 1.402 * cr * 255.0
+    g = y - 0.344136 * cb * 255.0 - 0.714136 * cr * 255.0
+    b = y + 1.772 * cb * 255.0
+    return np.clip(np.stack([r, g, b], -1), 0, 255).astype(np.uint8)
+
+
+def finalize(page_rgb, cd_page, ref_rgb, gain=True, fix_paper=True):
+    """CD 色度 → 去纸偏 → keep-luma 贴回 → p75 彩度增益。返回 (图, 说明)。"""
     sys.path.insert(0, HERE)
     from eval_colorize import compose_full
     from eval_hybrid import apply_gain_pct
 
+    note = []
+    if fix_paper:
+        dcb, dcr, n = paper_bias(cd_page, page_rgb)
+        if n:
+            cd_page = shift_chroma(cd_page, dcb, dcr)
+            note.append('去纸偏(%.3f,%.3f)' % (dcb, dcr))
     comp = compose_full(page_rgb, cd_page, None)
     if not gain:
-        return comp, 'compose（未加增益）'
+        return comp, 'compose' + (' + ' + ' '.join(note) if note else '')
     out, ratio = apply_gain_pct(comp, ref_rgb)
-    return out, 'compose + 增益×%.2f' % ratio
+    note.append('增益×%.2f' % ratio)
+    return out, ' + '.join(note)
 
 
 # ------------------------------------------------------------------ IO
@@ -219,7 +285,10 @@ def main():
     ap.add_argument('--gs', type=float, default=5.0)
     ap.add_argument('--seed', type=int, default=0)
     ap.add_argument('--no-gain', action='store_true', help='不加强度增益（对比用）')
+    ap.add_argument('--no-paper-fix', action='store_true', help='不去纸偏（对比用）')
     ap.add_argument('--dump-cd', action='store_true', help='额外保存 CD 原始输出（取证）')
+    ap.add_argument('--panels', action='store_true', help='逐格上色（推荐：整页输入会被模型重画）')
+    ap.add_argument('--panel-debug', action='store_true', help='保存分格框调试图')
     ap.add_argument('--cd-root', default=CD_ROOT)
     ap.add_argument('--ckpt', default=DEFAULT_CKPT)
     args = ap.parse_args()
@@ -272,13 +341,28 @@ def main():
             ok += 1
             continue
         t0 = time.time()
-        sketch = np.asarray(Image.fromarray(page_rgb).convert('L').convert('RGB'), np.uint8)
-        cd = cd_colorize(model, Image.fromarray(sketch), Image.fromarray(ref_rgb),
-                         steps=args.steps, gs=args.gs, seed=args.seed)
-        t_cd = time.time() - t0
-        h, w = page_rgb.shape[:2]
-        cd_page = unletterbox(cd, w, h)
-        out, note = finalize(page_rgb, cd_page, ref_rgb, gain=not args.no_gain)
+        if args.panels:
+            from panel_split import find_panels, draw_debug
+            boxes = find_panels(page_rgb)
+            if not boxes:
+                print('  !! 没切出格子，退回整页模式', flush=True)
+                boxes = [(0, 0, page_rgb.shape[1], page_rgb.shape[0])]
+            if args.panel_debug:
+                draw_debug(page_rgb, boxes,
+                           os.path.join(args.out, '%s_p%03d_panels.png' % (stem, pno)))
+            print('  页%-3d 分格 %d 个' % (pno, len(boxes)), flush=True)
+            cd_page, timings = colorize_panels(
+                model, page_rgb, ref_rgb, boxes, steps=args.steps, gs=args.gs, seed=args.seed)
+            t_cd = time.time() - t0
+        else:
+            sketch = np.asarray(Image.fromarray(page_rgb).convert('L').convert('RGB'), np.uint8)
+            cd = cd_colorize(model, Image.fromarray(sketch), Image.fromarray(ref_rgb),
+                             steps=args.steps, gs=args.gs, seed=args.seed)
+            t_cd = time.time() - t0
+            h, w = page_rgb.shape[:2]
+            cd_page = unletterbox(cd, w, h)
+        out, note = finalize(page_rgb, cd_page, ref_rgb, gain=not args.no_gain,
+                             fix_paper=not args.no_paper_fix)
         Image.fromarray(out).save(dst)
         if args.dump_cd:
             Image.fromarray(cd_page).save(
