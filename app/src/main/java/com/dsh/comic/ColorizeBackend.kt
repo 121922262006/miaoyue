@@ -594,14 +594,23 @@ object ColorizeBackend : EnhanceBackend {
         // ④ [1,3,H,W] → Bitmap
         val colored = buildBitmap(chw, tw, th)
         // ⑤ 缩回内容区尺寸，再**贴回原页原位**（与 Python 端 `im.resize(gray_img.size, LANCZOS)` 同口径）
-        val full = composeBack(src, colored, trim) ?: return skip("贴回原页失败（内存不足）")
+        val composed = composeBackWithKill(src, colored, trim)
+            ?: return skip("贴回原页失败（内存不足）")
+        val full = composed.bmp
 
         // ⑥ 跨页色彩一致性：用**这本书的彩页**当基准做两级校准 ——
         //    ①彩度（把"上色淡"提上来，色相中性）→ ②色相（发色往彩页靠）。
         //    模型逐页独立推理、没见过彩页，对同一角色会自己"编"发色/猜淡彩度。
         //    bookKey 为 null（单页临时上色）时跳过，不引入额外开销。
         val out = if (req.bookKey != null) bookCalibrate(ctx, req, full) else null
-        return EnhanceOutput(out ?: full, SuperRes.LEVEL_ENHANCE, 1f)
+        val res = out ?: full
+        // ⑦ 纸白 / 高光洗白（2026-11-03）—— **必须**在校准之后执行。
+        //   PC 那边叫 defer_kill：洗白把色度压到 20%，若先洗后归一，k(≤1.6) 又把它放大回去，
+        //   纸白重新泛黄、整页的"暖滤镜"观感原样回来。顺序反了等于白做。
+        composed.kill?.let {
+            com.dsh.comic.color.PaperWash.applyKill(res, it, src.width, src.height)
+        }
+        return EnhanceOutput(res, SuperRes.LEVEL_ENHANCE, 1f)
     }
 
     /**
@@ -621,7 +630,27 @@ object ColorizeBackend : EnhanceBackend {
      *   原来的写法会把 512 的推理结果整张放大，线稿跟着糊 —— 这是用户反馈
      *   "上色质量有些差"的主因，不是模型本身的问题。详见 [composeKeepLuma] 的注释。
      */
-    fun composeBack(src: Bitmap, colored: Bitmap, trim: Rect?): Bitmap? {
+    fun composeBack(src: Bitmap, colored: Bitmap, trim: Rect?): Bitmap? =
+        composeBackWithKill(src, colored, trim)?.bmp
+
+    /**
+     * [composeKeepLuma] 的产物。
+     *
+     * `kill` 是**待延迟执行的纸白/高光洗白掩膜**（长度 `src.width × src.height`，
+     * 值域 0..255），必须由调用方在跨页色度归一之后用
+     * [com.dsh.comic.color.PaperWash.applyKill] 作用上去 —— 顺序理由见 `PaperWash` 的类注释。
+     * 为 null 表示这一页没有可洗的纸白。
+     */
+    internal class Composed(val bmp: Bitmap, val kill: ByteArray?)
+
+    /**
+     * 与 [composeBack] 相同，但把延迟洗白掩膜一起交出来（生产路径用这个）。
+     *
+     * 为什么不改 [composeBack] 的返回值：`composeBack` 是贴回阶段的**唯一公开契约**，
+     * 6 个几何用例和 8 个质量用例都钉在它上面；换签名会让那批用例全部重写，
+     * 而它们测的是"贴回本身对不对"，与洗白无关。
+     */
+    internal fun composeBackWithKill(src: Bitmap, colored: Bitmap, trim: Rect?): Composed? {
         val rect = trim ?: Rect(0, 0, src.width, src.height)
         val out = runCatching { composeKeepLuma(src, colored, rect) }.getOrNull()
         colored.recycle()
@@ -744,7 +773,7 @@ object ColorizeBackend : EnhanceBackend {
      *
      * @param rect 内容区（`trim` 为 null 时就是整页）
      */
-    private fun composeKeepLuma(src: Bitmap, colored: Bitmap, rect: Rect): Bitmap {
+    private fun composeKeepLuma(src: Bitmap, colored: Bitmap, rect: Rect): Composed {
         val w = src.width
         val h = src.height
         val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
@@ -764,7 +793,7 @@ object ColorizeBackend : EnhanceBackend {
                 src.getPixels(row, 0, w, 0, y, w, 1)
                 out.setPixels(row, 0, w, 0, y, w, 1)
             }
-            return out
+            return Composed(out, null)
         }
 
         // ① 纸白保护的空间掩膜（纯白页专用，见 PaperMask 的类注释）。
@@ -856,6 +885,23 @@ object ColorizeBackend : EnhanceBackend {
         }
         lm.start(rowLum)
 
+        // ⑤′ 纸白洗白 / 高光洗白要的掩膜（2026-11-03，机制见 [com.dsh.comic.color.PaperWash]）。
+        //   ★ 这里只**收集**，不执行 —— 洗白必须放在跨页色度归一之后，否则被 k(≤1.6) 拉回黄。
+        //   ★ 肤色掩膜在**低分辨率**算：肤色是成片连通区，缩到 352×512 再放回来形状不变，
+        //     而全页做两次形态学要多扫 2.6 M 像素 × 2。
+        val pw = com.dsh.comic.color.PaperWash
+        val wt = pw.paperThreshold(guide)
+        val skinLow = pw.skinMask(cbLow, crLow, cw, chh)
+        val skinRow = FloatArray(cw)
+        val range5 = com.dsh.comic.color.PaperWash.Range5(rw, top, bottom - 1)
+        val rangeRow = FloatArray(rw)
+        // 复用同一个行读取回调：Range5 要的是函数类型（`ChromaFilter` 是 internal，
+        // 公开类不能暴露它的 SAM 类型）
+        val rowLumFn: (Int, FloatArray) -> Unit = { row, buf -> rowLum.read(row, buf) }
+        range5.start(rowLumFn)
+        val killArr = ByteArray(w * h)
+        var killCount = 0
+
         // ⑥ 逐行重组：亮度取 src（全分辨率），色度 = `a↑·Y + b↑` 再乘两个抑制系数
         val sRow = IntArray(w)
         val oRow = IntArray(w)
@@ -866,6 +912,7 @@ object ColorizeBackend : EnhanceBackend {
                 continue
             }
             lm.mean(localMean)
+            range5.range(rangeRow)
             val v = ((y - top + 0.5f) * chh / rh - 0.5f).coerceIn(0f, (chh - 1).toFloat())
             val j0 = v.toInt()
             val j1 = (j0 + 1).coerceAtMost(chh - 1)
@@ -874,6 +921,7 @@ object ColorizeBackend : EnhanceBackend {
             cf.blendRow(bCb, cw, j0, j1, fy, rowBB)
             cf.blendRow(aCr, cw, j0, j1, fy, rowAC)
             cf.blendRow(bCr, cw, j0, j1, fy, rowBC)
+            cf.blendRow(skinLow, cw, j0, j1, fy, skinRow)
 
             for (x in 0 until w) {
                 val s = sRow[x]
@@ -904,18 +952,46 @@ object ColorizeBackend : EnhanceBackend {
                 val k = GUARD[li] * paperK *
                     LINE_K[(localMean[i] - lum).toInt().coerceIn(0, 255)]
                 // 色度从 ±0.5 归一化口径换回 ±127.5 的 YCbCr 单位
-                val cb = cbv * 255f * k
-                val cr = crv * 255f * k
+                var cb = cbv * 255f * k
+                var cr = crv * 255f * k
+                // ★ 暗部中性化（2026-11-03）：原页画成黑/深灰的地方，模型倾向刷成褐色
+                //   "有颜色的黑"。按色度分档 —— 真·高彩暗部（红发、彩色衣服）保留，
+                //   中等色度一律退回中性。放在 k 之后：k 是"该不该有这个色"，
+                //   fd 是"这个色是不是模型编的"，先筛后判才不会被暗部抑制漏掉。
+                if (com.dsh.comic.color.PaperWash.DARK_NEUTRAL > 0f) {
+                    val fd = pw.darkNeutralFactor(lum, kotlin.math.hypot(cb, cr))
+                    if (fd < 1f) {
+                        cb *= fd
+                        cr *= fd
+                    }
+                }
+                // ★ 洗白掩膜：只记下来，执行在 bookCalibrate 之后（PaperWash 的顺序约定）
+                if (lum > 180f) {
+                    // ★ 肤色掩膜是**低分辨率**的，必须用 x0/x1/fx 取样，不能拿全分辨率的 i 直接索引
+                    val sk = skinRow[i0] + (skinRow[i1] - skinRow[i0]) * t
+                    val kk = pw.killAt(
+                        lum, wt, sk, localMean[i], rangeRow[i],
+                        kotlin.math.hypot(cb, cr)
+                    )
+                    if (kk > 0f) {
+                        killArr[(y) * w + x] = (kk * 255f).toInt().coerceIn(0, 255).toByte()
+                        killCount++
+                    }
+                }
                 val r = to255(lum + 1.402f * cr)
                 val gg = to255(lum - 0.344136f * cb - 0.714136f * cr)
                 val b = to255(lum + 1.772f * cb)
                 oRow[x] = (0xFF shl 24) or (r shl 16) or (gg shl 8) or b
             }
             out.setPixels(oRow, 0, w, 0, y, w, 1)
-            // 局部均值的窗口下移一行（最后一行不用再滑）
-            if (y + 1 < bottom) lm.advance(rowLum)
+            // 局部均值 / 局部极差的窗口各下移一行（最后一行不用再滑）
+            if (y + 1 < bottom) {
+                lm.advance(rowLum)
+                range5.advance(rowLumFn)
+            }
         }
-        return out
+        // 整页一个洗白像素都没有 → 不把 2.5 MB 的掩膜往上传（白纸少的页很常见）
+        return Composed(out, if (killCount > 0) killArr else null)
     }
 
     /** 四舍五入到 0..255（**不能**用 `toInt()`：截断会让灰 128 变成 127）。 */
