@@ -341,4 +341,47 @@ class PaletteStoreRefTest {
         assertNotNull(st)
         assertTrue("只差 1% 必须跳过：${st!!.why}", !st.ok)
     }
+
+    // ------------------------------------------------------------------
+    //  准则一（2026-11-08）：参考色取自书内彩页的**人物主体**，不是整页平均
+    // ------------------------------------------------------------------
+
+    @Test
+    fun refColorComesFromSubjectNotWholePage() {
+        // 淡彩背景 + 大片红发（人物主体）+ 左上角高饱和蓝标题字。
+        // 整页统计会把红发与标题中和成说不清的紫调；准则一要求只在主体内统计。
+        val n = 200
+        val b = solid(n, n, 0xFFF0D7BE.toInt())   // 淡暖背景，s=0.196
+        val c = Canvas(b)
+        val p = Paint()
+        p.isAntiAlias = false
+        p.color = 0xFFDC2832.toInt()              // 红发 (220,40,50)
+        c.drawRect(70f, 60f, 130f, 140f, p)
+        p.color = 0xFF1E46E6.toInt()              // 蓝标题 (30,70,230)
+        c.drawRect(5f, 5f, 45f, 45f, p)
+
+        val ref = PaletteStore.refStatsFrom(b)
+        assertNotNull("这是书内真彩页，应取到基准", ref)
+        val rgb = ref!!.rgb ?: error("彩页必须有招牌色")
+        val r = (rgb shr 16) and 0xFF
+        val bl = rgb and 0xFF
+        assertTrue(
+            "基准色必须是人物主体的红，不能被标题蓝带偏：r=$r b=$bl",
+            r > 190 && r - bl > 140,
+        )
+        assertNotNull("同一张彩页应顺带算出鲜艳度", ref.chroma)
+    }
+
+    @Test
+    fun redInkCopyrightPageCannotBecomeTheBookRef() {
+        // 白纸 + 一小块鲜红印章：整体中位饱和为 0，必须判定「不是彩页」。
+        val n = 200
+        val b = solid(n, n, white)
+        val c = Canvas(b)
+        val p = Paint()
+        p.isAntiAlias = false
+        p.color = 0xFFD01020.toInt()
+        c.drawRect(10f, 10f, 60f, 60f, p)
+        assertNull("版权页不能当全书基准", PaletteStore.refStatsFrom(b))
+    }
 }

@@ -8,6 +8,14 @@ import org.json.JSONObject
 import java.io.File
 
 /**
+ * ★★ 准则一（第一条准则）：**所有上色都必须以漫画内自带的彩页为第一标准。** ★★
+ *
+ * 参考色只从本书内的真彩页取，经 [RefPage] 筛真彩页 + 裁人物主体后统计；
+ * 全书共用一份，不逐页更新；书内没有合格彩页就关闭校准，**绝不退回通用参考图**。
+ * 取舍顺序：彩页配色 > 逐页自然度 > 鲜艳度 > 笔触质感。
+ *
+ * ---
+ *
  * 全书调色板的持久化 + Bitmap 适配：纯算法在 [Palette] / [HueRef]，这里只做三件事 ——
  * 读写 JSON、把页降采样成像素样本、把结果画回位图。
  *
@@ -84,8 +92,15 @@ object PaletteStore {
      */
     const val REF_MAX_TRIES = 3
 
-    /** 找彩页时最多看前几页（有的本子封面后才是彩页）。两侧调用方必须用同一个数。 */
-    const val REF_PAGES = 3
+    /**
+     * 找彩页时最多看前几页（有的本子封面后才是彩页）。两侧调用方必须用同一个数。
+     *
+     * ★ 2026-11-08：3 → 8，为准则一兜底。不少单行本的彩页在扉页/目录/广告之后
+     * （第 4~6 页），只扫 3 页会把整本书误判成「没有彩页」而关闭色相校准。
+     * 代价：本书第一次上色时多解 5 张低清 `preview()`，之后走三态缓存，不再解图。
+     * PC 侧 `auto_ref` 是整本扫，这里是端侧的性能折中，见 [RefPage] 的类注释。
+     */
+    const val REF_PAGES = 8
 
     /** 降采样目标：每页长边 ≤ 256。再大样本更多但主色不变，白耗内存和时间。 */
     private const val EXTRACT_LONG_EDGE = 256
@@ -267,7 +282,12 @@ object PaletteStore {
      * 只在本书第一次上色时调一次（结果存进 [BookPalette.refRgb]/[BookPalette.refChroma]）。
      * 降采样到长边 384 再统计 —— 主色是统计量，全分辨率纯属白耗。
      *
-     * @return 不是彩页（高彩像素太少/占比太低）时返回 null
+     * ★ 2026-11-08 起走 [RefPage]（准则一）：先判「是不是书内真彩页」，再把
+     * 高饱和最大连通域（人物主体）裁出来，**只在主体内**统计。整页彩度加权平均会把
+     * 红发跟肤色/背景/标题中和成一个中间色 —— 那不是作者设定，不能当全书基准。
+     *
+     * @return 不是彩页（中位饱和不够 / 高彩像素太少）时返回 null。
+     *         调用方据此继续找下一页，**绝不退回通用参考图**。
      */
     fun refStatsFrom(page: Bitmap): BookRef? {
         val small = halveToLongEdge(page, REF_LONG_EDGE)
@@ -281,8 +301,23 @@ object PaletteStore {
         val ok = runCatching { small.getPixels(px, 0, w, 0, 0, w, h) }.isSuccess
         if (small !== page) small.recycle()
         if (!ok) return null
-        val rgb = HueRef.refFrom(px)?.rgb ?: return null
-        return BookRef(rgb, HueRef.chromaTargetFrom(px))
+
+        val crop = RefPage.crop(px, w, h) ?: return null
+        // 裁切后区域变小时 refFrom / chromaTargetFrom 可能因样本不足返回 null。
+        // 这不是「没有彩页」，退回整页统计，别把一本有彩页的书误判成没基准。
+        val base = HueRef.refFrom(crop.px) ?: HueRef.refFrom(px) ?: return null
+        val chroma = HueRef.chromaTargetFrom(crop.px) ?: HueRef.chromaTargetFrom(px)
+        android.util.Log.i(
+            "Colorize",
+            "准则一：书内彩页 sat=%.2f col=%.2f｜%s → 基准色 #%06X"
+                .format(
+                    crop.medianS, crop.hiFrac,
+                    if (crop.cropped) "主体裁切 ${crop.box!![0]},${crop.box[1]}..${crop.box[2]},${crop.box[3]}"
+                    else "无合格主体，整页统计",
+                    base.rgb and 0xFFFFFF,
+                ),
+        )
+        return BookRef(base.rgb, chroma)
     }
 
     /** 兼容壳：只要招牌色的旧入口。 */
@@ -366,7 +401,9 @@ object PaletteStore {
         android.util.Log.i(
             "Colorize",
             if (ref?.rgb == null) {
-                "本书第 $tries 次找彩页：没找到" + if (giveUp) "（不再重试）" else "（下次上色再试）"
+                "本书第 $tries 次找彩页：没找到" +
+                    if (giveUp) "（不再重试；准则一：书内无合格彩页，色相/彩度校准关闭，不使用通用参考图）"
+                    else "（下次上色再试）"
             } else {
                 "本书彩页基准色 #%06X 鲜艳度 %.3f"
                     .format(ref.rgb and 0xFFFFFF, ref.chroma ?: 0f)
