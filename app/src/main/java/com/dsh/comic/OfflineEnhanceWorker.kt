@@ -122,6 +122,9 @@ class OfflineEnhanceWorker(ctx: Context, params: WorkerParameters) : CoroutineWo
                 android.util.Log.i("OfflineEnhance", "start key=$key level=$level backend=$backendId 页数=${s.pageCount}")
                 var done = 0
                 var saved = 0
+                // 出书自检（B5，BookQc）：逐页量纸白/暗部/页边三项，只打日志不拦截。
+                var qcTotal = 0
+                var qcFlagged = 0
                 // ★ 预算由**整轮**统一给（[doWork] 里的 deadline），这里只读不再新起一份：
                 //   每本各给 8 分钟的话，串行 24 本就是 3 小时，而 Worker 只有 10 分钟。
                 for (i in 0 until s.pageCount) {
@@ -163,6 +166,24 @@ class OfflineEnhanceWorker(ctx: Context, params: WorkerParameters) : CoroutineWo
                     }.getOrNull() ?: continue
                     // 只有"真的做了增强"才落盘：原样返回的存下来等于把没增强的图当增强版
                     if (r.bitmap !== bmp && r.appliedLevel != SuperRes.LEVEL_OFF) {
+                        // ★ 自检在 save 之前量：此时原页 bmp 与成图 r.bitmap 都在内存里，
+                        //   顺手量一份几乎零成本（<50ms，对比 12s/页的增强）。
+                        //   只打日志不拦截 —— 自检是体检报告，不是质检门禁（见 BookQc 注释）。
+                        if (com.dsh.comic.color.BookQc.ENABLED) {
+                            val qc = runCatching {
+                                com.dsh.comic.color.BookQc.measure(r.bitmap, bmp)
+                            }.getOrNull()
+                            if (qc != null) {
+                                qcTotal++
+                                val v = qc.violations()
+                                if (v.isNotEmpty()) qcFlagged++
+                                android.util.Log.i(
+                                    "BookQc",
+                                    "$key p$i ${qc.describe()}" +
+                                        if (v.isEmpty()) "" else " ⚠ ${v.joinToString("；")}"
+                                )
+                            }
+                        }
                         if (OfflineEnhanceStore.save(ctx, key, level, i, r.bitmap, backendId)) {
                             done++
                             saved++
@@ -177,6 +198,14 @@ class OfflineEnhanceWorker(ctx: Context, params: WorkerParameters) : CoroutineWo
                 }
                 loader.evictAll()
                 android.util.Log.i("OfflineEnhance", "done key=$key 本轮落盘 $saved 页")
+                if (com.dsh.comic.color.BookQc.ENABLED && qcTotal > 0) {
+                    android.util.Log.i(
+                        "BookQc",
+                        "本书自检：$qcFlagged/$qcTotal 页点名" +
+                            if (qcFlagged == 0) "（三项全过）"
+                            else "（阈值：纸白≤10 暗部≤14 暖偏≤6 页边≤10）"
+                    )
+                }
                 saved
             }
         }.getOrElse {
