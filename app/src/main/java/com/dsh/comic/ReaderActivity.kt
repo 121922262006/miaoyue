@@ -2832,9 +2832,12 @@ class ReaderActivity : AppCompatActivity() {
                                 // ★ 用 preview()（低清抽样）而不是 getForOcr()：
                                 //   取基准色只做统计，低清够用；且与离线批量路径**同一口径**，
                                 //   否则"谁先跑"会决定这本书用哪个基准色。
-                                refProvider = {
+                                // ★ skip = 重试窗口递进（0 → 8 → 16…）：load 回调拿到的是
+                                //   **绝对页号**，直接传给 preview 即可。
+                                refProvider = { skip ->
                                     com.dsh.comic.color.PaletteStore.refStatsFromPages(
-                                        com.dsh.comic.color.PaletteStore.REF_PAGES
+                                        com.dsh.comic.color.PaletteStore.REF_PAGES,
+                                        skip,
                                     ) { i -> l.preview(i) }
                                 },
                             )

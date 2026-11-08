@@ -103,15 +103,18 @@ data class EnhanceRequest(
      * Bitmap，没有书的页列表；调用方（阅读器 / 离线任务）才知道怎么取前面的页。
      *
      * 契约：
+     * - 入参 Int 是**跳过的页数**（重试窗口递进：第 1 次重试传 0，之后每次 +REF_PAGES；
+     *   实现里解第 i 页就该用绝对页号 i，让每次重试往后扫一段新窗口）；
      * - 后端**只读**它，不持有、不回收 —— 返回值不是 Bitmap，所以没有所有权问题；
      * - 实现里通常取前几页（漫画封面就是彩页），建议直接用
-     *   [com.dsh.comic.color.PaletteStore.refStatsFromPages]，两侧口径才一致；
+     *   [com.dsh.comic.color.PaletteStore.refStatsFromPages]（把 skip 透传进去），
+     *   两侧口径才一致；
      * - 返回 null **不再**立刻被判成"这本书没有彩页"：会重试
      *   [com.dsh.comic.color.PaletteStore.REF_MAX_TRIES] 次才认输 —— 取彩页要解码一张图，
      *   偶发失败（坏页 / OOM）不该永久关掉整本书的功能；
      * - 为 null 时后端直接跳过校准，**且不落任何负缓存**（没给 ≠ 没有）。
      */
-    val refProvider: (() -> com.dsh.comic.color.PaletteStore.BookRef?)? = null,
+    val refProvider: ((Int) -> com.dsh.comic.color.PaletteStore.BookRef?)? = null,
 )
 
 /**

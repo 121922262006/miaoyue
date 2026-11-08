@@ -151,9 +151,11 @@ class OfflineEnhanceWorker(ctx: Context, params: WorkerParameters) : CoroutineWo
                                 // ★ 用 preview()：低清抽样（取原图真实像素，不折半混合），
                                 //   一页只占 1/16 内存，不会和正在增强的那页叠成内存尖峰；
                                 //   且返回的位图归 previewCache 所有，**不能回收**。
-                                refProvider = {
+                                // ★ skip = 重试窗口递进（0 → 8 → 16…），与预览路径同口径。
+                                refProvider = { skip ->
                                     com.dsh.comic.color.PaletteStore.refStatsFromPages(
-                                        com.dsh.comic.color.PaletteStore.REF_PAGES
+                                        com.dsh.comic.color.PaletteStore.REF_PAGES,
+                                        skip,
                                     ) { p -> loader.preview(p) }
                                 },
                             )

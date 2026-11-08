@@ -78,11 +78,15 @@ object PaletteStore {
      * 3：加了 [BookPalette.refTries]（负缓存可重试），并修掉"第一次拿到基准的那一页
      * 反而不校准"。
      * 4：加了 [BookPalette.refChroma]（作者鲜艳度，彩度校准用）。
+     * 5：准则一落地（[RefPage] 真彩页筛选 + 主体裁切，0.13.56）—— **必须作废全部旧基准**：
+     *    旧文件里的 refRgb 是"整页彩度加权平均"算的，红发会被背景/标题中和成中间色；
+     *    不作废的话，升级后的老书永远用错基准（三态缓存不会自动重算）。
      *
      * 版本一变旧文件 `load` 直接返回 null → 重新提取，不会读出错色的基准。
      * 代价只是每本书重解一次彩页（一次 IO，几毫秒），可以接受。
+     * ★ 以后每次改"基准色怎么算"，都要把这里 +1 —— 这是色板自动失效的唯一开关。
      */
-    private const val SCHEMA_VERSION = 4
+    private const val SCHEMA_VERSION = 5
 
     /**
      * 找彩页最多试几次（每次发生在"上色一页"的时候）。
@@ -336,16 +340,17 @@ object PaletteStore {
      * **抽样**（取原图上真实的像素值），比连续折半的**面积平均**更保真 —— 折半会把
      * 发丝和黑线混在一起，彩度被拉低，基准色反而变淡。低清还顺带省掉 3 × 24 MB 的峰值。
      *
-     * @param count 看前几页（一般传 [REF_PAGES]）
+     * @param count 看几页（一般传 [REF_PAGES]）
+     * @param skip 从第几页开始看（重试窗口递进，见 [resolveBookRef]；默认 0）
      * @param load 取第 i 页；**返回的位图所有权归 [load] 自己，这里只读不回收**
      * @return 第一个能当彩页的基准色；都没有返回 null
      */
-    fun refColorFromPages(count: Int, load: (Int) -> Bitmap?): Int? =
-        refStatsFromPages(count, load)?.rgb
+    fun refColorFromPages(count: Int, skip: Int = 0, load: (Int) -> Bitmap?): Int? =
+        refStatsFromPages(count, skip, load)?.rgb
 
     /** 同 [refColorFromPages]，但把同一页算出的鲜艳度一起带回来。 */
-    fun refStatsFromPages(count: Int, load: (Int) -> Bitmap?): BookRef? {
-        for (i in 0 until count) {
+    fun refStatsFromPages(count: Int, skip: Int = 0, load: (Int) -> Bitmap?): BookRef? {
+        for (i in skip until skip + count) {
             val b = runCatching { load(i) }.getOrNull() ?: continue
             val ref = runCatching { refStatsFrom(b) }.getOrNull()
             if (ref != null) return ref
@@ -368,22 +373,30 @@ object PaletteStore {
      * 永远不校准**：用户第一次预览某页看到的是"什么都没变"，得再预览一次才有效果。
      * 基准色这一刻就在手上，没有任何理由不用。
      *
-     * @param provider 由调用方提供（后端只有一页 Bitmap，不知道这本书有哪些页）
+     * @param provider 由调用方提供（后端只有一页 Bitmap，不知道这本书有哪些页）；
+     *        收到的 Int 是**跳过的页数**（重试窗口递进，见 [resolveBookRef]）
      */
-    fun resolveRef(ctx: Context, bookKey: String, provider: (() -> Int?)?): Int? =
-        resolveBookRef(ctx, bookKey, provider?.let { p -> { BookRef(p(), null) } })?.rgb
+    fun resolveRef(ctx: Context, bookKey: String, provider: ((Int) -> Int?)?): Int? =
+        resolveBookRef(ctx, bookKey, provider?.let { p -> { skip: Int -> BookRef(p(skip), null) } })?.rgb
 
     /**
      * 决定"这一页能不能拿到彩页基准"，并维护三态 —— [resolveRef] 的双统计版。
      * 招牌色与鲜艳度**同一页、同一次**提取（provider 一次跑完两样都拿回来）。
+     *
+     * ## 重试窗口递进（2026-11-08）
+     * 重试若每次都扫同样的前 [REF_PAGES] 页，结果永远相同 —— 纯浪费。
+     * 现在第 1 次扫 0..7、第 2 次扫 8..15、第 3 次扫 16..23：同样的重试预算，
+     * 覆盖面 ×3，彩页在第 9 页之后（短篇合集/次卷预告）的书因此能被找到。
+     * provider 收到的 Int 就是这个 skip；调用方解第 i 页时用**绝对页号** i。
      */
-    fun resolveBookRef(ctx: Context, bookKey: String, provider: (() -> BookRef?)?): BookRef? {
+    fun resolveBookRef(ctx: Context, bookKey: String, provider: ((Int) -> BookRef?)?): BookRef? {
         val pal = load(ctx, bookKey)
         pal?.refRgb?.let { return BookRef(it, pal.refChroma) }
         if (pal != null && pal.refTried) return null
         val get = provider ?: return null
         val tries = (pal?.refTries ?: 0) + 1
-        val ref = runCatching { get() }.getOrNull()
+        val skip = (pal?.refTries ?: 0) * REF_PAGES
+        val ref = runCatching { get(skip) }.getOrNull()
         val giveUp = ref?.rgb != null || tries >= REF_MAX_TRIES
         save(
             ctx, bookKey,
@@ -401,9 +414,9 @@ object PaletteStore {
         android.util.Log.i(
             "Colorize",
             if (ref?.rgb == null) {
-                "本书第 $tries 次找彩页：没找到" +
+                "本书第 $tries 次找彩页（窗口 $skip..${skip + REF_PAGES - 1}）：没找到" +
                     if (giveUp) "（不再重试；准则一：书内无合格彩页，色相/彩度校准关闭，不使用通用参考图）"
-                    else "（下次上色再试）"
+                    else "（下次上色往后扫再试）"
             } else {
                 "本书彩页基准色 #%06X 鲜艳度 %.3f"
                     .format(ref.rgb and 0xFFFFFF, ref.chroma ?: 0f)

@@ -99,7 +99,7 @@ class PaletteStoreRefTest {
         assertNotNull(got)
         assertEquals(blue, got!!.refRgb)
         assertTrue(got.refTried)
-        assertEquals(4, got.schemaVersion)
+        assertEquals(5, got.schemaVersion)
         PaletteStore.clear(ctx, key)
     }
 
@@ -174,10 +174,11 @@ class PaletteStoreRefTest {
     //  resolveRef：三态 + 可重试
     // ------------------------------------------------------------------
 
-    /** 每次调用都记一笔，用来验证"到底问了几次"。 */
+    /** 每次调用都记一笔，用来验证"到底问了几次、窗口推到哪"。 */
     private class Counter(val answer: Int?) {
         var calls = 0
-        fun provider(): Int? { calls++; return answer }
+        val skips = mutableListOf<Int>()
+        fun provider(skip: Int): Int? { calls++; skips.add(skip); return answer }
     }
 
     @Test
@@ -209,6 +210,23 @@ class PaletteStoreRefTest {
         val got = PaletteStore.load(ctx, key)
         assertNotNull(got)
         assertTrue("必须记住'已放弃'", got!!.refTried)
+        PaletteStore.clear(ctx, key)
+    }
+
+    @Test
+    fun retryWindowAdvancesInsteadOfRescanningTheSamePages() {
+        // ★ 2026-11-08：重试若每次都扫同样的前 8 页，结果永远相同 —— 纯浪费。
+        //   窗口必须往后推：第 1 次 0..7、第 2 次 8..15、第 3 次 16..23。
+        PaletteStore.clear(ctx, key)
+        val c = Counter(null)
+        repeat(PaletteStore.REF_MAX_TRIES) {
+            assertNull(PaletteStore.resolveRef(ctx, key, c::provider))
+        }
+        assertEquals(
+            "skip 依次是 0 / 8 / 16",
+            listOf(0, PaletteStore.REF_PAGES, PaletteStore.REF_PAGES * 2),
+            c.skips,
+        )
         PaletteStore.clear(ctx, key)
     }
 
@@ -259,6 +277,21 @@ class PaletteStoreRefTest {
         PaletteStore.clear(ctx, key)
     }
 
+    @Test
+    fun refStatsFromPagesHonorsSkip() {
+        // skip=8 必须从第 8 页开始扫（load 拿到的是绝对页号），而不是又从 0 开始
+        val gray = solid(160, 160, 0xFF8A8A8A.toInt())
+        val color = solid(160, 160, blue)
+        val loaded = mutableListOf<Int>()
+        val ref = PaletteStore.refStatsFromPages(PaletteStore.REF_PAGES, skip = 8) { i ->
+            loaded.add(i)
+            if (i == 8) color else gray
+        }
+        assertNotNull("第 8 页是彩页，skip 窗口内应找到", ref)
+        assertEquals("skip=8 时 load 应收到绝对页号 8", listOf(8), loaded)
+        PaletteStore.clear(ctx, key)
+    }
+
     // ------------------------------------------------------------------
     //  彩度校准（2026-11-01）：鲜艳度提取 + 双统计解析 + 端到端增益
     // ------------------------------------------------------------------
@@ -296,10 +329,10 @@ class PaletteStoreRefTest {
         assertEquals("缓存生效，provider 只跑一次", 1, calls)
         assertEquals(blue, again!!.rgb)
         assertEquals(0.17f, again.chroma!!, 1e-6f)
-        // 落盘 roundtrip：v4 必须把鲜艳度读回来
+        // 落盘 roundtrip：v5 必须把鲜艳度读回来
         val got = PaletteStore.load(ctx, key)
         assertEquals(0.17f, got!!.refChroma!!, 1e-6f)
-        assertEquals(4, got.schemaVersion)
+        assertEquals(5, got.schemaVersion)
         PaletteStore.clear(ctx, key)
     }
 
