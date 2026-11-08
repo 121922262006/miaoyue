@@ -330,18 +330,39 @@ object ColorizeBackend : EnhanceBackend {
     private fun session(ctx: Context): OrtSession? {
         session?.let { return it }
         if (loadFailed) return null
+        val t0 = android.os.SystemClock.elapsedRealtime()
+        var epDesc = "CPU"
         val s = runCatching {
             val f = modelFile(ctx)
             val e = OrtEnvironment.getEnvironment()
-            val created = e.createSession(f.absolutePath, options())
             env = e
-            created
+            if (USE_XNNPACK) {
+                // 先试 XNNPACK EP（ARM 优化内核，固定形状 CNN 通常快一截）。
+                // ★ 失败必须退回默认 CPU EP：XNNPACK 对个别算子/驱动不可用时，
+                //   一个 EP 不能把整个上色功能打死 —— 退回后性能与旧版完全一致。
+                val x = runCatching { e.createSession(f.absolutePath, options(xnnpack = true)) }
+                if (x.isSuccess) {
+                    epDesc = "XNNPACK"
+                } else {
+                    android.util.Log.w(
+                        "Colorize",
+                        "XNNPACK 建会话失败，退回默认 CPU EP：${x.exceptionOrNull()?.message}"
+                    )
+                    epDesc = "CPU（XNNPACK 回退）"
+                }
+                x.getOrElse { e.createSession(f.absolutePath, options(xnnpack = false)) }
+            } else {
+                e.createSession(f.absolutePath, options(xnnpack = false))
+            }
         }.getOrNull()
         if (s == null) {
             loadFailed = true
             android.util.Log.w("Colorize", "ORT 会话创建失败，AI 上色不可用")
         } else {
             session = s
+            android.util.Log.i(
+                "Colorize", "ORT 会话就绪：$epDesc，建会话 ${android.os.SystemClock.elapsedRealtime() - t0}ms"
+            )
         }
         return s
     }
@@ -364,13 +385,18 @@ object ColorizeBackend : EnhanceBackend {
      *
      * ⚠ 电池温度 42.5℃ 下测得（未降频），不是"跑热了才这么快"。
      *
-     * 📌 **待验**：`addXnnpack(...)` 在 ORT 1.30 里存在（`mapping.txt` 里有这个方法），
-     *   对固定形状 CNN 通常还能再快一截。但这台手机的 `/data` 只剩 724 MB，
-     *   新包 `INSTALL_FAILED_INSUFFICIENT_STORAGE` 装不上去，**没能实测** ——
-     *   没测过的东西不进包，所以这轮没加。下一轮腾出空间后值得试（要带 fallback：
-     *   XNNPACK 建会话失败必须退回默认 CPU EP，否则一个 EP 不可用就把整个功能打死）。
+ * ✅ **2026-11-08 已落地**：`USE_XNNPACK` + 建会话两级尝试（失败退回默认 CPU EP，
+ *   最坏情况与不开完全一致），[session] 会打日志标明用了哪个 EP 与建会话耗时 ——
+ *   真机预览一页对比 `logcat -s Colorize` 里的逐页耗时即可验收益。
+ *   （当时没进包是因为 /data 只剩 724 MB 装不下新包；0.13.56 起已能正常装机。）
+ */
+    /**
+     * XNNPACK EP 开关（📌 待验项 2026-11-08 落地，见 [session] 与下方注释）。
+     * 建会话失败自动退回默认 CPU EP —— 最坏情况与不开 XNNPACK 完全一致。
      */
-    private fun options(): OrtSession.SessionOptions {
+    private const val USE_XNNPACK = true
+
+    private fun options(xnnpack: Boolean): OrtSession.SessionOptions {
         val threads = Runtime.getRuntime().availableProcessors().coerceIn(2, 4)
         return OrtSession.SessionOptions().apply {
             // 图优化全开（常量折叠 / 算子融合）：对这类固定形状的 CNN 收益最直接，
@@ -378,6 +404,9 @@ object ColorizeBackend : EnhanceBackend {
             setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
             setIntraOpNumThreads(threads)
             setInterOpNumThreads(1)
+            // XNNPACK：provider 选项留空用默认线程策略（它自己管线程池，
+            // 与 setIntraOpNumThreads 各管各的算子）。不支持的算子自动落回 CPU EP。
+            if (xnnpack) addXnnpack(emptyMap())
         }
     }
 
