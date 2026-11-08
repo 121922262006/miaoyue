@@ -895,6 +895,8 @@ object ColorizeBackend : EnhanceBackend {
         val skinRow = FloatArray(cw)
         val range5 = com.dsh.comic.color.PaperWash.Range5(rw, top, bottom - 1)
         val rangeRow = FloatArray(rw)
+        // 网点掩膜用的 5×5 最小亮度（墨线膨胀带判据，见 PaperWash.htMask）
+        val mnRow = FloatArray(rw)
         // 复用同一个行读取回调：Range5 要的是函数类型（`ChromaFilter` 是 internal，
         // 公开类不能暴露它的 SAM 类型）
         val rowLumFn: (Int, FloatArray) -> Unit = { row, buf -> rowLum.read(row, buf) }
@@ -912,7 +914,7 @@ object ColorizeBackend : EnhanceBackend {
                 continue
             }
             lm.mean(localMean)
-            range5.range(rangeRow)
+            range5.range(rangeRow, mnRow)
             val v = ((y - top + 0.5f) * chh / rh - 0.5f).coerceIn(0f, (chh - 1).toFloat())
             val j0 = v.toInt()
             val j1 = (j0 + 1).coerceAtMost(chh - 1)
@@ -954,6 +956,24 @@ object ColorizeBackend : EnhanceBackend {
                 // 色度从 ±0.5 归一化口径换回 ±127.5 的 YCbCr 单位
                 var cb = cbv * 255f * k
                 var cr = crv * 255f * k
+                // ★ 网点分档（2026-11-08，PC §7.1 移植）：网点是阴影不是色块，旧实现
+                //   没有专门处理，模型把灰底刷成的暖褐整片留下来。掩膜 = 高频能量 +
+                //   局部极差双高、不在墨线膨胀带内、灰度 (70,232)；掩膜内按模型色度
+                //   分档 —— 低色度（灰底被刷暖的褐）归零，高色度（彩页里本来的衣服
+                //   阴影）留 HT_ALPHA。放在暗部中性化**之前**：PC 同序，且暗部中性化
+                //   的 cm 要用压完网点后的值才不会二次误伤。
+                if (com.dsh.comic.color.PaperWash.HALFTONE_TIER &&
+                    pw.htMask(
+                        kotlin.math.abs(localMean[i] - lum),
+                        rangeRow[i], lum, mnRow[i]
+                    )
+                ) {
+                    val kh = pw.htAlpha(kotlin.math.hypot(cb, cr))
+                    if (kh < 1f) {
+                        cb *= kh
+                        cr *= kh
+                    }
+                }
                 // ★ 暗部中性化（2026-11-03）：原页画成黑/深灰的地方，模型倾向刷成褐色
                 //   "有颜色的黑"。按色度分档 —— 真·高彩暗部（红发、彩色衣服）保留，
                 //   中等色度一律退回中性。放在 k 之后：k 是"该不该有这个色"，

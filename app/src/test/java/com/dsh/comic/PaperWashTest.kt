@@ -240,4 +240,92 @@ class PaperWashTest {
         val k = PaperWash.killAt(235f, 227f, 0f, 235f, 0f, 12f)
         assertTrue("亮度 235 的纸白必须被判为可洗（实际 $k）", k > 0.7f)
     }
+
+    // ------------------------------------------------------------------
+    //  网点分档（2026-11-08，PC §7.1 移植）
+    // ------------------------------------------------------------------
+
+    @Test
+    fun htMaskFiresOnlyOnHalftoneDots() {
+        // 网点：高频（均值差 30）+ 极差 40 + 灰度 150 + 邻域无墨线 → 命中
+        assertTrue("网点区必须命中", PaperWash.htMask(30f, 40f, 150f, 200f))
+        // 纸纹/噪点：极差只有 8 → 不命中（高频高也不能算网点）
+        assertTrue("纸纹不能算网点", !PaperWash.htMask(30f, 8f, 150f, 200f))
+        // 平涂色块：高频只有 3 → 不命中
+        assertTrue("平涂区不能算网点", !PaperWash.htMask(3f, 40f, 150f, 200f))
+        // 墨线本身（灰度 40）与墨线膨胀带（5×5 内有 <70）→ 都不命中
+        assertTrue("墨线不能算网点", !PaperWash.htMask(60f, 40f, 150f, 60f))
+        // 纸白（≥232）与墨黑（≤70）灰度档外 → 不命中
+        assertTrue("纸白不能算网点", !PaperWash.htMask(30f, 40f, 240f, 240f))
+    }
+
+    @Test
+    fun htAlphaTiersChromaLikePcFormula() {
+        // 与 PC 逐值对齐：k = halftone_alpha × clip((cm−26)/12, 0, 1)
+        assertEquals(
+            "色度 26 以下（灰底被刷暖的褐）必须归零",
+            0f, PaperWash.htAlpha(20f), 1e-6f
+        )
+        assertEquals(0f, PaperWash.htAlpha(26f), 1e-6f)
+        assertEquals(
+            "色度 38 以上（真有色的网点阴影）保留 halftone_alpha",
+            PaperWash.HT_ALPHA, PaperWash.htAlpha(38f), 1e-6f
+        )
+        assertEquals(PaperWash.HT_ALPHA, PaperWash.htAlpha(120f), 1e-6f)
+        // 过渡带：cm=32 → hi=0.5
+        assertEquals(PaperWash.HT_ALPHA * 0.5f, PaperWash.htAlpha(32f), 1e-6f)
+    }
+
+    @Test
+    fun range5MinExposesInkBandForHalftoneMask() {
+        // 9×9 的灰度图，中间一圈亮网点、左上角一个 40 的墨点：
+        // 网点像素的 5×5 极差大（该命中网点），但靠近墨点的像素 min<70（膨胀带，豁免）
+        val w = 9
+        val h = 9
+        val rows = Array(h) { FloatArray(w) }
+        for (y in 0 until h) {
+            for (x in 0 until w) {
+                // 4px 棋盘网点：亮暗交替，极差 ~180
+                rows[y][x] = if ((x + y) % 2 == 0) 220f else 40f
+            }
+        }
+        // 墨点：把 (1,1) 周围涂成实暗（本来棋盘暗格也是 40，改成明暗区分：暗格 90）
+        for (y in 0 until h) for (x in 0 until w) if ((x + y) % 2 != 0) rows[y][x] = 90f
+        // 再放一个真墨点
+        rows[1][6] = 40f
+
+        val r5 = PaperWash.Range5(w, 0, h - 1)
+        val rngOut = FloatArray(w)
+        val mnOut = FloatArray(w)
+        val read: (Int, FloatArray) -> Unit = { row, buf -> System.arraycopy(rows[row], 0, buf, 0, w) }
+        r5.start(read)
+
+        r5.range(rngOut, mnOut)
+        // 远离墨点的网点像素：极差大、min 高
+        assertTrue("网点区极差必须大（实际 ${rngOut[2]}）", rngOut[2] > 100f)
+        assertTrue("远离墨线时 min 不该 <70（实际 ${mnOut[2]}）", mnOut[2] >= 70f)
+        // 墨点 (6,1) 的 5×5 邻域内 min 必须是 40
+        assertTrue("墨线膨胀带内 min 必须 <70（实际 ${mnOut[6]}）", mnOut[6] < 70f)
+        // 合起来：网点像素命中、墨线旁豁免
+        assertTrue(PaperWash.htMask(30f, rngOut[2], 150f, mnOut[2]))
+        assertTrue(!PaperWash.htMask(30f, rngOut[6], 150f, mnOut[6]))
+    }
+
+    /**
+     * 端到端小场景：模型把网点灰底刷成暖褐（低色度）+ 把网点衣服阴影刷成红（高色度），
+     * 分档后前者归零、后者留一成半 —— 「网点是阴影不是色块」在端侧的最终语义。
+     */
+    @Test
+    fun halftoneTierKeepsColoredShadowButKillsDirtyWarmGray() {
+        val rng = 40f
+        val lum = 150f
+        val mn = 200f
+        assertTrue(PaperWash.htMask(30f, rng, lum, mn))
+        // 灰底褐：色度 18 → 全归零
+        val dirty = PaperWash.htAlpha(18f)
+        assertEquals("暖褐灰底必须归零", 0f, dirty, 1e-6f)
+        // 衣服阴影红：色度 80 → 留 HT_ALPHA
+        val red = PaperWash.htAlpha(80f)
+        assertEquals(PaperWash.HT_ALPHA, red, 1e-6f)
+    }
 }

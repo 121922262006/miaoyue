@@ -67,6 +67,42 @@ object PaperWash {
     /** 暗部里"算得上有意为之"的色度门限：低于它一律退回中性。 */
     const val DN_CM = 55f
 
+    // ---- 网点分档（2026-11-08，PC `pipeline.halftone_mask` + 分档压饱和的端侧移植）----
+    // 准则：网点是阴影不是色块。旧实现里网点区没有专门处理，模型把灰底刷成的暖褐
+    // 会整片留下来，页看着像蒙了滤镜。PC 的配方是「掩膜 + 分档」：
+    //   掩膜 = 高频能量高 ∧ 5×5 局部极差高 ∧ 不在墨线膨胀带内 ∧ 灰度在 (70,232)；
+    //   掩膜内按**模型色度**分档 —— 色度 <26（灰底被刷暖）直接归零，
+    //   >38（彩页里本来就有色的衣服阴影）保留 HT_ALPHA，中间线性过渡。
+
+    /** 网点分档总开关。 */
+    const val HALFTONE_TIER = true
+
+    /**
+     * 高频能量阈值（0..255 亮度刻度）。端侧用 `|DET_R(=6) 均值 − 像素|` 当代理：
+     * PC 是 `|灰度 − 高斯1.2|` 再 Box(2)，单点边沿就能到振幅；r=6 的均值把网点点
+     * 平均掉一半（点区 ≈ 振幅/2），纸纹/噪点本来就不到 5，所以阈值从 PC 的 7
+     * 抬到 10 —— 网点振幅 >20 就能命中，纸纹命中不了。
+     */
+    const val HT_HF_TH = 10f
+
+    /** 5×5 局部极差阈值（与 PC `rng_th` 相同）。网点持续震荡，极差大；平涂区极差小。 */
+    const val HT_RNG_TH = 18f
+
+    /** 灰度下限：墨线（<70）不算网点，墨线膨胀带（5×5 min <70）也排除。 */
+    const val HT_LO = 70f
+
+    /** 灰度上限：纸白（≥232）不算网点，那里有 paper_wash 管。 */
+    const val HT_HI = 232f
+
+    /** 网点区最终保留的色度比例（PC `halftone_alpha`）。 */
+    const val HT_ALPHA = 0.15f
+
+    /** 色度低于此值视为"模型编的脏色"，掩膜内直接归零（PC `ht_keep_chroma`）。 */
+    const val HT_KEEP_CHROMA = 26f
+
+    /** 色度过渡带宽：`HT_KEEP_CHROMA + HT_RAMP` 以上全额保留 HT_ALPHA。 */
+    const val HT_RAMP = 12f
+
     // ------------------------------------------------------------------
     //  纸白掩膜
     // ------------------------------------------------------------------
@@ -204,8 +240,14 @@ object PaperWash {
         private val colMx = FloatArray(width)
         private var step = 0
 
-        /** 当前行（`lo + step`）的 5×5 极差，写进 [out]（长度须 ≥ width）。 */
-        fun range(out: FloatArray) {
+        /**
+         * 当前行（`lo + step`）的 5×5 极差，写进 [out]（长度须 ≥ width）。
+         *
+         * [mnOut] 非空时顺带写出 5×5 最小亮度（网点掩膜的「墨线膨胀带」判据：
+         * 5×5 内有 <70 的墨线像素 ≈ PC 的 `灰度<70` MaxFilter(5)，见 [htMask]）。
+         * min 本来就在算（[colMn]），多一次 5 抽头横向滑动的开销可以忽略。
+         */
+        fun range(out: FloatArray, mnOut: FloatArray? = null) {
             // 先算每列在 5 行上的 min/max，再在横向做 5 抽头滑动
             for (i in 0 until width) {
                 var mn = Float.MAX_VALUE
@@ -217,6 +259,16 @@ object PaperWash {
                 }
                 colMn[i] = mn
                 colMx[i] = mx
+            }
+            if (mnOut != null) {
+                for (i in 0 until width) {
+                    var mn = Float.MAX_VALUE
+                    for (j in -2..2) {
+                        val k = (i + j).coerceIn(0, width - 1)
+                        if (colMn[k] < mn) mn = colMn[k]
+                    }
+                    mnOut[i] = mn
+                }
             }
             for (i in 0 until width) {
                 var mn = Float.MAX_VALUE
@@ -278,6 +330,41 @@ object PaperWash {
         if (darkw <= 0f) return 1f
         val cmk = ((cm - DN_CM) / 20f).coerceIn(0f, 1f)
         return 1f - darkw * (1f - cmk)
+    }
+
+    /**
+     * 网点掩膜判定（纯判据，无副作用）。true = 这个像素在网点区，要做分档压饱和。
+     *
+     * 与 PC `halftone_mask` 的三条对应关系：
+     * - 高频能量：PC `|灰度−高斯1.2|` 再 Box(2)；端侧复用 composeKeepLuma 已有的
+     *   DET_R 均值（`hf = |loc − lum|`），省一遍整页卷积 —— 代理口径见 [HT_HF_TH]；
+     * - 局部极差：同一个 [Range5]（PC 是 Max3−Min3，5×5 比 3×3 略宽，方向一致）；
+     * - 墨线膨胀带：PC 是 `灰度<70` 做 MaxFilter(5)；端侧用 5×5 min（[Range5.range]
+     *   的 `mnOut`）<70 —— 等价于「5×5 内有墨线像素」，即同一个膨胀带。
+     *
+     * @param hf 高频能量 `|局部均值 − 像素|`
+     * @param rng 5×5 局部极差
+     * @param lum 原页亮度 0..255
+     * @param nbMin 5×5 邻域最小亮度（墨线膨胀带判据）
+     */
+    fun htMask(hf: Float, rng: Float, lum: Float, nbMin: Float): Boolean {
+        if (!HALFTONE_TIER) return false
+        if (hf <= HT_HF_TH || rng <= HT_RNG_TH) return false
+        if (lum <= HT_LO || lum >= HT_HI) return false
+        if (nbMin < HT_LO) return false
+        return true
+    }
+
+    /**
+     * 网点区的色度乘子（PC `hi` 分档）：色度 <[HT_KEEP_CHROMA] → [HT_ALPHA]×0 = 0
+     * （灰底刷暖直接归零）；≥ `HT_KEEP_CHROMA + HT_RAMP` → [HT_ALPHA]
+     * （真有色的网点阴影保留一成半）；中间线性过渡。掩膜外一律 1（不动）。
+     *
+     * @param cm 当前色度幅值 `hypot(Cb−128, Cr−128)`
+     */
+    fun htAlpha(cm: Float): Float {
+        val hi = ((cm - HT_KEEP_CHROMA) / HT_RAMP).coerceIn(0f, 1f)
+        return HT_ALPHA * hi
     }
 
     /**
