@@ -391,8 +391,13 @@ object ColorizeBackend : EnhanceBackend {
  *   （当时没进包是因为 /data 只剩 724 MB 装不下新包；0.13.56 起已能正常装机。）
  */
     /**
-     * XNNPACK EP 开关（📌 待验项 2026-11-08 落地，见 [session] 与下方注释）。
+     * XNNPACK EP 开关（📌 待验项 2026-11-08 实测落地，见 [session] 与下方注释）。
      * 建会话失败自动退回默认 CPU EP —— 最坏情况与不开 XNNPACK 完全一致。
+     *
+     * ★ **JLN-AL00（Kirin 960）实测失败**：`xnn_create_convolution2d_nhwc_fp16
+     *   returned 5` —— 这代 SoC/驱动建不了 fp16 卷积核，回退路径正确兜住（建会话
+     *   总耗时 2188ms，其中 XNNPACK 白试约 0.9s，冷启动一次性代价，可接受）。
+     *   开关保留 true：换 8 Gen 2 之类的新机后大概率直接生效，无需改代码。
      */
     private const val USE_XNNPACK = true
 
