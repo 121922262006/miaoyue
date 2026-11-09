@@ -41,6 +41,23 @@ object BubbleRenderer {
      */
     private const val NARROW_LINE_CHARS = 1.6f
 
+    /**
+     * 可读性下限：横排中文**每行至少几个字**。
+     *
+     * `NARROW_LINE_CHARS = 1.6` 只拦「一列字」的极端竖线，拦不住真机截图里
+     * 「笨拙 / 但是如果 / 用手的 / 话，应该 / 会勃起 / 吧」这种每行 3~4 字、
+     * 五六行堆成方块的排版 —— 它**塞得下**，只是不好读。
+     *
+     * 5 字是中文阅读的下限：低于它，视线每行都要重新起头，读起来像竖排假名。
+     * 与 `NARROW_LINE_CHARS` 分开是有意的：那是「几何上是否还有救」，
+     * 这是「读起来是否顺」，后者必须同时约束**撑开之后**的二分，否则框撑宽了
+     * 字号又被放大回去，碎字原样复活。
+     */
+    private const val MIN_CHARS_PER_LINE = 5f
+
+    /** 短于这个字数的句子不套行宽下限（4 个字本来就不可能达到 5 字/行）。 */
+    private const val MIN_BODY_CHARS = 8
+
     /** 最大字号相对页面短边的比例。 */
     private const val MAX_FONT_RATIO = 0.075f
 
@@ -224,13 +241,17 @@ object BubbleRenderer {
             textAlign = Paint.Align.LEFT
         }
 
-        // 二分：找"塞得进框"的最大字号
+        // 二分：找"塞得进框、且每行字数够读"的最大字号。
+        // ★ 2026-11-10：这里必须用 [fitsReadable] 而不是 [fits]。只用 fits 的话，
+        //   窄框里二分会停在「每行 3 字」的字号上（塞得下 = 通过），正是真机截图
+        //   里那一块块碎字。加了行宽下限后，窄框在 minSize 下也过不了 → best=-1
+        //   → 自动走进下面的撑开分支，不需要另写触发条件。
         var lo = minSize
         var hi = maxSize
         var best = -1f
         repeat(12) {
             val mid = (lo + hi) / 2f
-            if (fits(text, rect, mid, useVertical)) {
+            if (fitsReadable(text, rect, mid, useVertical)) {
                 best = mid
                 lo = mid
             } else {
@@ -269,14 +290,17 @@ object BubbleRenderer {
             // 撑开后**重新求字号**：直接用 minSize 的话，框是宽了但字还是最小号，
             // 结果是几行短横线堆在一起，比竖线好不了多少（真机截图「约好东 /
             // 所以就 去吧!」就是这个）。
-            // 宽度按"不超过撑开范围 + 高度不超气泡高度"二分，和上面的 fits 同一套规则。
+            // 宽度按"不超过撑开范围 + 高度不超气泡高度"二分，和上面的规则完全一致。
+            // ★ 这里同样必须是 fitsReadable：撑开后高度余量很大，若只判 fits，
+            //   二分会把字号一路放大到「每行 3 字」，碎字在宽框里原样复活
+            //   —— 这是第一版只改触发条件时真机上踩到的坑。
             val wide = Rect(left.toInt(), rect.top, right.toInt(), rect.bottom)
             var wl = minSize
             var wh = maxSize
             var wb = -1f
             repeat(12) {
                 val mid = (wl + wh) / 2f
-                if (fits(text, wide, mid, useVertical)) {
+                if (fitsReadable(text, wide, mid, useVertical)) {
                     wb = mid
                     wl = mid
                 } else {
@@ -311,9 +335,14 @@ object BubbleRenderer {
     /**
      * 竖长条气泡里的横排中文是否**强制撑开**。
      *
-     * 判据是形状而不是"塞不塞得下"：`fits()` 会二分到很小的字号来勉强塞下，
-     * 于是"每行 2 个字、往下堆十几行"永远能通过 —— 那正是真机上读起来像
-     * 「明明天 的 要简 洁 晚 哦」的那种碎字排版。
+     * 判据是形状而不是"塞不塞得下"。历史上 `fits()` 会二分到很小的字号勉强塞下，
+     * 「每行 2 个字、往下堆十几行」永远能通过 —— 真机上读起来就是
+     * 「明明天 的 要简 洁 晚 哦」那种碎字排版。
+     *
+     * ★ 2026-11-10 补充：两次二分现在都走 [fitsReadable]，纯几何的碎字已经被
+     *   行宽下限挡掉了。这条**形状**判据仍然要留，只是职责变了 —— 它保证竖长条
+     *   不会被迫退到 minSize 去凑每行 5 字（那样字小得看不清），而是宁可横向
+     *   撑开一块底、换来正常字号。两条判据一个管「读得顺」、一个管「看得清」。
      *
      * @param rect     气泡框
      * @param vertical 原文是否是竖排（气泡本身是不是竖长条）
@@ -346,6 +375,29 @@ object BubbleRenderer {
             if (avgPerLine < NARROW_LINE_CHARS) return false
             height <= rect.height() && widest <= rect.width()
         }
+    }
+
+    /**
+     * 「塞得下**且**读得顺」：[fits] 只管几何，这里再加一层中文行宽下限。
+     *
+     * ## 为什么不能只改 [NARROW_LINE_CHARS]
+     * 把 1.6 直接抬到 5 确实能让 `fits` 判掉碎字，但 `BubbleLayoutTest` 里
+     * 一整组用例都是拿「短句 + 窄框」钉 `fits` 的边界的（4~6 字的句子，
+     * 平均每行字数**永远**达不到 5），改门槛会把它们全打成 false，
+     * 连「撑开后确实能放大字号」这种有效契约也一起丢掉。
+     *
+     * 所以保留 [fits] 作为纯几何判据，把可读性单列出来，只在 [drawText] 的
+     * 两次二分里用。短句（[MIN_BODY_CHARS] 以下）豁免 —— 它们本来一行就写完了，
+     * 为了凑 5 字/行去撑开反而会把白底盖到画面上。
+     */
+    internal fun fitsReadable(text: String, rect: Rect, size: Float, vertical: Boolean): Boolean {
+        if (!fits(text, rect, size, vertical)) return false
+        if (vertical) return true
+        val body = text.count { !it.isWhitespace() }
+        if (body < MIN_BODY_CHARS) return true
+        val lines = wrap(text, rect.width().toFloat(), size)
+        if (lines.isEmpty()) return true
+        return body.toFloat() / lines.size >= MIN_CHARS_PER_LINE
     }
 
     internal fun measure(s: String, size: Float): Float = CjkWrap.measure(s, size)

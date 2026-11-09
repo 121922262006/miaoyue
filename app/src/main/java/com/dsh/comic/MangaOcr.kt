@@ -512,7 +512,11 @@ object PageTranslator {
         // 单句路径 bookKey 传 null → 版本恒为 0，前缀固定 "v0|"。
         // 前缀形式必须与 translateBatch 的写回一致，否则这条快速路径
         // 会"存了但查不到"，永远落到网络重翻。
-        synchronized(cacheLock) { load(ctx)["v0|$key"] }?.let { return it }
+        // ★ 2026-11-10：单句快速路径同样要过质量闸门，否则它会绕过 translateBatch
+        //   的校验、直接把旧版本落盘的噪声译文交出去。
+        synchronized(cacheLock) { load(ctx)["v0|$key"] }
+            ?.let { TranslationQuality.usable(key, it) }
+            ?.let { return it }
         return translateBatch(ctx, listOf(key), null)[key]
     }
 
@@ -551,7 +555,12 @@ object PageTranslator {
             hits = LinkedHashMap()
             val ms = ArrayList<String>()
             for (line in lines) {
-                val v = cached[keyOf(line)]
+                // ★ 2026-11-10：缓存值也要过闸门。旧版本已经把带 `>` /「，5 」的
+                //   坏译文写进盘了，只防「写」不防「读」的话，用户升级后重翻那一页
+                //   依旧命中老噪声，闸门等于没生效。
+                //   - 能无损修好的（首尾装饰符）直接用，不必联网重译；
+                //   - 修不好的当 miss，重新走通道，新译文会覆盖同 key 的旧值。
+                val v = cached[keyOf(line)]?.let { TranslationQuality.usable(line, it) }
                 if (v != null) hits[line] = v
                 else if (line !in ms) ms.add(line)
             }
@@ -627,16 +636,23 @@ object PageTranslator {
     private const val MAX_BATCH = 20
 
     /**
-     * 质量闸门：坏行丢掉（不进缓存），坏行过半整通道判失败 → 下一级降级。
+     * 质量闸门：**先无损修复、再判坏**；坏行丢掉（不进缓存），坏行过半整通道判失败 → 下一级降级。
      *
      * 为什么必须在这里做：缓存键只看原句 + 术语表版本，坏译文一旦落盘就永久命中，
      * 用户重翻也拿不到正确结果（详见 [TranslationQuality] 的类注释）。
+     *
+     * ★ 2026-11-10：三个通道（本地 LLM / 彩云 / gtx）都过这一道，所以修复也必须放
+     *   在这里而不是只在 LlmPrompt.parseOutput —— 在线译文同样会带 `>` 之类的噪声。
+     *   顺序不能反：先 repair 再 mostlyBroken，否则「每句结尾都挂一个 >」会被当成
+     *   系统性坏掉整页退回在线，而它其实只是首尾装饰符、剥掉就是好译文。
      */
     private fun sanitize(m: Map<String, String>): Map<String, String>? {
         if (m.isEmpty()) return null
-        if (TranslationQuality.mostlyBroken(m.entries.map { it.key to it.value })) return null
-        val out = LinkedHashMap<String, String>(m.size)
-        for ((ja, zh) in m) if (!TranslationQuality.broken(ja, zh)) out[ja] = zh
+        val fixed = LinkedHashMap<String, String>(m.size)
+        for ((ja, zh) in m) fixed[ja] = TranslationQuality.repair(zh)
+        if (TranslationQuality.mostlyBroken(fixed.entries.map { it.key to it.value })) return null
+        val out = LinkedHashMap<String, String>(fixed.size)
+        for ((ja, zh) in fixed) if (!TranslationQuality.broken(ja, zh)) out[ja] = zh
         return out.takeIf { it.isNotEmpty() }
     }
 
