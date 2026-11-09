@@ -10,6 +10,7 @@ import com.dsh.comic.translate.Bubble
 import com.dsh.comic.translate.GlossaryEntry
 import com.dsh.comic.translate.GlossaryStore
 import com.dsh.comic.translate.JapaneseText
+import com.dsh.comic.translate.OcrText
 import com.dsh.comic.translate.TermMasker
 import com.dsh.comic.translate.TranslationQuality
 import com.dsh.comic.translate.TermExtractor
@@ -138,20 +139,30 @@ object MangaOcr {
                     } else {
                         block.lines
                     }
-                    val all = if (vertical) {
+                    val raw = if (vertical) {
                         // 竖排逐列拼接，列与列之间不加空格（日文没有词间空格）
                         ordered.joinToString("") { it.text.trim() }
                     } else {
                         block.text
                     }.trim().replace(WHITESPACE, " ")
-                    if (all.isEmpty()) continue
+                    // ★ 2026-11-10：先删 OCR 噪声再判日文。实测 20.6% 的块带 `>` 之类
+                    //   装饰符（ML Kit 把收笔笔画认成尖括号），会一路进译文变成「勃起吧>」。
+                    //   只删不改字 —— 小假名误认（やつと→やっと）不在这里修，理由见 OcrText。
+                    val all = OcrText.clean(raw)
+                    if (all.isEmpty() || !OcrText.hasContent(all)) continue
                     // 关键：只认含假名的文本。纯汉字块多半是中文（双语页的译文层），
                     // 送去日→中翻译只会得到音译式乱码。
                     if (!isJapanese(all)) continue
                     val lines = ordered.mapNotNull { ln -> ln.text.trim().takeIf { s -> s.isNotEmpty() } }
                     out += Bubble(rect = toPageRect(rect, scale), text = all, lines = lines, vertical = vertical)
                 }
-                mergeFragments(out)
+                val merged = mergeFragments(out)
+                // ★ 2026-11-10 排查用：把识别结果整页落盘，供离线量化错字率/碎片率。
+                //   原来只写 ocr_last.txt 的元数据（耗时 + block 数），拿不到"到底认成了什么"，
+                //   于是"OCR 是瓶颈"一直只能靠猜。写到 getExternalFilesDir（app 专属目录，
+                //   其他应用读不到，adb 可 pull），2MB 上限自动重建，避免长期占用。
+                dumpOcr(ctx, page, bmp, ocrMs, text.textBlocks.size, merged)
+                merged
             } finally {
                 // 缩放副本是一次性的（ARGB_8888 下约 24MB），不回收的话每次翻译
                 // 都额外常驻一份，低内存机直接 OOM。回收必须放在 Tasks.await
@@ -171,6 +182,61 @@ object MangaOcr {
     }
 
     private val WHITESPACE = Regex("\\s+")
+
+    /** OCR dump 文件名。排查资产：每页一条 JSONL，含 rect / 文本 / 竖排标记。 */
+    private const val OCR_DUMP_NAME = "ocr_dump.jsonl"
+
+    /**
+     * 把一页的识别结果落盘（JSONL 追加），用于离线量化「OCR 到底认成了什么」。
+     *
+     * 为什么必须落盘：`ocr_last.txt` 只有耗时和 block 数，判断"OCR 是不是瓶颈"
+     * 全靠猜。有了逐块文本 + 几何，才能算碎片率（同气泡被切成几块）、
+     * 短块占比、以及和真实日文逐句对照的错字率。
+     *
+     * 写 `getExternalFilesDir`（app 专属，其他应用不可读，adb 可 pull）；
+     * 无外部存储时退回 `filesDir`。2MB 上限，超了自动重建。
+     */
+    private fun dumpOcr(
+        ctx: Context,
+        page: Bitmap,
+        input: Bitmap,
+        ocrMs: Long,
+        rawBlocks: Int,
+        bubbles: List<Bubble>,
+    ) {
+        runCatching {
+            val dir = ctx.getExternalFilesDir(null) ?: ctx.filesDir
+            // 目录必须自己建：getExternalFilesDir 只返回路径，不会创建；缺 mkdirs 时
+            // appendText 抛 FileNotFoundException，被 runCatching 吞掉后表现为「文件不存在」，
+            // 排查时会误以为是 dump 没被调用（2026-11-10 实际踩过）。
+            if (!dir.exists()) dir.mkdirs()
+            val f = File(dir, OCR_DUMP_NAME)
+            if (f.length() > 2_000_000) f.delete()
+            val arr = JSONArray()
+            for (b in bubbles) {
+                arr.put(org.json.JSONObject().apply {
+                    put("text", b.text)
+                    put("vertical", b.vertical)
+                    put("rect", JSONArray().apply {
+                        put(b.rect.left); put(b.rect.top); put(b.rect.right); put(b.rect.bottom)
+                    })
+                    put("lines", JSONArray().apply { for (l in b.lines) put(l) })
+                })
+            }
+            val o = org.json.JSONObject().apply {
+                put("ts", System.currentTimeMillis())
+                put("page", "${page.width}x${page.height}")
+                put("input", "${input.width}x${input.height}")
+                put("ocrMs", ocrMs)
+                put("rawBlocks", rawBlocks)
+                put("bubbles", arr)
+            }
+            f.appendText(o.toString() + "\n")
+            // logcat 兜底：外部存储不可用（部分机型/权限策略）时至少还能 adb logcat 抓到。
+            // 一页十几个块、单条 2KB 上下，不会撞 4KB 上限。
+            android.util.Log.i("MangaOcrDump", o.toString())
+        }
+    }
 
     /**
      * 把被 ML Kit 拆散的、**属于同一个气泡**的多个 block 合并回一个语义单元。
@@ -199,27 +265,64 @@ object MangaOcr {
         // 横排/竖排分开处理：阅读方向不同，排序方向也不同。
         // 横排按 top 升序（从上往下），竖排按 centerX 降序（从右往左）。
         // 混在一起排序会让竖排的左右列顺序颠倒，拼出来的句子是反的。
-        val mergedH = mergeSorted(blocks.filter { !it.vertical }.sortedBy { it.rect.top })
-        val mergedV = mergeSorted(
-            blocks.filter { it.vertical }.sortedByDescending { it.rect.centerX() }
-        )
+        // 横排按 top 升序、竖排按 centerX 降序（从右往左读）。
+        // 竖排用 -centerX 转成"升序"，让 mergeToStable 只认一个比较器。
+        val mergedH = mergeToStable(blocks.filter { !it.vertical }) { it.rect.top }
+        val mergedV = mergeToStable(blocks.filter { it.vertical }) { -it.rect.centerX() }
         return (mergedH + mergedV).sortedWith(compareBy({ it.rect.top }, { it.rect.left }))
     }
 
-    /** 按给定顺序扫一遍，把相邻且属于同一气泡的块粘起来。 */
-    private fun mergeSorted(sorted: List<Bubble>): List<Bubble> {
-        if (sorted.size < 2) return sorted
+    /**
+     * 反复合并到块数不再变化（最多 [MAX_MERGE_ROUNDS] 轮）。
+     *
+     * ★ 2026-11-10 真机量化（5 页 / 34 块）：合并后**仍有 8 对块满足 [sameBubble] 判据**，
+     *   也就是「同一气泡被切开却没合上」。真机表现就是「嗯，/ 已经开…/ 来了…」这种
+     *   一句被拆成三行短句。
+     *
+     *   根因是旧实现只跟 `out.last()` 比**一次**：排序里只要中间插进一个无关块
+     *   （竖排两列之间夹着别的气泡的块很常见），后面那个本该合并的块就永远轮不到比较。
+     *
+     *   现在每轮把每个块与 `out` 里**最近 [MERGE_LOOKBACK] 个**比较，并重新排序，直到收敛。
+     *   参数取保守值：`sameBubble` 的 gap 上限用 `a.rect.height()`，合并后 rect 变高会让判据
+     *   略微放宽，轮数/回看都限制住，避免把相邻气泡粘成一片。
+     */
+    private fun mergeToStable(blocks: List<Bubble>, sortKey: (Bubble) -> Int): List<Bubble> {
+        if (blocks.size < 2) return blocks
+        var cur = blocks.sortedBy(sortKey)
+        repeat(MAX_MERGE_ROUNDS) {
+            val next = oneMergePass(cur).sortedBy(sortKey)
+            if (next.size == cur.size) return next
+            cur = next
+        }
+        return cur
+    }
+
+    /** 扫一遍：每个块与 out 尾部最近 [MERGE_LOOKBACK] 个比，命中就粘上去。 */
+    private fun oneMergePass(sorted: List<Bubble>): List<Bubble> {
         val out = ArrayList<Bubble>(sorted.size)
         for (b in sorted) {
-            val prev = out.lastOrNull()
-            if (prev != null && sameBubble(prev, b)) {
-                out[out.size - 1] = mergeTwo(prev, b)
-            } else {
-                out += b
+            var merged = false
+            var j = out.size - 1
+            var looked = 0
+            while (j >= 0 && looked < MERGE_LOOKBACK) {
+                if (sameBubble(out[j], b)) {
+                    out[j] = mergeTwo(out[j], b)
+                    merged = true
+                    break
+                }
+                j--
+                looked++
             }
+            if (!merged) out += b
         }
         return out
     }
+
+    /** 回看窗口：2 个足够跨过「中间夹一个无关块」，再大就容易误合。 */
+    private const val MERGE_LOOKBACK = 2
+
+    /** 收敛轮数上限。正常 2 轮内稳定，留 3 轮兜病态输入。 */
+    private const val MAX_MERGE_ROUNDS = 3
 
     /** 两段的重叠长度（一维区间交集）。 */
     private fun overlap(a0: Int, a1: Int, b0: Int, b1: Int): Int =

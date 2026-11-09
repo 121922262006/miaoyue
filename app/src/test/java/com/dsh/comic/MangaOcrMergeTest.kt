@@ -3,6 +3,7 @@ package com.dsh.comic
 import android.graphics.Rect
 import com.dsh.comic.translate.Bubble
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -95,6 +96,27 @@ class MangaOcrMergeTest {
         val out = MangaOcr.mergeFragments(listOf(one))
         assertEquals(1, out.size)
         assertEquals("あ", out[0].text)
+    }
+
+    /**
+     * ★ 2026-11-10 真机量化驱动的回归：**中间夹一个无关块，不能打断合并**。
+     *
+     * 5 页样本里合并后仍有 8 对块满足同气泡判据，真机表现就是
+     * 「こういう風に、いじれば / いいのか?」被拆成两块各译一遍。
+     * 旧实现只跟 `out.last()` 比一次，中间插进 B 之后，A 和 C 永远轮不到比较。
+     */
+    @Test
+    fun `中间夹一个无关块时 两侧仍能合并`() {
+        // 竖排：右列 A、左列 C 是同一气泡的两列；B 是另一个气泡的块，centerX 正好夹在中间
+        val a = bubble(400, 100, 460, 500, "ああ", vertical = true)
+        val c = bubble(330, 100, 390, 500, "いい", vertical = true)
+        val b = bubble(395, 600, 455, 700, "うう", vertical = true)
+
+        val out = MangaOcr.mergeFragments(listOf(a, b, c))
+        assertEquals(2, out.size)
+        // A 与 C 必须粘成一句，且顺序是「右列在前」
+        assertTrue(out.any { it.text == "ああいい" })
+        assertTrue(out.any { it.text == "うう" })
     }
 
     @Test
