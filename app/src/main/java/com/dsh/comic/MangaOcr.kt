@@ -153,6 +153,13 @@ object MangaOcr {
                     // 关键：只认含假名的文本。纯汉字块多半是中文（双语页的译文层），
                     // 送去日→中翻译只会得到音译式乱码。
                     if (!isJapanese(all)) continue
+                    // ★ 2026-11-10 试过并已回退：局部放大二次识别（裁块 ×2 再认一遍）。
+                    //   5 页实测改动 25 处 / 18 个气泡，其中改好 5、改坏 11 —— 净负。
+                    //   典型坏法：`俺が → が俺`、`ねえだろ! → えなろねだ`（字符顺序倒置）、
+                    //   `あれ2年の東雲さんだろ... → あれ2年の`（截断）、
+                    //   `かんけい → けヨか!こい3ん.`（新乱码）。放大不解决字符级误认
+                    //   （`ちっと → ちょつと`，っ 仍是 つ），却破坏了竖排的列序重排。
+                    //   结论：这条路要重开必须换判据（confidence 选优），不是调倍数。
                     val lines = ordered.mapNotNull { ln -> ln.text.trim().takeIf { s -> s.isNotEmpty() } }
                     out += Bubble(rect = toPageRect(rect, scale), text = all, lines = lines, vertical = vertical)
                 }
