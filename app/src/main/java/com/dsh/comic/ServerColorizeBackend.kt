@@ -269,6 +269,10 @@ object ServerColorizeBackend : EnhanceBackend {
             204 -> return skip("服务端判定这页是彩页，原样保留")
             428 -> return skip("服务端仍未收到参考页（上传可能失败），先跳过这一页")
             400 -> return skip("服务端说原页不是有效图片（编码异常）")
+            // 503 = 服务端**自己**起不来（显存不足拒绝加载 / 权重缺失），不是网络问题。
+            // 必须把服务端那句话原样带给用户：那里面写了"关掉什么、要多少显存"，
+            // 是唯一能让人自救的信息。笼统报"网络异常"会让人去查 Wi-Fi。
+            503 -> return skip("服务端暂不可用：${r.text?.take(120) ?: "模型未就绪"}")
             else -> return skip("服务端返回 HTTP ${r.code}${r.text?.let { "：${it.take(80)}" } ?: ""}")
         }
 
