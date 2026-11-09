@@ -551,6 +551,79 @@ object Pages {
                 .setNegativeButton(android.R.string.cancel, null)
                 .show()
         })
+        // 云端 LLM 通道（2026-11-10）：OpenAI 兼容端点，典型用法是自建 Sakura。
+        // 与彩云/Google 那两级「通用机翻」的本质区别：这一级复用本地 LLM 那一套
+        // prompt / 术语表 / 掩码 / 跨页上下文 / 质量闸门（见 HANDOFF-20261110-云端LLM通道.md）。
+        // ⚠ 隐私：开了这一级，**日文原文会发到该端点**，所以默认关、且文案必须写明。
+        box.addView(UiKit.rowChevron(a, R.drawable.ic_translate, "云端 LLM 翻译",
+            when {
+                !Prefs.cloudLlmOn(a) -> "未启用（走彩云 / Google）"
+                Prefs.cloudLlmUrl(a).isEmpty() -> "已开启，未填端点"
+                else -> "已开启 · ${Prefs.cloudLlmModel(a)}"
+            }
+        ) {
+            val on = androidx.appcompat.widget.SwitchCompat(a).apply {
+                text = "启用云端 LLM 通道"
+                isChecked = Prefs.cloudLlmOn(a)
+                setPadding(0, dp(a, 4), 0, dp(a, 4))
+            }
+            val etUrl = EditText(a).apply {
+                hint = "https://…/v1/chat/completions"
+                setText(Prefs.cloudLlmUrl(a)); maxLines = 1
+                inputType = android.text.InputType.TYPE_TEXT_VARIATION_URI
+            }
+            val etKey = EditText(a).apply {
+                hint = "API Key（自建端点可留空）"
+                setText(Prefs.cloudLlmKey(a)); maxLines = 1
+                inputType = android.text.InputType.TYPE_CLASS_TEXT or
+                    android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+            }
+            val etModel = EditText(a).apply {
+                hint = "模型名（默认 ${Prefs.DEFAULT_CLOUD_LLM_MODEL}）"
+                setText(
+                    if (Prefs.cloudLlmModel(a) == Prefs.DEFAULT_CLOUD_LLM_MODEL) ""
+                    else Prefs.cloudLlmModel(a)
+                )
+                maxLines = 1
+                inputType = android.text.InputType.TYPE_CLASS_TEXT
+            }
+            val box3 = LinearLayout(a).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(a, 20), dp(a, 8), dp(a, 20), 0)
+            }
+            box3.addView(on)
+            box3.addView(etUrl)
+            box3.addView(etKey)
+            box3.addView(etModel)
+            box3.addView(TextView(a).apply {
+                text = "本地模型没启用时用这个端点翻译。prompt / 术语表 / 掩码 / 上下文 / " +
+                    "质量闸门与本地模型完全同一套——只有模型规模和推理位置不同。\n\n" +
+                    "⚠ 开启后「日文原文会发送到该服务」，请只填你自己信任的端点。\n\n" +
+                    "典型用法：自建 Sakura，地址形如 http://192.168.x.x:8080/v1/chat/completions。" +
+                    "内网 http 明文已在白名单内；公网 http 会被系统拒绝，请用 https。"
+                textSize = 11f
+                setPadding(0, dp(a, 8), 0, 0)
+                setTextColor(androidx.core.content.ContextCompat.getColor(a, R.color.text_value))
+            })
+            androidx.appcompat.app.AlertDialog.Builder(a)
+                .setTitle("云端 LLM 翻译")
+                .setView(box3)
+                .setPositiveButton("保存") { _, _ ->
+                    val url = etUrl.text.toString().trim()
+                    // 公网 http 会被 network_security_config 拦掉：提前提示，别等请求失败
+                    if (url.isNotEmpty()) {
+                        CleartextPolicy.hint(url)?.let { Feedback.warn(a, it, 30) }
+                    }
+                    Prefs.setCloudLlmUrl(a, url)
+                    Prefs.setCloudLlmKey(a, etKey.text.toString())
+                    Prefs.setCloudLlmModel(a, etModel.text.toString())
+                    Prefs.setCloudLlmOn(a, on.isChecked && url.isNotEmpty())
+                    buildSettings(a, box)
+                    a.flash(if (Prefs.cloudLlmReady(a)) "云端 LLM 已启用" else "云端 LLM 未启用")
+                }
+                .setNegativeButton(android.R.string.cancel, null)
+                .show()
+        })
         // 本地翻译模型（llama.cpp JNI，完全离线）：下载/启用/删除 GGUF。
         // 选中 ≠ 生效：还要文件下载完整 + native 加载成功，任一失败翻译自动走在线降级，
         // 所以这里的状态展示按「未下载 / 已下载 / 已就绪」三档，跟 isReady 对齐。

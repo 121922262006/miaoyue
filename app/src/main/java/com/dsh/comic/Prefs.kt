@@ -502,6 +502,47 @@ object Prefs {
     fun setCaiyunToken(c: Context, v: String?) =
         sp(c).edit().putString(K_CAIYUN_TOKEN, v?.trim().orEmpty()).apply()
 
+    // ---- 云端 LLM 翻译通道（2026-11-10）----
+    //
+    // 与彩云/Google 那两级「通用机翻」不同：这一级走 OpenAI 兼容的 chat/completions，
+    // prompt / 术语表 / 掩码 / 跨页上下文 / 质量闸门**全套沿用本地 LLM 那套**
+    // （见 HANDOFF-20261110-云端LLM通道.md §4）。本地模型仍是第一优先，云通道只接管。
+
+    /**
+     * 总开关，**默认关**。
+     *
+     * ★ 为什么开关和 url 分开：只填了 URL 但没开开关时必须**不生效**，
+     *   否则用户填一半配置就开始把日文原文发到第三方了。
+     */
+    fun cloudLlmOn(c: Context): Boolean = sp(c).getBoolean(K_CLOUD_LLM_ON, false)
+
+    fun setCloudLlmOn(c: Context, v: Boolean) =
+        sp(c).edit().putBoolean(K_CLOUD_LLM_ON, v).apply()
+
+    /** OpenAI 兼容端点，如 `https://api.example.com/v1/chat/completions`；空 = 未配置。 */
+    fun cloudLlmUrl(c: Context): String =
+        sp(c).getString(K_CLOUD_LLM_URL, "").orEmpty().trim()
+
+    fun setCloudLlmUrl(c: Context, v: String?) =
+        sp(c).edit().putString(K_CLOUD_LLM_URL, v?.trim().orEmpty()).apply()
+
+    /** API Key；空 = 请求不带 Authorization 头（自建端点常见）。 */
+    fun cloudLlmKey(c: Context): String =
+        sp(c).getString(K_CLOUD_LLM_KEY, "").orEmpty().trim()
+
+    fun setCloudLlmKey(c: Context, v: String?) =
+        sp(c).edit().putString(K_CLOUD_LLM_KEY, v?.trim().orEmpty()).apply()
+
+    /** 模型名；空 = 用默认 `sakura`。 */
+    fun cloudLlmModel(c: Context): String =
+        sp(c).getString(K_CLOUD_LLM_MODEL, "").orEmpty().trim().ifEmpty { DEFAULT_CLOUD_LLM_MODEL }
+
+    fun setCloudLlmModel(c: Context, v: String?) =
+        sp(c).edit().putString(K_CLOUD_LLM_MODEL, v?.trim().orEmpty()).apply()
+
+    /** 云通道是否**真的**可用：开关打开 + 端点非空（key 允许为空）。 */
+    fun cloudLlmReady(c: Context): Boolean = cloudLlmOn(c) && cloudLlmUrl(c).isNotEmpty()
+
     /**
      * 本地翻译模型 id（空 = 不启用本地 LLM，翻译全走在线）。
      * 选中 ≠ 可用：还要模型文件下载完整（LlmModelManager.isDownloaded）
@@ -854,6 +895,20 @@ object Prefs {
     private const val K_LLM_MODEL = "llm_model_id"
     /** 术语表 A/B 度量：临时停用内置术语表（默认 false）。 */
     private const val K_GLOSSARY_AB_OFF = "glossary_ab_off"
+
+    // ---- 云端 LLM 翻译通道（2026-11-10，见 HANDOFF-20261110-云端LLM通道.md §4）----
+    /** 总开关，默认关。只填 URL 不开开关**不生效**（避免填一半就往云端发原文）。 */
+    private const val K_CLOUD_LLM_ON = "cloud_llm_on"
+    /** OpenAI 兼容端点；空 = 未配置。 */
+    private const val K_CLOUD_LLM_URL = "cloud_llm_url"
+    /** API Key；空 = 不带 Authorization（自建端点常见）。 */
+    private const val K_CLOUD_LLM_KEY = "cloud_llm_key"
+    /** 模型名；空 = 用 [DEFAULT_CLOUD_LLM_MODEL]。 */
+    private const val K_CLOUD_LLM_MODEL = "cloud_llm_model"
+
+    /** 没填模型名时的默认值（Sakura 系端点的常用别名）。 */
+    const val DEFAULT_CLOUD_LLM_MODEL = "sakura"
+
     /** 跨源搜索并发度（3/6/9 档，默认 6）。 */
     private const val K_SEARCH_CONCURRENCY = "search_concurrency"
     /** 跨页上下文：翻译时带上一页末两句（默认关，便于 A/B 衡量 prefill 代价）。 */

@@ -479,6 +479,17 @@ object MangaOcr {
  */
 object PageTranslator {
 
+    /**
+     * 云端 LLM 通道最近一次失败原因（诊断用）。
+     *
+     * 为什么不复用 `MangaOcr.lastErr`：那是 `object MangaOcr` 的私有字段，
+     * PageTranslator 访问不到；而且两条链路的失败原因不该互相覆盖
+     * （OCR 失败会写 MangaOcr.lastErr，云通道失败写这里，排查时才分得清）。
+     */
+    @Volatile
+    var lastCloudError: String? = null
+        private set
+
     /** 彩云小译官方文档公开的测试 Token（不保证可用，仅作兜底默认值）。 */
     const val PUBLIC_TOKEN = "3975l6lr5pcbvidl6jl2"
 
@@ -711,9 +722,16 @@ object PageTranslator {
         val fromLocal = LlmBackends.active()?.let { local ->
             runCatching { translateViaLocal(local, usedGlossary, masked, missing, legend, history) }.getOrNull()
         }?.let { sanitize(it) }
-        val fromCaiyun = if (fromLocal == null) caiyun(ctx, masked, missing, legend)?.let { sanitize(it) } else null
-        val fromGoogle = if (fromLocal == null && fromCaiyun == null) googleGtx(missing)?.let { sanitize(it) } else null
-        val fresh = fromLocal ?: fromCaiyun ?: fromGoogle ?: emptyMap()
+        // 云端 LLM 插在本地之后、彩云之前：本地模型没启用/没就绪时由它接管，
+        // 彩云与 gtx 退化成兜底。**顺序理由**：本地离线零成本仍是首选；
+        // 云通道能用大模型 + 同一套 prompt/术语表，质量高于通用机翻（见 §3）。
+        val fromCloud = if (fromLocal == null) {
+            runCatching { cloudLlm(ctx, usedGlossary, masked, missing, legend, history) }
+                .getOrNull()?.let { sanitize(it) }
+        } else null
+        val fromCaiyun = if (fromLocal == null && fromCloud == null) caiyun(ctx, masked, missing, legend)?.let { sanitize(it) } else null
+        val fromGoogle = if (fromLocal == null && fromCloud == null && fromCaiyun == null) googleGtx(missing)?.let { sanitize(it) } else null
+        val fresh = fromLocal ?: fromCloud ?: fromCaiyun ?: fromGoogle ?: emptyMap()
 
         if (fresh.isNotEmpty()) {
             // 写回必须在锁内（cached 是共享裸 map）；fresh 的 key 是原句，
@@ -764,6 +782,106 @@ object PageTranslator {
         val out = LinkedHashMap<String, String>(fixed.size)
         for ((ja, zh) in fixed) if (!TranslationQuality.broken(ja, zh)) out[ja] = zh
         return out.takeIf { it.isNotEmpty() }
+    }
+
+    /**
+     * 云端 LLM（OpenAI 兼容端点，典型是自建 Sakura）。
+     *
+     * 与 [caiyun]/[googleGtx] 那两级「通用机翻」的本质区别：这一级**复用本地 LLM
+     * 那一整套** —— 同样的 `LlmPrompt.build`（术语表 / 跨页上下文 / 占位符对照）、
+     * 同样的 `TermMasker.unmask`、同样的 `sanitize` 质量闸门。只有模型规模与推理
+     * 位置不同（见 `HANDOFF-20261110-云端LLM通道.md`）。
+     *
+     * 失败一律返回 null → 调用方降级到彩云/gtx。**绝不返回空 map**：
+     * 空 map 会让上层以为「这页没文字」，和「通道失败」在日志上分不开（§4.6 第 4 条）。
+     *
+     * 超时：连接 8s / 读取 60s。单页总预算是 `TranslateRunner.PAGE_BUDGET_MS = 120s`，
+     * 60s 已经吃了一半，所以**重试只对 429/5xx 做 1 次**，不用彩云那套 3 次退避。
+     */
+    private suspend fun cloudLlm(
+        ctx: Context,
+        glossary: List<GlossaryEntry>,
+        masked: List<String>,
+        originals: List<String>,
+        legend: Map<String, String>,
+        history: List<String> = emptyList(),
+    ): Map<String, String>? = withContext(Dispatchers.IO) {
+        val url = Prefs.cloudLlmUrl(ctx)
+        if (!Prefs.cloudLlmReady(ctx) || url.isEmpty()) return@withContext null
+
+        // Sakura 系端点用它的专调人设，其余端点用通用 prompt。默认模型名就是 sakura，
+        // 所以这里按「模型名或 URL 里带 sakura」判断，避免用户没改模型名却走了通用人设。
+        val style = if (url.contains("sakura", ignoreCase = true) ||
+            Prefs.cloudLlmModel(ctx).contains("sakura", ignoreCase = true)
+        ) LlmPrompt.STYLE_SAKURA else LlmPrompt.STYLE_GENERIC
+
+        val bundle = LlmPrompt.build(glossary, history, masked, legend, style)
+        val body = com.dsh.comic.llm.CloudLlmRequest.body(
+            model = Prefs.cloudLlmModel(ctx),
+            system = bundle.system,
+            user = bundle.user,
+            maxTokens = com.dsh.comic.llm.CloudLlmRequest.estimateMaxTokens(masked),
+        )
+
+        var attempt = 0
+        while (attempt <= 1) {                       // 首次 + 最多 1 次重试
+            attempt++
+            var conn: HttpURLConnection? = null
+            try {
+                conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = 8_000
+                    readTimeout = 60_000
+                    doOutput = true
+                    setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                    val key = Prefs.cloudLlmKey(ctx)
+                    if (key.isNotEmpty()) setRequestProperty("Authorization", "Bearer $key")
+                }
+                conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+                val code = conn.responseCode
+                if (code == 401 || code == 403) {
+                    lastCloudError = "云端 LLM 鉴权失败（$code）：请检查 API Key"
+                    return@withContext null               // key 错，重试无意义
+                }
+                if (code == 429 || code >= 500) {
+                    if (attempt <= 1) { backoff(attempt); continue }
+                    lastCloudError = "云端 LLM 限流/服务错误（$code）"
+                    return@withContext null
+                }
+                if (code !in 200..299) {
+                    lastCloudError = "云端 LLM 返回 $code"
+                    return@withContext null
+                }
+                val raw = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                val content = com.dsh.comic.llm.CloudLlmRequest.extractContent(raw)
+                    ?: run {
+                        lastCloudError = "云端 LLM 响应里没有 choices[0].message.content"
+                        return@withContext null
+                    }
+                // ★ 行数校验：半截结果会污染缓存（缓存 key 只看原句+术语表版本，落盘即永久命中）
+                val lines = LlmPrompt.parseOutput(content, masked.size)
+                    ?: run {
+                        lastCloudError = "云端 LLM 行数不符（期望 ${masked.size}）"
+                        return@withContext null
+                    }
+                val m = LinkedHashMap<String, String>()
+                for (i in masked.indices) {
+                    val zh = TermMasker.unmask(lines[i].trim(), legend)
+                    if (zh.isNotEmpty()) m[originals[i]] = zh
+                }
+                return@withContext m.takeIf { it.isNotEmpty() }
+            } catch (e: SocketTimeoutException) {
+                lastCloudError = "云端 LLM 超时"
+                if (attempt <= 1) { backoff(attempt); continue }
+                return@withContext null
+            } catch (e: Exception) {
+                lastCloudError = "云端 LLM 异常：${e.javaClass.simpleName}"
+                return@withContext null
+            } finally {
+                conn?.disconnect()
+            }
+        }
+        null
     }
 
     /**
