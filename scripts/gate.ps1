@@ -1,14 +1,17 @@
 # 提交前门禁（喵阅）
 #
-# 为什么要它：这个项目的单测已经覆盖 237 项（规则引擎/合辑编解码/dHash/WebDAV/解码尺寸…），
+# 为什么要它：这个项目的单测已覆盖 1530 项（2026-11-10 实测：主单测 1527 + TLS 3；
+# 早期注释里的 237 是过时口径），规则引擎/合辑编解码/dHash/WebDAV/解码尺寸…都有覆盖。
 # 但它们只有在"有人记得跑"的时候才起作用。门禁把它变成提交的硬约束。
 #
 # 用法：
 #   powershell -File scripts/gate.ps1            # 默认：编译 + 单测
 #   powershell -File scripts/gate.ps1 -Full      # 额外构建 APK（发布前用）
+#   powershell -File scripts/gate.ps1 -TimeoutSec 240   # 机器慢时放宽客户端等待上限
 #   $env:SKIP_GATE=1                             # 临时跳过（等同 git commit --no-verify）
 param(
-    [switch]$Full
+    [switch]$Full,
+    [int]$TimeoutSec = 180
 )
 
 $ErrorActionPreference = 'Continue'   # 原生命令的非零退出由我们自己判断，不靠异常
@@ -38,6 +41,9 @@ if ($changed.Count -gt 0) {
     Write-Host "[gate] 涉及代码文件 $($code.Count) 个，开始检查" -ForegroundColor Cyan
 }
 
+# ⚠ 本机有两套工具链：这里用 C:\Java\...（门禁实测可 BUILD SUCCESSFUL），
+#   交接文档 §4.1 里的 C:\Users\17003\android-dev\... 是手动构建用的那套。
+#   升级 JDK / Gradle 时两处都要看，别只改一处。
 $env:JAVA_HOME = 'C:\Java\temurin-17'
 $env:ANDROID_HOME = 'C:\Users\17003\AppData\Local\Android\Sdk'
 $env:ANDROID_SDK_ROOT = $env:ANDROID_HOME
@@ -47,7 +53,7 @@ $gradle = 'C:\Java\gradle-8.7\bin\gradle.bat'
 # ⚠ 必须显式声明 [string[]]：PowerShell 会把 `if` 输出的**单元素数组塌缩成字符串**，
 #   而 `@tasks` 展开字符串时会按**字符**拆开 → Gradle 收到 "t"（报 "Task 't' is ambiguous"）。
 [string[]]$tasks = if ($Full) { @('testDebugUnitTest', 'tlsIntegrationTest', 'assembleDebug') } else { @('testDebugUnitTest', 'tlsIntegrationTest') }
-# ⚠ 三个坑（都实测过）：
+# ⚠ 四个坑（都实测过）：
 #   1. 输出必须重定向到**文件**，不能用 `| Tee-Object`：无 TTY 时管道会让 Gradle 卡住不动；
 #   2. 必须 `--console=plain`，否则它按富终端渲染，在 hook 环境里同样会挂；
 #   3. 用 `Start-Process` + 文件重定向，然后**只等客户端进程**（不要 `-Wait`）：
@@ -55,25 +61,51 @@ $gradle = 'C:\Java\gradle-8.7\bin\gradle.bat'
 #      - 直接 `& gradle` 时，新拉起的守护进程会**继承调用方的 stdout 句柄**，
 #        于是被管道驱动的自动化（CI、脚本、Agent）永远等不到 EOF，表现为"提交卡住"。
 #      重定向到文件后，守护进程拿到的是文件句柄，调用方的管道能正常关闭。
+#   4. 重定向只解决了「输出」，没解决「等待」——见下面 WaitForExit 的超时。
 $log = Join-Path $env:TEMP 'miaoyue-gate.log'
 $errLog = Join-Path $env:TEMP 'miaoyue-gate.err.log'
 $sw = [System.Diagnostics.Stopwatch]::StartNew()
 $proc = Start-Process -FilePath $gradle -ArgumentList ($tasks + '--console=plain') `
     -NoNewWindow -PassThru -RedirectStandardOutput $log -RedirectStandardError $errLog
-$proc.WaitForExit()
-$code = $proc.ExitCode
-# ⚠ Windows PowerShell 5.1 下 `Start-Process -PassThru` 的 ExitCode 可能是 **$null**
-#   （pwsh 7 正常），而 `$null -ne 0` 恒为真 → 门禁会"构建成功、0 项失败"却报未通过。
-#   拿不到退出码时按 0 记，真正的判据交给下面的单测统计与日志扫描
-#   （pre-commit 优先用 pwsh，这里只是兜住只有 powershell.exe 的环境）。
-if ($null -eq $code) { $code = 0 }
+
+# ⚠ 必须带超时（2026-11-10 实测）：两个测试任务 1m24s 全部跑完、日志已打出
+#   `BUILD SUCCESSFUL`，但 gradle.bat 的 cmd 包装层 / 继承的 stdout 句柄让
+#   WaitForExit() 永远不返回 → 提交静默挂 24 分钟，最后只能 --no-verify。
+$TIMEOUT_MS = $TimeoutSec * 1000
+$exited = $proc.WaitForExit($TIMEOUT_MS)
+$timedOut = -not $exited
+$exitCode = 0
+if ($exited) {
+    # ⚠ Windows PowerShell 5.1 下 `Start-Process -PassThru` 的 ExitCode 可能是 **$null**
+    #   （pwsh 7 正常），而 `$null -ne 0` 恒为真 → 门禁会"构建成功、0 项失败"却报未通过。
+    #   拿不到退出码时按 0 记，真正的判据交给下面的单测统计与日志扫描
+    #   （pre-commit 优先用 pwsh，这里只是兜住只有 powershell.exe 的环境）。
+    $c = $proc.ExitCode
+    if ($null -ne $c) { $exitCode = $c }
+} else {
+    # 超时后**不一律判失败**：结果可能已落盘，改看日志 + 单测统计。
+    Write-Host "[gate] ! Gradle 客户端 ${TimeoutSec}s 未退出，转按构建日志判定" -ForegroundColor Yellow
+    # 只结束顶层客户端（cmd.exe 包装层），**不杀 Gradle daemon**：daemon 可复用，
+    # 杀掉会让下次提交冷启动 60s。进程未退出时读 ExitCode 会抛，这里按 0 记。
+    try { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue } catch { }
+}
 $sw.Stop()
 $out = @()
 if (Test-Path $log) { $out += Get-Content $log }
 if (Test-Path $errLog) { $out += Get-Content $errLog }
 
+# 超时兜底的唯一凭据：日志末尾确实出现过 BUILD SUCCESSFUL
+$buildLogOk = $true
+if ($timedOut) {
+    $tail = @()
+    if (Test-Path $log) { $tail = @(Get-Content $log -Tail 60) }
+    $buildLogOk = [bool]($tail | Where-Object { $_ -match 'BUILD SUCCESSFUL' })
+}
+
 # 单测统计（给一句人能看懂的结论，而不是让作者翻 Gradle 日志）
 # 两个任务各写各的结果目录：主单测 + 隔离的真 TLS 集成测试（独立 JVM）
+# ⚠ 结果目录是累积的，Gradle 不会清理旧 XML：$total 可能包含上次运行的类。
+#   所以只拿它判「有没有失败」和「是不是 0 项」，别当「本次跑了多少项」。
 $total = 0; $fail = 0
 $resultDirs = @(
     (Join-Path $root 'app\build\test-results\testDebugUnitTest'),
@@ -83,17 +115,25 @@ foreach ($dir in $resultDirs) {
     if (-not (Test-Path $dir)) { continue }
     Get-ChildItem $dir -Filter '*.xml' | ForEach-Object {
         # 不用 [xml] 强转：个别文件编码会让它抛，用正则抓计数更稳
-        $c = Get-Content $_.FullName -Raw -Encoding UTF8
-        if ($c -match 'tests="(\d+)"[^>]*failures="(\d+)"[^>]*errors="(\d+)"') {
+        $xmlText = Get-Content $_.FullName -Raw -Encoding UTF8
+        if ($xmlText -match 'tests="(\d+)"[^>]*failures="(\d+)"[^>]*errors="(\d+)"') {
             $total += [int]$Matches[1]
             $fail += [int]$Matches[2] + [int]$Matches[3]
         }
     }
 }
 
-if ($code -ne 0 -or $fail -gt 0) {
+# ⚠ $total -eq 0 也必须算失败：以前会打印「OK 通过：0 项单测全绿」，
+#   测试压根没跑 / 结果目录被清空时门禁会假绿放行。
+$reasons = @()
+if ($exitCode -ne 0)                   { $reasons += "Gradle 退出码 $exitCode" }
+if ($fail -gt 0)                       { $reasons += "$fail 项单测失败" }
+if ($total -eq 0)                      { $reasons += "没有采集到任何单测结果" }
+if ($timedOut -and -not $buildLogOk)   { $reasons += "客户端超时且日志里没有 BUILD SUCCESSFUL" }
+
+if ($reasons.Count -gt 0) {
     Write-Host ""
-    Write-Host "[gate] x 未通过：$fail 项失败 / 共 $total 项（用时 $([int]$sw.Elapsed.TotalSeconds)s）" -ForegroundColor Red
+    Write-Host "[gate] x 未通过：$($reasons -join '；')（共 $total 项，用时 $([int]$sw.Elapsed.TotalSeconds)s）" -ForegroundColor Red
     $out | Select-String -Pattern 'FAILED|error:|e: |Execution failed' | Select-Object -First 25 |
         ForEach-Object { Write-Host "    $($_.Line.Trim())" -ForegroundColor DarkRed }
     Write-Host "  完整日志：$log" -ForegroundColor DarkGray
@@ -101,5 +141,8 @@ if ($code -ne 0 -or $fail -gt 0) {
     exit 1
 }
 
+if ($timedOut) {
+    Write-Host "[gate] ! 本次靠「日志 BUILD SUCCESSFUL + 单测统计」兜底放行（客户端未退出）；若反复出现请查进程句柄" -ForegroundColor Yellow
+}
 Write-Host "[gate] OK 通过：$total 项单测全绿（用时 $([int]$sw.Elapsed.TotalSeconds)s）" -ForegroundColor Green
 exit 0
