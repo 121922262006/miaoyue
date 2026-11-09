@@ -240,7 +240,20 @@ object BubbleRenderer {
 
         // 排版区域：默认就是气泡框；下面"塞不下"时会横向撑开
         var drawRect = rect
-        if (best < 0f) {
+        // ★ 2026-11-09【真机 P0】竖排气泡 + 横排中文：**不看塞不塞得下，按形状强制撑开**。
+        //
+        //   起因：`3948727-[fu-ta] SUCCUDOKI!` 第 9 页，竖排日文气泡里的中文被排成
+        //   每行 2 个字的竖条，读起来是「明明天 的 要简 洁 晚 哦」这种碎字。
+        //
+        //   为什么只调"每行字数门槛"没用（试过，被单测当场打回）：
+        //   `fits()` 是二分找**最大可用字号**，门槛抬高只会让二分退回更小的字号，
+        //   2 字/行照样成立 —— 字变小、竖条依旧，撑开分支还是不走。
+        //
+        //   所以判据改成**形状**：竖长条（高 > 宽×2）里的横排中文，
+        //   直接当作"塞不下"处理，强制进入撑开分支。宁可横向盖住一点画面，
+        //   也不要让一句中文被拆成每行两个字往下堆。
+        val forceWide = needsWidenForHorizontalZh(rect, vertical, useVertical)
+        if (best < 0f || forceWide) {
             // 最小字号都塞不下：**不截断**，改成撑开一块圆角底再排
             best = minSize
             val pad = max(6f, minSize * 0.6f)
@@ -294,6 +307,27 @@ object BubbleRenderer {
 
     internal fun maxFontSize(pageMin: Float): Float = max(10f, pageMin * MAX_FONT_RATIO)
 
+
+    /**
+     * 竖长条气泡里的横排中文是否**强制撑开**。
+     *
+     * 判据是形状而不是"塞不塞得下"：`fits()` 会二分到很小的字号来勉强塞下，
+     * 于是"每行 2 个字、往下堆十几行"永远能通过 —— 那正是真机上读起来像
+     * 「明明天 的 要简 洁 晚 哦」的那种碎字排版。
+     *
+     * @param rect     气泡框
+     * @param vertical 原文是否是竖排（气泡本身是不是竖长条）
+     * @param useVertical 译文是否按竖排画（含假名才竖排；中文译文不竖排）
+     */
+    internal fun needsWidenForHorizontalZh(
+        rect: Rect,
+        vertical: Boolean,
+        useVertical: Boolean,
+    ): Boolean =
+        vertical && !useVertical && rect.height() > rect.width() * FORCE_WIDE_ASPECT
+
+    /** 竖长条判据：高 > 宽 × 该值。真机竖排气泡实测约 3.6，留余量取 2。 */
+    private const val FORCE_WIDE_ASPECT = 2f
     internal fun fits(text: String, rect: Rect, size: Float, vertical: Boolean): Boolean {
         if (size <= 0f) return false
         return if (vertical) {

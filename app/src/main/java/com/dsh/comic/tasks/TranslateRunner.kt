@@ -9,6 +9,7 @@ import com.dsh.comic.PageTranslator
 import com.dsh.comic.translate.BubbleRenderer
 import com.dsh.comic.translate.TranslateStore
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -127,6 +128,9 @@ class TranslateProgress(task: TranslateTask) {
  * [PageLoader.get] 返回的位图在 LruCache 里，**本类绝不 recycle**（回收了后续翻页直接崩）；
  * 渲染产物由 [TranslateStore.savePage] 落盘后交给 GC。
  */
+/** 单页处理预算：超过就按失败处理并前进游标（见 run() 里的说明）。 */
+private const val PAGE_BUDGET_MS = 120_000L
+
 class TranslateRunner(
     private val ctx: Context,
     private val loader: PageLoader,
@@ -213,7 +217,26 @@ class TranslateRunner(
                         listener?.onUpdate(progress.state)
                     }
 
-                    history = processPage(progress.state.cursor, progress, history)
+                    // ★ 2026-11-09【真机 P0 修复】单页必须有超时预算。
+                    //
+                    //   原来这里是 `history = processPage(...)` 裸调用。而本执行器的取消是
+                    //   **协作式**的（只在每页开始前检查 `cancelRequested`），于是当前页一旦
+                    //   卡在网络调用里（在线翻译的 connect/read 超时叠加重试），
+                    //   就会：① 界面永远停在「正在停止…（当前页处理完就停）」；
+                    //   ② 返回键也让不开，阅读器被整页对话框堵死。
+                    //   真机实测：第 11 页挂起 **>10 分钟**仍未退出，只能 force-stop。
+                    //
+                    //   加预算后：单页最多等 [PAGE_BUDGET_MS]，超时按一次 failed 处理
+                    //   （`onPageFailed` 会推进游标，不会原地重试同一页），
+                    //   取消请求也能在这个预算内真正落地。
+                    val budgetResult = withTimeoutOrNull(PAGE_BUDGET_MS) {
+                        processPage(progress.state.cursor, progress, history)
+                    }
+                    if (budgetResult == null) {
+                        progress.onPageFailed("第 ${progress.state.cursor + 1} 页超时（${PAGE_BUDGET_MS / 1000} 秒）")
+                    } else {
+                        history = budgetResult
+                    }
 
                     // 每页结束（done/skipped/failed 都算）立刻原子落盘断点
                     persist(progress.state)

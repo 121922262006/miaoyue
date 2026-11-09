@@ -17,6 +17,30 @@ import kotlinx.coroutines.launch
 class App : Application(), androidx.work.Configuration.Provider {
     override fun onCreate() {
         super.onCreate()
+        // ★ 2026-11-09【真机 bug 修复】暗黑模式必须在**任何 Activity 创建之前**应用。
+        //
+        //   原来这段逻辑写在 `LibraryActivity.onCreate()` 的 `super.onCreate()` **之后**：
+        //   那时 Activity 已经按旧的 uiMode 把 `activity_library.xml` 建出来了
+        //   （根布局 `android:background="@color/bg_page"` 被解析成**日间**色 #FAF7F3），
+        //   而随后再 `setDefaultNightMode` 只影响**之后新建**的 View ——
+        //   于是出现「背景日间、文字夜间」的半夜间状态。
+        //
+        //   真机实测（设置页）：行标题 #F0EAE5（night text_title）画在 #FAF7F3
+        //   （day bg_page）上，几乎完全看不见；同页的分组标题/右侧值/图标正常，
+        //   书架页也正常 —— 只有设置页翻车。
+        //   复现与验证：把「暗黑模式」切一次（Activity 重建）立刻恢复正常。
+        //
+        //   放在 Application 里之后，进程一启动就定好 uiMode，所有 Activity 一开始
+        //   就是对的配置。运行中切换仍由 Pages.kt 里的显式 recreate() 负责。
+        runCatching {
+            androidx.appcompat.app.AppCompatDelegate.setDefaultNightMode(
+                when (Prefs.darkMode(this)) {
+                    1 -> androidx.appcompat.app.AppCompatDelegate.MODE_NIGHT_YES
+                    0 -> androidx.appcompat.app.AppCompatDelegate.MODE_NIGHT_NO
+                    else -> androidx.appcompat.app.AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
+                }
+            )
+        }
         // ★ 2026-10-31：**第一件事**就是把 prefs 的 XML 解析踢起来。
         //   它不阻塞（解析在自己的后台线程），但第一个 `get*` 会等它 ——
         //   而本 App 的第一个 `get*` 就在下面几行的超分档位读取里。

@@ -97,4 +97,44 @@ class BubbleLayoutTest {
         assertEquals(listOf("一二", "三四", "五"), lines)
         assertEquals("一二三四五", lines.joinToString(""))
     }
+
+/**
+     * ★ 2026-11-09（真机 P0）：**竖长条气泡里的横排中文必须强制撑开**。
+     *
+     * 起因：`3948727-[fu-ta] SUCCUDOKI!` 第 9 页，竖排日文气泡里的中文被排成
+     * 每行 2 个字的竖条，读起来像「明明天 的 要简 洁 晚 哦」。
+     *
+     * 注意为什么**不能**只调 `fits()` 的每行字数门槛（试过，被本类上一个失败用例打回）：
+     * `fits()` 是二分找最大可用字号，门槛抬高只会让二分退到更小的字号，
+     * 「2 字/行」依旧成立 —— 字变小、竖条还在，撑开分支照样不走。
+     * 所以判据必须是**形状**：高 > 宽×2 的竖长条，直接当"塞不下"处理。
+     */
+    @Test
+    fun verticalStripWithHorizontalChinese_forcesWiden() {
+        // 真机竖排气泡：约 70 宽 × 500 高（页面 900）
+        assertTrue(
+            BubbleRenderer.needsWidenForHorizontalZh(
+                Rect(736, 200, 806, 700), vertical = true, useVertical = false
+            )
+        )
+        // 反之都不该撑开：
+        // ① 横排气泡
+        assertFalse(
+            BubbleRenderer.needsWidenForHorizontalZh(
+                Rect(100, 100, 500, 300), vertical = false, useVertical = false
+            )
+        )
+        // ② 译文本身要竖排（含假名）
+        assertFalse(
+            BubbleRenderer.needsWidenForHorizontalZh(
+                Rect(736, 200, 806, 700), vertical = true, useVertical = true
+            )
+        )
+        // ③ 方一点的气泡（高不到宽×2）
+        assertFalse(
+            BubbleRenderer.needsWidenForHorizontalZh(
+                Rect(700, 200, 820, 420), vertical = true, useVertical = false
+            )
+        )
+    }
 }

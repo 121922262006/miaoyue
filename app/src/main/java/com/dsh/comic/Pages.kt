@@ -222,7 +222,12 @@ object Pages {
                     else -> AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
                 }
             )
-            buildSettings(a, box)
+            // ★ 2026-11-09【修复】这里**不能**只 `buildSettings(a, box)`：
+            //   `setDefaultNightMode` 只影响之后新建的 View，**已经 inflate 的根布局
+            //   背景（`@color/bg_page`）不会重刷** —— 结果就是「背景日间 + 文字夜间」，
+            //   设置页行标题 #F0EAE5 画在 #FAF7F3 上，几乎完全看不见（真机 P0）。
+            //   显式 recreate() 让整棵树按新配置重建，背景和文字才会一致。
+            a.recreate()
         })
         box.addView(UiKit.rowSwitch(a, R.drawable.ic_view, "瀑布流显示", Prefs.waterfall(a)) { on ->
             Prefs.setWaterfall(a, on)

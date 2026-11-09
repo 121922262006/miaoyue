@@ -452,16 +452,10 @@ class LibraryActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // 暗黑模式（-1 跟随系统 / 0 关 / 1 开）
-        when (Prefs.darkMode(this)) {
-            1 -> androidx.appcompat.app.AppCompatDelegate.setDefaultNightMode(
-                androidx.appcompat.app.AppCompatDelegate.MODE_NIGHT_YES)
-            0 -> androidx.appcompat.app.AppCompatDelegate.setDefaultNightMode(
-                androidx.appcompat.app.AppCompatDelegate.MODE_NIGHT_NO)
-            else -> androidx.appcompat.app.AppCompatDelegate.setDefaultNightMode(
-                androidx.appcompat.app.AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM)
-        }
-
+        // ⚠ 2026-11-09：暗黑模式的应用**已挪到 `App.onCreate()`**。
+        //   放在这里（super 之后）会让 Activity 先按旧 uiMode 把根布局 inflate 出来，
+        //   背景被解析成日间色，而随后新建的文字用夜间色 —— 设置页因此几乎不可读。
+        //   Application 里一次定好，所有 Activity 从一开始就是正确配置。
         setContentView(R.layout.activity_library)
 
         // 按"自动清理图片缓存"策略清理封面缓存与正文缓存
