@@ -140,7 +140,11 @@ object DeviceScanner {
         val seen = HashSet<String>()
         for (root in roots) {
             onProgress("正在扫描 ${root.name}…")
-            walk(root, 0, 3, out, seen, onProgress)
+            // ★ 2026-11-09：3 → 6。实测用户的 `/sdcard/本子` 是
+            //   `本子/_delA1/<批次>/<书>/`（深度 3）和 `本子/本子/本子/<书>`，
+            //   还有 3 本在深度 4；按 3 会漏。目录列举很便宜，放宽到 6 没有性能问题
+            //   （真正的成本在"数图片"，而那只发生在被判定成书的目录上）。
+            walk(root, 0, 6, out, seen, onProgress)
         }
         return out.sortedWith { a, b -> NaturalOrder.compare(a.title, b.title) }
     }

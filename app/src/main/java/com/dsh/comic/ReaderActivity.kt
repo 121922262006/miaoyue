@@ -2790,6 +2790,16 @@ class ReaderActivity : AppCompatActivity() {
             if (it == SuperRes.LEVEL_OFF) SuperRes.LEVEL_ENHANCE else it
         }
 
+        // 用哪个上色后端：默认端侧 `color`；用户在设置里选了 `server` 就走 PC。
+        // ★ 不直接用 EnhanceBackends.current()：那个在"没选过"时会兜底成 `cpu`（放大后端），
+        //   而这个按钮的语义明确是"上色"，兜底成放大就完全不是一回事了。
+        val cBackend: EnhanceBackend =
+            if (Prefs.enhanceBackend(this) == ServerColorizeBackend.id) ServerColorizeBackend
+            else ColorizeBackend
+        val skipReason: () -> String? =
+            if (cBackend === ServerColorizeBackend) ({ ServerColorizeBackend.lastSkipReason })
+            else ({ ColorizeBackend.lastSkipReason })
+
         var job: Job? = null
         val progress = androidx.appcompat.app.AlertDialog.Builder(this)
             .setTitle("AI 上色预览")
@@ -2798,7 +2808,11 @@ class ReaderActivity : AppCompatActivity() {
                     // ★ 2026-11-01：原来写「之后每页约 4~5 秒」—— 那是**桌面 CPU**
                     //   的数字，被当成手机上的承诺了。真机（Kirin 960）实测 20~30 秒，
                     //   而且这页如果是彩图，模型会重画一遍颜色（见 ColorizeBackend 的彩度闸）。
-                    "首次使用要先部署 61 MB 模型，可能要十几秒；之后每页约 20~30 秒（视机型而定）。"
+                    if (cBackend === ServerColorizeBackend)
+                        "走 PC 服务端上色（1.7 GB 扩散模型 + 书内彩页参考条件）。\n" +
+                            "PC 首次请求要加载模型，可能要 1~2 分钟；之后每页约 5 秒（看局域网）。"
+                    else
+                        "首次使用要先部署 61 MB 模型，可能要十几秒；之后每页约 20~30 秒（视机型而定）。"
             )
             .setNegativeButton("取消") { _, _ -> job?.cancel() }
             .setOnCancelListener { job?.cancel() }
@@ -2815,7 +2829,7 @@ class ReaderActivity : AppCompatActivity() {
                     val src = runCatching { l.getForOcr(page) }.getOrNull()
                         ?: return@withContext null
                     try {
-                        ColorizeBackend.enhance(
+                        cBackend.enhance(
                             ctx, src,
                             EnhanceRequest(
                                 level = level,
@@ -2840,8 +2854,19 @@ class ReaderActivity : AppCompatActivity() {
                                         skip,
                                     ) { i -> l.preview(i) }
                                 },
+                                // 服务端上色要参考页**原图**（PC 侧编码进扩散条件，准则一）。
+                                // 判据与上面同一个 refStatsFrom，不会出现"基准色取自这页、
+                                // 参考图取自那页"的错位。位图归 previewCache，后端只读不回收。
+                                refPageProvider = { skip ->
+                                    com.dsh.comic.color.PaletteStore.refPageFromPages(
+                                        com.dsh.comic.color.PaletteStore.REF_PAGES,
+                                        skip,
+                                    ) { i -> l.preview(i) }
+                                },
                             )
-                        ).also { unsure = ColorizeBackend.lastChromaUnsure }
+                        ).also {
+                            unsure = (cBackend === ColorizeBackend) && ColorizeBackend.lastChromaUnsure
+                        }
                     } finally {
                         // getForOcr 的所有权归调用方：不回收就是每次预览漏一张 2000 长边的图
                         if (!src.isRecycled) src.recycle()
@@ -2860,7 +2885,7 @@ class ReaderActivity : AppCompatActivity() {
             }
             if (out == null) {
                 showColorizeSkip(
-                    ColorizeBackend.lastSkipReason ?: "上色没有产出（原因未知，看日志 Colorize）"
+                    skipReason() ?: "上色没有产出（原因未知，看日志 Colorize）"
                 )
             } else {
                 showColorizeResult(out.bitmap, ms, unsure)

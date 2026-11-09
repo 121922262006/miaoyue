@@ -35,7 +35,20 @@ object ComicCache {
         /** ComicInfo.xml 里的系列名（没写就是空） */
         val series: String = "",
         /** 首图感知哈希（16 位十六进制）；空 = 还没算过。重复书检测用它 */
-        val dhash: String = ""
+        val dhash: String = "",
+        /**
+         * **引用模式的原始目录绝对路径**（空 = 普通离线副本）。
+         *
+         * 为什么要有这个（2026-11-09）：本机导入原来是「逐张复制进私有目录」，
+         * 用户 `/sdcard/本子` 有 **84 GB / 10.8 万张图 / 1375 个书目录**，手机只剩 22 GB，
+         * 复制必然爆盘 —— 用户看到的现象就是「扫到了但收不进去」。
+         *
+         * 改成引用后：书架只存路径，`localFile()` 直接返回原目录，
+         * 阅读器本来就支持 `file://` 目录就地读页（离线副本走的就是这条路），
+         * 所以**不需要复制、不占额外空间、导入是秒级**。
+         * 代价：原文件被删/移动后条目失效，需要提示用户重新定位。
+         */
+        val refPath: String = ""
     )
 
     fun dir(ctx: Context): File = File(ctx.filesDir, "comics").apply { if (!exists()) mkdirs() }
@@ -135,9 +148,13 @@ object ComicCache {
     fun contains(ctx: Context, comic: Comic): Boolean =
         list(ctx).any { it.id == idOf(comic) }
 
-    /** 离线副本对应的实际文件/目录 */
+    /** 离线副本对应的实际文件/目录；引用模式直接指向用户原来的目录 */
     fun localFile(ctx: Context, e: Entry): File =
-        if (e.isDir) File(dir(ctx), e.id) else File(dir(ctx), e.id + extOf(e.kind))
+        if (e.refPath.isNotEmpty()) File(e.refPath)
+        else if (e.isDir) File(dir(ctx), e.id) else File(dir(ctx), e.id + extOf(e.kind))
+
+    /** 引用模式：不占应用私有空间，所以缓存页/清理都当它不存在 */
+    fun isRef(e: Entry): Boolean = e.refPath.isNotEmpty()
 
     private fun extOf(kind: String) = when (kind) {
         "PDF" -> ".pdf"
@@ -173,6 +190,9 @@ object ComicCache {
         var fixed = 0
         val next = cur.map { e ->
             if (e.bytes > 0L) return@map e
+            // ⚠ 引用条目 bytes 恒为 0 是**正确的**（不占私有空间），
+            //   而且 sizeOf(原目录) 会把用户那 84 GB 记到缓存头上 —— 必须跳过。
+            if (isRef(e)) return@map e
             val real = sizeOf(localFile(ctx, e))
             if (real <= 0L) return@map e
             fixed++
@@ -562,8 +582,21 @@ object ComicCache {
     /** 给已经填好内容的目录登记索引，书架就会把它当成「已收进喵阅」的一本 */
     @Synchronized
     fun registerDir(
-        ctx: Context, id: String, title: String, pageCount: Int, bytes: Long, origin: String
+        ctx: Context, id: String, title: String, pageCount: Int, bytes: Long, origin: String,
+        refPath: String = ""
     ): Entry? {
+        // 引用模式：不复制，直接指向用户原目录。bytes 记 0 —— 它不占应用私有空间，
+        // 缓存页统计/上限判定/LRU 清理都按 0 处理才是对的。
+        if (refPath.isNotEmpty()) {
+            if (!File(refPath).isDirectory) return null
+            val list0 = list(ctx).toMutableList()
+            list0.removeAll { it.id == id }
+            val e0 = Entry(id, title, Comic.Kind.FOLDER.name, pageCount, 0L, true,
+                System.currentTimeMillis(), origin, refPath = refPath)
+            list0.add(e0)
+            saveIndex(ctx, list0)
+            return e0
+        }
         val d = File(dir(ctx), id)
         if (!d.isDirectory) return null
         val n = d.listFiles()?.count { it.isFile } ?: 0
@@ -600,24 +633,16 @@ object ComicCache {
         return runCatching {
             when (f.kind) {
                 Comic.Kind.FOLDER -> {
-                    val target = File(dir(ctx), id)
-                    if (target.exists()) target.deleteRecursively()
-                    if (!target.mkdirs()) return@runCatching null
-                    var n = 0
-                    var total = 0L
+                    // ★ 2026-11-09：**引用模式**，不再逐张复制。
+                    //   实测用户库 84 GB / 10.8 万张图，手机剩 22 GB，复制必然爆盘
+                    //   —— 现象就是「扫到了但收不进去」。这里只登记路径，
+                    //   阅读时 `ComicSession` 走 `file://` 目录就地读页。
                     val imgs = DeviceScanner.safeList(f.file)
                         .filter { it.isFile && ZipArchive.isImage(it.name) }
                         .sortedWith { a, b -> NaturalOrder.compare(a.name, b.name) }
                     if (imgs.isEmpty()) return@runCatching null
-                    for ((i, img) in imgs.withIndex()) {
-                        onProgress("${f.title}  ${i + 1}/${imgs.size}")
-                        val dst = File(target, String.format("%05d.jpg", i))
-                        img.inputStream().use { ins ->
-                            dst.outputStream().use { outs -> ins.copyTo(outs, 128 * 1024) }
-                        }
-                        n++; total += dst.length()
-                    }
-                    registerDir(ctx, id, f.title, n, total, f.origin)
+                    registerDir(ctx, id, f.title, imgs.size, 0L, f.origin,
+                        refPath = f.file.absolutePath)
                 }
                 else -> {
                     val dst = File(dir(ctx), id + extOf(f.kind.name))
@@ -647,6 +672,9 @@ object ComicCache {
         //   弹「已删除」—— 用户看到的是"提示成功但书还在"，是最难排查的一类反馈。
         val e = list.firstOrNull { it.id == id } ?: return false
         runCatching {
+            // ⚠ 引用模式**绝不能**删原目录 —— 那里面是用户自己的 84 GB 文件。
+            //   只把索引条目去掉即可。
+            if (isRef(e)) return@runCatching
             if (e.isDir) File(dir(ctx), e.id).deleteRecursively()
             else localFile(ctx, e).delete()
         }

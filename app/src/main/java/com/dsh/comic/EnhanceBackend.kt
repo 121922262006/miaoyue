@@ -115,6 +115,20 @@ data class EnhanceRequest(
      * - 为 null 时后端直接跳过校准，**且不落任何负缓存**（没给 ≠ 没有）。
      */
     val refProvider: ((Int) -> com.dsh.comic.color.PaletteStore.BookRef?)? = null,
+    /**
+     * 「这本书的彩页**图片**」提供者，返回可直接上传的位图；没有彩页返回 null。
+     *
+     * 与 [refProvider] 的区别：后者只给**统计量**（招牌色/鲜艳度），够端侧模型做色相校准用；
+     * 而 [ServerColorizeBackend] 要把彩页**原图**发给 PC —— 那边用 `precompute_context`
+     * 把参考页编码进扩散模型的条件（准则一），一张统计量喂不进去。
+     *
+     * 契约：
+     * - 入参 Int 是**跳过的页数**，语义与 [refProvider] 完全一致（重试窗口递进）；
+     * - 返回的 Bitmap **归调用方所有**，后端只读不回收 —— 它可能来自 `PageLoader` 的
+     *   LruCache，谁 recycle 谁就把翻页搞崩（同 [ColorizeBackend.composeBack] 的教训）；
+     * - 为 null 时服务端后端会跳过这本书（准则一：没有参考页绝不上色）。
+     */
+    val refPageProvider: ((Int) -> Bitmap?)? = null,
 )
 
 /**
@@ -145,6 +159,10 @@ object EnhanceBackends {
         register(SuperResBackend)
         // AI 上色（2026-10-18 落地）：注册即可用，离线管线与阅读端不用改一行。
         register(ColorizeBackend)
+        // 服务端上色（2026-11-08）：PC 跑 1.7GB 扩散模型 + 准则一参考条件。
+        // 与 ColorizeBackend 必须**同时存在**：端侧适合没网/离线，服务端适合质量优先。
+        // available() 只判"配了地址没有"，所以没配地址时它不会抢走后端选择。
+        register(ServerColorizeBackend)
     }
 
     fun register(backend: EnhanceBackend) {

@@ -112,12 +112,21 @@ class DeviceScannerTest {
 
     @Test
     fun respectsDepthLimit() {
-        // maxDepth = 3：太深的目录不去（避免扫整张卡）
+        // maxDepth = 6（2026-11-09 从 3 放宽）：用户的 `/sdcard/本子` 实测有
+        // `本子/_delA1/<批次>/<书>/`（深度 3）和 `本子/本子/本子/<书>`，
+        // 还有 3 本在深度 4 —— 按 3 会漏，按 6 才收得全。
         val root = tmp.newFolder("root")
         var d = root
-        for (i in 1..5) { d = File(d, "L$i"); d.mkdirs() }
+        for (i in 1..6) { d = File(d, "L$i"); d.mkdirs() }
         images(d, 10)
-        assertTrue("第 5 层不该被扫到", DeviceScanner.scanRoots(listOf(root)).isEmpty())
+        assertEquals("第 6 层应该被扫到", 1, DeviceScanner.scanRoots(listOf(root)).size)
+
+        // 再深一层就该停：防止有人把整张卡当根目录扫
+        val root2 = tmp.newFolder("root2")
+        var e = root2
+        for (i in 1..7) { e = File(e, "L$i"); e.mkdirs() }
+        images(e, 10)
+        assertTrue("第 7 层不该被扫到", DeviceScanner.scanRoots(listOf(root2)).isEmpty())
     }
 
     // ---------------- 跳过的目录 / 隐藏项 ----------------

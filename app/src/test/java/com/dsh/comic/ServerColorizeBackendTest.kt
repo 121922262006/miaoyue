@@ -1,0 +1,135 @@
+package com.dsh.comic
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * 服务端上色后端的**契约测试**。
+ *
+ * 这个后端不碰 Bitmap 也能测的部分，恰恰是最容易静默出错的部分：
+ *  - 质量档的 `res` / `ensemble` 是服务端 `parse_qs` 的键，两边漂移不会报错，
+ *    只会静默退回默认档（用户以为选了「最高」，其实跑的是单 seed）；
+ *  - 档位是**存进 Prefs 的 ordinal**，改顺序等于让老用户的配置漂到隔壁档；
+ *  - 参数值全部来自真值实测（`docs/实施-20261108-后训练可行性验证.md` §22.3），
+ *    不是可以随手"调优"的超参 —— 改了就等于换了一档，必须同步文档与实测。
+ */
+class ServerColorizeBackendTest {
+
+    /**
+     * 四档必须与文档 §22.3 那张表**逐值一致**。
+     *
+     * 表（4 本书真值，单 seed 除最后一档）：
+     *   448 → ΔE 17.42 / 1.5s；512 → 16.21 / 2.2s；576 → 14.80 / 2.5s；
+     *   576 + 8 seed → 13.52 / 20s。
+     *
+     * 这条测试的作用是**挡住"顺手调一下"**：640 看着更好（14.24）但会溢出到共享内存
+     * （68 秒/页），写进来就等着某天有人问"为什么上色突然变慢十倍"。
+     */
+    @Test
+    fun qualityTableMatchesMeasuredSweep() {
+        val expected = mapOf(
+            ServerColorizeBackend.Quality.FAST to (448 to 1),
+            ServerColorizeBackend.Quality.STANDARD to (512 to 1),
+            ServerColorizeBackend.Quality.HIGH to (576 to 1),
+            ServerColorizeBackend.Quality.MAX to (576 to 8),
+        )
+        for ((q, pair) in expected) {
+            assertEquals("${q.label} 的 res 必须与 §22.3 实测表一致", pair.first, q.res)
+            assertEquals("${q.label} 的 ensemble 必须与 §22.3 实测表一致", pair.second, q.ensemble)
+        }
+        // 640/704 会溢出（68s / 275s per page），不该出现在任何档里
+        for (q in ServerColorizeBackend.Quality.values()) {
+            assertTrue("${q.label} 的 res=${q.res} 超过 576 —— 8GB 卡会溢出", q.res <= 576)
+            assertTrue("${q.label} 的 ensemble 必须 ≥1", q.ensemble >= 1)
+        }
+    }
+
+    /**
+     * 档位 ordinal 是**落进 Prefs 的值**，顺序即存储格式。
+     *
+     * 往中间插一档 = 所有老用户的质量设置静默漂到隔壁。要加档只能往末尾追加
+     * （或者同时写数据迁移），这条测试就是提醒这件事的。
+     */
+    @Test
+    fun qualityOrdinalsAreStable() {
+        assertEquals(0, ServerColorizeBackend.Quality.FAST.ordinal)
+        assertEquals(1, ServerColorizeBackend.Quality.STANDARD.ordinal)
+        assertEquals(2, ServerColorizeBackend.Quality.HIGH.ordinal)
+        assertEquals(3, ServerColorizeBackend.Quality.MAX.ordinal)
+    }
+
+    /**
+     * Prefs 里的默认值是写死的数字 2（底层不引用后端类型，见 `Prefs.serverColorizeQuality`），
+     * 这里钉住它确实等于 HIGH —— 否则"默认档"会在两处各说各话。
+     */
+    @Test
+    fun qualityDefaultsStayInSync() {
+        assertEquals(
+            "Prefs.serverColorizeQuality 的默认值 2 必须等于 Quality.HIGH.ordinal",
+            2, ServerColorizeBackend.Quality.HIGH.ordinal,
+        )
+        assertEquals(
+            "DEFAULT_ORDINAL 必须指向 HIGH",
+            ServerColorizeBackend.Quality.HIGH, ServerColorizeBackend.Quality.of(2),
+        )
+    }
+
+    /** 越界值钳到默认档，不能抛 AIOOBE（Prefs 裸 getInt，旧版本残留值可能越界）。 */
+    @Test
+    fun outOfRangeQualityFallsBackToDefault() {
+        assertEquals(ServerColorizeBackend.Quality.HIGH, ServerColorizeBackend.Quality.of(-1))
+        assertEquals(ServerColorizeBackend.Quality.HIGH, ServerColorizeBackend.Quality.of(99))
+    }
+
+    /** 从「快」到「最高」必须严格变好：分辨率不降、集成数增加。 */
+    @Test
+    fun qualityLadderIsMonotonic() {
+        val qs = ServerColorizeBackend.Quality.values()
+        for (i in 1 until qs.size) {
+            val prev = qs[i - 1]
+            val cur = qs[i]
+            assertTrue(
+                "${cur.label} 的 res 不该低于 ${prev.label}",
+                cur.res >= prev.res,
+            )
+            assertTrue(
+                "${cur.label} 应该比 ${prev.label} 至少多花一点算力（res 或 ensemble 变大）",
+                cur.res > prev.res || cur.ensemble > prev.ensemble,
+            )
+        }
+        // 「最高」= 分辨率不降 + 集成 8 倍，是这条阶梯的顶端
+        assertEquals(8, ServerColorizeBackend.Quality.MAX.ensemble)
+        assertNotEquals(
+            ServerColorizeBackend.Quality.HIGH.res,
+            704,
+        )
+    }
+
+    /** URL 必须把两个质量参数带上，且 book 要编码（书号可能是含 / & 空格的路径哈希）。 */
+    @Test
+    fun colorizeUrlCarriesQualityAndEncodesBook() {
+        val q = ServerColorizeBackend.Quality.MAX
+        val url = ServerColorizeBackend.colorizeUrl("http://192.168.31.83:8765", "a/b &c", q)
+        assertTrue("必须带 res=$q.res：$url", url.contains("res=${q.res}"))
+        assertTrue("必须带 ensemble=${q.ensemble}：$url", url.contains("ensemble=${q.ensemble}"))
+        assertTrue("路径 / 必须被编码（否则服务端解析不到 book）：$url", !url.contains("book=a/b"))
+        assertTrue("book 参数要在：$url", url.contains("book="))
+        assertEquals(
+            "服务端 base 不带尾斜杠的约定不该被破坏",
+            true, url.startsWith("http://192.168.31.83:8765/colorize?"),
+        )
+    }
+
+    /** 默认档（HIGH）的 URL 不该带 ensemble=1 之外的惊喜 —— 单 seed 就是 1 次前向。 */
+    @Test
+    fun defaultQualityIsSingleSeedAt576() {
+        val q = ServerColorizeBackend.Quality.of(2)
+        assertEquals(576, q.res)
+        assertEquals(1, q.ensemble)
+        val url = ServerColorizeBackend.colorizeUrl("http://h:1", "b", q)
+        assertTrue(url.contains("res=576"))
+        assertTrue(url.contains("ensemble=1"))
+    }
+}

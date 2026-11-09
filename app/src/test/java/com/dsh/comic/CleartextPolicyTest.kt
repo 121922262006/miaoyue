@@ -128,12 +128,27 @@ class CleartextPolicyTest {
         }
     }
 
-    /** XML 必须真的把默认设成「禁止明文」，否则白名单形同虚设 */
+    /**
+     * XML 的 base-config 现在是**允许**明文的（2026-11-08 决策，理由见该文件头部注释）。
+     *
+     * 原来这里断言的是「必须禁止明文」，但那条路走不通：AOSP 的
+     * `ApplicationConfig.getConfigForHostname` 子域匹配要求「后缀 + 后缀前是字面点号」，
+     * 所以 `<domain includeSubdomains="true">192.168.1.0</domain>` 只精确命中
+     * `192.168.1.0`，放行不了 `192.168.1.8`；而 `domain-config` 不支持 CIDR。
+     * 结果就是私网自建服务（WebDAV / Komga / PC 上色服务）**全被系统拦**。
+     *
+     * 安全责任因此从「系统拦」下移到「应用层主动升级」——
+     * 见 [CleartextPolicy.upgradePublicHttp] 与下面的 `publicHttpUpgradesToHttps`。
+     * 这个用例存在的意义是：**别再有人无声无息地把它改回去**，改之前先读那段注释。
+     */
     @Test
-    fun xmlBaseConfigForbidsCleartext() {
+    fun xmlBaseConfigAllowsCleartextForSelfHostedLan() {
         val xml = findConfigFile()!!.readText()
         val base = Regex("""<base-config([^>]*)>""").find(xml)?.groupValues?.get(1) ?: ""
-        assertTrue("base-config 必须 cleartextTrafficPermitted=\"false\"", base.contains("""cleartextTrafficPermitted="false""""))
+        assertTrue(
+            "base-config 应为 cleartextTrafficPermitted=\"true\"（私网自建服务只能走 http）",
+            base.contains("""cleartextTrafficPermitted="true"""")
+        )
     }
 
     /** 清单里不该再有全局放行明文的属性 */

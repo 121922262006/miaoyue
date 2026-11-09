@@ -83,28 +83,44 @@ class ImportController(
                 return@launch
             }
             val known = ComicCache.list(ctx).map { it.originUri }.toSet()
-            val labels = found.map { f ->
-                buildString {
-                    append(f.title)
-                    append("   ")
-                    append(if (f.kind == Comic.Kind.FOLDER) "${f.pageCount} 张图" else Pages.fmt(f.bytes))
-                    append("   ")
-                    append(f.file.parentFile?.absolutePath?.removePrefix("/sdcard/") ?: "")
-                    if (f.origin in known) append("   [已在库中]")
-                }
-            }.toTypedArray()
-            val checked = BooleanArray(found.size) { found[it].origin !in known }
-            AlertDialog.Builder(ctx)
-                .setTitle("找到 ${found.size} 本漫画")
-                .setMultiChoiceItems(labels, checked) { _, w, v -> checked[w] = v }
-                .setPositiveButton("收进书架") { _, _ ->
-                    val picked = found.filterIndexed { i, _ -> checked[i] }
-                    if (picked.isEmpty()) {
-                        host.info("没有选中任何一本")
-                        return@setPositiveButton
+            val todo = found.filter { it.origin !in known }
+            if (todo.isEmpty()) {
+                host.info("找到 ${found.size} 本，全部已经在书架里了")
+                return@launch
+            }
+
+            // ★ 2026-11-09：原来这里把**所有**结果塞进一个 MultiChoiceItems 对话框。
+            //   实测用户库 927 本命中 —— 近千条目的复选框列表既卡死又没法勾选，
+            //   而且真正要收的通常只有"还没入库"的那部分。改成：先看汇总 + 按位置挑。
+            val groups = todo.groupBy { it.file.parentFile?.name ?: "（根目录）" }
+                .toList().sortedByDescending { it.second.size }
+            val msg = buildString {
+                append("找到 ${found.size} 本，其中 **${todo.size} 本**还没在书架里。\n\n")
+                append("按位置分布：\n")
+                groups.take(8).forEach { (g, v) -> append("  · $g：${v.size} 本\n") }
+                if (groups.size > 8) append("  · …另有 ${groups.size - 8} 个位置\n")
+                append("\n收进书架只登记路径，**不复制文件、不占额外空间**，")
+                append("阅读时直接读原目录。原文件被删/移走时会提示失效。")
+            }
+
+            fun pickGroup() {
+                val names = groups.map { (g, v) -> "$g   （${v.size} 本）" }.toTypedArray()
+                AlertDialog.Builder(ctx)
+                    .setTitle("选择要收进书架的位置")
+                    .setItems(names) { _, i ->
+                        val (g, v) = groups[i]
+                        if (v.isEmpty()) return@setItems
+                        importLocal(v)
                     }
-                    importLocal(picked)
-                }
+                    .setNegativeButton("取消", null)
+                    .show()
+            }
+
+            AlertDialog.Builder(ctx)
+                .setTitle("找到 ${todo.size} 本未入库")
+                .setMessage(msg)
+                .setPositiveButton("全部收进") { _, _ -> importLocal(todo) }
+                .setNeutralButton("按位置挑") { _, _ -> pickGroup() }
                 .setNegativeButton("取消", null)
                 .show()
         }

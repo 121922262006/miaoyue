@@ -76,6 +76,7 @@ object Backup {
                     put("id", e.id); put("title", e.title); put("kind", e.kind)
                     put("pageCount", e.pageCount); put("bytes", e.bytes)
                     put("isDir", e.isDir); put("addedAt", e.addedAt); put("originUri", e.originUri)
+                    put("refPath", e.refPath)
                 }
             )
         }
@@ -193,7 +194,11 @@ object Backup {
                 if (id.isEmpty()) continue
                 val isDir = o.optBoolean("isDir", false)
                 val kind = o.optString("kind")
-                val f = if (isDir) {
+                // 引用条目没有私有副本，只能按原路径判断还在不在
+                val refPath = o.optString("refPath")
+                val f = if (refPath.isNotEmpty()) {
+                    java.io.File(refPath)
+                } else if (isDir) {
                     java.io.File(dir, id)
                 } else {
                     ComicCache.localFile(
@@ -211,6 +216,7 @@ object Backup {
                     isDir = isDir,
                     addedAt = o.optLong("addedAt"),
                     originUri = o.optString("originUri"),
+                    refPath = refPath,
                 )
                 nIndex++
             }

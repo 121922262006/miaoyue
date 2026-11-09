@@ -50,6 +50,24 @@ object NetErrors {
         // 而"证书过期"等又常常**包在** SSLHandshakeException 的 cause 里。
         sslReason(e)?.let { return it }
 
+        // ---- 明文被安全策略拦下 ----
+        // OkHttp 抛 `UnknownServiceException: CLEARTEXT communication to <host> not permitted`，
+        // 它不是 SSLException，落到下面的通用分支只会得到"网络异常"，用户完全猜不到
+        // 该去改 network_security_config。这里单独给一句能直接照做的提示。
+        //
+        // ★ 2026-11-08：`<domain includeSubdomains="true">192.168.1.0</domain>` **并不放行**
+        //   192.168.1.8 —— AOSP `ApplicationConfig.getConfigForHostname` 的子域判定是
+        //   「后缀 + 后缀前必须是字面点号」，所以白名单里的 IP 只按**精确字面量**命中。
+        //   `CleartextPolicy.isLanHost` 只是给 UI 提示用的分类器，**不会**让系统放行。
+        if (e is java.net.UnknownServiceException && m.contains("CLEARTEXT", true)) {
+            val host = Regex("""to\s+([^\s]+)\s+not permitted""")
+                .find(m)?.groupValues?.getOrNull(1) ?: "该主机"
+            return "被明文(HTTP)策略拦了：$host 不在 network_security_config 白名单里。" +
+                "白名单只认**精确 IP 或域名后缀**，不支持网段 —— " +
+                "要么把服务端换成 https，要么在 res/xml/network_security_config.xml 里" +
+                "把这个 IP 原样加一行 <domain includeSubdomains=\"false\">$host</domain>"
+        }
+
         return when {
             // ---- 先按异常类型分流（比抠 message 更可靠）----
             e is SocketTimeoutException -> {

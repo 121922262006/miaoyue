@@ -161,6 +161,15 @@ class OfflineEnhanceWorker(ctx: Context, params: WorkerParameters) : CoroutineWo
                                         skip,
                                     ) { p -> loader.preview(p) }
                                 },
+                                // 服务端上色要参考页**原图**（PC 侧 precompute_context 编码进
+                                // 扩散条件，准则一）。判据与上面同一个 refStatsFrom，不会错位。
+                                // 返回的位图归 previewCache 所有，后端只读不回收。
+                                refPageProvider = { skip ->
+                                    com.dsh.comic.color.PaletteStore.refPageFromPages(
+                                        com.dsh.comic.color.PaletteStore.REF_PAGES,
+                                        skip,
+                                    ) { p -> loader.preview(p) }
+                                },
                             )
                         )
                     }.getOrNull() ?: continue

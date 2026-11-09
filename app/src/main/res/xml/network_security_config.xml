@@ -1,33 +1,39 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-    明文（http）流量白名单（2026-10-11）。
+    明文（http）流量策略（2026-10-11 收紧 → 2026-11-08 回退为全局允许）。
 
-    背景：清单里原来是 `usesCleartextTraffic="true"` —— 它对**所有**域名放行明文，
-    等于允许任何一次请求（订阅抓取、在线漫画书源、WebDAV 同步）落到 http://，
-    账号密码、Cookie、正文全部裸奔，同网段可嗅探。而喵阅的功能只需要在两类
-    场景里用明文：
+    ## 现状（2026-11-08）：base-config 允许明文
 
-      1. **局域网自建服务**：NAS / alist / Nextcloud / Komga 之类，用户填的是
-         `http://192.168.x.x:5244/dav/` —— 这些地址没有公网可信证书，
-         强制 https 会把用户直接挡在门外（功能坏了，不是更安全）；
-      2. **回环地址**：本机代理 / 调试端口。
+    历史：2026-10-11 这里曾改成「内网白名单放行、公网一律强制 HTTPS」。
+    2026-11-08 查 AOSP 源码后确认那条路**走不通**，只能回退：
 
-    所以这里改成显式白名单：**内网段 + 回环放行明文，其余（公网域名）一律强制 HTTPS**。
+      `ApplicationConfig.getConfigForHostname` 的子域判定是
+      「`hostname.endsWith(domain)` **且** 后缀前一个字符是字面 `.`」——
+      所以 `<domain includeSubdomains="true">192.168.1.0</domain>` 只能**精确命中**
+      `192.168.1.0` 这一个地址，`192.168.1.8` 既不 endsWith、也不满足点号条件，**不匹配**。
+      而 `domain-config` 不支持 CIDR（`192.168.0.0/16` 写法无效），
+      「放行整个私网段」在 XML 里**根本表达不出来**。
 
-    ⚠ 关于 IP 段：Android 的 `domain-config` **只按「域名 / IP 字面量」匹配，
-      不支持 CIDR（`192.168.0.0/16` 这种写法无效）**，所以只能把常用网段逐个列出。
-      逐个列一定会漏（比如 192.168.5.x 就不在里面），因此**真正的兜底在代码侧**：
-      `CleartextPolicy.isPrivateIpv4` 会把任意私有 IPv4（10/8、172.16/12、
-      192.168/16、127/8、169.254/16）都判为内网。本文件列的是"最主流的几段"，
-      让绝大多数家庭/办公室网络开箱可用；罕见网段的用户会被
-      `CleartextPolicy.hint()` 提前提示，而不是收到一句"连不上"。
+      于是白名单的实际效果是：家里 PC 在 `192.168.1.8`、NAS 在 `192.168.5.3`，
+      用户填 `http://192.168.1.8:8765`（服务端上色）、`http://192.168.5.3:5244/dav/`
+      （WebDAV）**全部被系统拦**，报 `UnknownServiceException: CLEARTEXT ... not permitted`。
+      代码侧的 `CleartextPolicy.isLanHost` 只是给 UI 用的分类器，**不会**让系统放行。
 
-      `CleartextPolicyTest.xmlAllowlistAgreesWithPolicy` 会读本文件逐个校验
-      与代码判定一致，两份数据不会悄悄漂移。
+    权衡：这个 App 的自建服务（NAS/WebDAV/Komga/PC 上色服务）绝大多数只能走 http，
+    强制 https 等于把功能关掉；而公网明文的风险可以由**应用层**兜——
+    `CleartextPolicy.upgradePublicHttp` 会在发起请求前把公网 `http://` 静默升级成
+    `https://`（书源/在线漫画路径已接入），不需要依赖系统拦截。
+
+    所以：**系统层放开明文，应用层主动把公网升级为 https**。
+    代价是：绕过 `upgradePublicHttp` 的新代码路径确实会允许公网明文，
+    新加网络请求时请照抄那里的写法。
+
+    `CleartextPolicyTest` 里对应用例同步改成了「base-config 允许明文」，
+    并保留 `xmlAllowlistAgreesWithPolicy` 防止下面这份名单与代码分类器漂移。
 -->
 <network-security-config>
-    <!-- 默认：公网一律要求 HTTPS -->
-    <base-config cleartextTrafficPermitted="false">
+    <!-- 允许明文：私网自建服务没有可信证书，强制 https 会把功能直接关掉 -->
+    <base-config cleartextTrafficPermitted="true">
         <trust-anchors>
             <certificates src="system" />
         </trust-anchors>

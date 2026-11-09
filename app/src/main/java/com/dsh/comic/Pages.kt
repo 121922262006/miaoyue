@@ -92,6 +92,55 @@ object Pages {
             }
         }.getOrDefault(emptyList())
 
+    /**
+     * 「PC 地址」输入框（服务端上色）。
+     *
+     * 存完**立刻探活**一次，结果用对话框显示而不是 toast ——
+     * 这个后端的失败模式是「一页都没落盘，也不报错」，用户自己分不清
+     * 「PC 没开 / 地址填错 / 端口不对 / 被明文策略拦了」，而探活正好把这几件事分开。
+     * 用对话框是因为 `Feedback` 的提示条只有 2.2 秒、最多 3 行，装不下错误原因。
+     *
+     * 探活走 IO 线程（`probe` 是同步阻塞的，最长 4 s 连接超时）。
+     */
+    private fun serverUrlDialog(a: LibraryActivity, onDone: () -> Unit) {
+        val et = EditText(a).apply {
+            hint = "http://192.168.1.8:8765"
+            setText(Prefs.serverColorizeUrl(a))
+            setSingleLine()
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+        }
+        android.app.AlertDialog.Builder(a)
+            .setTitle("PC 地址")
+            .setMessage(
+                "填运行 tools/colorize_server.py 的那台电脑的局域网地址（含端口）。\n" +
+                    "手机和 PC 要在同一个 Wi-Fi 下。"
+            )
+            .setView(et)
+            .setPositiveButton("保存并测试") { _, _ ->
+                val url = et.text.toString().trim()
+                Prefs.setServerColorizeUrl(a, url)
+                if (url.isEmpty()) {
+                    a.flash("已清空：服务端上色不可用")
+                    onDone()
+                    return@setPositiveButton
+                }
+                a.flash("正在连接 $url …")
+                a.lifecycleScope.launch {
+                    val msg = withContext(Dispatchers.IO) { ServerColorizeBackend.probe(url) }
+                    if (a.isDestroyed || a.isFinishing) return@launch
+                    val ok = msg.contains("连接成功")
+                    android.app.AlertDialog.Builder(a)
+                        .setTitle(if (ok) "连接成功" else "连接失败")
+                        .setMessage(msg)
+                        .setPositiveButton(android.R.string.ok) { _, _ -> onDone() }
+                        .setOnCancelListener { onDone() }
+                        .show()
+                }
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
     fun buildSettings(a: LibraryActivity, box: LinearLayout) {
         box.removeAllViews()
 
@@ -347,34 +396,93 @@ object Pages {
         //   一本 200 页按 25 s/页 = 83 分钟，而且单轮预算只有 8 分钟（每轮约 19 页），
         //   要跑 11 个充电窗口才跑完 —— 用户有权在选它之前知道这件事。
         val colorLabel = if (colorOk) "AI 上色（约 20~30 秒/页，占磁盘）" else "AI 上色（模型不可用）"
+        // ★ 2026-11-08：多了「服务端上色」（PC 跑 1.7 GB 扩散模型，见 ServerColorizeBackend）。
+        //   它必须和 `color` **并列**而不是替换：端侧适合没网/离线，服务端适合质量优先，
+        //   而且两者落盘目录不同（后端 id 编进了路径），切换不会互相覆盖。
+        //   没配地址时也照样列出来 —— 用户得先看见这一项，才知道要去填地址。
+        val serverOk = runCatching { ServerColorizeBackend.available(a) }.getOrDefault(false)
+        val serverLabel =
+            if (serverOk) "服务端上色（PC 算，质量最好，需同一局域网）" else "服务端上色（还没填 PC 地址）"
+        val backendOpts = listOf(
+            OfflineEnhance.DEFAULT_BACKEND, ColorizeBackend.id, ServerColorizeBackend.id,
+        )
+        val backendLabels = arrayOf(
+            "锐化 / 放大（快，不改内容）", colorLabel, serverLabel,
+        )
+        val backendIdx = backendOpts.indexOf(curBackendId).coerceAtLeast(0)
         box.addView(UiKit.rowChevron(a, R.drawable.ic_recent, "预增强方式",
-            listOf(
-                OfflineEnhance.DEFAULT_BACKEND to "锐化 / 放大（快，不改内容）",
-                ColorizeBackend.id to colorLabel,
-            ).first { it.first == curBackendId }.second
+            backendLabels[backendIdx]
         ) {
-            val opts = listOf(OfflineEnhance.DEFAULT_BACKEND, ColorizeBackend.id)
-            val labels = arrayOf("锐化 / 放大（快，不改内容）", colorLabel)
             android.app.AlertDialog.Builder(a)
                 .setTitle("预增强方式")
-                .setSingleChoiceItems(labels, opts.indexOf(curBackendId)) { d, which ->
-                    val picked = opts[which]
+                .setSingleChoiceItems(backendLabels, backendIdx) { d, which ->
+                    val picked = backendOpts[which]
                     if (picked == ColorizeBackend.id && !colorOk) {
                         a.flash("模型没装上，AI 上色不可用")
+                        d.dismiss()
+                        buildSettings(a, box)
+                    } else if (picked == ServerColorizeBackend.id && !serverOk) {
+                        // 选了但没地址 = 每页都会跳过。别让用户带着这个状态退出设置页，
+                        // 直接把他送到地址输入框。
+                        d.dismiss()
+                        serverUrlDialog(a) {
+                            // ★ 只有真填了地址才算选中。`EnhanceBackends.choose` 会在
+                            //   「首选不可用」时兜底成 `cpu`，所以先存后端再存地址的话，
+                            //   设置页会立刻把这一项弹回「锐化/放大」，看起来像没保存成功。
+                            if (ServerColorizeBackend.available(a)) {
+                                Prefs.setEnhanceBackend(a, ServerColorizeBackend.id)
+                                a.flash("已切换到服务端上色")
+                            }
+                            buildSettings(a, box)
+                        }
                     } else {
                         Prefs.setEnhanceBackend(a, picked)
                         // ★ 原来直接拼 `$picked` —— 那是内部 id（"cpu"/"color"），
                         //   用户会看到「已切换：color（下次充电时生效…）」。换成中文名。
-                        val pickedName =
-                            if (picked == ColorizeBackend.id) "AI 上色" else "锐化 / 放大"
+                        val pickedName = when (picked) {
+                            ColorizeBackend.id -> "AI 上色"
+                            ServerColorizeBackend.id -> "服务端上色"
+                            else -> "锐化 / 放大"
+                        }
                         a.flash("已切换：$pickedName（下次充电时生效，已有结果不受影响）")
+                        d.dismiss()
+                        buildSettings(a, box)
                     }
-                    d.dismiss()
-                    buildSettings(a, box)
                 }
                 .setNegativeButton(android.R.string.cancel, null)
                 .show()
         })
+        // 服务端地址：只在选了 server 后端时出现。常驻一个用不上的输入项只会让设置页变长。
+        if (curBackendId == ServerColorizeBackend.id) {
+            val srv = Prefs.serverColorizeUrl(a)
+            box.addView(UiKit.rowValue(a, R.drawable.ic_open_in_browser, "PC 地址",
+                srv.ifBlank { "未设置（点此填写）" }
+            ) {
+                serverUrlDialog(a) { buildSettings(a, box) }
+            })
+            // ★ 2026-11-09：质量档。四档不是"猜的档位"，是 4 本书的真值实测
+            //   （ΔE76 + 秒/页），所以把数字直接写在选项里——用户有权在选之前知道
+            //   "最高"要花 20 秒/页换 1.3 个 ΔE 到底值不值。
+            //   两个参数（res / ensemble）由后端拼进 `/colorize`，见 ServerColorizeBackend.Quality。
+            val q = ServerColorizeBackend.Quality.ofPrefs(a)
+            box.addView(UiKit.rowValue(a, R.drawable.ic_chart, "上色质量",
+                "${q.label} · ${q.cost}"
+            ) {
+                val qs = ServerColorizeBackend.Quality.values()
+                val labels = Array(qs.size) { "${qs[it].label} —— ${qs[it].cost}" }
+                val cur = qs.indexOfFirst { it == q }.coerceAtLeast(0)
+                android.app.AlertDialog.Builder(a)
+                    .setTitle("上色质量（PC 算，越高质量越慢）")
+                    .setSingleChoiceItems(labels, cur) { d, which ->
+                        Prefs.setServerColorizeQuality(a, which)
+                        d.dismiss()
+                        buildSettings(a, box)
+                        a.flash("上色质量：${qs[which].label}")
+                    }
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .show()
+            })
+        }
         // ★ 2026-10-31：占用是**三层目录遍历**（每本书一个目录、每档一个子目录、
         //   每页一个文件），4000 页就是 4000 次 `length()`。原来同步算在 buildSettings 里，
         //   而设置页每次切页都会重建 —— 上色跑得多的机器上，切一次设置页就顿一下。

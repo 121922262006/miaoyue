@@ -359,6 +359,27 @@ object PaletteStore {
     }
 
     /**
+     * 从一本书里找**第一张彩页本身**（不是统计量）。
+     *
+     * 为什么需要它：端侧模型只需要"基准色"（[refStatsFromPages] 给的 `rgb`/`chroma`），
+     * 但服务端上色要把**参考页原图**发给 PC —— 那边用 `precompute_context` 把彩页
+     * 编码进扩散条件（准则一），统计量喂不进去。
+     *
+     * 判据复用 [refStatsFrom]（与基准色完全同一套），所以"哪一页算彩页"在两条路径上
+     * 不会有第二种答案 —— 否则会出现"基准色取自第 3 页、参考图取自第 5 页"的错位。
+     *
+     * @param load 取第 i 页；**返回的位图所有权归 [load] 自己，这里只读不回收**
+     *        （通常是 `PageLoader.preview`，位图归 previewCache 所有）
+     */
+    fun refPageFromPages(count: Int, skip: Int = 0, load: (Int) -> Bitmap?): Bitmap? {
+        for (i in skip until skip + count) {
+            val b = runCatching { load(i) }.getOrNull() ?: continue
+            if (runCatching { refStatsFrom(b) }.getOrNull() != null) return b
+        }
+        return null
+    }
+
+    /**
      * 决定"这一页能不能拿到彩页基准色"，并维护三态。
      *
      * | 现状 | 行为 |

@@ -460,6 +460,36 @@ object Prefs {
         sp(c).edit().putString(K_ENHANCE_BACKEND, id.orEmpty()).apply()
 
     /**
+     * 「服务端上色」的 PC 地址，例如 `http://192.168.1.8:8765`（见 [ServerColorizeBackend]）。
+     *
+     * 为什么是地址而不是开关：同一个后端可能部署在多台机器/多个端口上（家里 PC、公司 PC、
+     * 临时换了端口），写死一个默认值只会在换机时表现为"功能坏了"。空串 = 没配置 = 后端不可用，
+     * 这比"配置了但连不上"要好判断得多。
+     *
+     * 地址必须是**局域网内网 IP 或域名**：`CleartextPolicy` 已放行私网明文 HTTP，
+     * 公网明文会被系统拦掉（这是对的，别为它开后门）。
+     */
+    fun serverColorizeUrl(c: Context): String =
+        sp(c).getString(K_SERVER_COLORIZE_URL, "").orEmpty().trim()
+
+    fun setServerColorizeUrl(c: Context, url: String?) =
+        sp(c).edit().putString(K_SERVER_COLORIZE_URL, url.orEmpty().trim()).apply()
+
+    /**
+     * 服务端上色的质量档（[ServerColorizeBackend.Quality] 的 ordinal）。
+     *
+     * 默认 **2 = 「高（推荐）」= 576 单 seed**：真值实测 ΔE 14.8，比旧生产（512，16.2）
+     * 好 9%、只慢 14%，且 8 GB 显存不溢出（640 会掉进共享内存，68 秒/页）。
+     *
+     * 存的是裸 Int，取用**必须**走 `Quality.of`（越界钳制）——这里是底层，不引用后端类型，
+     * 所以默认值写死数字，两边一致性由 `ServerColorizeBackendTest.qualityDefaultsStayInSync` 钉住。
+     */
+    fun serverColorizeQuality(c: Context): Int = sp(c).getInt(K_SERVER_QUALITY, 2)
+
+    fun setServerColorizeQuality(c: Context, q: Int) =
+        sp(c).edit().putInt(K_SERVER_QUALITY, q).apply()
+
+    /**
      * 彩云小译 API Token（生肉翻译的在线译文来源，见 [PageTranslator]）。
      *
      * 默认 = 彩云官方公开的**测试 Token**，不保证长期可用；用户可在设置里换成自己在
@@ -813,6 +843,11 @@ object Prefs {
     private const val K_SUPER_RES = "reader_super_res"
     /** 离线预增强后端 id（空 = 未选过，走默认 `cpu`）。 */
     private const val K_ENHANCE_BACKEND = "enhance_backend"
+
+    /** 服务端上色的 PC 地址（空串 = 未配置，见 [serverColorizeUrl]）。 */
+    private const val K_SERVER_COLORIZE_URL = "server_colorize_url"
+    /** 服务端上色的质量档 ordinal（见 [serverColorizeQuality]；默认 2 = 576 单 seed）。 */
+    private const val K_SERVER_QUALITY = "server_colorize_quality"
     /** 彩云小译 API Token（生肉翻译在线译文；空 = 用默认测试 Token）。 */
     private const val K_CAIYUN_TOKEN = "caiyun_token"
     /** 本地翻译模型 id（LlmModelManager.bundledModels 的 id；空 = 不用本地 LLM，走在线）。 */
