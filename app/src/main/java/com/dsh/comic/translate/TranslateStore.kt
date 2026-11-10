@@ -78,6 +78,23 @@ object TranslateStore {
         }.getOrDefault(emptyMap())
     }
 
+/**
+     * 两个气泡是否是「同一个位置」（合并去重用）。
+     *
+     * 判据用**矩形重叠**而不是文本相等：OCR 同一位置两次识别的文字常有一两个字的
+     * 差异（`かんけい` vs `かんけい`），按文本比会被当成新气泡重复叠加，
+     * 页面上就会出现两个重叠的译文框。
+     */
+    private fun sameSpot(a: Bubble, b: Bubble): Boolean {
+        val ra = a.rect; val rb = b.rect
+        val iw = minOf(ra.right, rb.right) - maxOf(ra.left, rb.left)
+        val ih = minOf(ra.bottom, rb.bottom) - maxOf(ra.top, rb.top)
+        if (iw <= 0 || ih <= 0) return false
+        val inter = iw.toLong() * ih
+        val small = minOf(ra.width().toLong() * ra.height(), rb.width().toLong() * rb.height())
+        if (small <= 0L) return false
+        return inter * 2 >= small      // 小框有一半以上被盖住即视为同一处
+    }
     /**
      * 写入一页结果（**原子写**：临时文件 + rename，避免断电/被杀导致 manifest 半截）。
      *
@@ -112,13 +129,29 @@ object TranslateStore {
             }
 
             val all = load(ctx, bookKey).toMutableMap()
-            all[index] = PageTranslation(
-                index = index,
-                bubbles = bubbles,
-                zh = zh,
-                rendered = renderedName ?: all[index]?.rendered,
-                updatedAt = System.currentTimeMillis(),
-            )
+            // ★ 2026-11-10【整本翻译「越跑越生肉」根因】：原先是**整页覆盖写**。
+            //
+            //   现象：手动翻过第 12 页（5 处译文）后跑「翻译整本」，同一页只剩 1 处译文，
+            //   而且越跑越差。原因是 OCR 每次识别的气泡集合并不完全一致（同一页这次
+            //   5 块、下次 2 块），覆盖写会把上一次已翻好的气泡直接抹掉。
+            //
+            //   改成**合并**：旧记录的气泡与译文保留，新结果只做补充（同一位置去重）。
+            //   重复跑只会让覆盖变多，不可能变少。
+            val prev = all[index]
+            all[index] = if (prev == null) {
+                PageTranslation(index, bubbles, zh, renderedName, System.currentTimeMillis())
+            } else {
+                val zhMerged = LinkedHashMap<String, String>(prev.zh).apply { putAll(zh) }
+                val bubbleMerged = ArrayList<Bubble>(prev.bubbles)
+                var added = 0
+                for (b in bubbles) {
+                    if (bubbleMerged.none { sameSpot(it, b) }) { bubbleMerged.add(b); added++ }
+                }
+                // 渲染图只在「本次没有新增气泡」时才算最新；否则置空，让上层按
+                // bubbles+zh 重画 —— 否则旧译文因为不在新渲染图里而看不见。
+                val keepRendered = if (added == 0) (renderedName ?: prev.rendered) else null
+                PageTranslation(index, bubbleMerged, zhMerged, keepRendered, System.currentTimeMillis())
+            }
             writeManifest(ctx, bookKey, all)
         }
     }
