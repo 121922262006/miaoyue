@@ -599,7 +599,30 @@ object Pages {
                 orientation = LinearLayout.VERTICAL
                 setPadding(dp(a, 20), dp(a, 8), dp(a, 20), 0)
             }
+            // ★ 2026-11-10：预设按钮。
+            //
+            //   场景是「出门没有电脑、只有手机」—— 端点必须不依赖家里那台机器，
+            //   也就是云 API。地址和模型名手敲很容易错（少个 /v1、模型名带空格），
+            //   给两个常用预设一键填好，只留 Key 让用户自己粘。
+            val presets = LinearLayout(a).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(0, dp(a, 8), 0, 0)
+            }
+            listOf(
+                Triple("DeepSeek 官方", "https://api.deepseek.com/v1/chat/completions", "deepseek-chat"),
+                Triple("硅基流动", "https://api.siliconflow.cn/v1/chat/completions", "Qwen/Qwen2.5-7B-Instruct"),
+            ).forEach { (label, url, model) ->
+                presets.addView(android.widget.Button(a, null, android.R.attr.buttonStyleSmall).apply {
+                    text = label
+                    textSize = 12f
+                    setOnClickListener {
+                        etUrl.setText(url)
+                        etModel.setText(model)
+                    }
+                })
+            }
             box3.addView(on)
+            box3.addView(presets)
             box3.addView(etUrl)
             box3.addView(etKey)
             box3.addView(etModel)
