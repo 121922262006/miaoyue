@@ -293,6 +293,26 @@ class TranslateRunner(
             } else {
                 // 跨页上下文：把上一页末两句「原文→译文」带进本页 prompt（开关在 translateBubbles 里判）
                 val res = PageTranslator.translateBubbles(ctx, bmp, glossaryBookKey, history)
+                // ★ 2026-11-10（整本翻译「跑完仍是生肉」排查）：每页落一行诊断。
+                //
+                //   现象：整本跑完 133/160、云端确实被调用了 138 次，但把书翻回去看
+                //   大部分页仍是纯日文；而同一页用「翻译本页」立刻就好。
+                //   已有线索：整本跑的时候 OCR 记录能达到 68~101 页/分钟（真实 OCR 一页
+                //   要 200~350ms，这个量级不可能），且大量页气泡数只有 0~2（正常页 5~10）。
+                //   所以要看**每页进来的位图到底是什么**：尺寸对不对、识别出几块。
+                runCatching {
+                    val dir = ctx.getExternalFilesDir(null) ?: ctx.filesDir
+                    if (!dir.exists()) dir.mkdirs()
+                    val line = org.json.JSONObject().apply {
+                        put("ts", System.currentTimeMillis())
+                        put("index", index)
+                        put("w", bmp.width); put("h", bmp.height)
+                        put("bubbles", res?.first?.size ?: -1)
+                        put("zh", res?.second?.size ?: -1)
+                        put("err", if (res == null) (MangaOcr.lastError() ?: "?") else "")
+                    }.toString()
+                    File(dir, "translate_dump.jsonl").appendText(line + "\n")
+                }
                 when {
                     res == null ->
                         progress.onPageFailed(MangaOcr.lastError() ?: "OCR 失败")

@@ -56,6 +56,30 @@ class CleartextPolicyTest {
         }
     }
 
+    /**
+     * ★ 2026-11-10：100.64.0.0/10（RFC 6598 CGNAT）必须算内网。
+     *
+     * Tailscale 默认给设备分 100.x 地址，用户在外面用它连家里的自建服务
+     * （云端 LLM / 上色 / WebDAV）。若这里判成公网，设置页会弹
+     * 「公网 http 会被系统拒绝」的假警告 —— 而系统其实允许（base-config 放行明文），
+     * 用户就被自己的 App 劝退了。
+     */
+    @Test
+    fun cgnatRangeIsTreatedAsLan() {
+        for (u in listOf(
+            "http://100.64.0.1:11434/v1/chat/completions",   // /10 起点
+            "http://100.101.102.103:11434/v1/chat/completions", // 典型 Tailscale
+            "http://100.127.255.254:11434/",                 // /10 终点
+        )) {
+            assertEquals("CGNAT 应算内网：$u", CleartextPolicy.Plain.Ok, CleartextPolicy.classify(u))
+        }
+        // 边界外：100.63.x 和 100.128.x 都不是 CGNAT，仍按公网处理
+        assertTrue(CleartextPolicy.classify("http://100.63.0.1/") is CleartextPolicy.Plain.Blocked)
+        assertTrue(CleartextPolicy.classify("http://100.128.0.1/") is CleartextPolicy.Plain.Blocked)
+        // 公网 https 照常放行
+        assertEquals(CleartextPolicy.Plain.Ok, CleartextPolicy.classify("https://100.128.0.1/"))
+    }
+
     @Test
     fun nonHttpSchemeIsUnknown() {
         assertEquals(CleartextPolicy.Plain.Unknown, CleartextPolicy.classify("content://media/1"))

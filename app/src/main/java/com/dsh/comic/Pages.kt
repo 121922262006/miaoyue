@@ -601,7 +601,7 @@ object Pages {
                     "⚠ 开启后「日文原文会发送到该服务」，请只填你自己信任的端点。\n\n" +
                     "典型用法：Ollama 跑 Sakura → http://192.168.x.x:11434/v1/chat/completions（模型名填 ollama list 里的名字）。\n" +
                     "详见仓库 docs/云端翻译自建指南.md。" +
-                    "内网 http 明文已在白名单内；公网 http 会被系统拒绝，请用 https。"
+                    "想在外面（移动数据）也能用：电脑和手机都装 Tailscale，把地址换成电脑的 100.x 地址即可。"
                 textSize = 11f
                 setPadding(0, dp(a, 8), 0, 0)
                 setTextColor(androidx.core.content.ContextCompat.getColor(a, R.color.text_value))
