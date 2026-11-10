@@ -118,6 +118,15 @@ class LibraryActivity : AppCompatActivity() {
     private lateinit var continueRow: View
 
     private val all = ArrayList<Comic>()
+
+    /**
+     * 当前书架上的书（扫描结果 + 离线副本合并后的全量）。
+     *
+     * ★ 2026-11-10：批量翻译队列的选书列表要它。
+     *   之前选书用的是 `ComicCache.comics()` —— 那只有「已缓存到本地」的书，
+     *   而书架上的书大多是直接读外部存储的，于是列表全空、一本都加不进去。
+     */
+    fun shelfComics(): List<Comic> = all.toList()
     /** 上一次扫描到的原始条目（不含缓存副本），用于缓存后重新合并 */
     private var scannedComics: List<Comic> = emptyList()
     private var shelfTab = FILTER_ALL

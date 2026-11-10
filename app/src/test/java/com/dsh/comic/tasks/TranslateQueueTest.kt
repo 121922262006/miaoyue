@@ -42,6 +42,30 @@ class TranslateQueueTest {
         TranslateQueue.clearAll(ctx)
     }
 
+    @Test
+    fun `书的 uri 类型 大小 能存能读（执行器要靠它重建 Comic）`() {
+        // 书架上的书大多是 SAF 书，不在 ComicCache 里；执行器只能靠这三项重建，
+        // 丢了就会「书架有书但队列一本都跑不了」。
+        TranslateQueue.enqueue(
+            ctx,
+            listOf(
+                TranslateQueue.Item(
+                    bookKey = "primary:Comics/foo",
+                    title = "foo",
+                    total = 120,
+                    uri = "content://com.android.externalstorage.documents/tree/primary%3AComics/document/primary%3AComics%2Ffoo",
+                    kind = "ZIP",
+                    sizeBytes = 123456789L,
+                )
+            ),
+        )
+        val it = TranslateQueue.load(ctx).single()
+        assertEquals("primary:Comics/foo", it.bookKey)
+        assertTrue(it.uri.startsWith("content://"))
+        assertEquals("ZIP", it.kind)
+        assertEquals(123456789L, it.sizeBytes)
+    }
+
     private fun item(key: String, total: Int = 100) =
         TranslateQueue.Item(bookKey = key, title = "书 $key", total = total)
 

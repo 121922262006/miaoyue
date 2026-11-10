@@ -2,6 +2,7 @@ package com.dsh.comic.tasks
 
 import android.content.Context
 import com.dsh.comic.AppScope
+import com.dsh.comic.Comic
 import com.dsh.comic.ComicCache
 import com.dsh.comic.ComicSession
 import com.dsh.comic.PageLoader
@@ -111,7 +112,20 @@ object TranslateQueueRunner {
 
     /** 跑一本，返回已完成页数。 */
     private suspend fun runOne(ctx: Context, item: TranslateQueue.Item): Int {
+        // 先在缓存里找，找不到就**用入队时存的原始信息重建** ——
+        // 书架上大多是直接读外部存储（SAF）的书，它们不在 ComicCache 里；
+        // 只查缓存会导致「书架有书但队列一本都跑不了」。
         val comic = ComicCache.comics(ctx).firstOrNull { it.key == item.bookKey }
+            ?: runCatching {
+                Comic(
+                    uri = android.net.Uri.parse(item.uri),
+                    title = item.title,
+                    kind = Comic.Kind.valueOf(item.kind),
+                    pageCount = item.total,
+                    sizeBytes = item.sizeBytes,
+                    cached = false,
+                )
+            }.getOrNull()
             ?: error("书上找不到这本书（可能已删除）")
         val session = ComicSession.open(ctx, comic)
         return session.use { s ->

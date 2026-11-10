@@ -41,6 +41,16 @@ object TranslateQueue {
         val status: String = WAITING,
         /** 失败原因（给用户看的一句话） */
         val message: String? = null,
+        /**
+         * 书的原始 uri / 类型 / 大小。
+         *
+         * ★ 为什么必须存：书架上大部分书是**直接读外部存储（SAF）**的，
+         *   `ComicCache.comics()` 只返回「已缓存到本地」的那些 —— 只按 key 去缓存里找，
+         *   会得到「书架有书但一本都加不进来」。存下这三样就能把 Comic 完整重建出来。
+         */
+        val uri: String = "",
+        val kind: String = "ZIP",
+        val sizeBytes: Long = 0L,
     ) {
         val isTerminal: Boolean get() = status == DONE || status == FAILED
     }
@@ -68,6 +78,9 @@ object TranslateQueue {
                     done = o.optInt("done"),
                     status = o.optString("status", WAITING),
                     message = o.optString("message").takeIf { it.isNotEmpty() },
+                    uri = o.optString("uri"),
+                    kind = o.optString("kind", "ZIP"),
+                    sizeBytes = o.optLong("sizeBytes"),
                 )
             }
         }
@@ -84,6 +97,9 @@ object TranslateQueue {
                 put("done", it.done)
                 put("status", it.status)
                 put("message", it.message.orEmpty())
+                put("uri", it.uri)
+                put("kind", it.kind)
+                put("sizeBytes", it.sizeBytes)
             })
         }
         sp(ctx).edit().putString(KEY_ITEMS, arr.toString()).apply()

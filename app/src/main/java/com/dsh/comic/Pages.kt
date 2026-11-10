@@ -388,7 +388,12 @@ object Pages {
                     else lines.joinToString("\n\n")
                 )
                 .setPositiveButton("添加书籍") { _, _ ->
-                    val comics = runCatching { com.dsh.comic.ComicCache.comics(a) }.getOrDefault(emptyList())
+                    // 用**书架当前列表**，不是 ComicCache —— 后者只有已缓存的书，
+// 而书架上大多是直接读外部存储的（这就是「有书却加不进来」的原因）
+                    val comics = runCatching {
+                        (a as? com.dsh.comic.LibraryActivity)?.shelfComics()
+                            ?: com.dsh.comic.ComicCache.comics(a)
+                    }.getOrDefault(emptyList())
                     if (comics.isEmpty()) {
                         Feedback.warn(a, "书架是空的", 25)
                     } else {
@@ -404,7 +409,14 @@ object Pages {
                             .setPositiveButton("加入队列") { _, _ ->
                                 val add = comics.filterIndexed { idx, _ -> checked[idx] }.map {
                                     com.dsh.comic.tasks.TranslateQueue.Item(
-                                        bookKey = it.key, title = it.title, total = it.pageCount,
+                                        bookKey = it.key,
+                                        title = it.title,
+                                        total = it.pageCount,
+                                        // 存下原始信息：书架上大多是 SAF 书（不在 ComicCache 里），
+                                        // 只按 key 去缓存找会一本都找不到，执行器要靠这几项重建 Comic
+                                        uri = it.uri.toString(),
+                                        kind = it.kind.name,
+                                        sizeBytes = it.sizeBytes,
                                     )
                                 }
                                 com.dsh.comic.tasks.TranslateQueue.enqueue(a, add)
