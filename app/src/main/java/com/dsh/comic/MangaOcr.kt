@@ -122,8 +122,17 @@ object MangaOcr {
                 }
 
                 val out = ArrayList<Bubble>(text.textBlocks.size)
+                // ★ 2026-11-10（OCR 覆盖率排查）：把**被丢弃的块**也记下来。
+                //
+                //   起因：真机上出现过「rawBlocks=5 但气泡数=0」的页 —— ML Kit 明明认出了
+                //   5 个块，却一个都没进译文，而这页看起来是有对白的。旧 dump 只写活下来的
+                //   气泡，被丢弃的块（以及为什么丢）完全不可见，于是只能猜是"OCR 不行"还是
+                //   "过滤太狠"。埋点补上这一半，才能用数据回答。
+                val rejected = ArrayList<org.json.JSONObject>()
                 for (block in text.textBlocks) {
-                    val rect: Rect = block.boundingBox ?: continue
+                    val box = block.boundingBox
+                    if (box == null) { rejected.add(reject("noBox", block.text, null)); continue }
+                    val rect: Rect = box
                     val vertical = isVertical(block)
                     // 竖排必须按「右→左」重排再拼文本。ML Kit 给的 lines 顺序是按横排
                     // 习惯（左→右）排的，直接取 block.text 会把最后一列读到最前面：
@@ -149,10 +158,10 @@ object MangaOcr {
                     //   装饰符（ML Kit 把收笔笔画认成尖括号），会一路进译文变成「勃起吧>」。
                     //   只删不改字 —— 小假名误认（やつと→やっと）不在这里修，理由见 OcrText。
                     val all = OcrText.clean(raw)
-                    if (all.isEmpty() || !OcrText.hasContent(all)) continue
+                    if (all.isEmpty() || !OcrText.hasContent(all)) { rejected.add(reject("empty", raw, rect)); continue }
                     // 关键：只认含假名的文本。纯汉字块多半是中文（双语页的译文层），
                     // 送去日→中翻译只会得到音译式乱码。
-                    if (!isJapanese(all)) continue
+                    if (!isJapanese(all)) { rejected.add(reject("notJapanese", all, rect)); continue }
                     // ★ 2026-11-10 试过并已回退：局部放大二次识别（裁块 ×2 再认一遍）。
                     //   5 页实测改动 25 处 / 18 个气泡，其中改好 5、改坏 11 —— 净负。
                     //   典型坏法：`俺が → が俺`、`ねえだろ! → えなろねだ`（字符顺序倒置）、
@@ -168,7 +177,7 @@ object MangaOcr {
                 //   原来只写 ocr_last.txt 的元数据（耗时 + block 数），拿不到"到底认成了什么"，
                 //   于是"OCR 是瓶颈"一直只能靠猜。写到 getExternalFilesDir（app 专属目录，
                 //   其他应用读不到，adb 可 pull），2MB 上限自动重建，避免长期占用。
-                dumpOcr(ctx, page, bmp, ocrMs, text.textBlocks.size, merged)
+                dumpOcr(ctx, page, bmp, ocrMs, text.textBlocks.size, merged, rejected)
                 merged
             } finally {
                 // 缩放副本是一次性的（ARGB_8888 下约 24MB），不回收的话每次翻译
@@ -203,6 +212,23 @@ object MangaOcr {
      * 写 `getExternalFilesDir`（app 专属，其他应用不可读，adb 可 pull）；
      * 无外部存储时退回 `filesDir`。2MB 上限，超了自动重建。
      */
+/**
+     * 被丢弃的 OCR 块（诊断用，进 `ocr_dump.jsonl` 的 `rejected`）。
+     *
+     * 为什么不只记条数：要判断「是 OCR 认不出，还是过滤太狠」，必须看到
+     * **原文长什么样**。比如一整页 `notJapanese` 且文本是纯汉字，说明 ML Kit 把
+     * 竖排误判成了中文层；而 `empty` 居多则是清洗规则把内容吃掉了。
+     */
+    private fun reject(reason: String, text: String, rect: Rect?): org.json.JSONObject =
+        org.json.JSONObject().apply {
+            put("reason", reason)
+            put("text", text.take(120))
+            if (rect != null) {
+                put("rect", JSONArray().apply {
+                    put(rect.left); put(rect.top); put(rect.right); put(rect.bottom)
+                })
+            }
+        }
     private fun dumpOcr(
         ctx: Context,
         page: Bitmap,
@@ -210,6 +236,7 @@ object MangaOcr {
         ocrMs: Long,
         rawBlocks: Int,
         bubbles: List<Bubble>,
+        rejected: List<org.json.JSONObject> = emptyList(),
     ) {
         runCatching {
             val dir = ctx.getExternalFilesDir(null) ?: ctx.filesDir
@@ -237,6 +264,7 @@ object MangaOcr {
                 put("ocrMs", ocrMs)
                 put("rawBlocks", rawBlocks)
                 put("bubbles", arr)
+                put("rejected", JSONArray().apply { for (r in rejected) put(r) })
             }
             f.appendText(o.toString() + "\n")
             // logcat 兜底：外部存储不可用（部分机型/权限策略）时至少还能 adb logcat 抓到。
