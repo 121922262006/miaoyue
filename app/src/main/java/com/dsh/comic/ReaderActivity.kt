@@ -322,6 +322,11 @@ class ReaderActivity : AppCompatActivity() {
             { pageWindow },
             { ch -> chapterLoaders[ch] },
             { ch -> chList.getOrNull(ch)?.title ?: "" },
+            // ★ 2026-11-10：这一页有没有已烧录译文的成品图。
+            //   跑批把图存好了却没人读，是「整本翻译完还是生肉」的真正根因。
+            //   槽位 → (章 key, 章内页号) 的换算必须与 savePage 时一致：
+            //   跑批写的是**章级 key + 章内下标**，不是全书页号。
+            { slot -> translatedFileAt(slot) },
         )
         pager.adapter = adapter
         vscroll.layoutManager = if (dualPage) GridLayoutManager(this, 2) else LinearLayoutManager(this)
@@ -609,6 +614,33 @@ class ReaderActivity : AppCompatActivity() {
         return if (s >= 0) s else page
     }
 
+    /**
+     * ★ 2026-11-10：槽位 → 该页**已烧录译文**的成品图（没有则 null）。
+     *
+     * 这是「整本翻译完还是生肉」的修复点：跑批把渲染好的中文图存进 TranslateStore，
+     * 但显示路径从来不读它，翻回来只显示原图。现在取原图前先问一次。
+     *
+     * 换算必须与写入侧一致（TranslateRunner → savePage）：**章级 key + 章内下标**。
+     * 跨章模式下槽位含分隔条，所以要经 ChapterWindow.locate 反解；
+     * 单章模式槽位就是页号。
+     */
+    private fun translatedFileAt(slot: Int): java.io.File? {
+        if (slot < 0) return null
+        val w = pageWindow
+        val key: String
+        val idx: Int
+        if (w != null) {
+            val loc = w.locate(slot) ?: return null
+            if (loc.pageIndex == ChapterWindow.HEADER) return null   // 分隔条不是页
+            key = w.keyOf(loc.chIndex) ?: return null
+            idx = loc.pageIndex
+        } else {
+            key = chapterKeyOf() ?: return null
+            idx = slot
+        }
+        val f = TranslateStore.renderedFile(this, key, idx)
+        return if (f.isFile) f else null
+    }
     /** 槽位 → 章内页号；落在分隔条上时返回该章第 0 页（用户看到的就是这章开头）。 */
     private fun pageOfSlot(slot: Int): Int {
         val w = pageWindow ?: return slot

@@ -97,6 +97,18 @@ class PageAdapter(
     private val loaderFor: (Int) -> PageLoader? = { null },
     /** 章标题（分隔条上显示）；只在跨章模式用。 */
     private val chapterTitle: (Int) -> String = { "" },
+    /**
+     * ★ 2026-11-10：**已烧录译文的页**解析器 —— 「整本翻译完还是生肉」的真正修复点。
+     *
+     * 背景：跑批（[com.dsh.comic.tasks.TranslateRunner]）会把渲染好中文的图存进
+     * [com.dsh.comic.translate.TranslateStore]，但**显示路径从来不读它**：
+     * 全项目只有长按菜单和术语表读过 `TranslateStore.load`，取图只认原图。
+     * 于是「整本翻译跑完 155 页成功」但页面上一个字都看不到，翻回来还是日文。
+     *
+     * 语义：入参是**槽位**（跨章模式含分隔条），返回该页已烧录译文的文件，
+     * 返回 null 表示这一页没有译文、照常显示原图。宿主负责换算章 key + 章内页号。
+     */
+    private val translatedPageFile: (slot: Int) -> java.io.File? = { null },
 ) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
 
     var pageCount: Int = 0
@@ -391,7 +403,12 @@ class PageAdapter(
         // 可见页就闪一帧黑（滚动时看起来一闪一闪）。同步 set bitmap 只是
         // LruCache 查找 + 重拟合，主线程安全。预览/全清的异步路径对缓存未命中照旧。
         // C1 离线预增强用户不走这条：落盘结果可能比缓存里的全清更好，交给下面的完整路径。
-        if (srLevel == SuperRes.LEVEL_OFF) {
+        //
+        // ★ 2026-11-10：**有译文的页也不走这条**。快路径直接上原图，
+        //   会把已经翻好的页显示成生肉 —— 这正是「整本翻译完还是生肉」在
+        //   连读/回看时最容易被撞到的情形。有译文就让下面的异步路径去读译文图。
+        val hasTranslation = runCatching { translatedPageFile(position) != null }.getOrDefault(false)
+        if (srLevel == SuperRes.LEVEL_OFF && !hasTranslation) {
             val cached = l.getIfCached(shown)
             if (cached != null) {
                 holder.decodeJob?.cancel()
@@ -421,6 +438,29 @@ class PageAdapter(
         holder.decodeJob?.cancel()
         val token = holder.loadToken.next()
         val job = activity.lifecycleScope.launch {
+            // ★ 2026-11-10：**已翻译页优先**。
+            //
+            //   跑批把渲染好中文的图存进了 TranslateStore，但显示路径原来只认原图，
+            //   所以「整本翻译完还是生肉」。这里在取原图之前先问宿主要一次译文图，
+            //   有就直接上屏（它已经是烧录了中文的成品图，不需要再叠任何东西）。
+            //
+            //   放在离线增强之前：译文页是用户最想看到的最终形态，
+            //   再叠一层超分/增强没有意义（而且增强结果会盖掉中文）。
+            val trFile = runCatching { translatedPageFile(position) }.getOrNull()
+            if (trFile != null) {
+                val tb = withContext(DECODE_DISPATCHER) {
+                    runCatching { l.decodeStored(shown, trFile) }.getOrNull()
+                }
+                if (iv.tag == position && holder.loadToken.isCurrent(token) && tb != null) {
+                    holder.error.visibility = View.GONE
+                    iv.contentKey = null        // 译文页不参与在线超分缓存
+                    iv.enhanceSuppressed = true // 别再增强一次（会把中文盖掉）
+                    iv.bitmap = tb
+                    applyItemHeight(holder, l, shown)
+                    return@launch
+                }
+                // 译文图坏了（写一半/被清理）→ 落到原图路径，不能卡住这一页
+            }
             // C1：这一页若已有**离线预增强**的落盘结果，直接读它 ——
             // 比实时解码+实时超分更清晰（已按阅读增益增强），也省掉一次算力。
             val lvl = srLevel
