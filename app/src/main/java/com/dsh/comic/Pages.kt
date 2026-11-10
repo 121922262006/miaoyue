@@ -667,23 +667,24 @@ object Pages {
                 maxLines = 1
                 inputType = android.text.InputType.TYPE_CLASS_TEXT
             }
+            // ★ 2026-11-10：**新增配置时字段一律留空**。
+            //   原来三个字段都预填「当前生效配置」的值，用户输入会**追加**在后面，
+            //   拼出 `https://api.deepseek.com/https://xxx…` 这种垃圾配置，保存后才发现
+            //   （真机踩到，还连累 model 变成 `sakura-7bdeepseek-chat`）。
+            //   列表里只有「新增」没有「编辑」，所以从空开始才是正确语义。
             val etUrl = EditText(a).apply {
                 hint = "https://…/v1/chat/completions"
-                setText(Prefs.cloudLlmUrl(a)); maxLines = 1
+                maxLines = 1
                 inputType = android.text.InputType.TYPE_TEXT_VARIATION_URI
             }
             val etKey = EditText(a).apply {
                 hint = "API Key（自建端点可留空）"
-                setText(Prefs.cloudLlmKey(a)); maxLines = 1
+                maxLines = 1
                 inputType = android.text.InputType.TYPE_CLASS_TEXT or
                     android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
             }
             val etModel = EditText(a).apply {
-                hint = "模型名（默认 ${Prefs.DEFAULT_CLOUD_LLM_MODEL}）"
-                setText(
-                    if (Prefs.cloudLlmModel(a) == Prefs.DEFAULT_CLOUD_LLM_MODEL) ""
-                    else Prefs.cloudLlmModel(a)
-                )
+                hint = "模型名（如 sakura-7b / deepseek-chat）"
                 maxLines = 1
                 inputType = android.text.InputType.TYPE_CLASS_TEXT
             }
