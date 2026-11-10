@@ -59,6 +59,15 @@ object MangaOcr {
     @Volatile
     private var recognizer: TextRecognizer? = null
 
+    /**
+     * 单页 OCR 的硬上限（秒）。
+     *
+     * 取值理由：正常一页 150~400ms（真机 144 页 dump 的 ocrMs 中位约 220ms），
+     * 给 20 秒是 50 倍余量 —— 只有「task 永远不回来」才会撞上，不会误杀正常的慢页
+     * （低端机 + 大页最慢也就 1 秒级）。
+     */
+    private const val OCR_TIMEOUT_SEC = 20L
+
     @Volatile
     private var lastErr: String? = null
 
@@ -110,7 +119,25 @@ object MangaOcr {
                 //   OCR 和 LLM 各占多少。真机实测一页要 21 秒，而 LLM 只占 3 秒 ——
                 //   说明瓶颈在识别，不在推理。落盘量化，别再靠猜。
                 val tOcr = android.os.SystemClock.elapsedRealtime()
-                val text: Text = Tasks.await(client().process(image))
+                // ★ 2026-11-10【整本翻译卡死真凶】：`Tasks.await(task)` 是**无超时**的
+                //   阻塞等待。ML Kit 的 task 一旦不返回（真机复现：整本跑到第 160 页
+                //   时永久挂住，取消按钮无效、TranslateRunner 的 120 秒预算也不触发），
+                //   线程就永远停在这行 —— 因为这是阻塞调用，协程的 withTimeoutOrNull
+                //   要等到下一个挂起点才有机会检查，而它永远等不到。
+                //
+                //   改用具名超时的重载：超时抛 TimeoutException，按「本页 OCR 失败」
+                //   处理（返回 null），至少能让整本继续往下跑、能取消。
+                //   底层 task 会在后台自然结束，不需要（也无法）强杀。
+                val text: Text = try {
+                    Tasks.await(
+                        client().process(image),
+                        OCR_TIMEOUT_SEC,
+                        java.util.concurrent.TimeUnit.SECONDS,
+                    )
+                } catch (e: java.util.concurrent.TimeoutException) {
+                    lastErr = "OCR 超时（${OCR_TIMEOUT_SEC} 秒）"
+                    return@withContext null
+                }
                 val ocrMs = android.os.SystemClock.elapsedRealtime() - tOcr
                 runCatching {
                     java.io.File(ctx.filesDir, "ocr_last.txt").writeText(
