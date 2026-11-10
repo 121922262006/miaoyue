@@ -519,16 +519,89 @@ object Prefs {
     fun setCloudLlmOn(c: Context, v: Boolean) =
         sp(c).edit().putBoolean(K_CLOUD_LLM_ON, v).apply()
 
+    /**
+     * ★ 2026-11-10：**多套配置 + 一键切换**。
+     *
+     *   原来的设计是「URL / Key / 模型」三个独立字段，换端点（家里 Sakura ↔ 出门 DeepSeek）
+     *   就得把三个字段全改一遍；漏改一个就静默降级到彩云，用户根本不知道是自己填错。
+     *   现在改成一份「配置列表」，每条自带 URL/Key/模型，切换只是换下标。
+     *
+     *   存法：JSON 数组 + activeIndex。旧的三字段保留，作为**首次迁移来源**。
+     */
+    data class CloudProfile(
+        val name: String,
+        val url: String,
+        val key: String,
+        val model: String,
+    )
+
+    fun cloudProfiles(c: Context): List<CloudProfile> {
+        val raw = sp(c).getString(K_CLOUD_PROFILES, "").orEmpty()
+        if (raw.isNotEmpty()) {
+            runCatching {
+                val arr = org.json.JSONArray(raw)
+                val out = ArrayList<CloudProfile>(arr.length())
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    out += CloudProfile(
+                        name = o.optString("name", ""),
+                        url = o.optString("url", ""),
+                        key = o.optString("key", ""),
+                        model = o.optString("model", ""),
+                    )
+                }
+                if (out.isNotEmpty()) return out
+            }
+        }
+        // 迁移：把旧三字段包成一条（只在还没写过列表时发生一次）
+        val legacyUrl = sp(c).getString(K_CLOUD_LLM_URL, "").orEmpty().trim()
+        if (legacyUrl.isEmpty()) return emptyList()
+        return listOf(
+            CloudProfile(
+                name = "默认",
+                url = legacyUrl,
+                key = sp(c).getString(K_CLOUD_LLM_KEY, "").orEmpty().trim(),
+                model = sp(c).getString(K_CLOUD_LLM_MODEL, "").orEmpty().trim(),
+            )
+        )
+    }
+
+    fun setCloudProfiles(c: Context, list: List<CloudProfile>) {
+        val arr = org.json.JSONArray()
+        for (p in list) {
+            arr.put(org.json.JSONObject().apply {
+                put("name", p.name); put("url", p.url)
+                put("key", p.key); put("model", p.model)
+            })
+        }
+        sp(c).edit().putString(K_CLOUD_PROFILES, arr.toString()).apply()
+    }
+
+    /** 当前选中的配置下标；没有配置返回 -1。 */
+    fun cloudProfileIndex(c: Context): Int {
+        val n = cloudProfiles(c).size
+        if (n == 0) return -1
+        return sp(c).getInt(K_CLOUD_PROFILE_INDEX, 0).coerceIn(0, n - 1)
+    }
+
+    fun setCloudProfileIndex(c: Context, i: Int) =
+        sp(c).edit().putInt(K_CLOUD_PROFILE_INDEX, i).apply()
+
+    fun activeCloudProfile(c: Context): CloudProfile? =
+        cloudProfiles(c).getOrNull(cloudProfileIndex(c))
+
     /** OpenAI 兼容端点，如 `https://api.example.com/v1/chat/completions`；空 = 未配置。 */
     fun cloudLlmUrl(c: Context): String =
-        sp(c).getString(K_CLOUD_LLM_URL, "").orEmpty().trim()
+        activeCloudProfile(c)?.url?.trim().orEmpty()
+            .ifEmpty { sp(c).getString(K_CLOUD_LLM_URL, "").orEmpty().trim() }
 
     fun setCloudLlmUrl(c: Context, v: String?) =
         sp(c).edit().putString(K_CLOUD_LLM_URL, v?.trim().orEmpty()).apply()
 
     /** API Key；空 = 请求不带 Authorization 头（自建端点常见）。 */
     fun cloudLlmKey(c: Context): String =
-        sp(c).getString(K_CLOUD_LLM_KEY, "").orEmpty().trim()
+        activeCloudProfile(c)?.key?.trim().orEmpty()
+            .ifEmpty { sp(c).getString(K_CLOUD_LLM_KEY, "").orEmpty().trim() }
 
     fun setCloudLlmKey(c: Context, v: String?) =
         sp(c).edit().putString(K_CLOUD_LLM_KEY, v?.trim().orEmpty()).apply()
@@ -915,6 +988,9 @@ object Prefs {
     private const val K_CLOUD_LLM_URL = "cloud_llm_url"
     /** 云端 OCR 服务地址（空 = 用本机 ML Kit）。 */
     private const val K_CLOUD_OCR_URL = "cloud_ocr_url"
+    /** 多套云端配置（JSON 数组）+ 当前选中下标。 */
+    private const val K_CLOUD_PROFILES = "cloud_profiles"
+    private const val K_CLOUD_PROFILE_INDEX = "cloud_profile_index"
     /** API Key；空 = 不带 Authorization（自建端点常见）。 */
     private const val K_CLOUD_LLM_KEY = "cloud_llm_key"
     /** 模型名；空 = 用 [DEFAULT_CLOUD_LLM_MODEL]。 */

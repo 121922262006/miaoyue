@@ -555,17 +555,21 @@ object Pages {
         // 与彩云/Google 那两级「通用机翻」的本质区别：这一级复用本地 LLM 那一套
         // prompt / 术语表 / 掩码 / 跨页上下文 / 质量闸门（见 HANDOFF-20261110-云端LLM通道.md）。
         // ⚠ 隐私：开了这一级，**日文原文会发到该端点**，所以默认关、且文案必须写明。
-        box.addView(UiKit.rowChevron(a, R.drawable.ic_translate, "云端 LLM 翻译",
-            when {
-                !Prefs.cloudLlmOn(a) -> "未启用（走彩云 / Google）"
-                Prefs.cloudLlmUrl(a).isEmpty() -> "已开启，未填端点"
-                else -> "已开启 · ${Prefs.cloudLlmModel(a)}"
-            }
-        ) {
+        // ★ 2026-11-10：入口改成「配置列表」。
+        //
+        //   原来的痛点（用户原话）：「每次换个模型都要改一次，用 deepseek 也要换一个 key」——
+        //   换端点要重填 URL/Key/模型三项，漏一项就静默降级到彩云。
+        //   现在：点这一行 → 列出所有配置 → 点一下切换；要加新的才进编辑框。
+        val openCloudEditor: () -> Unit = {
             val on = androidx.appcompat.widget.SwitchCompat(a).apply {
                 text = "启用云端 LLM 通道"
                 isChecked = Prefs.cloudLlmOn(a)
                 setPadding(0, dp(a, 4), 0, dp(a, 4))
+            }
+            val etName = EditText(a).apply {
+                hint = "配置名（如 家里 Sakura / DeepSeek）"
+                maxLines = 1
+                inputType = android.text.InputType.TYPE_CLASS_TEXT
             }
             val etUrl = EditText(a).apply {
                 hint = "https://…/v1/chat/completions"
@@ -623,6 +627,7 @@ object Pages {
             }
             box3.addView(on)
             box3.addView(presets)
+            box3.addView(etName)
             box3.addView(etUrl)
             box3.addView(etKey)
             box3.addView(etModel)
@@ -641,21 +646,76 @@ object Pages {
             androidx.appcompat.app.AlertDialog.Builder(a)
                 .setTitle("云端 LLM 翻译")
                 .setView(box3)
-                .setPositiveButton("保存") { _, _ ->
+                .setPositiveButton("保存为配置") { _, _ ->
                     val url = etUrl.text.toString().trim()
-                    // 公网 http 会被 network_security_config 拦掉：提前提示，别等请求失败
                     if (url.isNotEmpty()) {
                         CleartextPolicy.hint(url)?.let { Feedback.warn(a, it, 30) }
                     }
-                    Prefs.setCloudLlmUrl(a, url)
-                    Prefs.setCloudLlmKey(a, etKey.text.toString())
-                    Prefs.setCloudLlmModel(a, etModel.text.toString())
+                    // ★ 存成**一条配置**而不是三个散字段：
+                    //   这样以后切换端点只需点一下，不用重填 URL/Key/模型。
+                    val name = etName.text.toString().trim().ifEmpty { "配置 ${Prefs.cloudProfiles(a).size + 1}" }
+                    val list = Prefs.cloudProfiles(a).toMutableList()
+                    list.add(
+                        Prefs.CloudProfile(
+                            name = name,
+                            url = url,
+                            key = etKey.text.toString().trim(),
+                            model = etModel.text.toString().trim(),
+                        )
+                    )
+                    Prefs.setCloudProfiles(a, list)
+                    Prefs.setCloudProfileIndex(a, list.size - 1)
                     Prefs.setCloudOcrUrl(a, etOcr.text.toString())
                     Prefs.setCloudLlmOn(a, on.isChecked && url.isNotEmpty())
                     buildSettings(a, box)
-                    a.flash(if (Prefs.cloudLlmReady(a)) "云端 LLM 已启用" else "云端 LLM 未启用")
+                    a.flash("已保存配置「$name」")
                 }
                 .setNegativeButton(android.R.string.cancel, null)
+                .show()
+        }
+
+        // 配置列表入口：一行显示当前配置，点开是「切换 / 新增 / 删除」
+        val profiles = Prefs.cloudProfiles(a)
+        val active = Prefs.activeCloudProfile(a)
+        box.addView(UiKit.rowChevron(a, R.drawable.ic_translate, "云端 LLM 翻译",
+            when {
+                !Prefs.cloudLlmOn(a) -> "未启用（走彩云 / Google）"
+                active == null -> "已开启，但还没有配置"
+                else -> "已开启 · ${active.name}（${active.model}）"
+            }
+        ) {
+            val cur = Prefs.cloudProfiles(a)
+            val items = ArrayList<Pair<String, () -> Unit>>()
+            for ((i, p) in cur.withIndex()) {
+                val mark = if (i == Prefs.cloudProfileIndex(a)) "✓ " else "　 "
+                items += (mark + p.name + "  ·  " + p.model) to {
+                    Prefs.setCloudProfileIndex(a, i)
+                    Prefs.setCloudLlmOn(a, true)
+                    buildSettings(a, box)
+                    a.flash("已切换到「${p.name}」")
+                }
+            }
+            items += "＋ 新增配置" to { openCloudEditor() }
+            if (cur.isNotEmpty()) {
+                items += "🗑 删除当前配置" to {
+                    val idx = Prefs.cloudProfileIndex(a)
+                    val name = cur.getOrNull(idx)?.name ?: ""
+                    val left = cur.toMutableList().also { it.removeAt(idx.coerceIn(0, cur.size - 1)) }
+                    Prefs.setCloudProfiles(a, left)
+                    Prefs.setCloudProfileIndex(a, 0)
+                    buildSettings(a, box)
+                    a.flash("已删除「$name」")
+                }
+            }
+            if (cur.isEmpty()) {
+                // 一条都没有：直接进编辑框，少一次点击
+                openCloudEditor()
+                return@rowChevron
+            }
+            androidx.appcompat.app.AlertDialog.Builder(a)
+                .setTitle("云端 LLM 配置")
+                .setItems(items.map { it.first }.toTypedArray()) { _, which -> items[which].second() }
+                .setNegativeButton("取消", null)
                 .show()
         })
         // 本地翻译模型（llama.cpp JNI，完全离线）：下载/启用/删除 GGUF。
