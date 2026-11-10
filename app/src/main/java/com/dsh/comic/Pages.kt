@@ -599,7 +599,8 @@ object Pages {
                 text = "本地模型没启用时用这个端点翻译。prompt / 术语表 / 掩码 / 上下文 / " +
                     "质量闸门与本地模型完全同一套——只有模型规模和推理位置不同。\n\n" +
                     "⚠ 开启后「日文原文会发送到该服务」，请只填你自己信任的端点。\n\n" +
-                    "典型用法：自建 Sakura，地址形如 http://192.168.x.x:8080/v1/chat/completions。" +
+                    "典型用法：Ollama 跑 Sakura → http://192.168.x.x:11434/v1/chat/completions（模型名填 ollama list 里的名字）。\n" +
+                    "详见仓库 docs/云端翻译自建指南.md。" +
                     "内网 http 明文已在白名单内；公网 http 会被系统拒绝，请用 https。"
                 textSize = 11f
                 setPadding(0, dp(a, 8), 0, 0)
