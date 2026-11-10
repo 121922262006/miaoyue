@@ -4,6 +4,7 @@ import android.app.Dialog
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Bundle
+import android.widget.Toast
 import android.os.SystemClock
 import android.view.Gravity
 import android.view.KeyEvent
@@ -2733,6 +2734,38 @@ class ReaderActivity : AppCompatActivity() {
             //   问「整本翻译在哪点」）。这里补一个从第 1 页起的入口，
             //   放长按菜单里是因为工具栏已经排满 8 个按钮、加不下第九个。
             items += "翻译整本（第 1 页起）" to { confirmTranslateChapter(fromPage = 0) }
+            // ★ 2026-11-10：切换云端配置。
+            //
+            //   典型用法是「在家用 Sakura，出门用 DeepSeek」—— 原来必须退出阅读器、
+            //   进设置、改配置再回来，翻页中途根本不想这么折腾。挂到长按菜单后
+            //   就地切，不动阅读位置。
+            run {
+                val list = Prefs.cloudProfiles(this@ReaderActivity)
+                val curName = Prefs.activeCloudProfile(this@ReaderActivity)?.name
+                items += "切换云端配置（${curName ?: "未配置"}）" to {
+                    if (list.isEmpty()) {
+                        Toast.makeText(this@ReaderActivity, "还没有云端配置，请去设置里添加", Toast.LENGTH_SHORT).show()
+                    } else {
+                        val labels = list.mapIndexed { i, p ->
+                            (if (i == Prefs.cloudProfileIndex(this@ReaderActivity)) "✓ " else "　 ") +
+                                p.name + "  ·  " + p.model
+                        }
+                        androidx.appcompat.app.AlertDialog.Builder(this@ReaderActivity)
+                            .setTitle("切换云端配置")
+                            .setItems(labels.toTypedArray()) { _, which ->
+                                Prefs.setCloudProfileIndex(this@ReaderActivity, which)
+                                Prefs.setCloudLlmOn(this@ReaderActivity, true)
+                                Toast.makeText(
+                                    this@ReaderActivity,
+                                    "已切换到「${list[which].name}」",
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            }
+                            .setNegativeButton("取消", null)
+                            .show()
+                    }
+                }
+            }
             if (translated != null) {
                 // 逐条对照 + 术语命中 + 疑似专名。原来这套面板只在"没有 Adapter 的兜底
                 // 路径"里弹得出来，正常阅读永远看不到；把它挂到长按菜单才真正可达。
