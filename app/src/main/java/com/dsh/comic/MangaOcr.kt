@@ -74,6 +74,28 @@ object MangaOcr {
     /** 第二遍的放大倍数（1.6 倍：小字检出明显改善，再大则慢且易爆内存）。 */
     private const val SECOND_PASS_UPSCALE = 1.6f
 
+    // ---- 气泡合并阈值（2026-11-10 收紧）----
+    //
+    // 真机量化：132 页里 ML Kit 共认出 1186 个文本块，最终只剩 591 个气泡（**保留 50%**），
+    // 50/132 页保留不到一半，最极端的第 35 页 9 块 → 2 个气泡、第 115 页 10 块 → 3 个。
+    //
+    // 而把整页放大重认时，那些页能认到 7~11 个块却「可新增 0」—— 说明原始尺寸下
+    // 该认的都认到了，是**合并**把它们吃掉的。旧阈值（gap ≤ 0.9×气泡高、重叠 ≥60%）
+    // 在一页 8 个对话框的页面上极易把**不同气泡**判成同一个：一旦错合，整块只翻一次、
+    // 只画一个框，其余气泡永远没有译文 —— 表现得就是「生肉」。
+    //
+    // 取舍是**不对称**的：漏合只是多翻几句（每句独立成框，页面照样能读），
+    // 错合会让整块永久没有译文。所以宁可收紧。
+
+    /** 允许的「负间距」（两块互相重叠时）上限，相对气泡高。 */
+    private const val MERGE_GAP_NEG = 0.15f
+
+    /** 允许的正间距上限，相对气泡高。同一气泡被切开时行距通常远小于 0.9。 */
+    private const val MERGE_GAP_POS = 0.35f
+
+    /** 重叠比例下限（相对较小边）。 */
+    private const val MERGE_MIN_OVERLAP = 0.8f
+
     @Volatile
     private var lastErr: String? = null
 
@@ -418,7 +440,7 @@ object MangaOcr {
             val minH = minOf(h, b.rect.height().toFloat())
             if (minH <= 0f) return false
             val ov = overlap(a.rect.top, a.rect.bottom, b.rect.top, b.rect.bottom).toFloat()
-            gap >= -h * 0.5f && gap <= h * 0.9f && ov / minH >= 0.6f
+            gap >= -h * MERGE_GAP_NEG && gap <= h * MERGE_GAP_POS && ov / minH >= MERGE_MIN_OVERLAP
         } else {
             // 横排：行从上往下，b 应在 a 的下方
             val h = a.rect.height().toFloat()
@@ -427,7 +449,7 @@ object MangaOcr {
             val minW = minOf(a.rect.width().toFloat(), b.rect.width().toFloat())
             if (minW <= 0f) return false
             val ov = overlap(a.rect.left, a.rect.right, b.rect.left, b.rect.right).toFloat()
-            gap >= -h * 0.5f && gap <= h * 0.9f && ov / minW >= 0.6f
+            gap >= -h * MERGE_GAP_NEG && gap <= h * MERGE_GAP_POS && ov / minW >= MERGE_MIN_OVERLAP
         }
     }
 
