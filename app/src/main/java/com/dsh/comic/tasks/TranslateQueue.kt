@@ -1,0 +1,135 @@
+package com.dsh.comic.tasks
+
+import android.content.Context
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * 多本翻译的**串行队列**（2026-11-10）。
+ *
+ * ## 为什么要队列
+ *
+ * 原来的整本翻译只能在阅读器里跑，一次一本；用户想「睡前把 5 本都翻好」是做不到的 ——
+ * 得一本一本打开、点、等，人得守着。
+ *
+ * ## 为什么是串行
+ *
+ * 整条链路的瓶颈在服务端：OCR 服务有全局锁、Ollama 限并发 1。
+ * 并行只会互相抢锁、把内存（每页位图几十 MB）翻倍，
+ * **串行既更快也更省内存**。
+ *
+ * ## 状态存哪
+ *
+ * 独立 SharedPreferences（不塞进 Prefs 的大杂烩），存一个 JSON 数组：
+ * 书 key、标题、总页数、已完成页数、状态。进程被杀后重进 App 还能接着跑。
+ */
+object TranslateQueue {
+
+    private const val SP = "translate_queue"
+    private const val KEY_ITEMS = "items"
+
+    /** 队列里的一本书。 */
+    data class Item(
+        /** 书 key（= Comic.key，也就是章节 key / 术语表 key） */
+        val bookKey: String,
+        val title: String,
+        /** 这本书总页数（入队时读一次，UI 用来显示 3/158） */
+        val total: Int,
+        /** 已完成页数（每本跑完写回，中断后 UI 能显示真实进度） */
+        val done: Int = 0,
+        /** [WAITING] / [RUNNING] / [DONE] / [FAILED] */
+        val status: String = WAITING,
+        /** 失败原因（给用户看的一句话） */
+        val message: String? = null,
+    ) {
+        val isTerminal: Boolean get() = status == DONE || status == FAILED
+    }
+
+    const val WAITING = "waiting"
+    const val RUNNING = "running"
+    const val DONE = "done"
+    const val FAILED = "failed"
+
+    private fun sp(ctx: Context) =
+        ctx.applicationContext.getSharedPreferences(SP, Context.MODE_PRIVATE)
+
+    fun load(ctx: Context): MutableList<Item> {
+        val raw = sp(ctx).getString(KEY_ITEMS, "").orEmpty()
+        if (raw.isEmpty()) return ArrayList()
+        val out = ArrayList<Item>()
+        runCatching {
+            val arr = JSONArray(raw)
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                out += Item(
+                    bookKey = o.optString("bookKey"),
+                    title = o.optString("title"),
+                    total = o.optInt("total"),
+                    done = o.optInt("done"),
+                    status = o.optString("status", WAITING),
+                    message = o.optString("message").takeIf { it.isNotEmpty() },
+                )
+            }
+        }
+        return out
+    }
+
+    fun save(ctx: Context, items: List<Item>) {
+        val arr = JSONArray()
+        for (it in items) {
+            arr.put(JSONObject().apply {
+                put("bookKey", it.bookKey)
+                put("title", it.title)
+                put("total", it.total)
+                put("done", it.done)
+                put("status", it.status)
+                put("message", it.message.orEmpty())
+            })
+        }
+        sp(ctx).edit().putString(KEY_ITEMS, arr.toString()).apply()
+    }
+
+    /** 更新队列里的某一本（按 bookKey），并把整表写回。 */
+    fun update(ctx: Context, bookKey: String, block: (Item) -> Item) {
+        val list = load(ctx)
+        var changed = false
+        for (i in list.indices) {
+            if (list[i].bookKey == bookKey) {
+                list[i] = block(list[i])
+                changed = true
+            }
+        }
+        if (changed) save(ctx, list)
+    }
+
+    /**
+     * 入队：已存在（未完成）的书不重复加；已完成的再加会**重置**为等待，
+     * 语义是「再翻一遍」。
+     */
+    fun enqueue(ctx: Context, newItems: List<Item>) {
+        val list = load(ctx)
+        for (n in newItems) {
+            val idx = list.indexOfFirst { it.bookKey == n.bookKey }
+            if (idx >= 0) {
+                if (list[idx].isTerminal) list[idx] = n
+            } else {
+                list += n
+            }
+        }
+        save(ctx, list)
+    }
+
+    fun clearFinished(ctx: Context) {
+        save(ctx, load(ctx).filter { !it.isTerminal })
+    }
+
+    fun clearAll(ctx: Context) {
+        sp(ctx).edit().remove(KEY_ITEMS).apply()
+    }
+
+    /** 还没跑到终态的条目数（UI 用来决定要不要显示「开始」）。 */
+    fun pending(ctx: Context): Int = load(ctx).count { !it.isTerminal }
+
+    /** 队列是否还在推进（有没有 RUNNING 的条目）。 */
+    fun hasRunning(ctx: Context): Boolean = load(ctx).any { it.status == RUNNING }
+}

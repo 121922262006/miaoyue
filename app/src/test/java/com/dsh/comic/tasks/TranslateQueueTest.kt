@@ -1,0 +1,112 @@
+package com.dsh.comic.tasks
+
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+
+/**
+ * [TranslateQueue] 的持久化语义。
+ *
+ * ## 为什么这几条必须测
+ *
+ * 队列是「睡前排 5 本、早上起来全好」的唯一状态载体，进程随时可能被杀。
+ * 状态一旦算错，用户看到的是**错的进度**或者**重复翻**：
+ *
+ * - 重复入队没去重 → 同一本书翻两遍，白等半小时
+ * - 已完成的书不能重排 → 想「再翻一遍」时点了没反应
+ * - `pending` 把终态也算进去 → UI 永远显示「还有 N 本没跑」，看着像卡住
+ * - `hasRunning` 判错 → 明明在跑却显示「开始」，点一下又起一个执行器
+ *
+ * 这些都是纯状态逻辑，全平台可测，不需要真机。
+ */
+@RunWith(RobolectricTestRunner::class)
+class TranslateQueueTest {
+
+    private lateinit var ctx: Context
+
+    @Before
+    fun setUp() {
+        ctx = ApplicationProvider.getApplicationContext()
+        TranslateQueue.clearAll(ctx)
+    }
+
+    @After
+    fun tearDown() {
+        TranslateQueue.clearAll(ctx)
+    }
+
+    private fun item(key: String, total: Int = 100) =
+        TranslateQueue.Item(bookKey = key, title = "书 $key", total = total)
+
+    @Test
+    fun `入队后可读回，字段不丢`() {
+        TranslateQueue.enqueue(ctx, listOf(item("a", 50)))
+        val list = TranslateQueue.load(ctx)
+        assertEquals(1, list.size)
+        assertEquals("a", list[0].bookKey)
+        assertEquals("书 a", list[0].title)
+        assertEquals(50, list[0].total)
+        assertEquals(TranslateQueue.WAITING, list[0].status)
+    }
+
+    @Test
+    fun `同一本未完成时重复入队不会加两条`() {
+        TranslateQueue.enqueue(ctx, listOf(item("a")))
+        TranslateQueue.enqueue(ctx, listOf(item("a")))
+        assertEquals(1, TranslateQueue.load(ctx).size)
+    }
+
+    @Test
+    fun `已完成的书再次入队会重置为等待`() {
+        TranslateQueue.enqueue(ctx, listOf(item("a")))
+        TranslateQueue.update(ctx, "a") { it.copy(status = TranslateQueue.DONE, done = 100) }
+        assertTrue(TranslateQueue.load(ctx)[0].isTerminal)
+
+        TranslateQueue.enqueue(ctx, listOf(item("a")))
+        val again = TranslateQueue.load(ctx)[0]
+        assertEquals(TranslateQueue.WAITING, again.status)
+        assertEquals(0, again.done)   // 重置 = 从头再翻
+    }
+
+    @Test
+    fun `pending 只算未终态，hasRunning 只认 RUNNING`() {
+        TranslateQueue.enqueue(ctx, listOf(item("a"), item("b"), item("c")))
+        TranslateQueue.update(ctx, "a") { it.copy(status = TranslateQueue.DONE) }
+        TranslateQueue.update(ctx, "b") { it.copy(status = TranslateQueue.RUNNING) }
+
+        assertEquals(2, TranslateQueue.pending(ctx))   // b(运行中) + c(等待)
+        assertTrue(TranslateQueue.hasRunning(ctx))
+    }
+
+    @Test
+    fun `clearFinished 只删终态，失败项也清掉`() {
+        TranslateQueue.enqueue(ctx, listOf(item("a"), item("b"), item("c")))
+        TranslateQueue.update(ctx, "a") { it.copy(status = TranslateQueue.DONE) }
+        TranslateQueue.update(ctx, "b") { it.copy(status = TranslateQueue.FAILED, message = "打不开") }
+
+        TranslateQueue.clearFinished(ctx)
+        val left = TranslateQueue.load(ctx)
+        assertEquals(1, left.size)
+        assertEquals("c", left[0].bookKey)
+        assertFalse(left[0].isTerminal)
+    }
+
+    @Test
+    fun `失败原因能存能读（用户要看得见为什么跳过）`() {
+        TranslateQueue.enqueue(ctx, listOf(item("a")))
+        TranslateQueue.update(ctx, "a") {
+            it.copy(status = TranslateQueue.FAILED, message = "书上找不到这本书（可能已删除）")
+        }
+        assertEquals(
+            "书上找不到这本书（可能已删除）",
+            TranslateQueue.load(ctx)[0].message,
+        )
+    }
+}

@@ -349,6 +349,90 @@ object Pages {
         box.addView(UiKit.rowChevron(a, R.drawable.ic_folder, "从备份恢复…", "选一个备份文件") {
             a.restoreFrom()
         })
+        // ★ 2026-11-10：批量翻译队列（串行多本）。
+        //
+        // 原来整本翻译只能在阅读器里一本一本跑，人得守着。这里给一个队列：
+        // 选多本 → 入队 → 串行跑完。串行不是偷懒：OCR 服务有全局锁、
+        // Ollama 限并发 1，并行只会互相抢锁还把每页几十 MB 的位图翻倍。
+        val qItems = com.dsh.comic.tasks.TranslateQueue.load(a)
+        val qPending = qItems.count { !it.isTerminal }
+        val qRunning = com.dsh.comic.tasks.TranslateQueueRunner.isRunning
+        box.addView(UiKit.rowChevron(a, R.drawable.ic_translate, "批量翻译（多本排队）",
+            when {
+                qRunning -> "运行中 · 还剩 $qPending 本"
+                qItems.isEmpty() -> "未添加书籍"
+                qPending == 0 -> "队列已完成（${qItems.size} 本）"
+                else -> "待翻译 $qPending 本"
+            }
+        ) {
+            val lines = ArrayList<String>()
+            for ((i, it) in qItems.withIndex()) {
+                val mark = when (it.status) {
+                    com.dsh.comic.tasks.TranslateQueue.RUNNING -> "▶"
+                    com.dsh.comic.tasks.TranslateQueue.DONE -> "✓"
+                    com.dsh.comic.tasks.TranslateQueue.FAILED -> "✗"
+                    else -> "　"
+                }
+                val tail = when (it.status) {
+                    com.dsh.comic.tasks.TranslateQueue.DONE -> "完成 ${it.done}/${it.total}"
+                    com.dsh.comic.tasks.TranslateQueue.FAILED -> "失败：${it.message ?: ""}"
+                    com.dsh.comic.tasks.TranslateQueue.RUNNING -> "运行中 ${it.done}/${it.total}"
+                    else -> "等待中 · ${it.total} 页"
+                }
+                lines += "$mark ${i + 1}. ${it.title}\n      $tail"
+            }
+            androidx.appcompat.app.AlertDialog.Builder(a)
+                .setTitle("批量翻译队列")
+                .setMessage(
+                    if (lines.isEmpty()) "还没有加入任何书。\n\n点「添加书籍」从书架多选，加入后会自动开始跑。"
+                    else lines.joinToString("\n\n")
+                )
+                .setPositiveButton("添加书籍") { _, _ ->
+                    val comics = runCatching { com.dsh.comic.ComicCache.comics(a) }.getOrDefault(emptyList())
+                    if (comics.isEmpty()) {
+                        Feedback.warn(a, "书架是空的", 25)
+                    } else {
+                        val names = comics.map { it.title }.toTypedArray()
+                        val checked = BooleanArray(comics.size) { idx ->
+                            qItems.any { it.bookKey == comics[idx].key && !it.isTerminal }
+                        }
+                        androidx.appcompat.app.AlertDialog.Builder(a)
+                            .setTitle("选择要翻译的书")
+                            .setMultiChoiceItems(names, checked) { _, which, isChecked ->
+                                checked[which] = isChecked
+                            }
+                            .setPositiveButton("加入队列") { _, _ ->
+                                val add = comics.filterIndexed { idx, _ -> checked[idx] }.map {
+                                    com.dsh.comic.tasks.TranslateQueue.Item(
+                                        bookKey = it.key, title = it.title, total = it.pageCount,
+                                    )
+                                }
+                                com.dsh.comic.tasks.TranslateQueue.enqueue(a, add)
+                                com.dsh.comic.tasks.TranslateQueueRunner.start(a)
+                                buildSettings(a, box)
+                                a.flash("已加入 ${add.size} 本，开始串行翻译")
+                            }
+                            .setNegativeButton(android.R.string.cancel, null)
+                            .show()
+                    }
+                }
+                .setNeutralButton(if (qRunning) "停止" else "开始") { _, _ ->
+                    if (qRunning) {
+                        com.dsh.comic.tasks.TranslateQueueRunner.stop()
+                        a.flash("已请求停止：当前页跑完就停")
+                    } else {
+                        com.dsh.comic.tasks.TranslateQueueRunner.start(a)
+                        a.flash("队列已开始")
+                    }
+                    buildSettings(a, box)
+                }
+                .setNegativeButton(if (qItems.any { it.isTerminal }) "清除已完成" else "关闭") { _, _ ->
+                    com.dsh.comic.tasks.TranslateQueue.clearFinished(a)
+                    buildSettings(a, box)
+                }
+                .show()
+        })
+
         // C1 离线预增强：充电时把书库里的书提前增强好落盘（默认关，会占磁盘）。
         //
         // ★ 2026-10-31：副标题改成**实时进度**。原来只有一个开关，而 Worker 里

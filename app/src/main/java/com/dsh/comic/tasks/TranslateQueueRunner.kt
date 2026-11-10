@@ -1,0 +1,149 @@
+package com.dsh.comic.tasks
+
+import android.content.Context
+import com.dsh.comic.AppScope
+import com.dsh.comic.ComicCache
+import com.dsh.comic.ComicSession
+import com.dsh.comic.PageLoader
+import com.dsh.comic.Prefs
+import com.dsh.comic.TranslateKeepAliveService
+import com.dsh.comic.UiKit
+import com.dsh.comic.ZoomImageView
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+
+/**
+ * 多本翻译队列的**执行器**（2026-11-10）。
+ *
+ * ## 为什么要脱离阅读器
+ *
+ * 原来的整本翻译只能在阅读器里跑（`ReaderActivity.chapterJob`），一次一本、还得开着界面。
+ * 用户想「睡前排 5 本、早上全好」是做不到的。
+ *
+ * 这里照抄 `OfflineEnhanceWorker` 的做法：**不开界面**，直接
+ * `ComicSession.open() → PageLoader → TranslateRunner`，逐本串行。
+ *
+ * ## 为什么串行
+ *
+ * OCR 服务有全局锁、Ollama 限并发 1，并行只会互相抢锁；
+ * 而且每页位图几十 MB，并行会把内存翻倍。串行既快又省。
+ *
+ * ## 生命周期
+ *
+ * 跑在 [AppScope.io]（进程级），配合 [TranslateKeepAliveService] 提优先级。
+ * 每本自己的断点由 `TranslateRunner` 的 `task.json` 保证 ——
+ * 进程真被杀掉，下次进 App 重新 [start] 会从断点续。
+ */
+object TranslateQueueRunner {
+
+    @Volatile private var job: Job? = null
+
+    /** 用户点了取消（协作式：当前页跑完就停）。 */
+    @Volatile private var stopRequested = false
+
+    @Volatile var currentIndex: Int = -1
+        private set
+    @Volatile var totalBooks: Int = 0
+        private set
+
+    val isRunning: Boolean get() = job?.isActive == true
+
+    fun stop() {
+        stopRequested = true
+    }
+
+    /**
+     * 开始（或续跑）队列。已在跑就忽略。
+     *
+     * 幂等：进程重启后调一次即可，会跳过已完成的、从每本的断点继续。
+     */
+    fun start(ctx: Context) {
+        if (isRunning) return
+        val app = ctx.applicationContext
+        stopRequested = false
+        TranslateKeepAliveService.start(app)
+        job = AppScope.io.launch {
+            try {
+                runAll(app)
+            } finally {
+                TranslateKeepAliveService.stop(app)
+                TranslateQueueRunner.currentIndex = -1
+            }
+        }
+    }
+
+    private suspend fun runAll(ctx: Context) {
+        val items = TranslateQueue.load(ctx)
+        totalBooks = items.size
+        if (items.isEmpty()) return
+
+        // 书本目录只解析一次：ComicCache.comics 是走盘的，逐本再查一遍没有必要
+        val byKey = runCatching { ComicCache.comics(ctx).associateBy { it.key } }
+            .getOrDefault(emptyMap())
+
+        for ((i, item) in items.withIndex()) {
+            if (stopRequested) break
+            if (item.isTerminal) continue
+            currentIndex = i
+            TranslateQueue.update(ctx, item.bookKey) { it.copy(status = TranslateQueue.RUNNING, message = null) }
+            TranslateKeepAliveService.update(ctx, "第 ${i + 1}/${items.size} 本 · ${item.title}")
+
+            val result = runCatching { runOne(ctx, item) }
+            val err = result.exceptionOrNull()
+            if (err != null) {
+                // 打不开/解码失败 = 这本书自己的问题，跳过它继续下一本。
+                // 重试同一本只会卡住整条队列（同 OfflineEnhanceWorker 的取舍）。
+                TranslateQueue.update(ctx, item.bookKey) {
+                    it.copy(status = TranslateQueue.FAILED, message = err.message ?: "未知错误")
+                }
+                android.util.Log.w("TranslateQueue", "第 ${i + 1} 本失败，跳过: ${item.title}", err)
+                continue
+            }
+            val done = result.getOrDefault(0)
+            TranslateQueue.update(ctx, item.bookKey) {
+                it.copy(status = TranslateQueue.DONE, done = done, message = null)
+            }
+        }
+
+        // 全部跑完：留一条完成通知，2 秒后服务自己停（stop 已在 finally 里）
+        TranslateKeepAliveService.update(ctx, "队列完成 · 共 ${items.count { !it.isTerminal }} 本")
+    }
+
+    /** 跑一本，返回已完成页数。 */
+    private suspend fun runOne(ctx: Context, item: TranslateQueue.Item): Int {
+        val comic = ComicCache.comics(ctx).firstOrNull { it.key == item.bookKey }
+            ?: error("书上找不到这本书（可能已删除）")
+        val session = ComicSession.open(ctx, comic)
+        return session.use { s ->
+            val dm = ctx.resources.displayMetrics
+            val fitWidth = Prefs.fitMode(ctx) == ZoomImageView.FitMode.FIT_WIDTH.ordinal
+            val loader = PageLoader(
+                s,
+                dm.widthPixels,
+                dm.heightPixels,
+                Prefs.resolutionScale(ctx),
+                Prefs.cropBorders(ctx),
+                lowRam = UiKit.isLowRam(ctx),
+            )
+            val storeKey = s.comic.key
+            val task = TranslateTask(
+                id = "queue-$storeKey",
+                bookKey = storeKey,
+                start = 0,
+                end = s.pageCount - 1,
+                status = TaskStatus.RUNNING,
+            )
+            val runner = TranslateRunner(ctx, loader, storeKey, glossaryBookKey = storeKey)
+            var processed = 0
+            val finalTask = runner.run(task) { t ->
+                processed = t.processed
+                TranslateKeepAliveService.update(
+                    ctx,
+                    "第 ${currentIndex + 1}/$totalBooks 本 · ${t.processed}/${t.total} 页",
+                )
+                if (stopRequested) runner.cancel()
+            }
+            processed.coerceAtLeast(finalTask.processed)
+        }
+    }
+}
