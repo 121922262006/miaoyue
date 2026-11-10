@@ -68,6 +68,12 @@ object MangaOcr {
      */
     private const val OCR_TIMEOUT_SEC = 20L
 
+    /** OCR 覆盖率实验：第一遍气泡数 ≤ 该值时，才做第二遍放大识别（避免整批翻倍）。 */
+    private const val SECOND_PASS_MAX_FIRST = 3
+
+    /** 第二遍的放大倍数（1.6 倍：小字检出明显改善，再大则慢且易爆内存）。 */
+    private const val SECOND_PASS_UPSCALE = 1.6f
+
     @Volatile
     private var lastErr: String? = null
 
@@ -200,11 +206,18 @@ object MangaOcr {
                     out += Bubble(rect = toPageRect(rect, scale), text = all, lines = lines, vertical = vertical)
                 }
                 val merged = mergeFragments(out)
-                // ★ 2026-11-10 排查用：把识别结果整页落盘，供离线量化错字率/碎片率。
-                //   原来只写 ocr_last.txt 的元数据（耗时 + block 数），拿不到"到底认成了什么"，
-                //   于是"OCR 是瓶颈"一直只能靠猜。写到 getExternalFilesDir（app 专属目录，
-                //   其他应用读不到，adb 可 pull），2MB 上限自动重建，避免长期占用。
-                dumpOcr(ctx, page, bmp, ocrMs, text.textBlocks.size, merged, rejected)
+                // ★ 2026-11-10【OCR 覆盖率实验，纯测量不改行为】：
+                //
+                //   背景：真机整本跑批里约 7% 的页一个气泡都认不出、13% 只认出 1~2 个，
+                //   那几页无论翻译多好都还是生肉。ML Kit 一页要 200~350ms，整本里却是
+                //   0.49 秒/页 —— 说明瓶颈不在算力，在**检测**。
+                //
+                //   假设：把整页**放大**再认一遍，能捞回漏掉的小字/竖排。
+                //   这里只统计「第二遍能新增多少不重叠的气泡」，**不参与渲染**：
+                //   先量化救回率，够本才改真逻辑（历史上「局部放大二次识别」因为
+                //   **替换**旧结果而净负：改好 5 / 改坏 11，见下方注释）。
+                val pass2 = measureSecondPass(bmp, scale, merged)
+                dumpOcr(ctx, page, bmp, ocrMs, text.textBlocks.size, merged, rejected, pass2)
                 merged
             } finally {
                 // 缩放副本是一次性的（ARGB_8888 下约 24MB），不回收的话每次翻译
@@ -264,6 +277,7 @@ object MangaOcr {
         rawBlocks: Int,
         bubbles: List<Bubble>,
         rejected: List<org.json.JSONObject> = emptyList(),
+        pass2: Pair<Int, Int>? = null,
     ) {
         runCatching {
             val dir = ctx.getExternalFilesDir(null) ?: ctx.filesDir
@@ -292,6 +306,10 @@ object MangaOcr {
                 put("rawBlocks", rawBlocks)
                 put("bubbles", arr)
                 put("rejected", JSONArray().apply { for (r in rejected) put(r) })
+                if (pass2 != null) {
+                    put("pass2Total", pass2.first)
+                    put("pass2Added", pass2.second)
+                }
             }
             f.appendText(o.toString() + "\n")
             // logcat 兜底：外部存储不可用（部分机型/权限策略）时至少还能 adb logcat 抓到。
@@ -490,6 +508,68 @@ object MangaOcr {
         val w = (src.width * scale).toInt().coerceAtLeast(1)
         val h = (src.height * scale).toInt().coerceAtLeast(1)
         return Bitmap.createScaledBitmap(src, w, h, true)
+    }
+
+    /**
+     * **实验用**：整页放大后重认一遍，统计能补回几个不重叠的气泡。**不参与渲染**。
+     *
+     * 为什么要放大：真机数据里整本跑批 0.49 秒/页，远快于 ML Kit 单页 200~350ms 的
+     * 正常耗时 —— 说明大量页是「快速判空」，小字/竖排在原始尺寸下没被检出。
+     *
+     * 为什么不做成替换：2026-11-10 已证否过局部放大二次识别（5 页改动 25 处、
+     * 改好 5 坏 11，净负）。那次的破坏全部来自**用新结果覆盖旧结果**；
+     * 这里只统计"能新增多少"，若救回率够高，正式实现也必须**只补不换**。
+     *
+     * @return Pair(第二遍认到的总数, 其中不与第一遍重叠的个数)；失败返回 null
+     */
+    private suspend fun measureSecondPass(
+        bmp: Bitmap,
+        scale: Float,
+        first: List<Bubble>,
+    ): Pair<Int, Int>? {
+        // 只对「第一遍几乎没认到」的页做实验，避免整批翻倍耗时
+        if (first.size > SECOND_PASS_MAX_FIRST) return null
+        var up: Bitmap? = null
+        return try {
+            val f = SECOND_PASS_UPSCALE
+            up = Bitmap.createScaledBitmap(
+                bmp, (bmp.width * f).toInt().coerceAtLeast(1),
+                (bmp.height * f).toInt().coerceAtLeast(1), true,
+            )
+            val t2 = Tasks.await(
+                client().process(InputImage.fromBitmap(up, 0)),
+                OCR_TIMEOUT_SEC, java.util.concurrent.TimeUnit.SECONDS,
+            )
+            var total = 0
+            var added = 0
+            val inv = 1f / (f * scale)
+            for (block in t2.textBlocks) {
+                val r = block.boundingBox ?: continue
+                total++
+                val s = block.text.trim()
+                if (s.isEmpty() || !OcrText.hasContent(s) || !isJapanese(s)) continue
+                val pageRect = Rect(
+                    (r.left * inv).toInt(), (r.top * inv).toInt(),
+                    (r.right * inv).toInt(), (r.bottom * inv).toInt(),
+                )
+                if (first.none { overlapsRect(it.rect, pageRect) }) added++
+            }
+            total to added
+        } catch (e: Throwable) {
+            null
+        } finally {
+            if (up != null && !up.isRecycled) up.recycle()
+        }
+    }
+
+    /** 两个页面坐标矩形是否重叠到「小框一半被盖住」——与 TranslateStore.sameSpot 同口径。 */
+    private fun overlapsRect(a: Rect, b: Rect): Boolean {
+        val iw = minOf(a.right, b.right) - maxOf(a.left, b.left)
+        val ih = minOf(a.bottom, b.bottom) - maxOf(a.top, b.top)
+        if (iw <= 0 || ih <= 0) return false
+        val inter = iw.toLong() * ih
+        val small = minOf(a.width().toLong() * a.height(), b.width().toLong() * b.height())
+        return small > 0 && inter * 2 >= small
     }
 
     /** ML Kit 的框是缩小图坐标系，渲染却按原页擦除，不换算就会整体偏移。 */
