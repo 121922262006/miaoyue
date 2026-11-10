@@ -96,6 +96,13 @@ Windows 上不挑 CUDA 版本。
    `No matching distribution found`，很容易误判成「包不存在」。
 6. **`--target` 装包会把 torch 一起装进来**，与 venv 里的 torch 版本冲突后表现为
    `Could not import module 'ViTImageProcessor'` 这种莫名其妙的错。用 `--no-deps` 只装缺的。
+7. **门禁在本机跑不动，但不是测试的问题**。`scripts/gate.ps1` 用默认 daemon
+   （`org.gradle.jvmargs=-Xmx3072m`），机器上同时跑 Unity/游戏时 Gradle 会被杀，
+   表现为「Gradle 退出码 -1 / 用时 35s」。绕法：
+   ```powershell
+   gradle testDebugUnitTest --no-daemon --max-workers=1 -Dorg.gradle.jvmargs=-Xmx1200m
+   ```
+   实测 2 分 18 秒、1565 项全绿。**不要把 -1 当成测试失败**。
 
 ---
 
@@ -128,7 +135,7 @@ ollama serve
 
 | 项 | 状态 |
 |---|---|
-| **全量门禁** | ⚠ 0.13.68~0.13.72 共 5 个提交**未跑**（Gradle 被 OOM 杀掉，机器上在跑 Unity/游戏）。每个都过了 `compileDebugKotlin`，但回归风险在累积 |
+| ~~全量门禁~~ | ✅ 已补跑：**1565 个用例全绿、0 失败**。见下方「门禁在本机跑不动」的绕法 |
 | **DeepSeek Key** | 用户未建。没有 Key 时云通道 401 → 降级彩云（质量掉档）|
 | OCR 覆盖仍不全 | 检测器在低对比/彩页上会漏；单页实测 6/8 个气泡 |
 | 彩云 Token | 仍是公共测试 Token，不稳。建议换成自己的（免费 100 万字/月）|
