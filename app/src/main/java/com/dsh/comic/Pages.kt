@@ -587,6 +587,14 @@ object Pages {
                 maxLines = 1
                 inputType = android.text.InputType.TYPE_CLASS_TEXT
             }
+            // 云端 OCR（可选）：PC 上的 comic-text-detector + manga-ocr。
+            // 端侧 ML Kit 的检测是天花板（真机量化只保住一半气泡、翻车页整页 0 个），
+            // 这条路实测能把「ML Kit 0~1 个」的页救到 8~11 个。留空 = 只用本机。
+            val etOcr = EditText(a).apply {
+                hint = "云端识别服务（可选，如 http://192.168.31.83:8770/ocr）"
+                setText(Prefs.cloudOcrUrl(a)); maxLines = 1
+                inputType = android.text.InputType.TYPE_TEXT_VARIATION_URI
+            }
             val box3 = LinearLayout(a).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(dp(a, 20), dp(a, 8), dp(a, 20), 0)
@@ -595,6 +603,7 @@ object Pages {
             box3.addView(etUrl)
             box3.addView(etKey)
             box3.addView(etModel)
+            box3.addView(etOcr)
             box3.addView(TextView(a).apply {
                 text = "本地模型没启用时用这个端点翻译。prompt / 术语表 / 掩码 / 上下文 / " +
                     "质量闸门与本地模型完全同一套——只有模型规模和推理位置不同。\n\n" +
@@ -618,6 +627,7 @@ object Pages {
                     Prefs.setCloudLlmUrl(a, url)
                     Prefs.setCloudLlmKey(a, etKey.text.toString())
                     Prefs.setCloudLlmModel(a, etModel.text.toString())
+                    Prefs.setCloudOcrUrl(a, etOcr.text.toString())
                     Prefs.setCloudLlmOn(a, on.isChecked && url.isNotEmpty())
                     buildSettings(a, box)
                     a.flash(if (Prefs.cloudLlmReady(a)) "云端 LLM 已启用" else "云端 LLM 未启用")

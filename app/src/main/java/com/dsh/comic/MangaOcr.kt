@@ -71,6 +71,9 @@ object MangaOcr {
     /** OCR 覆盖率实验：第一遍气泡数 ≤ 该值时，才做第二遍放大识别（避免整批翻倍）。 */
     private const val SECOND_PASS_MAX_FIRST = 3
 
+    /** 云端 OCR 单页读超时：PC 上一页约 10~15 秒，给 60 秒余量。 */
+    private const val CLOUD_OCR_TIMEOUT_MS = 60_000
+
     /** 第二遍的放大倍数（1.6 倍：小字检出明显改善，再大则慢且易爆内存）。 */
     private const val SECOND_PASS_UPSCALE = 1.6f
 
@@ -132,6 +135,15 @@ object MangaOcr {
             lastErr = "页面位图已回收"
             return@withContext null
         }
+        // ★ 2026-11-10【云 OCR 优先】：端侧 ML Kit 的检测是天花板 —— 真机量化
+        //   1186 个文本块里只保住 591 个气泡，翻车页甚至「整页 0 个」，而拟声字、
+        //   竖排小字基本认不到。PC 侧 `comic-text-detector + manga-ocr` 实测同批页
+        //   0~1 个 → 8~11 个，且认字更准（送げ→逃げ、都こすか上よ→起こすかよ）。
+        //
+        //   这里只做**加法**：云端拿到结果就用，拿不到（没配/断网/超时/异常）
+        //   无条件回退本机，行为与改造前一致。
+        val cloud = runCatching { cloudOcr(ctx, page) }.getOrNull()
+        if (!cloud.isNullOrEmpty()) return@withContext cloud
         // 整体兜底：downscaleIfHuge / InputImage.fromBitmap 原先都在 try 之外，而
         // 低内存时 createScaledBitmap 抛 OutOfMemoryError 并不罕见；调用方是
         // lifecycleScope.launch，异常没人接 → 崩进程、loading 遮罩永不消失。
@@ -281,6 +293,63 @@ object MangaOcr {
      * **原文长什么样**。比如一整页 `notJapanese` 且文本是纯汉字，说明 ML Kit 把
      * 竖排误判成了中文层；而 `empty` 居多则是清洗规则把内容吃掉了。
      */
+/**
+     * 云端 OCR：把整页图片发给 PC 的 `comic-text-detector + manga-ocr` 服务。
+     *
+     * 端点从已有的「云端 LLM」配置推导：取它的 origin + `/ocr`
+     * （例：`https://xxx.lhr.life/v1/chat/completions` → `https://xxx.lhr.life/ocr`）。
+     * 这样不用再加一个配置项 —— 用户配好翻译端点，识别端点自然就通了。
+     *
+     * 任何异常都返回 null（调用方回退本机 ML Kit），**不抛**。
+     */
+    private suspend fun cloudOcr(ctx: Context, page: Bitmap): List<Bubble>? {
+        // 独立配置项：翻译与识别常常不同端口（11434 vs 8770），不能从翻译地址推导
+        val endpoint = Prefs.cloudOcrUrl(ctx)
+        if (endpoint.isEmpty()) return null
+
+        val bytes = java.io.ByteArrayOutputStream().use { bo ->
+            page.compress(Bitmap.CompressFormat.JPEG, 85, bo)
+            bo.toByteArray()
+        }
+        if (bytes.isEmpty()) return null
+
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 5_000
+                // 一页在 PC 上要十几秒（检测 CPU + 识别 GPU），给足余量
+                readTimeout = CLOUD_OCR_TIMEOUT_MS
+                doOutput = true
+                setRequestProperty("Content-Type", "application/octet-stream")
+            }
+            conn.outputStream.use { it.write(bytes) }
+            if (conn.responseCode !in 200..299) return null
+            val raw = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            val arr = org.json.JSONObject(raw).optJSONArray("bubbles") ?: return null
+            val out = ArrayList<Bubble>(arr.length())
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val text = o.optString("text", "").trim()
+                if (text.isEmpty()) continue
+                val r = o.optJSONArray("rect") ?: continue
+                if (r.length() < 4) continue
+                // 云端给的就是**原页坐标**（服务端按原图返回），不需要换算
+                val rect = Rect(r.getInt(0), r.getInt(1), r.getInt(2), r.getInt(3))
+                out += Bubble(
+                    rect = rect,
+                    text = text,
+                    lines = listOf(text),
+                    vertical = o.optBoolean("vertical", true),
+                )
+            }
+            out.takeIf { it.isNotEmpty() }
+        } catch (e: Throwable) {
+            null
+        } finally {
+            conn?.disconnect()
+        }
+    }
     private fun reject(reason: String, text: String, rect: Rect?): org.json.JSONObject =
         org.json.JSONObject().apply {
             put("reason", reason)

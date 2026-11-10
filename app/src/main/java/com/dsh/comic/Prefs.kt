@@ -544,6 +544,18 @@ object Prefs {
     fun cloudLlmReady(c: Context): Boolean = cloudLlmOn(c) && cloudLlmUrl(c).isNotEmpty()
 
     /**
+     * 云端 **OCR** 服务地址（PC 上的 comic-text-detector + manga-ocr），空 = 只用本机 ML Kit。
+     *
+     * 为什么不从翻译端点推导：两者常常**不同端口**（本机实测：翻译 Ollama 11434、
+     * 识别服务 8770），推导出来的地址必然错。留空即行为与改造前完全一致。
+     */
+    fun cloudOcrUrl(c: Context): String =
+        sp(c).getString(K_CLOUD_OCR_URL, "").orEmpty().trim()
+
+    fun setCloudOcrUrl(c: Context, v: String?) =
+        sp(c).edit().putString(K_CLOUD_OCR_URL, v?.trim().orEmpty()).apply()
+
+    /**
      * 本地翻译模型 id（空 = 不启用本地 LLM，翻译全走在线）。
      * 选中 ≠ 可用：还要模型文件下载完整（LlmModelManager.isDownloaded）
      * 且加载成功（LlamaCppTranslator.isReady），否则自动走在线降级。
@@ -901,6 +913,8 @@ object Prefs {
     private const val K_CLOUD_LLM_ON = "cloud_llm_on"
     /** OpenAI 兼容端点；空 = 未配置。 */
     private const val K_CLOUD_LLM_URL = "cloud_llm_url"
+    /** 云端 OCR 服务地址（空 = 用本机 ML Kit）。 */
+    private const val K_CLOUD_OCR_URL = "cloud_ocr_url"
     /** API Key；空 = 不带 Authorization（自建端点常见）。 */
     private const val K_CLOUD_LLM_KEY = "cloud_llm_key"
     /** 模型名；空 = 用 [DEFAULT_CLOUD_LLM_MODEL]。 */
