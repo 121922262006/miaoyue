@@ -782,27 +782,47 @@ object Pages {
             }
         ) {
             val cur = Prefs.cloudProfiles(a)
-            val items = ArrayList<Pair<String, () -> Unit>>()
-            for ((i, p) in cur.withIndex()) {
-                val mark = if (i == Prefs.cloudProfileIndex(a)) "✓ " else "　 "
-                items += (mark + p.name + "  ·  " + p.model) to {
-                    Prefs.setCloudProfileIndex(a, i)
-                    Prefs.setCloudLlmOn(a, true)
-                    buildSettings(a, box)
-                    a.flash("已切换到「${p.name}」")
-                }
+            // 列表改用**带图标的行**（UiKit.rowAction），不再用 emoji 文本项：
+            // 原来靠 "✓ / ＋ / 🗑" 这些字符撑排面，跟全站图标风格不搭，删除那个
+            // 垃圾桶 emoji 在不同 ROM 上还长得不一样（真机上很突兀）。
+            val sheet = LinearLayout(a).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(0, dp(a, 8), 0, dp(a, 8))
             }
-            items += "＋ 新增配置" to { openCloudEditor() }
+            val active = Prefs.cloudProfileIndex(a)
+            for ((i, p) in cur.withIndex()) {
+                sheet.addView(
+                    UiKit.rowAction(
+                        a,
+                        // 只有当前生效的那条打勾；其余用翻译图标。
+                        // 之前一律打勾，两条配置看起来"都被选中"，反而误导。
+                        if (i == active) R.drawable.ic_check_all else R.drawable.ic_translate,
+                        p.name + if (i == active) "（当前）" else "",
+                        p.model,
+                    ) {
+                        Prefs.setCloudProfileIndex(a, i)
+                        Prefs.setCloudLlmOn(a, true)
+                        buildSettings(a, box)
+                        a.flash("已切换到「${p.name}」")
+                    }
+                )
+            }
+            if (cur.isNotEmpty()) sheet.addView(UiKit.gap(a, 6))
+            sheet.addView(
+                UiKit.rowAction(a, R.drawable.ic_add_folder, "新增配置", null) { openCloudEditor() }
+            )
             if (cur.isNotEmpty()) {
-                items += "🗑 删除当前配置" to {
-                    val idx = Prefs.cloudProfileIndex(a)
-                    val name = cur.getOrNull(idx)?.name ?: ""
-                    val left = cur.toMutableList().also { it.removeAt(idx.coerceIn(0, cur.size - 1)) }
-                    Prefs.setCloudProfiles(a, left)
-                    Prefs.setCloudProfileIndex(a, 0)
-                    buildSettings(a, box)
-                    a.flash("已删除「$name」")
-                }
+                sheet.addView(
+                    UiKit.rowAction(a, R.drawable.ic_delete, "删除当前配置", null) {
+                        val idx = Prefs.cloudProfileIndex(a)
+                        val name = cur.getOrNull(idx)?.name ?: ""
+                        val left = cur.toMutableList().also { it.removeAt(idx.coerceIn(0, cur.size - 1)) }
+                        Prefs.setCloudProfiles(a, left)
+                        Prefs.setCloudProfileIndex(a, 0)
+                        buildSettings(a, box)
+                        a.flash("已删除「$name」")
+                    }
+                )
             }
             if (cur.isEmpty()) {
                 // 一条都没有：直接进编辑框，少一次点击
@@ -811,8 +831,8 @@ object Pages {
             }
             androidx.appcompat.app.AlertDialog.Builder(a)
                 .setTitle("云端 LLM 配置")
-                .setItems(items.map { it.first }.toTypedArray()) { _, which -> items[which].second() }
-                .setNegativeButton("取消", null)
+                .setView(sheet)
+                .setNegativeButton("关闭", null)
                 .show()
         })
         // 本地翻译模型（llama.cpp JNI，完全离线）：下载/启用/删除 GGUF。
