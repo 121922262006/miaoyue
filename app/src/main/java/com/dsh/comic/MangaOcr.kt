@@ -1269,17 +1269,9 @@ object PageTranslator {
         val tryOrder = ordered.sortedBy { if (it.url == preferred) 0 else 1 }
 
         for ((idx, prof) in tryOrder.withIndex()) {
-            val res = cloudLlmOnce('@)
-$t = $t.Replace('            if (res != null) {
-                if (idx > 0) lastCloudError = null   // 备用端点救回来了，别留错误提示
-                return@withContext res
-            }', @'
+            val res = cloudLlmOnce(ctx, prof.url, prof.key, prof.model, glossary, masked, originals, legend, history)
             if (res != null) {
                 lastOkProfileUrl = prof.url
-                if (idx > 0) lastCloudError = null   // 备用端点救回来了，别留错误提示
-                return@withContext res
-            }ctx, prof.url, prof.key, prof.model, glossary, masked, originals, legend, history)
-            if (res != null) {
                 if (idx > 0) lastCloudError = null   // 备用端点救回来了，别留错误提示
                 return@withContext res
             }
