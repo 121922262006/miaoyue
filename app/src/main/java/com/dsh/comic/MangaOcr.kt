@@ -442,7 +442,10 @@ object MangaOcr {
         //
         //   缩到最长边 1024、q80 后体积约 1/3，检测精度几乎不变（它最终都要缩到 1024）。
         //   返回的坐标是**缩放空间**的，解析时再乘回去。
-        val maxSide = 1024
+        // ★ 2026-11-11 回滚：1024/q80 把 0 区域率显著推高了（真机连着 3 页 0 个文字区域），
+        //   因为服务端检测前还要再缩一次，双向缩放把小字糊掉。改回 1280/q85：
+        //   在家 WiFi 不在乎多传 200KB；出门要用小图时可再调。
+        val maxSide = 1280
         val longSide = maxOf(page.width, page.height)
         val scaleDown = if (longSide > maxSide) maxSide.toFloat() / longSide else 1f
         val sendBmp = if (scaleDown < 1f) {
@@ -454,7 +457,7 @@ object MangaOcr {
             )
         } else page
         val bytes = java.io.ByteArrayOutputStream().use { bo ->
-            sendBmp.compress(Bitmap.CompressFormat.JPEG, 80, bo)
+            sendBmp.compress(Bitmap.CompressFormat.JPEG, 85, bo)
             bo.toByteArray()
         }
         if (sendBmp !== page) sendBmp.recycle()
