@@ -371,7 +371,13 @@ object MangaOcr {
      * @return null = 用户没配云端 OCR（那就该用手机端，不算故障）；
      *         true = 配了且连得上；false = 配了但连不上（**该中止批量任务**）
      */
-    suspend fun probeCloudOcr(ctx: Context, timeoutMs: Int = 3_000): Boolean? =
+        // ★ 2026-11-11：超时 3s → 10s。
+    //
+    //   真机实测：手机 → PC 的同一个局域网 GET，耗时在 **0.26~1.77 秒**之间抖动
+    //   （PC 本机只要 2 毫秒），WiFi 省电/邻居占用都会把首包顶到 1 秒以上。
+    //   3 秒的探测超时余量太薄，抖一次就判「连不上」→ 整本任务直接中止，
+    //   而实际服务是好的（用户看到「还是连不上」但 curl 明明 200）。
+    suspend fun probeCloudOcr(ctx: Context, timeoutMs: Int = 10_000): Boolean? =
         withContext(Dispatchers.IO) {
             val endpoint = Prefs.cloudOcrUrl(ctx)
             if (endpoint.isEmpty()) return@withContext null
@@ -405,7 +411,7 @@ object MangaOcr {
         return try {
             conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
-                connectTimeout = 5_000
+                connectTimeout = 10_000
                 // 一页在 PC 上要十几秒（检测 CPU + 识别 GPU），给足余量
                 readTimeout = CLOUD_OCR_TIMEOUT_MS
                 doOutput = true

@@ -29,16 +29,31 @@ class TranslateKeepAliveService : Service() {
     override fun onCreate() {
         super.onCreate()
         ensureChannel(this)
+        // ★ 2026-11-11：**必须在 onCreate 里就 startForeground**。
+        //
+        //   真机崩溃（0.13.79）：`ForegroundServiceDidNotStartInTimeException:
+        //   Context.startForegroundService() did not then call Service.startForeground()`。
+        //   系统给 5 秒窗口，原来放在 onStartCommand 里；冷启动（刚 force-stop 完）
+        //   主线程还在装载 Activity/列表，onStartCommand 被推迟 → 窗口过 → 进程被杀。
+        //
+        //   挪到 onCreate 是最早能调的位置，窗口内几乎必然完成。
+        //   onStartCommand 里保留一次（幂等），兼容「服务已存在再 start 一次」的情况。
+        goForeground()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        goForeground()
+        return START_NOT_STICKY
+    }
+
+    /** 提前台 + 发通知；幂等，重复调用无副作用。 */
+    private fun goForeground() {
         val n = buildNotification(this, "整章翻译进行中…")
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
         } else {
             startForeground(NOTIF_ID, n)
         }
-        return START_NOT_STICKY
     }
 
     companion object {
