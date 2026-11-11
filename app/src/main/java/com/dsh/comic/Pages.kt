@@ -362,7 +362,12 @@ object Pages {
                 qRunning -> "运行中 · 还剩 $qPending 本"
                 qItems.isEmpty() -> "未添加书籍"
                 qPending == 0 -> "队列已完成（${qItems.size} 本）"
-                else -> "待翻译 $qPending 本"
+                else -> {
+                    val total = qItems.sumOf { it.total }
+                    val done = qItems.sumOf { it.done }
+                    val eta = ((total - done).coerceAtLeast(0) * 4 / 60)
+                    "待翻译 $qPending 本 · 剩 ${total - done} 页 · 约 $eta 分钟"
+                }
             }
         ) {
             val lines = ArrayList<String>()

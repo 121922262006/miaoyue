@@ -105,7 +105,17 @@ object TranslateQueueRunner {
             if (item.isTerminal) continue
             currentIndex = i
             TranslateQueue.update(ctx, item.bookKey) { it.copy(status = TranslateQueue.RUNNING, message = null) }
-            TranslateKeepAliveService.update(ctx, "第 ${i + 1}/${items.size} 本 · ${item.title}")
+            // ★ 2026-11-11：通知里带**总进度 + 预计剩余时间**。
+            //   场景是「出门前把书都翻好」：用户要的是「还要多久能走」，
+            //   而不是「当前这本书第几页」。按实测 4 秒/页估算。
+            val totalPages = items.sumOf { it.total }
+            val donePages = items.filter { it.isTerminal }.sumOf { it.done }
+            val remainPages = (totalPages - donePages).coerceAtLeast(0)
+            val etaMin = (remainPages * 4 / 60)
+            TranslateKeepAliveService.update(
+                ctx,
+                "第 ${i + 1}/${items.size} 本 · 还剩 ${remainPages} 页 · 约 ${etaMin} 分钟",
+            )
 
             val result = runCatching { runOne(ctx, item) }
             val err = result.exceptionOrNull()
@@ -124,8 +134,13 @@ object TranslateQueueRunner {
             }
         }
 
-        // 全部跑完：留一条完成通知，2 秒后服务自己停（stop 已在 finally 里）
-        TranslateKeepAliveService.update(ctx, "队列完成 · 共 ${items.count { !it.isTerminal }} 本")
+        // 全部跑完：留一条完成通知。
+        // 文案刻意写成「可以出门了」——这个队列的典型用法就是
+        // 「出门前把书翻好，路上离线读」，用户需要的是一个明确的**可以走了**的信号。
+        val okBooks = TranslateQueue.load(ctx).count { it.status == TranslateQueue.DONE }
+        val failBooks = TranslateQueue.load(ctx).count { it.status == TranslateQueue.FAILED }
+        val tail = if (failBooks > 0) "（$failBooks 本失败，可单独重跑）" else ""
+        TranslateKeepAliveService.update(ctx, "全部完成 · $okBooks 本$tail · 可以出门了")
     }
 
     /** 跑一本，返回已完成页数。 */
