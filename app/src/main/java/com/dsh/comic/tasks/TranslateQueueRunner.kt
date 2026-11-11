@@ -100,7 +100,15 @@ object TranslateQueueRunner {
         val byKey = runCatching { ComicCache.comics(ctx).associateBy { it.key } }
             .getOrDefault(emptyMap())
 
-        for ((i, item) in items.withIndex()) {
+        // ★ 2026-11-11：**小本优先**。
+        //
+        //   队列里混着 500+ 页的大本子和 16~25 页的小册子。按加入顺序跑时，
+        //   大本子会先占掉几个小时，用户「想先看几本」的诉求一直落空。
+        //   这里把未完成的按页数升序排 —— 小册子几分钟就完成，用户马上有东西可读。
+        //   已完成的条目保持原样（它们本来就会被跳过）。
+        val ordered = items.filter { it.isTerminal } +
+            items.filter { !it.isTerminal }.sortedBy { it.total }
+        for ((i, item) in ordered.withIndex()) {
             if (stopRequested) break
             if (item.isTerminal) continue
             currentIndex = i
