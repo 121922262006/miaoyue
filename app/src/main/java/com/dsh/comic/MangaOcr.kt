@@ -129,9 +129,6 @@ object MangaOcr {
     var lastOcrMode: String = ""
         private set
 
-    /** 上次翻译成功的端点 URL（优先级记忆，避免每页都先撞死掉的那条）。 */
-    @Volatile
-    private var lastOkProfileUrl: String = ""
 
     /** 引擎是否已接入。bundled ML Kit 随包发布，恒可用。 */
     fun available(): Boolean = true
@@ -916,6 +913,14 @@ object PageTranslator {
      * 这种错误是确定性的，重试和降级都不会变好，直接跳过这一页更快。
      */
     @Volatile private var cloudFatal = false
+
+    /**
+     * 上次翻译成功的端点 URL（优先级记忆）。
+     *
+     * 出门在移动数据下时，第一条（家里 Sakura）必然连不上，每次都要等连接超时
+     * 才轮到 VPS 网关 —— 一页白等好几秒。记住成功的那条，下一轮直接排到最前。
+     */
+    @Volatile private var lastOkProfileUrl: String = ""
 
     /**
      * ★ 2026-11-11：最近一页**实际用的识别通道**，给通知栏/日志显示。
