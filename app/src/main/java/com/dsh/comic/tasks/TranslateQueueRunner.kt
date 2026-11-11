@@ -114,7 +114,8 @@ object TranslateQueueRunner {
             val etaMin = (remainPages * 4 / 60)
             TranslateKeepAliveService.update(
                 ctx,
-                "第 ${i + 1}/${items.size} 本 · 还剩 ${remainPages} 页 · 约 ${etaMin} 分钟",
+                "第 ${i + 1}/${items.size} 本 · 还剩 ${remainPages} 页 · 约 ${etaMin} 分钟" +
+                    " · OCR ${com.dsh.comic.MangaOcr.lastOcrMode}",
             )
 
             val result = runCatching { runOne(ctx, item) }
@@ -186,7 +187,8 @@ object TranslateQueueRunner {
                 processed = t.processed
                 TranslateKeepAliveService.update(
                     ctx,
-                    "第 ${currentIndex + 1}/$totalBooks 本 · ${t.processed}/${t.total} 页",
+                    "第 ${currentIndex + 1}/$totalBooks 本 · ${t.processed}/${t.total} 页" +
+                        " · OCR ${com.dsh.comic.MangaOcr.lastOcrMode}",
                 )
                 if (stopRequested) runner.cancel()
             }

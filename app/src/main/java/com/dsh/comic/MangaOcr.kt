@@ -116,6 +116,19 @@ object MangaOcr {
     var lastSource: String = "none"
         private set
 
+    /**
+     * ★ 2026-11-11：最近一页**实际用的识别通道**，给通知栏显示。
+     *
+     * 起因：三级 OCR 自动切换后，第②条（公网隧道）失败会静默退回本机 ML Kit ——
+     * 队列照跑、页数照涨，但每页气泡从 5~12 掉到 2~4，用户完全看不出来。
+     * 把「这一页走的哪条」暴露到通知栏，降级就不再无声无息。
+     *
+     * 取值：`云端#1`（在家）/ `云端#2`（外出隧道）/ `本机` / `本机(云端不可达)`
+     */
+    @Volatile
+    var lastOcrMode: String = ""
+        private set
+
     /** 引擎是否已接入。bundled ML Kit 随包发布，恒可用。 */
     fun available(): Boolean = true
 
@@ -196,6 +209,9 @@ object MangaOcr {
             return@withContext cloud
         }
         lastSource = "local"
+        // ★ 2026-11-11：配了云端端点却退回本机 → 明确记下来（通知栏会显示）。
+        //   否则用户只看到「页数在涨」，不知道每页气泡已经从 5~12 掉到 2~4。
+        lastOcrMode = if (Prefs.cloudOcrEndpoints(ctx).isEmpty()) "本机" else "本机(云端不可达)"
         // 整体兜底：downscaleIfHuge / InputImage.fromBitmap 原先都在 try 之外，而
         // 低内存时 createScaledBitmap 抛 OutOfMemoryError 并不罕见；调用方是
         // lifecycleScope.launch，异常没人接 → 崩进程、loading 遮罩永不消失。
@@ -417,16 +433,37 @@ object MangaOcr {
         val endpoints = Prefs.cloudOcrEndpoints(ctx)
         if (endpoints.isEmpty()) return null
 
+        // ★ 2026-11-11：**上传前缩图**。
+        //
+        //   服务端检测时本来就把整页缩到 1024×1024（comic-text-detector 的固定输入），
+        //   所以传 1280×1816 的 q85 原图是纯浪费 —— 真机在移动数据下实测
+        //   **20 秒/页**，瓶颈就是那 500KB 的上传。
+        //
+        //   缩到最长边 1024、q80 后体积约 1/3，检测精度几乎不变（它最终都要缩到 1024）。
+        //   返回的坐标是**缩放空间**的，解析时再乘回去。
+        val maxSide = 1024
+        val longSide = maxOf(page.width, page.height)
+        val scaleDown = if (longSide > maxSide) maxSide.toFloat() / longSide else 1f
+        val sendBmp = if (scaleDown < 1f) {
+            Bitmap.createScaledBitmap(
+                page,
+                (page.width * scaleDown).toInt().coerceAtLeast(1),
+                (page.height * scaleDown).toInt().coerceAtLeast(1),
+                true,
+            )
+        } else page
         val bytes = java.io.ByteArrayOutputStream().use { bo ->
-            page.compress(Bitmap.CompressFormat.JPEG, 85, bo)
+            sendBmp.compress(Bitmap.CompressFormat.JPEG, 80, bo)
             bo.toByteArray()
         }
+        if (sendBmp !== page) sendBmp.recycle()
         if (bytes.isEmpty()) return null
 
         // 按顺序试每个端点；任意一个成功就返回。全失败返回 null（上层决定 ML Kit 还是中止）。
         for ((i, endpoint) in endpoints.withIndex()) {
-            val r = cloudOcrOnce(endpoint, bytes, first = i == 0)
+            val r = cloudOcrOnce(endpoint, bytes, first = i == 0, scaleDown = scaleDown)
             if (r != null) {
+                lastOcrMode = "云端#${i + 1}"
                 if (i > 0) android.util.Log.i("Translate", "OCR 端点 #${i + 1} 生效: $endpoint")
                 return r
             }
@@ -442,6 +479,7 @@ object MangaOcr {
         endpoint: String,
         bytes: ByteArray,
         first: Boolean,
+        scaleDown: Float = 1f,
     ): List<Bubble>? = withContext(Dispatchers.IO) {
         var conn: HttpURLConnection? = null
         try {
@@ -466,7 +504,14 @@ object MangaOcr {
                 val r = o.optJSONArray("rect") ?: continue
                 if (r.length() < 4) continue
                 // 云端给的就是**原页坐标**（服务端按原图返回），不需要换算
-                val rect = Rect(r.getInt(0), r.getInt(1), r.getInt(2), r.getInt(3))
+                // 服务端按收到的图返回坐标；我们上传的是缩放图，要乘回去
+                val inv = if (scaleDown > 0f && scaleDown < 1f) 1f / scaleDown else 1f
+                val rect = Rect(
+                    (r.getInt(0) * inv).toInt(),
+                    (r.getInt(1) * inv).toInt(),
+                    (r.getInt(2) * inv).toInt(),
+                    (r.getInt(3) * inv).toInt(),
+                )
                 out += Bubble(
                     rect = rect,
                     text = text,
@@ -867,6 +912,17 @@ object PageTranslator {
      * 这种错误是确定性的，重试和降级都不会变好，直接跳过这一页更快。
      */
     @Volatile private var cloudFatal = false
+
+    /**
+     * ★ 2026-11-11：最近一页**实际用的识别通道**，给通知栏/日志显示。
+     *
+     * 起因：三级 OCR 自动切换后，第②条（公网隧道）失败会静默退回本机 ML Kit ——
+     * 队列照跑、页数照涨，但每页气泡从 5~12 掉到 2~4，用户完全看不出来。
+     * 把「这一页到底走的哪条」暴露出来，降级就不再无声无息。
+     *
+     * 取值：`云端#1` / `云端#2` / `本机` / `空`
+     */
+
 
     private const val MAX_ATTEMPTS = 3
     private val BACKOFF_MS = longArrayOf(500L, 2_000L, 5_000L)
