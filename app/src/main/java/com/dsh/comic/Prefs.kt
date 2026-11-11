@@ -628,6 +628,48 @@ object Prefs {
     fun setCloudOcrUrl(c: Context, v: String?) =
         sp(c).edit().putString(K_CLOUD_OCR_URL, v?.trim().orEmpty()).apply()
 
+    // ★ 2026-11-11：OCR 端点改成**三级**（在家 / 短暂外出 / 保底）。
+    //
+    //   单值满足不了真实使用：
+    //     ① 在家走局域网最快（实测 1.3 秒/页）
+    //     ② 短暂外出时电脑还开着，但手机不在同一网络 → 只能走 VPS 反向隧道（约 6 秒/页）
+    //     ③ 长期在外且电脑关机 → 两个都连不上，硬中止会让队列一页都跑不了
+    //
+    //   所以拆成两个地址 + 一个回退开关：
+    //     LAN 短超时先试 → WAN 长超时再试 → 都失败时按开关决定用 ML Kit 还是中止
+    fun cloudOcrUrlLan(c: Context): String =
+        sp(c).getString(K_CLOUD_OCR_LAN, "").orEmpty().trim()
+
+    fun setCloudOcrUrlLan(c: Context, v: String?) =
+        sp(c).edit().putString(K_CLOUD_OCR_LAN, v?.trim().orEmpty()).apply()
+
+    fun cloudOcrUrlWan(c: Context): String =
+        sp(c).getString(K_CLOUD_OCR_WAN, "").orEmpty().trim()
+
+    fun setCloudOcrUrlWan(c: Context, v: String?) =
+        sp(c).edit().putString(K_CLOUD_OCR_WAN, v?.trim().orEmpty()).apply()
+
+    /** 两个地址都连不上时是否允许回退本机 ML Kit（默认开：批量任务不至于一页不跑）。 */
+    fun cloudOcrFallbackLocal(c: Context): Boolean =
+        sp(c).getBoolean(K_CLOUD_OCR_FALLBACK, true)
+
+    fun setCloudOcrFallbackLocal(c: Context, v: Boolean) =
+        sp(c).edit().putBoolean(K_CLOUD_OCR_FALLBACK, v).apply()
+
+    /** 按优先级返回可试的 OCR 端点（LAN → WAN；两个新字段都空时用旧的单值）。 */
+    fun cloudOcrEndpoints(c: Context): List<String> {
+        val out = ArrayList<String>(2)
+        val lan = cloudOcrUrlLan(c)
+        val wan = cloudOcrUrlWan(c)
+        if (lan.isNotEmpty()) out += lan
+        if (wan.isNotEmpty()) out += wan
+        if (out.isEmpty()) {
+            val old = cloudOcrUrl(c)
+            if (old.isNotEmpty()) out += old
+        }
+        return out
+    }
+
     /**
      * 本地翻译模型 id（空 = 不启用本地 LLM，翻译全走在线）。
      * 选中 ≠ 可用：还要模型文件下载完整（LlmModelManager.isDownloaded）
@@ -988,6 +1030,10 @@ object Prefs {
     private const val K_CLOUD_LLM_URL = "cloud_llm_url"
     /** 云端 OCR 服务地址（空 = 用本机 ML Kit）。 */
     private const val K_CLOUD_OCR_URL = "cloud_ocr_url"
+    /** OCR 三级端点：在家（LAN）/ 短暂外出（WAN）/ 都连不上时是否回退本机。 */
+    private const val K_CLOUD_OCR_LAN = "cloud_ocr_lan"
+    private const val K_CLOUD_OCR_WAN = "cloud_ocr_wan"
+    private const val K_CLOUD_OCR_FALLBACK = "cloud_ocr_fallback_local"
     /** 多套云端配置（JSON 数组）+ 当前选中下标。 */
     private const val K_CLOUD_PROFILES = "cloud_profiles"
     private const val K_CLOUD_PROFILE_INDEX = "cloud_profile_index"

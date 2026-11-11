@@ -884,25 +884,63 @@ object Pages {
         //   挂在配置对话框里纯属历史遗留，这里给它自己的入口，并把对话框里那个字段删掉。
         val ocrUrlNow = Prefs.cloudOcrUrl(a)
         box.addView(UiKit.rowChevron(a, R.drawable.ic_translate, "云端识别服务（OCR）",
-            if (ocrUrlNow.isEmpty()) "未启用（只用本机 ML Kit）" else ocrUrlNow
+            when {
+                ocrUrlNow.isNotEmpty() -> ocrUrlNow
+                Prefs.cloudOcrUrlLan(a).isNotEmpty() || Prefs.cloudOcrUrlWan(a).isNotEmpty() ->
+                    "三级自动切换 · " + listOfNotNull(
+                        Prefs.cloudOcrUrlLan(a).takeIf { it.isNotEmpty() }?.let { "在家" },
+                        Prefs.cloudOcrUrlWan(a).takeIf { it.isNotEmpty() }?.let { "外出" },
+                    ).joinToString(" → ") +
+                        (if (Prefs.cloudOcrFallbackLocal(a)) " → 本机" else "")
+                else -> "未启用（只用本机 ML Kit）"
+            }
         ) {
-            val et = android.widget.EditText(a).apply {
-                setText(Prefs.cloudOcrUrl(a))
-                hint = "http://127.0.0.1:8770/ocr"
+            // ★ 2026-11-11：**三级端点**，自动切换。
+            //
+            //   ① 在家（局域网）：1.3 秒/页，最快。3 秒超时——连不上说明不在家，别浪费时间。
+            //   ② 外出（公网/隧道）：约 6 秒/页，走 VPS 反向隧道，家里电脑开着就可用。
+            //   ③ 都连不上：回退本机 ML Kit（覆盖率低但不会让队列一页不跑）。
+            val etLan = android.widget.EditText(a).apply {
+                setText(Prefs.cloudOcrUrlLan(a))
+                hint = "在家：http://192.168.x.x:8770/ocr"
                 maxLines = 1
                 inputType = android.text.InputType.TYPE_TEXT_VARIATION_URI
+            }
+            val etWan = android.widget.EditText(a).apply {
+                setText(Prefs.cloudOcrUrlWan(a))
+                hint = "外出：https://你的隧道域名/ocr"
+                maxLines = 1
+                inputType = android.text.InputType.TYPE_TEXT_VARIATION_URI
+            }
+            val fallback = androidx.appcompat.widget.SwitchCompat(a).apply {
+                text = "两个都连不上时用本机 ML Kit（不中止批量任务）"
+                textSize = 12f
+                isChecked = Prefs.cloudOcrFallbackLocal(a)
+                setPadding(0, dp(a, 8), 0, 0)
             }
             val pad = android.widget.LinearLayout(a).apply {
                 orientation = android.widget.LinearLayout.VERTICAL
                 setPadding(dp(a, 20), dp(a, 8), dp(a, 20), 0)
             }
-            pad.addView(et)
+            pad.addView(android.widget.TextView(a).apply {
+                text = "① 在家（局域网，最快）"
+                textSize = 11f
+                setTextColor(androidx.core.content.ContextCompat.getColor(a, R.color.text_value))
+            })
+            pad.addView(etLan)
+            pad.addView(android.widget.TextView(a).apply {
+                text = "② 外出（公网 / VPS 反向隧道）"
+                textSize = 11f
+                setPadding(0, dp(a, 8), 0, 0)
+                setTextColor(androidx.core.content.ContextCompat.getColor(a, R.color.text_value))
+            })
+            pad.addView(etWan)
+            pad.addView(fallback)
             pad.addView(android.widget.TextView(a).apply {
                 text = "PC 上的 comic-text-detector + manga-ocr。\n" +
-                    "· 走 adb reverse：http://127.0.0.1:8770/ocr\n" +
-                    "· 走局域网：http://<电脑内网IP>:8770/ocr\n\n" +
-                    "留空 = 只用本机 ML Kit。本机识别率低很多（翻车页整页 0 个气泡），" +
-                    "所以批量翻译在「配了却连不上」时会直接中止，而不是降级硬跑。"
+                    "按 ①②③ 顺序**自动切换**：① 用 3 秒短超时（不在家就别等），" +
+                    "② 给 12 秒连接超时。\n\n" +
+                    "两个都留空 = 只用本机 ML Kit（识别率低很多）。"
                 textSize = 11f
                 setPadding(0, dp(a, 8), 0, 0)
                 setTextColor(androidx.core.content.ContextCompat.getColor(a, R.color.text_value))
@@ -911,12 +949,18 @@ object Pages {
                 .setTitle("云端识别服务（OCR）")
                 .setView(pad)
                 .setPositiveButton("保存") { _, _ ->
-                    Prefs.setCloudOcrUrl(a, et.text.toString())
+                    Prefs.setCloudOcrUrlLan(a, etLan.text.toString())
+                    Prefs.setCloudOcrUrlWan(a, etWan.text.toString())
+                    Prefs.setCloudOcrFallbackLocal(a, fallback.isChecked)
+                    // 旧单值清掉，避免与三级配置打架
+                    Prefs.setCloudOcrUrl(a, "")
                     buildSettings(a, box)
-                    a.flash(if (et.text.toString().trim().isEmpty()) "已关闭云端 OCR" else "已保存")
+                    a.flash("已保存（自动切换已启用）")
                 }
                 .setNeutralButton("清空") { _, _ ->
                     Prefs.setCloudOcrUrl(a, "")
+                    Prefs.setCloudOcrUrlLan(a, "")
+                    Prefs.setCloudOcrUrlWan(a, "")
                     buildSettings(a, box)
                     a.flash("已清空，只用本机 ML Kit")
                 }

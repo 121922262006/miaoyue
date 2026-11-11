@@ -379,8 +379,23 @@ object MangaOcr {
     //   而实际服务是好的（用户看到「还是连不上」但 curl 明明 200）。
     suspend fun probeCloudOcr(ctx: Context, timeoutMs: Int = 10_000): Boolean? =
         withContext(Dispatchers.IO) {
-            val endpoint = Prefs.cloudOcrUrl(ctx)
-            if (endpoint.isEmpty()) return@withContext null
+            // ★ 2026-11-11：三级端点下「连不上」不再等于「该中止」。
+            //   任一端点可达 → true；全不可达且允许回退本机 → true（用 ML Kit 继续跑）；
+            //   全不可达且不允许回退 → false（中止，沿用旧语义）。
+            val endpoints = Prefs.cloudOcrEndpoints(ctx)
+            if (endpoints.isEmpty()) return@withContext null
+            var anyOk = false
+            for (ep in endpoints) {
+                if (probeOne(ep, timeoutMs)) { anyOk = true; break }
+            }
+            if (anyOk) return@withContext true
+            if (Prefs.cloudOcrFallbackLocal(ctx)) return@withContext true
+            false
+        }
+
+    /** 单个端点探活（GET，短超时）。 */
+    private suspend fun probeOne(endpoint: String, timeoutMs: Int): Boolean =
+        withContext(Dispatchers.IO) {
             var conn: java.net.HttpURLConnection? = null
             try {
                 conn = (java.net.URL(endpoint).openConnection() as java.net.HttpURLConnection).apply {
@@ -397,9 +412,10 @@ object MangaOcr {
         }
 
     private suspend fun cloudOcr(ctx: Context, page: Bitmap): List<Bubble>? {
-        // 独立配置项：翻译与识别常常不同端口（11434 vs 8770），不能从翻译地址推导
-        val endpoint = Prefs.cloudOcrUrl(ctx)
-        if (endpoint.isEmpty()) return null
+        // ★ 2026-11-11：**三级端点**（在家 LAN → 短暂外出 WAN → 都不行就回退本机）。
+        //   顺序由 Prefs.cloudOcrEndpoints 给；任意一个返回非空就用它。
+        val endpoints = Prefs.cloudOcrEndpoints(ctx)
+        if (endpoints.isEmpty()) return null
 
         val bytes = java.io.ByteArrayOutputStream().use { bo ->
             page.compress(Bitmap.CompressFormat.JPEG, 85, bo)
@@ -407,20 +423,41 @@ object MangaOcr {
         }
         if (bytes.isEmpty()) return null
 
+        // 按顺序试每个端点；任意一个成功就返回。全失败返回 null（上层决定 ML Kit 还是中止）。
+        for ((i, endpoint) in endpoints.withIndex()) {
+            val r = cloudOcrOnce(endpoint, bytes, first = i == 0)
+            if (r != null) {
+                if (i > 0) android.util.Log.i("Translate", "OCR 端点 #${i + 1} 生效: $endpoint")
+                return r
+            }
+            if (i < endpoints.size - 1) {
+                android.util.Log.w("Translate", "OCR 端点 #${i + 1} 不可用，换下一个: $endpoint")
+            }
+        }
+        return null
+    }
+
+    /** 打单个 OCR 端点；返回 null 表示这个端点不行。 */
+    private suspend fun cloudOcrOnce(
+        endpoint: String,
+        bytes: ByteArray,
+        first: Boolean,
+    ): List<Bubble>? = withContext(Dispatchers.IO) {
         var conn: HttpURLConnection? = null
-        return try {
+        try {
             conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
-                connectTimeout = 10_000
-                // 一页在 PC 上要十几秒（检测 CPU + 识别 GPU），给足余量
+                // LAN 端点用短超时（在家几乎必中，连不上说明不在家，别浪费时间）；
+                // 公网端点给足超时（要走隧道+上行带宽）。
+                connectTimeout = if (first) 3_000 else 12_000
                 readTimeout = CLOUD_OCR_TIMEOUT_MS
                 doOutput = true
                 setRequestProperty("Content-Type", "application/octet-stream")
             }
             conn.outputStream.use { it.write(bytes) }
-            if (conn.responseCode !in 200..299) return null
+            if (conn.responseCode !in 200..299) return@withContext null
             val raw = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-            val arr = org.json.JSONObject(raw).optJSONArray("bubbles") ?: return null
+            val arr = org.json.JSONObject(raw).optJSONArray("bubbles") ?: return@withContext null
             val out = ArrayList<Bubble>(arr.length())
             for (i in 0 until arr.length()) {
                 val o = arr.optJSONObject(i) ?: continue
@@ -441,7 +478,7 @@ object MangaOcr {
         } catch (e: Throwable) {
             null
         } finally {
-            conn?.disconnect()
+            runCatching { conn?.disconnect() }
         }
     }
     private fun reject(reason: String, text: String, rect: Rect?): org.json.JSONObject =
