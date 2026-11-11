@@ -129,6 +129,10 @@ object MangaOcr {
     var lastOcrMode: String = ""
         private set
 
+    /** 上次翻译成功的端点 URL（优先级记忆，避免每页都先撞死掉的那条）。 */
+    @Volatile
+    private var lastOkProfileUrl: String = ""
+
     /** 引擎是否已接入。bundled ML Kit 随包发布，恒可用。 */
     fun available(): Boolean = true
 
@@ -1257,8 +1261,24 @@ object PageTranslator {
         }.filter { it.url.isNotBlank() }
         if (ordered.isEmpty()) return@withContext null
 
-        for ((idx, prof) in ordered.withIndex()) {
-            val res = cloudLlmOnce(ctx, prof.url, prof.key, prof.model, glossary, masked, originals, legend, history)
+        // ★ 2026-11-11：**上次成功的端点优先**。
+        //   出门在移动数据下时，第一条（家里 Sakura）必然连不上，每次都要等
+        //   连接超时（8 秒）才轮到 VPS 网关 —— 一页白等 8 秒，实测每页 35 秒。
+        //   记住上次成功的那条，下次直接用它，把这次等待压到 0。
+        val preferred = lastOkProfileUrl
+        val tryOrder = ordered.sortedBy { if (it.url == preferred) 0 else 1 }
+
+        for ((idx, prof) in tryOrder.withIndex()) {
+            val res = cloudLlmOnce('@)
+$t = $t.Replace('            if (res != null) {
+                if (idx > 0) lastCloudError = null   // 备用端点救回来了，别留错误提示
+                return@withContext res
+            }', @'
+            if (res != null) {
+                lastOkProfileUrl = prof.url
+                if (idx > 0) lastCloudError = null   // 备用端点救回来了，别留错误提示
+                return@withContext res
+            }ctx, prof.url, prof.key, prof.model, glossary, masked, originals, legend, history)
             if (res != null) {
                 if (idx > 0) lastCloudError = null   // 备用端点救回来了，别留错误提示
                 return@withContext res
@@ -1305,7 +1325,8 @@ object PageTranslator {
             try {
                 conn = (URL(url).openConnection() as HttpURLConnection).apply {
                     requestMethod = "POST"
-                    connectTimeout = 8_000
+                    // 文本请求很小：连不上就是不在同一网络，3 秒足够判断，别白等
+                    connectTimeout = 3_000
                     readTimeout = 60_000
                     doOutput = true
                     setRequestProperty("Content-Type", "application/json; charset=utf-8")
