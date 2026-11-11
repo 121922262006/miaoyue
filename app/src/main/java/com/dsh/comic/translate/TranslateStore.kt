@@ -85,6 +85,13 @@ object TranslateStore {
      * 差异（`かんけい` vs `かんけい`），按文本比会被当成新气泡重复叠加，
      * 页面上就会出现两个重叠的译文框。
      */
+    /** 两个框是否有任何重叠（哪怕 1 像素）。用于「同文本必然同一处」的判定。 */
+    private fun overlaps(a: Bubble, b: Bubble): Boolean {
+        val ra = a.rect; val rb = b.rect
+        return minOf(ra.right, rb.right) > maxOf(ra.left, rb.left) &&
+            minOf(ra.bottom, rb.bottom) > maxOf(ra.top, rb.top)
+    }
+
     private fun sameSpot(a: Bubble, b: Bubble): Boolean {
         val ra = a.rect; val rb = b.rect
         val iw = minOf(ra.right, rb.right) - maxOf(ra.left, rb.left)
@@ -145,7 +152,20 @@ object TranslateStore {
                 val bubbleMerged = ArrayList<Bubble>(prev.bubbles)
                 var added = 0
                 for (b in bubbles) {
-                    if (bubbleMerged.none { sameSpot(it, b) }) { bubbleMerged.add(b); added++ }
+                    // ★ 2026-11-11：**同文本 + 有重叠**也算同一处。
+                    //
+                    //   原来只比位置（小框被盖住一半）。但 OCR 每次返回的框会略有偏移，
+                    //   同一句话两次的框经常只重叠 30~40% → 判定失败 → 又加一条。
+                    //   真机实测：第 17 页被翻了 22 次，气泡数从 13 长到 **30**，
+                    //   页面上同一句译文叠了两三遍。
+                    //
+                    //   文本相同 + 有任何重叠 → 必然是同一处。
+                    //   不能只靠文本：`……`「あ」这类短句在页面不同位置合法地出现多次，
+                    //   所以必须叠加「有重叠」这个条件。
+                    val dup = bubbleMerged.any { old ->
+                        sameSpot(old, b) || (old.text == b.text && overlaps(old, b))
+                    }
+                    if (!dup) { bubbleMerged.add(b); added++ }
                 }
                 // 渲染图只在「本次没有新增气泡」时才算最新；否则置空，让上层按
                 // bubbles+zh 重画 —— 否则旧译文因为不在新渲染图里而看不见。

@@ -398,7 +398,12 @@ object ComicCache {
     // ---------------- 复制 ----------------
 
     /**
-     * 把一本漫画复制到私有目录。在 IO 线程调用。
+     * 把一本漫画收进私有目录。在 IO 线程调用。
+     *
+     * ★ 2026-11-11：**单文件是「移动」不是「复制」** —— 搬完就把源删掉
+     *   （见 [moveFileInto] / [deleteSourceDocument]）。目录类仍是复制，
+     *   因为删一个几十 GB 的源目录风险太高，而目录另有「引用模式」可选。
+     *
      * @return 成功返回新 Entry，失败返回 null
      */
     @Synchronized
@@ -490,6 +495,9 @@ object ComicCache {
         val e = Entry(id, comic.title, comic.kind.name, pagesOf(ctx, comic, dst), dst.length(), false,
             System.currentTimeMillis(), comic.uri.toString())
         saveIndex(ctx, list(ctx) + e)
+        // ★ 2026-11-11：移动语义。索引写完、副本非空之后才动源文件 ——
+        //   顺序反了就会出现「源删了、索引没写成」这种最坏情况。
+        if (dst.length() > 0) deleteSourceDocument(ctx, comic.uri)
         return e
     }
 
@@ -524,6 +532,79 @@ object ComicCache {
             runCatching { java.io.FileInputStream(File(p)) }.getOrNull()?.let { return it }
         }
         return null
+    }
+
+    // ---------------- 移动语义（2026-11-11）----------------
+
+    /**
+     * 把源文件搬进私有目录。**只负责「把副本弄好」，不删源** ——
+     * 删源由调用方在索引写完之后做（见 [dropSourceAfterMove]），
+     * 这样「索引没写成」时源文件还在，不会两头落空。
+     *
+     * 为什么分两档：
+     *  - `/sdcard` → `/data/data/.../files` 是**跨挂载点**，`renameTo` 必定返回 false
+     *    （Linux 的 rename 不能跨文件系统），所以不能只靠改名。
+     *  - 同一分区时 `renameTo` 是原子操作、零拷贝，比复制快几个数量级，优先走它。
+     *    ⚠ 这条路本身就会把源移走，属于「已经移动完成」。
+     *
+     * 校验用「长度一致且非 0」——比校验内容便宜，且能挡住截断 / 0 字节这类真实故障。
+     *
+     * @return true = 私有目录里已有一份完整副本
+     */
+    private fun moveFileInto(src: File, dst: File): Boolean {
+        dst.parentFile?.mkdirs()
+        if (dst.exists() && !dst.delete()) return false
+
+        // 档 1：同分区改名，零拷贝（源已被原子移走）
+        if (runCatching { src.renameTo(dst) }.getOrDefault(false)) return true
+
+        // 档 2：跨分区复制 → 校验。源留在这里，等索引写完再删。
+        val copied = runCatching {
+            src.inputStream().use { ins ->
+                dst.outputStream().use { outs -> ins.copyTo(outs, 128 * 1024) }
+            }
+        }.isSuccess
+        val ok = copied && dst.length() > 0 && dst.length() == src.length()
+        if (!ok) {
+            // 副本不完整：删掉半截文件，源文件原封不动
+            runCatching { dst.delete() }
+            return false
+        }
+        return true
+    }
+
+    /**
+     * 索引已经写成功之后，删掉搬移留下的源文件。
+     *
+     * 只在「副本还在、长度和源一致」时才删 —— 这一步是纯清理，
+     * 删不掉（只读卡 / 被别的 App 占用）就留着，绝不能影响导入结果。
+     */
+    private fun dropSourceAfterMove(src: File, dst: File) {
+        runCatching {
+            if (!src.exists()) return@runCatching      // 走 rename 的，源早就没了
+            if (dst.length() > 0 && dst.length() == src.length()) src.delete()
+        }
+    }
+
+    /**
+     * 删掉 SAF 导入的源文档（移动语义）。**只删自己能确认可写的**：
+     *  - `file://`：直接删文件
+     *  - `content://`：必须 `canWrite()` 为真，再走 `DocumentsContract.deleteDocument`
+     *
+     * 为什么这么保守：`import()` 也被「用别的 App 打开 → 收进喵阅」复用，
+     * 那种来源可能是邮件附件、聊天记录的临时 URI，删掉就是把别人的东西弄没了。
+     * 删不动一律静默 —— 副本已经落盘，导入本身是成功的。
+     */
+    private fun deleteSourceDocument(ctx: Context, uri: Uri) {
+        runCatching {
+            if (uri.scheme == "file") {
+                uri.path?.let { File(it).delete() }
+                return@runCatching
+            }
+            val doc = DocumentFile.fromSingleUri(ctx, uri) ?: return@runCatching
+            if (!doc.canWrite()) return@runCatching
+            android.provider.DocumentsContract.deleteDocument(ctx.contentResolver, uri)
+        }
     }
 
     private fun copyFolder(ctx: Context, comic: Comic, id: String): Entry? {
@@ -647,15 +728,18 @@ object ComicCache {
                 else -> {
                     val dst = File(dir(ctx), id + extOf(f.kind.name))
                     onProgress(f.title)
-                    f.file.inputStream().use { ins ->
-                        dst.outputStream().use { outs -> ins.copyTo(outs, 128 * 1024) }
-                    }
+                    // ★ 2026-11-11（用户要求）：单文件导入从「复制」改成「移动」。
+                    //   以前是 copyTo，源文件留在下载目录里，同一本书占两份空间。
+                    //   搬移的失败语义见 [moveFileInto]：**副本没校验通过就绝不删源**。
+                    if (!moveFileInto(f.file, dst)) return@runCatching null
                     val list = list(ctx).toMutableList()
                     list.removeAll { it.id == id }
                     val e = Entry(id, f.title, f.kind.name, f.pageCount, dst.length(), false,
                         System.currentTimeMillis(), f.origin)
                     list.add(e)
                     saveIndex(ctx, list)
+                    // 索引落地之后才清理源文件（顺序见 [moveFileInto] 的说明）
+                    dropSourceAfterMove(f.file, dst)
                     e
                 }
             }

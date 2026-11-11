@@ -99,8 +99,19 @@ class ImportController(
                 append("按位置分布：\n")
                 groups.take(8).forEach { (g, v) -> append("  · $g：${v.size} 本\n") }
                 if (groups.size > 8) append("  · …另有 ${groups.size - 8} 个位置\n")
-                append("\n收进书架只登记路径，**不复制文件、不占额外空间**，")
-                append("阅读时直接读原目录。原文件被删/移走时会提示失效。")
+                // ★ 2026-11-11：单文件导入改成**移动**，文案必须跟着改，
+                //   否则用户以为原文件还在，回头发现下载目录空了会以为丢数据。
+                val single = todo.count { it.kind != Comic.Kind.FOLDER }
+                val dirs = todo.size - single
+                append("\n收进书架的方式：\n")
+                if (dirs > 0) {
+                    append("  · **目录类 $dirs 本**：只登记路径，不复制不移动，")
+                    append("阅读时直接读原目录（原目录被删/移走会提示失效）\n")
+                }
+                if (single > 0) {
+                    append("  · **单文件 $single 本**：**移动**进应用私有目录，")
+                    append("原文件会被删除（不占双份空间）\n")
+                }
             }
 
             fun pickGroup() {

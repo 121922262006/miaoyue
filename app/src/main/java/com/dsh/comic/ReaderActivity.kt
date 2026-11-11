@@ -2766,6 +2766,45 @@ class ReaderActivity : AppCompatActivity() {
             //   问「整本翻译在哪点」）。这里补一个从第 1 页起的入口，
             //   放长按菜单里是因为工具栏已经排满 8 个按钮、加不下第九个。
             items += "翻译整本（第 1 页起）" to { confirmTranslateChapter(fromPage = 0) }
+            // ★ 2026-11-11：**清除本书译文**。
+            //
+            //   加它的直接原因：同一页被反复重翻（实测第 17 页翻了 22 次），
+            //   OCR 每次的框有偏移，旧版合并只按位置判重 → 气泡从 13 涨到 30，
+            //   页面上同一句中文叠了两三遍。光修合并逻辑清不掉**已经存进去**的脏数据，
+            //   必须有个「重来一次」的入口。
+            //
+            //   同时删掉 task.json 断点，否则「清除后重翻」会被断点直接跳过。
+            run {
+                val bk = bookKeyOf()
+                if (bk != null) {
+                    items += "清除本书译文（可重翻）" to {
+                        androidx.appcompat.app.AlertDialog.Builder(this@ReaderActivity)
+                            .setTitle("清除本书译文")
+                            .setMessage(
+                                "会删除《${session?.comic?.title ?: ""}》全书已存的译文与渲染图，" +
+                                    "并重置整本翻译的断点。\n\n原始漫画文件不受影响。"
+                            )
+                            .setPositiveButton("清除") { _, _ ->
+                                lifecycleScope.launch {
+                                    val n = withContext(Dispatchers.IO) {
+                                        runCatching {
+                                            val before = TranslateStore.load(this@ReaderActivity, bk).size
+                                            TranslateStore.clear(this@ReaderActivity, bk)
+                                            runCatching {
+                                                TranslateRunner.taskFile(this@ReaderActivity, bk).delete()
+                                            }
+                                            before
+                                        }.getOrDefault(0)
+                                    }
+                                    recreate()
+                                    Feedback.ok(this@ReaderActivity, "已清除 $n 页译文与断点", 40)
+                                }
+                            }
+                            .setNegativeButton(android.R.string.cancel, null)
+                            .show()
+                    }
+                }
+            }
             // ★ 2026-11-10：切换云端配置。
             //
             //   典型用法是「在家用 Sakura，出门用 DeepSeek」—— 原来必须退出阅读器、

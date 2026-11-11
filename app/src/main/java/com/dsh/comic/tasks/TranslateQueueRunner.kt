@@ -5,6 +5,7 @@ import com.dsh.comic.AppScope
 import com.dsh.comic.Comic
 import com.dsh.comic.ComicCache
 import com.dsh.comic.ComicSession
+import com.dsh.comic.MangaOcr
 import com.dsh.comic.PageLoader
 import com.dsh.comic.Prefs
 import com.dsh.comic.TranslateKeepAliveService
@@ -77,6 +78,23 @@ object TranslateQueueRunner {
         val items = TranslateQueue.load(ctx)
         totalBooks = items.size
         if (items.isEmpty()) return
+
+        // ★ 2026-11-11【批量翻译必须先探活云端 OCR】
+        //
+        //   真机事故：PC 上的 OCR 服务没起的那 3 分半，队列照跑不误，
+        //   每页静默回退手机端 ML Kit，跑出来的零气泡率是 61%~84%
+        //   （服务起来后同样几本只有 10%~41%）。等于整本书"翻译完成"却全是生肉，
+        //   更糟的是 0 气泡的页会被写成空记录、之后重跑被断点快进跳过 —— 永久废掉。
+        //
+        //   所以：配了端点却连不上时**直接中止**，一本都不跑。
+        //   用户没配云端 OCR（返回 null）时不拦 —— 那种情况手机端就是预期路径。
+        //   刻意**不改书的状态**：留在 QUEUED，修好隧道再点一次「开始」就能续上。
+        val ocrReady = runCatching { MangaOcr.probeCloudOcr(ctx) }.getOrNull()
+        if (ocrReady == false) {
+            android.util.Log.w("TranslateQueue", "云端 OCR 连不上，中止本次队列")
+            TranslateKeepAliveService.update(ctx, "已中止：云端 OCR 连不上，请检查 PC 服务与转发")
+            return
+        }
 
         // 书本目录只解析一次：ComicCache.comics 是走盘的，逐本再查一遍没有必要
         val byKey = runCatching { ComicCache.comics(ctx).associateBy { it.key } }

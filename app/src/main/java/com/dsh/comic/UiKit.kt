@@ -276,13 +276,21 @@ object UiKit {
         rowActionPair(ctx, iconRes, text, value, onClick).first
 
     /** 同 [rowAction]，但把右侧 value 那个 `TextView` 一起返回（理由见 [rowChevronPair]）。 */
+    /**
+     * 带图标的动作行，返回 `(整行, 右侧副标题)`。
+     *
+     * ★ 2026-11-11：返回类型从 `Pair<View, TextView>` 收窄成 `Pair<LinearLayout, TextView>`。
+     *   原因：调用方（云端配置列表的就地刷新）要 `getChildAt(0/1)` 去改图标和标题，
+     *   而 `View` 上没有 `getChildAt` —— 上一版就是在这里编译不过（写完没编译过）。
+     *   [baseRow] 本来就返回 `LinearLayout`，收窄类型对其它调用方无影响。
+     */
     fun rowActionPair(
         ctx: Context,
         iconRes: Int,
         text: String,
         value: String? = null,
         onClick: () -> Unit,
-    ): Pair<View, TextView> {
+    ): Pair<LinearLayout, TextView> {
         val row = baseRow(ctx)
         row.addView(icon(ctx, iconRes))
         row.addView(title(ctx, text))

@@ -688,14 +688,9 @@ object Pages {
                 maxLines = 1
                 inputType = android.text.InputType.TYPE_CLASS_TEXT
             }
-            // 云端 OCR（可选）：PC 上的 comic-text-detector + manga-ocr。
-            // 端侧 ML Kit 的检测是天花板（真机量化只保住一半气泡、翻车页整页 0 个），
-            // 这条路实测能把「ML Kit 0~1 个」的页救到 8~11 个。留空 = 只用本机。
-            val etOcr = EditText(a).apply {
-                hint = "云端识别服务（可选，如 http://192.168.31.83:8770/ocr）"
-                setText(Prefs.cloudOcrUrl(a)); maxLines = 1
-                inputType = android.text.InputType.TYPE_TEXT_VARIATION_URI
-            }
+            // ★ 2026-11-11：云端 OCR 地址已从这里**移走**（提成设置页独立一行）。
+            //   留在这儿的副作用是：保存任意一条 LLM 配置都会顺带覆盖全局 OCR 地址，
+            //   并把新建的那条设为当前 —— 只想改 OCR 端口的人被迫动 LLM 配置。
             val box3 = LinearLayout(a).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(dp(a, 20), dp(a, 8), dp(a, 20), 0)
@@ -728,7 +723,6 @@ object Pages {
             box3.addView(etUrl)
             box3.addView(etKey)
             box3.addView(etModel)
-            box3.addView(etOcr)
             box3.addView(TextView(a).apply {
                 text = "本地模型没启用时用这个端点翻译。prompt / 术语表 / 掩码 / 上下文 / " +
                     "质量闸门与本地模型完全同一套——只有模型规模和推理位置不同。\n\n" +
@@ -762,7 +756,8 @@ object Pages {
                     )
                     Prefs.setCloudProfiles(a, list)
                     Prefs.setCloudProfileIndex(a, list.size - 1)
-                    Prefs.setCloudOcrUrl(a, etOcr.text.toString())
+                    // ★ 2026-11-11：这里**不再**动 OCR 地址（已提成设置页独立一行）。
+                    //   原来这一行会让「新建 LLM 配置」顺带覆盖全局 OCR 地址。
                     Prefs.setCloudLlmOn(a, on.isChecked && url.isNotEmpty())
                     buildSettings(a, box)
                     a.flash("已保存配置「$name」")
@@ -790,22 +785,39 @@ object Pages {
                 setPadding(0, dp(a, 8), 0, dp(a, 8))
             }
             val active = Prefs.cloudProfileIndex(a)
+            // ★ 2026-11-11：切换后**就地刷新本列表**。
+            //   原来点一行只重建了下面的设置页，弹窗里的勾选和「（当前）」留在原地，
+            //   看起来像"点了没反应"，必须关掉重开才看到切换成功（真机反馈）。
+            //   所以这里保留每行的图标/标题/副标题引用，点完立刻改它们。
+            // 元素类型必须是 ViewGroup（不能写 View）：repaint 里要 getChildAt 改图标，
+            // View 上没有这个方法 —— 上一版就是这里编译不过。
+            val rows = ArrayList<Triple<android.view.ViewGroup, android.widget.TextView, android.widget.TextView>>()
+            fun repaint(nowIdx: Int) {
+                rows.forEachIndexed { i, (row, title, value) ->
+                    // 只有当前生效的那条打勾；其余用翻译图标。
+                    (row.getChildAt(0) as? android.widget.ImageView)
+                        ?.setImageResource(if (i == nowIdx) R.drawable.ic_check_all else R.drawable.ic_translate)
+                    title.text = cur[i].name + if (i == nowIdx) "（当前）" else ""
+                    value.text = cur[i].model
+                }
+            }
             for ((i, p) in cur.withIndex()) {
-                sheet.addView(
-                    UiKit.rowAction(
-                        a,
-                        // 只有当前生效的那条打勾；其余用翻译图标。
-                        // 之前一律打勾，两条配置看起来"都被选中"，反而误导。
-                        if (i == active) R.drawable.ic_check_all else R.drawable.ic_translate,
-                        p.name + if (i == active) "（当前）" else "",
-                        p.model,
-                    ) {
-                        Prefs.setCloudProfileIndex(a, i)
-                        Prefs.setCloudLlmOn(a, true)
-                        buildSettings(a, box)
-                        a.flash("已切换到「${p.name}」")
-                    }
-                )
+                val (row, value) = UiKit.rowActionPair(
+                    a,
+                    // 只有当前生效的那条打勾；其余用翻译图标。
+                    // 之前一律打勾，两条配置看起来"都被选中"，反而误导。
+                    if (i == active) R.drawable.ic_check_all else R.drawable.ic_translate,
+                    p.name + if (i == active) "（当前）" else "",
+                    p.model,
+                ) {
+                    Prefs.setCloudProfileIndex(a, i)
+                    Prefs.setCloudLlmOn(a, true)
+                    repaint(i)
+                    buildSettings(a, box)
+                    a.flash("已切换到「${p.name}」")
+                }
+                rows += Triple(row, row.getChildAt(1) as android.widget.TextView, value)
+                sheet.addView(row)
             }
             if (cur.isNotEmpty()) sheet.addView(UiKit.gap(a, 6))
             sheet.addView(
@@ -835,6 +847,55 @@ object Pages {
                 .setNegativeButton("关闭", null)
                 .show()
         })
+        // ★ 2026-11-11：云端识别服务（OCR）提成**独立一行**。
+        //
+        //   原来它只存在于「云端 LLM 翻译 → 新增配置」对话框里（etOcr），而那个对话框的
+        //   保存按钮会顺带 `setCloudOcrUrl` + 把新建配置设为当前 + 重设开关 ——
+        //   也就是「只想改一下 OCR 端口」也得凭空造一条 LLM 配置、还把当前配置切走。
+        //   OCR 地址本来就是**全局单值**（CloudProfile 只有 name/url/key/model，没有 ocr 字段），
+        //   挂在配置对话框里纯属历史遗留，这里给它自己的入口，并把对话框里那个字段删掉。
+        val ocrUrlNow = Prefs.cloudOcrUrl(a)
+        box.addView(UiKit.rowChevron(a, R.drawable.ic_translate, "云端识别服务（OCR）",
+            if (ocrUrlNow.isEmpty()) "未启用（只用本机 ML Kit）" else ocrUrlNow
+        ) {
+            val et = android.widget.EditText(a).apply {
+                setText(Prefs.cloudOcrUrl(a))
+                hint = "http://127.0.0.1:8770/ocr"
+                maxLines = 1
+                inputType = android.text.InputType.TYPE_TEXT_VARIATION_URI
+            }
+            val pad = android.widget.LinearLayout(a).apply {
+                orientation = android.widget.LinearLayout.VERTICAL
+                setPadding(dp(a, 20), dp(a, 8), dp(a, 20), 0)
+            }
+            pad.addView(et)
+            pad.addView(android.widget.TextView(a).apply {
+                text = "PC 上的 comic-text-detector + manga-ocr。\n" +
+                    "· 走 adb reverse：http://127.0.0.1:8770/ocr\n" +
+                    "· 走局域网：http://<电脑内网IP>:8770/ocr\n\n" +
+                    "留空 = 只用本机 ML Kit。本机识别率低很多（翻车页整页 0 个气泡），" +
+                    "所以批量翻译在「配了却连不上」时会直接中止，而不是降级硬跑。"
+                textSize = 11f
+                setPadding(0, dp(a, 8), 0, 0)
+                setTextColor(androidx.core.content.ContextCompat.getColor(a, R.color.text_value))
+            })
+            androidx.appcompat.app.AlertDialog.Builder(a)
+                .setTitle("云端识别服务（OCR）")
+                .setView(pad)
+                .setPositiveButton("保存") { _, _ ->
+                    Prefs.setCloudOcrUrl(a, et.text.toString())
+                    buildSettings(a, box)
+                    a.flash(if (et.text.toString().trim().isEmpty()) "已关闭云端 OCR" else "已保存")
+                }
+                .setNeutralButton("清空") { _, _ ->
+                    Prefs.setCloudOcrUrl(a, "")
+                    buildSettings(a, box)
+                    a.flash("已清空，只用本机 ML Kit")
+                }
+                .setNegativeButton(android.R.string.cancel, null)
+                .show()
+        })
+
         // 本地翻译模型（llama.cpp JNI，完全离线）：下载/启用/删除 GGUF。
         // 选中 ≠ 生效：还要文件下载完整 + native 加载成功，任一失败翻译自动走在线降级，
         // 所以这里的状态展示按「未下载 / 已下载 / 已就绪」三档，跟 isReady 对齐。

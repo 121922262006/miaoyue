@@ -3,6 +3,7 @@ package com.dsh.comic
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Rect
+import com.dsh.comic.llm.CloudFailover
 import com.dsh.comic.llm.LlmBackends
 import com.dsh.comic.llm.LlmPrompt
 import com.dsh.comic.llm.LlmTranslator
@@ -102,6 +103,19 @@ object MangaOcr {
     @Volatile
     private var lastErr: String? = null
 
+    /**
+     * 最近一次 [recognize] 实际走的是哪条路：`cloud` / `local` / `none`。
+     *
+     * ★ 2026-11-11：加它的原因是**埋点踩过一次坑** —— 原先只在 `dumpOcr`
+     *   （本机 ML Kit 那条路）里写 book/index，但云端 OCR 成功时 `recognize`
+     *   会**提前 return**，`dumpOcr` 根本执行不到。于是批量翻译（默认走云端）
+     *   一页都不落盘，`ocr_dump.jsonl` 的 mtime 一直停在旧时间，看起来像
+     *   「埋点没生效」。真相是埋点放错了分支。
+     */
+    @Volatile
+    var lastSource: String = "none"
+        private set
+
     /** 引擎是否已接入。bundled ML Kit 随包发布，恒可用。 */
     fun available(): Boolean = true
 
@@ -110,6 +124,30 @@ object MangaOcr {
 
     /** 最近一次失败原因（阅读器失败提示用）。 */
     fun lastError(): String? = lastErr
+
+    /**
+     * 逐页埋点：**谁**（bookKey）、**第几页**（pageIndex）、**拿到几个气泡**、走哪条路。
+     *
+     * 与 `ocr_dump.jsonl` 分工不同 —— 那个记「认成了什么」（逐块文本+几何），
+     * 只在本机路径写；这个记「每页的产出量」，云端/本机**两条路都会写**，
+     * 用来精确定位「有字但没气泡」的页，重翻时能定点补而不是整本重跑。
+     */
+    fun tracePage(ctx: Context, bookKey: String?, pageIndex: Int, bubbles: Int) {
+        runCatching {
+            val dir = ctx.getExternalFilesDir(null) ?: ctx.filesDir
+            if (!dir.exists()) dir.mkdirs()
+            val f = File(dir, "ocr_trace.jsonl")
+            if (f.length() > 2_000_000) f.delete()
+            val o = org.json.JSONObject().apply {
+                put("t", System.currentTimeMillis() / 1000)
+                put("book", bookKey ?: "")
+                put("index", pageIndex)
+                put("bubbles", bubbles)
+                put("src", lastSource)
+            }
+            f.appendText(o.toString() + "\n")
+        }
+    }
 
     private fun client(): TextRecognizer {
         recognizer?.let { return it }
@@ -127,9 +165,19 @@ object MangaOcr {
 
     /**
      * 识别一页日文，返回按气泡结构化后的结果。
-     * 失败返回 null（上层提示 [lastError]）；没认到文字返回空 list。
+     * 失败返回 null（上层提示 [lastErr]）；没认到文字返回空 list。
+     *
+     * ★ 2026-11-11：新增 [bookKey] / [pageIndex] 两个**只用于埋点**的参数。
+     *   起因：`ocr_dump.jsonl` 原来只有页面尺寸，没有书 id 和页号 ——
+     *   于是「174 页降级了」这种结论只能靠时间窗口反推，精确到页做不到，
+     *   重翻时只能整本重跑，无法定点补。默认值让所有旧调用点不受影响。
      */
-    suspend fun recognize(ctx: Context, page: Bitmap): List<Bubble>? = withContext(Dispatchers.IO) {
+    suspend fun recognize(
+        ctx: Context,
+        page: Bitmap,
+        bookKey: String? = null,
+        pageIndex: Int = -1,
+    ): List<Bubble>? = withContext(Dispatchers.IO) {
         lastErr = null
         if (page.isRecycled) {
             lastErr = "页面位图已回收"
@@ -143,7 +191,11 @@ object MangaOcr {
         //   这里只做**加法**：云端拿到结果就用，拿不到（没配/断网/超时/异常）
         //   无条件回退本机，行为与改造前一致。
         val cloud = runCatching { cloudOcr(ctx, page) }.getOrNull()
-        if (!cloud.isNullOrEmpty()) return@withContext cloud
+        if (!cloud.isNullOrEmpty()) {
+            lastSource = "cloud"
+            return@withContext cloud
+        }
+        lastSource = "local"
         // 整体兜底：downscaleIfHuge / InputImage.fromBitmap 原先都在 try 之外，而
         // 低内存时 createScaledBitmap 抛 OutOfMemoryError 并不罕见；调用方是
         // lifecycleScope.launch，异常没人接 → 崩进程、loading 遮罩永不消失。
@@ -251,7 +303,8 @@ object MangaOcr {
                 //   先量化救回率，够本才改真逻辑（历史上「局部放大二次识别」因为
                 //   **替换**旧结果而净负：改好 5 / 改坏 11，见下方注释）。
                 val pass2 = measureSecondPass(bmp, scale, merged)
-                dumpOcr(ctx, page, bmp, ocrMs, text.textBlocks.size, merged, rejected, pass2)
+                dumpOcr(ctx, page, bmp, ocrMs, text.textBlocks.size, merged, rejected, pass2,
+                    bookKey = bookKey, pageIndex = pageIndex)
                 merged
             } finally {
                 // 缩放副本是一次性的（ARGB_8888 下约 24MB），不回收的话每次翻译
@@ -302,6 +355,41 @@ object MangaOcr {
      *
      * 任何异常都返回 null（调用方回退本机 ML Kit），**不抛**。
      */
+    /**
+     * 云端 OCR 是否**真的连得上**（探活）。
+     *
+     * 为什么需要它：`cloudOcr()` 的失败是**静默**的 —— 连不上就返回 null，
+     * 上层无条件回退手机端 ML Kit。单页手动翻译时这没问题（用户就在旁边，
+     * 看得出生肉没翻）。但**批量跑整本**时它是灾难：手机端 ML Kit 只能保住一半气泡、
+     * 翻车页整页 0 个，于是整本书被"跑完"却全是生肉，而且 0 气泡的页会被写成
+     * 空记录、之后重跑还会被断点快进跳过 —— 等于永久废掉。
+     *
+     * 真机证据（2026-11-11）：PC 服务没起的那 3 分半里跑的 5 段，零气泡率
+     * 61% / 78% / 73% / 50% / 84%；服务起来之后的段只有 10% / 41%。
+     * 所以「断了还硬跑」比「干脆别跑」糟得多。
+     *
+     * @return null = 用户没配云端 OCR（那就该用手机端，不算故障）；
+     *         true = 配了且连得上；false = 配了但连不上（**该中止批量任务**）
+     */
+    suspend fun probeCloudOcr(ctx: Context, timeoutMs: Int = 3_000): Boolean? =
+        withContext(Dispatchers.IO) {
+            val endpoint = Prefs.cloudOcrUrl(ctx)
+            if (endpoint.isEmpty()) return@withContext null
+            var conn: java.net.HttpURLConnection? = null
+            try {
+                conn = (java.net.URL(endpoint).openConnection() as java.net.HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = timeoutMs
+                    readTimeout = timeoutMs
+                }
+                conn.responseCode in 200..299
+            } catch (e: Throwable) {
+                false
+            } finally {
+                runCatching { conn?.disconnect() }
+            }
+        }
+
     private suspend fun cloudOcr(ctx: Context, page: Bitmap): List<Bubble>? {
         // 独立配置项：翻译与识别常常不同端口（11434 vs 8770），不能从翻译地址推导
         val endpoint = Prefs.cloudOcrUrl(ctx)
@@ -369,6 +457,8 @@ object MangaOcr {
         bubbles: List<Bubble>,
         rejected: List<org.json.JSONObject> = emptyList(),
         pass2: Pair<Int, Int>? = null,
+        bookKey: String? = null,
+        pageIndex: Int = -1,
     ) {
         runCatching {
             val dir = ctx.getExternalFilesDir(null) ?: ctx.filesDir
@@ -391,6 +481,10 @@ object MangaOcr {
             }
             val o = org.json.JSONObject().apply {
                 put("ts", System.currentTimeMillis())
+                // ★ 2026-11-11：书 id + 页号。缺了这两项，「哪些页降级了」只能靠时间窗口反推，
+                //   重翻时无法定点补，只能整本重跑。空值也照写，便于区分「没传」和「传了空」。
+                put("book", bookKey ?: "")
+                put("index", pageIndex)
                 put("page", "${page.width}x${page.height}")
                 put("input", "${input.width}x${input.height}")
                 put("ocrMs", ocrMs)
@@ -1307,9 +1401,16 @@ object PageTranslator {
         page: Bitmap,
         bookKey: String? = null,
         history: List<String> = emptyList(),
+        /** 只用于埋点（写进 `ocr_dump.jsonl` 的 `index`）；-1 = 不知道 */
+        pageIndex: Int = -1,
     ): Pair<List<Bubble>, Map<String, String>>? {
         resetStats()
-        val bubbles = MangaOcr.recognize(ctx, page) ?: return null
+        val bubbles = MangaOcr.recognize(ctx, page, bookKey, pageIndex)
+        if (bubbles == null) {
+            MangaOcr.tracePage(ctx, bookKey, pageIndex, -1)
+            return null
+        }
+        MangaOcr.tracePage(ctx, bookKey, pageIndex, bubbles.size)
         if (bubbles.isEmpty()) return emptyList<Bubble>() to emptyMap()
         val texts = bubbles.map { it.text }
         // 跨页上下文开关关着就当没传（避免任何 prefill 开销）

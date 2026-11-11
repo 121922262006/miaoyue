@@ -189,7 +189,16 @@ class TranslateRunner(
                 listener?.onUpdate(progress.state)
 
                 // 译文已在 store 里的页直接快进：task.json 丢了也能不重复 OCR
-                val stored = TranslateStore.load(ctx, storeKey).keys
+                //
+                // ★ 2026-11-11：只认「真有气泡」的页。
+                //   以前 `keys` 一视同仁，而 0 气泡的页也会被写一条空记录
+                //   （见 processPage 里 res.first.isEmpty() 分支）—— 于是那些页
+                //   在下一轮被快进跳过，**永远不再重翻**。真机事故就是这么来的：
+                //   云端 OCR 断链期间跑过的页全是空记录，之后重跑一本都补不回来。
+                //   空记录本身留着（有诊断价值），但不再当作"已处理"。
+                val stored = TranslateStore.load(ctx, storeKey)
+                    .filterValues { it.bubbles.isNotEmpty() }
+                    .keys
                 var c = progress.state.cursor
                 while (c <= progress.state.end && c in stored) c++
                 if (c > progress.state.cursor) {
@@ -292,7 +301,7 @@ class TranslateRunner(
                 progress.onPageFailed("第 ${index + 1} 页读取失败")
             } else {
                 // 跨页上下文：把上一页末两句「原文→译文」带进本页 prompt（开关在 translateBubbles 里判）
-                val res = PageTranslator.translateBubbles(ctx, bmp, glossaryBookKey, history)
+                val res = PageTranslator.translateBubbles(ctx, bmp, glossaryBookKey, history, index)
                 // ★ 2026-11-10（整本翻译「跑完仍是生肉」排查）：每页落一行诊断。
                 //
                 //   现象：整本跑完 133/160、云端确实被调用了 138 次，但把书翻回去看
