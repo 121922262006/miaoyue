@@ -246,4 +246,48 @@ object TranslateStore {
         d.delete()
         return (freed / 1024).toInt()
     }
+
+    /**
+     * ★ 2026-11-11：**清空所有书的译文**（整目录删除）。
+     *
+     * ## 为什么需要
+     *
+     * 单本清理的入口在阅读器长按菜单里，但「书架上每本书都被翻过、而且都是旧版本
+     * 留下的脏数据」这种情况，一本本点根本清不完。真机现场：3070 条翻译记录里
+     * 300 个页被重复翻过（第 7 页 24 次），气泡从 13 涨到 30。
+     *
+     * ## 只删自己造的东西
+     *
+     * `files/translate/` 整个目录都是译文与渲染图，源漫画文件一个字节都不在里面，
+     * 所以整目录删是安全的。顺带把各书的 `task.json` 断点也带走 —— 不清断点的话，
+     * 「清除后重翻」会被断点直接快进跳过。
+     *
+     * @return 释放的 KB
+     */
+    fun clearAll(ctx: Context): Int {
+        val root = File(ctx.filesDir, "translate")
+        if (!root.exists()) return 0
+        var freed = 0L
+        runCatching {
+            root.walkTopDown().filter { it.isFile }.forEach { freed += it.length() }
+        }
+        root.deleteRecursively()
+        return (freed / 1024).toInt()
+    }
+
+    /** 全部译文占用的 KB（给设置页显示「当前占用」用）。 */
+    fun totalBytesKb(ctx: Context): Int {
+        val root = File(ctx.filesDir, "translate")
+        if (!root.exists()) return 0
+        var total = 0L
+        runCatching { root.walkTopDown().filter { it.isFile }.forEach { total += it.length() } }
+        return (total / 1024).toInt()
+    }
+
+    /** 有多少本书存过译文（给确认框显示数量用）。 */
+    fun bookCount(ctx: Context): Int {
+        val root = File(ctx.filesDir, "translate")
+        if (!root.exists()) return 0
+        return root.listFiles()?.count { it.isDirectory } ?: 0
+    }
 }

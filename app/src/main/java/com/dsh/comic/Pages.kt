@@ -847,6 +847,34 @@ object Pages {
                 .setNegativeButton("关闭", null)
                 .show()
         })
+        // ★ 2026-11-11：**清除全部译文**（全局）。
+        //
+        //   单本清理在阅读器长按菜单里，但「书架上每本都被翻过、且都带旧版本脏数据」
+        //   时一本本点根本清不完（真机：3070 条记录里 300 页被重复翻，第 7 页 24 次）。
+        //   这里给一个整目录清理入口，并在确认框里说清「删什么、不删什么」。
+        run {
+            val kb = com.dsh.comic.translate.TranslateStore.totalBytesKb(a)
+            val books = com.dsh.comic.translate.TranslateStore.bookCount(a)
+            box.addView(UiKit.rowChevron(a, R.drawable.ic_delete, "清除全部译文",
+                if (kb <= 0) "没有译文缓存" else "$books 本 · 约 ${kb / 1024} MB"
+            ) {
+                androidx.appcompat.app.AlertDialog.Builder(a)
+                    .setTitle("清除全部译文")
+                    .setMessage(
+                        "会删除**所有书**的译文、渲染图和整本翻译断点" +
+                            "（${books} 本，约 ${kb / 1024} MB）。\n\n" +
+                            "原始漫画文件不受影响；清除后需要重新翻译。\n\n" +
+                            "适用场景：旧版本留下的重复/低质量译文，想一次性重来。"
+                    )
+                    .setPositiveButton("全部清除") { _, _ ->
+                        val freed = com.dsh.comic.translate.TranslateStore.clearAll(a)
+                        buildSettings(a, box)
+                        a.flash("已清除，释放 ${freed / 1024} MB")
+                    }
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .show()
+            })
+        }
         // ★ 2026-11-11：云端识别服务（OCR）提成**独立一行**。
         //
         //   原来它只存在于「云端 LLM 翻译 → 新增配置」对话框里（etOcr），而那个对话框的
