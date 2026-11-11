@@ -822,6 +822,15 @@ object PageTranslator {
     private const val CAIYUN_ENDPOINT = "https://api.interpreter.caiyunai.com/v1/translator"
     private const val GOOGLE_ENDPOINT = "https://translate.googleapis.com/translate_a/single"
 
+    /**
+     * ★ 2026-11-11：云端 LLM 这一轮是不是**配置类硬错误**（401/403/404）。
+     *
+     * 用于「失败快速跳过」：模型名填错/端点错时，后面接的彩云和 gtx 只会把整页
+     * 预算（120 秒）烧光 —— 真机实测第 6 页 **108 秒、0 条译文**，整本卡住。
+     * 这种错误是确定性的，重试和降级都不会变好，直接跳过这一页更快。
+     */
+    @Volatile private var cloudFatal = false
+
     private const val MAX_ATTEMPTS = 3
     private val BACKOFF_MS = longArrayOf(500L, 2_000L, 5_000L)
 
@@ -1055,8 +1064,11 @@ object PageTranslator {
             runCatching { cloudLlm(ctx, usedGlossary, masked, missing, legend, history) }
                 .getOrNull()?.let { sanitize(it) }
         } else null
-        val fromCaiyun = if (fromLocal == null && fromCloud == null) caiyun(ctx, masked, missing, legend)?.let { sanitize(it) } else null
-        val fromGoogle = if (fromLocal == null && fromCloud == null && fromCaiyun == null) googleGtx(missing)?.let { sanitize(it) } else null
+        // 配置类硬错误（401/403/404）不降级：彩云/gtx 只会把这页的时间预算烧光
+        // （真机：108 秒 / 0 条译文），而问题在配置上，降级拿不到好结果。
+        val allowDegrade = !cloudFatal
+        val fromCaiyun = if (fromLocal == null && fromCloud == null && allowDegrade) caiyun(ctx, masked, missing, legend)?.let { sanitize(it) } else null
+        val fromGoogle = if (fromLocal == null && fromCloud == null && fromCaiyun == null && allowDegrade) googleGtx(missing)?.let { sanitize(it) } else null
         val fresh = fromLocal ?: fromCloud ?: fromCaiyun ?: fromGoogle ?: emptyMap()
 
         if (fresh.isNotEmpty()) {
@@ -1132,23 +1144,67 @@ object PageTranslator {
         legend: Map<String, String>,
         history: List<String> = emptyList(),
     ): Map<String, String>? = withContext(Dispatchers.IO) {
-        val url = Prefs.cloudLlmUrl(ctx)
-        if (!Prefs.cloudLlmReady(ctx) || url.isEmpty()) return@withContext null
+        if (!Prefs.cloudLlmOn(ctx)) return@withContext null
+
+        // ★ 2026-11-11：**多端点保底**。
+        //
+        //   原来只打「当前配置」这一个端点。一旦它坏了（模型名填错 → Ollama 404、
+        //   电脑关机、网关挂了），整页就废了 —— 而且配置类错误会跳过彩云，
+        //   于是那一页 0 条译文（真机：第 6 页烧 108 秒、译文 0）。
+        //
+        //   现在按「当前端点 → 其余已配置端点」的顺序依次试，任意一个成功就用它。
+        //   典型组合：家里 Sakura（快）→ VPS 网关（出门可用）→ DeepSeek（兜底）。
+        //   只有全部端点都失败才返回 null，交给上层决定要不要降级彩云。
+        val profiles = Prefs.cloudProfiles(ctx)
+        if (profiles.isEmpty()) return@withContext null
+        val activeIdx = Prefs.cloudProfileIndex(ctx).coerceIn(0, profiles.size - 1)
+        val ordered = buildList {
+            add(profiles[activeIdx])
+            profiles.forEachIndexed { i, p -> if (i != activeIdx) add(p) }
+        }.filter { it.url.isNotBlank() }
+        if (ordered.isEmpty()) return@withContext null
+
+        for ((idx, prof) in ordered.withIndex()) {
+            val res = cloudLlmOnce(ctx, prof.url, prof.key, prof.model, glossary, masked, originals, legend, history)
+            if (res != null) {
+                if (idx > 0) lastCloudError = null   // 备用端点救回来了，别留错误提示
+                return@withContext res
+            }
+            if (idx < ordered.size - 1) {
+                android.util.Log.w("Translate", "端点 ${prof.name} 失败（${lastCloudError}），换下一个")
+            }
+        }
+        return@withContext null
+    }
+
+    /** 打**单个**端点；返回 null 表示这个端点不行（原因写 [lastCloudError]）。 */
+    private suspend fun cloudLlmOnce(
+        ctx: Context,
+        url: String,
+        key: String,
+        model: String,
+        glossary: List<GlossaryEntry>,
+        masked: List<String>,
+        originals: List<String>,
+        legend: Map<String, String>,
+        history: List<String>,
+    ): Map<String, String>? = withContext(Dispatchers.IO) {
 
         // Sakura 系端点用它的专调人设，其余端点用通用 prompt。默认模型名就是 sakura，
         // 所以这里按「模型名或 URL 里带 sakura」判断，避免用户没改模型名却走了通用人设。
         val style = if (url.contains("sakura", ignoreCase = true) ||
-            Prefs.cloudLlmModel(ctx).contains("sakura", ignoreCase = true)
+            model.contains("sakura", ignoreCase = true)
         ) LlmPrompt.STYLE_SAKURA else LlmPrompt.STYLE_GENERIC
 
         val bundle = LlmPrompt.build(glossary, history, masked, legend, style)
         val body = com.dsh.comic.llm.CloudLlmRequest.body(
-            model = Prefs.cloudLlmModel(ctx),
+            model = model,
             system = bundle.system,
             user = bundle.user,
             maxTokens = com.dsh.comic.llm.CloudLlmRequest.estimateMaxTokens(masked),
         )
 
+        cloudFatal = false
         var attempt = 0
         while (attempt <= 1) {                       // 首次 + 最多 1 次重试
             attempt++
@@ -1160,14 +1216,21 @@ object PageTranslator {
                     readTimeout = 60_000
                     doOutput = true
                     setRequestProperty("Content-Type", "application/json; charset=utf-8")
-                    val key = Prefs.cloudLlmKey(ctx)
                     if (key.isNotEmpty()) setRequestProperty("Authorization", "Bearer $key")
                 }
                 conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
                 val code = conn.responseCode
                 if (code == 401 || code == 403) {
                     lastCloudError = "云端 LLM 鉴权失败（$code）：请检查 API Key"
-                    return@withContext null               // key 错，重试无意义
+                    cloudFatal = true                    // key 错，重试与降级都无意义
+                    return@withContext null
+                }
+                if (code == 404) {
+                    // Ollama 对「模型不存在」返回 404；端点路径错也是 404。
+                    // 都是确定性错误 —— 标记后跳过后面的彩云/gtx。
+                    lastCloudError = "云端 LLM 返回 404：模型名或端点路径不对"
+                    cloudFatal = true
+                    return@withContext null
                 }
                 if (code == 429 || code >= 500) {
                     if (attempt <= 1) { backoff(attempt); continue }
