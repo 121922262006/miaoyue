@@ -131,6 +131,16 @@ class TranslateProgress(task: TranslateTask) {
 /** 单页处理预算：超过就按失败处理并前进游标（见 run() 里的说明）。 */
 private const val PAGE_BUDGET_MS = 120_000L
 
+/**
+ * 单页「空结果」重试前的等待（2026-11-15）。
+ *
+ * 云端 OCR 刚被唤醒/换端点/移动网络切换时，第一发经常返回空或直接超时，
+ * 隔几百毫秒再打一次就正常 —— 真机现象正是「第一次跑完整本还是日文，
+ * 再点一次就好了」。这个等待要短到用户无感，又不能为 0（立刻打回去
+ * 命中的还是同一个坏状态）。
+ */
+private const val EMPTY_RETRY_DELAY_MS = 700L
+
 class TranslateRunner(
     private val ctx: Context,
     private val loader: PageLoader,
@@ -301,7 +311,41 @@ class TranslateRunner(
                 progress.onPageFailed("第 ${index + 1} 页读取失败")
             } else {
                 // 跨页上下文：把上一页末两句「原文→译文」带进本页 prompt（开关在 translateBubbles 里判）
-                val res = PageTranslator.translateBubbles(ctx, bmp, glossaryBookKey, history, index)
+                //
+                // ★ 2026-11-15【「第一次跑完还是日文、再点一次就好了」】
+                //
+                //   真机反馈：一本从手机导入的书，第一次整本跑完翻回去还是日文，
+                //   再跑一次就全好了。这不是 key 对不上（那会一直失败），而是
+                //   **首轮的空/失败结果被当成这页的最终结论**：
+                //   - OCR 返回 null（端点刚唤醒、超时、网络切换）→ 记一次 failed 就往前走了
+                //   - OCR 返回 0 气泡（云端抖动 / 缩图那一发糊了）→ 落一条空记录就往前走了
+                //   两者都不会在本轮自动再试，而第二轮因为空记录不算「已处理」
+                //   （见下面 fastForward 的说明）才会重翻 —— 于是「重试一次就好了」。
+                //
+                //   这里补一次页内重试，把那个人工动作吃掉。代价只有多一次 OCR 调用，
+                //   而且只在**本来就要算失败/跳过**的页上发生。
+                var res = PageTranslator.translateBubbles(ctx, bmp, glossaryBookKey, history, index)
+                var attempts = 1
+                if (res == null || res.first.isEmpty()) {
+                    val why = if (res == null) (MangaOcr.lastError() ?: "OCR 失败") else "没认到日文"
+                    android.util.Log.i(
+                        "TranslateRetry",
+                        "第 ${index + 1} 页首轮${if (res == null) "失败" else "空"}（$why），${EMPTY_RETRY_DELAY_MS}ms 后重试",
+                    )
+                    delay(EMPTY_RETRY_DELAY_MS)
+                    val again = PageTranslator.translateBubbles(ctx, bmp, glossaryBookKey, history, index)
+                    attempts = 2
+                    res = when {
+                        // 第二次拿到东西就用它
+                        again != null && again.first.isNotEmpty() -> again
+                        // 第二次也空：保留第二次的结果（至少原文/译文表可能是新的）
+                        again != null -> again
+                        // 第二次还失败：有第一次的结果就留着，否则就是失败
+                        else -> res
+                    }
+                }
+                // 只读快照：下面的 when 分支依赖智能转换，而 `res` 是可变局部量，转不了
+                val ocr = res
                 // ★ 2026-11-10（整本翻译「跑完仍是生肉」排查）：每页落一行诊断。
                 //
                 //   现象：整本跑完 133/160、云端确实被调用了 138 次，但把书翻回去看
@@ -316,17 +360,18 @@ class TranslateRunner(
                         put("ts", System.currentTimeMillis())
                         put("index", index)
                         put("w", bmp.width); put("h", bmp.height)
-                        put("bubbles", res?.first?.size ?: -1)
-                        put("zh", res?.second?.size ?: -1)
-                        put("err", if (res == null) (MangaOcr.lastError() ?: "?") else "")
+                        put("bubbles", ocr?.first?.size ?: -1)
+                        put("zh", ocr?.second?.size ?: -1)
+                        put("err", if (ocr == null) (MangaOcr.lastError() ?: "?") else "")
+                        put("retry", attempts - 1)
                     }.toString()
                     File(dir, "translate_dump.jsonl").appendText(line + "\n")
                 }
                 when {
-                    res == null ->
+                    ocr == null ->
                         progress.onPageFailed(MangaOcr.lastError() ?: "OCR 失败")
 
-                    res.first.isEmpty() -> {
+                    ocr.first.isEmpty() -> {
                         // 没日文是正常结果。落一条空记录：断点快进靠 store 判"已处理"，
                         // 不落的话 task.json 一丢这页就得重 OCR 一遍
                         TranslateStore.savePage(ctx, storeKey, index, emptyList(), emptyMap())
@@ -334,7 +379,7 @@ class TranslateRunner(
                     }
 
                     else -> {
-                        val (bubbles, zh) = res
+                        val (bubbles, zh) = ocr
                         // 渲染只是锦上添花：失败/无可渲染内容都返回 null，文本照样落盘，
                         // 之后想重渲可从 manifest 的 bubbles + zh 重来
                         val rendered = BubbleRenderer.renderPage(bmp, bubbles, zh)

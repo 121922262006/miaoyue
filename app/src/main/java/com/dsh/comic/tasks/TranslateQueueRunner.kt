@@ -182,6 +182,15 @@ object TranslateQueueRunner {
                 lowRam = UiKit.isLowRam(ctx),
             )
             val storeKey = s.comic.key
+            // ★ 2026-11-15：与 ReaderActivity.translatedFileAt 的 probe 日志配对。
+            //   两边把 key/页数并排打出来，才能判断「跑批写的位置」和「阅读器查的位置」是否同一处。
+            runCatching {
+                android.util.Log.i(
+                    "TranslateKey",
+                    "queue storeKey=$storeKey pages=${s.pageCount} " +
+                        "title=${comic.title} uri=${comic.uri} kind=${comic.kind}",
+                )
+            }
             val task = TranslateTask(
                 id = "queue-$storeKey",
                 bookKey = storeKey,

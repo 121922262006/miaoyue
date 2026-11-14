@@ -209,6 +209,9 @@ class ReaderActivity : AppCompatActivity() {
     private var chList: List<ChapterNav.Ch> = emptyList()
     private var chIndex = -1
     private var chSourceId: String? = null
+
+    /** ★ 2026-11-15：译文 key 取证日志的节流计数（见 [translatedFileAt]）。 */
+    private var probeLogged = 0
     private var chBookName = ""
     private var chapterCard: View? = null
     private var chapterCardLine: TextView? = null
@@ -639,7 +642,32 @@ class ReaderActivity : AppCompatActivity() {
             idx = slot
         }
         val f = TranslateStore.renderedFile(this, key, idx)
-        return if (f.isFile) f else null
+        val hit = f.isFile
+        // ★ 2026-11-15【「整本翻译完还是不覆盖」取证】
+        //
+        //   跑批与阅读器取到的 key 到底是不是同一个，靠读代码推不出来（同一本书
+        //   有「书架打开 / 带目录打开 / 缓存副本」三条路径，`comic.key` 各不相同），
+        //   所以把实际用到的 key、页号、以及 translate 目录里**真实存在**的目录名
+        //   一起打到 logcat，由真机数据判定，而不是继续猜。
+        //
+        //   logcat 不需要 debuggable 包 —— 这也是选日志而不是 run-as 的原因
+        //   （手机装的是 release 签名包，`/data/data` 进不去）。
+        //
+        //   只在前 24 次探测里打，避免一次翻几百页把 logcat 刷满。
+        if (probeLogged < 24) {
+            probeLogged++
+            runCatching {
+                val all = TranslateStore.dir(this, key).parentFile?.list()?.take(8)
+                android.util.Log.i(
+                    "TranslateKey",
+                    "probe slot=$slot key=$key idx=$idx hit=$hit " +
+                        "book=${bookKeyOf()} session=${session?.comic?.key} " +
+                        "window=${w != null} ch=${pageWindow?.size ?: 0} " +
+                        "dirs=${all?.joinToString("|")}",
+                )
+            }
+        }
+        return if (hit) f else null
     }
     /** 槽位 → 章内页号；落在分隔条上时返回该章第 0 页（用户看到的就是这章开头）。 */
     private fun pageOfSlot(slot: Int): Int {
