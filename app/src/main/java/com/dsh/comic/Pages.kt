@@ -2398,13 +2398,16 @@ object Pages {
 
         // ---------- 漫画离线缓存 ----------
         box.addView(UiKit.groupTitle(a, "漫画离线缓存"))
-        // 存量自愈：老索引里有 bytes=0 的条目（皮皮猫「已是最新」分支曾经写死 0，
-        // 真机上留了一条磁盘 155 MB / 索引 0 的）。必须在算总数**之前**修，
-        // 否则用户第一眼看到的还是错的数；修完不用重进页面。
-        runCatching { ComicCache.repairZeroBytes(a) }
+        // ★ 2026-11-15【崩溃修复】这里原来有一行主线程 `ComicCache.repairZeroBytes(a)`。
+        //   它对索引里每本 `bytes=0` 的条目做 walkTopDown 逐页 stat，而紧接着的
+        //   StorageAudit 后台对账又是 `@Synchronized` 占着同一把 ComicCache 对象锁
+        //   遍历整库 —— 486 本 / 60 G 在鸿蒙 ANCO + bindfs 上会锁几分钟，
+        //   主线程直接 ANR → 进程被杀（表现为「点缓存/设置就崩」）。
+        //   现在页面**只用索引里的快照数字**，零目录遍历；自愈交给后台对账，
+        //   且 StorageAudit 对大库整轮跳过，不会再碰磁盘。
         // 后台对账（2026-10-30，A4）：`bytes` 是「写入时的快照」，压缩 / 离线预增强之后
         // 只要有一条路径漏了 `updateBytes` 回写，账就歪了 —— 而**非零但错**的账比 0 更难发现。
-        // 同步算会卡（51 个目录 walkTopDown 在主线程），所以后台 + 10 分钟节流；
+        // 同步算会卡（几十个目录 walkTopDown 在主线程），所以后台 + 10 分钟节流 + 大库跳过；
         // 只有真的改写了索引才重建这一页，并且保住滚动位置（别把用户弹回顶部）。
         StorageAudit.maybeRun(a) {
             if (a.isFinishing || a.isDestroyed) return@maybeRun
@@ -2578,31 +2581,41 @@ object Pages {
             })
         }
         // ---------- 书架体检：文件丢失的副本（点开会失败的静默坏）----------
+        // ★ 2026-11-15【崩溃修复】原来在页面构建时同步跑 `missingFiles`：486 本 =
+        //   486 次 `exists()`，鸿蒙 bindfs 上每次都是一次跨桥 stat；点进去的点击回调
+        //   还要再跑一遍。现在改成「点一下才在后台查」，页面构建零磁盘遍历。
         box.addView(UiKit.rowAction(a, R.drawable.ic_warn, "书架体检（找打不开的书）",
-            runCatching { "${ComicCache.missingFiles(a).size} 本异常" }.getOrDefault("…")) {
-            val missing = runCatching { ComicCache.missingFiles(a) }.getOrDefault(emptyList())
-            if (missing.isEmpty()) {
-                Feedback.ok(a, "体检通过：所有离线副本都能打开", 22)
-                return@rowAction
+            "点一下开始检查") {
+            a.lifecycleScope.launch {
+                val dlg = Feedback.loading(a, "正在检查离线副本…")
+                val missing = withContext(Dispatchers.IO) {
+                    runCatching { ComicCache.missingFiles(a) }.getOrDefault(emptyList())
+                }
+                dlg.dismiss()
+                if (a.isFinishing || a.isDestroyed) return@launch
+                if (missing.isEmpty()) {
+                    Feedback.ok(a, "体检通过：所有离线副本都能打开", 22)
+                    return@launch
+                }
+                val labels = missing.map { "「${it.title}」（${it.pageCount} 页）" }.toTypedArray()
+                android.app.AlertDialog.Builder(a)
+                    .setTitle("发现 ${missing.size} 本打不开的书")
+                    .setItems(labels, null)
+                    .setNeutralButton("转为收藏（保留书架位）") { _, _ ->
+                        missing.forEach { ShelfGhosts.keepFromEntry(a, it); ComicCache.remove(a, it.id) }
+                        buildCache(a, box)
+                        a.refreshShelf()
+                        Feedback.ok(a, "已转为收藏位（进度与分组保留）", 22)
+                    }
+                    .setPositiveButton("直接移除") { _, _ ->
+                        missing.forEach { ComicCache.remove(a, it.id) }
+                        buildCache(a, box)
+                        a.refreshShelf()
+                        Feedback.info(a, "已移除 ${missing.size} 条失效条目", 22)
+                    }
+                    .setNegativeButton("取消", null)
+                    .show()
             }
-            val labels = missing.map { "「${it.title}」（${it.pageCount} 页）" }.toTypedArray()
-            android.app.AlertDialog.Builder(a)
-                .setTitle("发现 ${missing.size} 本打不开的书")
-                .setItems(labels, null)
-                .setNeutralButton("转为收藏（保留书架位）") { _, _ ->
-                    missing.forEach { ShelfGhosts.keepFromEntry(a, it); ComicCache.remove(a, it.id) }
-                    buildCache(a, box)
-                    a.refreshShelf()
-                    Feedback.ok(a, "已转为收藏位（进度与分组保留）", 22)
-                }
-                .setPositiveButton("直接移除") { _, _ ->
-                    missing.forEach { ComicCache.remove(a, it.id) }
-                    buildCache(a, box)
-                    a.refreshShelf()
-                    Feedback.info(a, "已移除 ${missing.size} 条失效条目", 22)
-                }
-                .setNegativeButton("取消", null)
-                .show()
         })
         // ---------- 孤儿副本：磁盘上有、索引里没有 ----------
         // 体检管的是反方向（索引有、文件没了）。这一向一直没人管：
@@ -2610,32 +2623,52 @@ object Pages {
         // 既不算进上面的总数，「清空全部离线副本」也删不到。
         // 真机实测 3 项 3.2 MB，最早的一项从 10-09 躺到现在。
         // 有才显示：干净时不占一行位置（缓存页的行本来就多）。
-        val orphans = runCatching { ComicCache.orphans(a) }.getOrDefault(emptyList())
-        if (orphans.isNotEmpty()) {
+        // ★ 2026-11-15【崩溃修复】`orphans()` 会对 filesDir 下每个目录做 sizeOf
+        //   （walkTopDown），原来同步跑在主线程。改成后台扫描 + 结果回填到占位容器；
+        //   页面重建时 holder 会被 removeAllViews 摘掉，用 `parent === box` 判断是否作废。
+        val orphanHolder = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL }
+        box.addView(orphanHolder)
+        a.lifecycleScope.launch {
+            val orphans = withContext(Dispatchers.IO) {
+                runCatching { ComicCache.orphans(a) }.getOrDefault(emptyList())
+            }
+            if (a.isFinishing || a.isDestroyed || orphanHolder.parent !== box) return@launch
+            if (orphans.isEmpty()) return@launch
             val orphanBytes = orphans.sumOf { it.bytes }
-            box.addView(UiKit.rowAction(a, R.drawable.ic_archive, "清理孤儿副本",
+            orphanHolder.addView(UiKit.rowAction(a, R.drawable.ic_archive, "清理孤儿副本",
                 "${orphans.size} 项 · ${fmt(orphanBytes)}") {
-                val list = runCatching { ComicCache.orphans(a) }.getOrDefault(emptyList())
-                if (list.isEmpty()) {
-                    Feedback.ok(a, "没有孤儿副本", 22)
-                    return@rowAction
-                }
-                // 名字要截断：孤儿基本都是 32 位 hash（`c9a7a2f84ae9fbf49a2d76e423a6831e`），
-                // 整串塞进对话框会折成三行，三条就撑满一屏。前 16 位足够辨认。
-                val names = list.joinToString("\n") {
-                    val n = if (it.name.length > 16) it.name.take(16) + "…" else it.name
-                    "· $n（${fmt(it.bytes)}）"
-                }
-                confirmClear(
-                    a, "清理 ${list.size} 项孤儿副本？",
-                    "这些文件/目录在磁盘上，但书架里已经没有对应条目，谁也读不到：\n\n" +
-                        names +
-                        "\n\n合计 ${fmt(list.sumOf { it.bytes })}。删除不影响书架里的任何一本书。",
-                    "清理"
-                ) {
-                    val freed = ComicCache.purgeOrphans(a, list)
-                    buildCache(a, box)
-                    a.flash("已清理 ${list.size} 项孤儿副本，释放 ${fmt(freed)}")
+                a.lifecycleScope.launch {
+                    val dlg = Feedback.loading(a, "正在扫描孤儿副本…")
+                    val list = withContext(Dispatchers.IO) {
+                        runCatching { ComicCache.orphans(a) }.getOrDefault(emptyList())
+                    }
+                    dlg.dismiss()
+                    if (a.isFinishing || a.isDestroyed) return@launch
+                    if (list.isEmpty()) {
+                        Feedback.ok(a, "没有孤儿副本", 22)
+                        return@launch
+                    }
+                    // 名字要截断：孤儿基本都是 32 位 hash，整串塞进对话框会折成三行。
+                    val names = list.joinToString("\n") {
+                        val n = if (it.name.length > 16) it.name.take(16) + "…" else it.name
+                        "· $n（${fmt(it.bytes)}）"
+                    }
+                    confirmClear(
+                        a, "清理 ${list.size} 项孤儿副本？",
+                        "这些文件/目录在磁盘上，但书架里已经没有对应条目，谁也读不到：\n\n" +
+                            names +
+                            "\n\n合计 ${fmt(list.sumOf { it.bytes })}。删除不影响书架里的任何一本书。",
+                        "清理"
+                    ) {
+                        a.lifecycleScope.launch {
+                            val freed = withContext(Dispatchers.IO) {
+                                runCatching { ComicCache.purgeOrphans(a, list) }.getOrDefault(0L)
+                            }
+                            if (a.isFinishing || a.isDestroyed) return@launch
+                            buildCache(a, box)
+                            a.flash("已清理 ${list.size} 项孤儿副本，释放 ${fmt(freed)}")
+                        }
+                    }
                 }
             })
         }

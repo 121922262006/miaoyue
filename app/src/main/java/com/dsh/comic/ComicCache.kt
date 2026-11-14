@@ -183,10 +183,21 @@ object ComicCache {
      *
      * @return 修好的条数
      */
-    @Synchronized
-    fun repairZeroBytes(ctx: Context): Int {
+    /**
+     * ★ 2026-11-15【崩溃修复】对账/自愈专用锁。
+     *
+     * 原来这两个方法都标 `@Synchronized`（= 锁住整个 `ComicCache` 对象），而方法体里
+     * 的 `sizeOf()` 是逐页 `walkTopDown` 的慢 IO。后台对账一旦碰上 486 本 / 60 G 的大库，
+     * 会把对象锁占住几分钟，主线程所有 `@Synchronized` 缓存操作（add / remove /
+     * updateBytes…）全部排队 → ANR → 进程被杀。改用**独立的对账锁**串行化这两个
+     * 方法，慢 IO 期间不再阻塞主线程的其它缓存操作；写索引仍由 `saveIndex` 自己的
+     * 对象锁保护。
+     */
+    private val auditLock = Any()
+
+    fun repairZeroBytes(ctx: Context): Int = synchronized(auditLock) {
         val cur = list(ctx)
-        if (cur.none { it.bytes <= 0L }) return 0
+        if (cur.none { it.bytes <= 0L }) return@synchronized 0
         var fixed = 0
         val next = cur.map { e ->
             if (e.bytes > 0L) return@map e
@@ -199,7 +210,7 @@ object ComicCache {
             e.copy(bytes = real)
         }
         if (fixed > 0) saveIndex(ctx, next)
-        return fixed
+        fixed
     }
 
     /**
@@ -225,14 +236,13 @@ object ComicCache {
      * @param only 只对账这些 id（null = 全部）。私密库用它只处理可见副本。
      * @return 实际回写的条数（0 = 账是准的）
      */
-    @Synchronized
     fun verifyBytes(
         ctx: Context,
         tolerance: Double = 0.05,
         only: Collection<String>? = null,
-    ): Int {
+    ): Int = synchronized(auditLock) {
         val cur = list(ctx)
-        if (cur.isEmpty()) return 0
+        if (cur.isEmpty()) return@synchronized 0
         val tol = if (tolerance.isNaN() || tolerance < 0.0) 0.05 else tolerance
         var fixed = 0
         val next = cur.map { e ->
@@ -248,7 +258,7 @@ object ComicCache {
             e.copy(bytes = real)
         }
         if (fixed > 0) saveIndex(ctx, next)
-        return fixed
+        fixed
     }
 
     /** 孤儿副本：磁盘上有、索引里没有的东西（中断的导入/下载、旧版本残留） */

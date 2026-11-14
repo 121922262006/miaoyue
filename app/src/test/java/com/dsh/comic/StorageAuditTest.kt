@@ -48,4 +48,36 @@ class StorageAuditTest {
         // 这个数写死是有意的：短了没必要（对账幂等），长了会漏掉"压缩完马上进缓存页"
         assertTrue(StorageAudit.THROTTLE_MS == 10L * 60 * 1000)
     }
+
+    // ---------- 2026-11-15：大库保护（重装后点缓存/设置页卡死崩溃的修复） ----------
+    // 486 本 / 60 G 在鸿蒙 ANCO + bindfs 上逐本 walkTopDown 会锁住 ComicCache 对象
+    // 几分钟，主线程 ANR 被杀。对账只是让数字更准，不值得拿响应性换。
+
+    @Test
+    fun emptyShelfIsNotAudited() {
+        assertFalse("空书架没必要对账", StorageAudit.shouldAudit(0))
+    }
+
+    @Test
+    fun smallShelfIsAudited() {
+        assertTrue("小库仍保留原来的自愈能力", StorageAudit.shouldAudit(1))
+        assertTrue(StorageAudit.shouldAudit(StorageAudit.MAX_AUDIT_ENTRIES))
+    }
+
+    @Test
+    fun largeShelfIsSkipped() {
+        assertFalse(
+            "超过阈值必须整轮跳过，绝不进 verifyBytes",
+            StorageAudit.shouldAudit(StorageAudit.MAX_AUDIT_ENTRIES + 1)
+        )
+        assertFalse("486 本的真机库必须跳过", StorageAudit.shouldAudit(486))
+    }
+
+    @Test
+    fun thresholdIsConservative() {
+        assertTrue(
+            "阈值不能大过百本量级，否则小机上同样会卡",
+            StorageAudit.MAX_AUDIT_ENTRIES <= 100
+        )
+    }
 }
