@@ -1137,6 +1137,60 @@ object Pages {
             Prefs.setPpcatClean(a, on)
             a.toastOk(if (on) "导入成功后会清掉皮皮猫那边的源文件，省一半空间" else "不再自动清理皮皮猫缓存")
         })
+        // ★ 2026-11-14：清理方式二选一。
+        //   鸿蒙上源目录在 bindfs 共享存储、书架在 /data，跨文件系统 rename 必然失败，
+        //   逐页删要过一次容器桥 —— 实测 3 分钟一章，220GB 要 19 天。
+        //   改成"移入回收区"后，整本书一次 rename 就完事，而且回收区里
+        //   **只会有已经导入过的内容**，用户手删也不会误伤没导的书。
+        box.addView(UiKit.rowSwitch(a, R.drawable.ic_folder, "清理方式：移入回收区（快）",
+            Prefs.ppcatTrash(a)) { on ->
+            Prefs.setPpcatTrash(a, on)
+            a.toastOk(
+                if (on) "只改名、不释放空间；要用下面「清空回收区」才真正腾出来"
+                else "改回直接删除源文件（整章交给原生 rm，已不再是逐页删）"
+            )
+        })
+        // ★ 2026-11-14：回收区**必须**有出口。
+        //   「移入回收区」只做 rename，空间一点没少；而回收区在容器沙箱里，
+        //   鸿蒙的文件管理器和 hdc 都看不见（实测全 Permission denied，
+        //   `hdc smode` 也被拒：undebuggable version）—— 用户在外面根本删不掉。
+        //   所以这里必须由 App 自己提供「清空」入口，否则回收区就是一堆死数据。
+        box.addView(UiKit.rowChevron(a, R.drawable.ic_delete, "清空回收区",
+            "删除 DownData/_喵阅已导入，释放空间") {
+            a.lifecycleScope.launch {
+                val size = withContext(Dispatchers.IO) {
+                    runCatching { PpcatImporter.trashSize() }.getOrDefault(0L)
+                }
+                if (size <= 0L) {
+                    a.toastOk("回收区是空的")
+                    return@launch
+                }
+                android.app.AlertDialog.Builder(a)
+                    .setTitle("清空回收区")
+                    .setMessage(
+                        "将删除 ${Pages.fmt(size)} 的源缓存副本。\n\n" +
+                            "书架里的漫画**不受影响**，这里删的只是导入完成后剩下的源文件。\n" +
+                            "整章交给原生 rm 删除，比逐页删快得多，但大库仍需几分钟。"
+                    )
+                    .setPositiveButton("删除") { _, _ ->
+                        a.lifecycleScope.launch {
+                            val dlg = Feedback.loading(a, "正在清空回收区…")
+                            val freed = withContext(Dispatchers.IO) {
+                                runCatching {
+                                    PpcatImporter.emptyTrash { msg ->
+                                        a.runOnUiThread { dlg.setText(msg) }
+                                    }
+                                }.getOrDefault(0L)
+                            }
+                            dlg.dismiss()
+                            a.toastOk(if (freed > 0L) "已释放 ${Pages.fmt(freed)}" else "回收区是空的")
+                            buildSettings(a, box)
+                        }
+                    }
+                    .setNegativeButton("取消", null)
+                    .show()
+            }
+        })
 
         box.addView(UiKit.gap(a))
 
@@ -2379,6 +2433,58 @@ object Pages {
                 a.flash("已清空漫画离线副本，释放 ${fmt(freed)}")
             }
         })
+        // ★ 2026-11-15：把「**重复占用**」摆出来。
+        //   导入的本质是"复制一份进 filesDir"，源文件还在原地；而「移入回收区」
+        //   只是改名、不删除。于是同一本书在 /data 上**实实在在占了两份**，
+        //   第二份用户在系统文件管理器里还看不见（容器沙箱）。
+        //   这一行就是那份"看不见的重复"，点一下可以清掉。
+        if (runCatching { PpcatImporter.trashDir().isDirectory }.getOrDefault(false)) {
+            val (dupRow, dupVal) = UiKit.rowActionPair(
+                a, R.drawable.ic_archive, "源缓存副本（与书架重复）", "计算中…"
+            ) {
+                a.lifecycleScope.launch {
+                    val size = withContext(Dispatchers.IO) {
+                        runCatching { PpcatImporter.trashSize() }.getOrDefault(0L)
+                    }
+                    if (size <= 0L) {
+                        a.toastOk("没有重复占用")
+                        return@launch
+                    }
+                    android.app.AlertDialog.Builder(a)
+                        .setTitle("清理重复的源缓存")
+                        .setMessage(
+                            "将删除 ${fmt(size)} 的源缓存副本。\n\n" +
+                                "书架里的漫画**不受影响** —— 这里删的只是导入完成后剩下的源文件，\n" +
+                                "删掉之后同一本书就不再占两份空间。"
+                        )
+                        .setPositiveButton("删除") { _, _ ->
+                            a.lifecycleScope.launch {
+                                val dlg = Feedback.loading(a, "正在清理重复副本…")
+                                val freed = withContext(Dispatchers.IO) {
+                                    runCatching {
+                                        PpcatImporter.emptyTrash { m ->
+                                            a.runOnUiThread { dlg.setText(m) }
+                                        }
+                                    }.getOrDefault(0L)
+                                }
+                                dlg.dismiss()
+                                a.toastOk(if (freed > 0L) "已释放 ${fmt(freed)}" else "没有可清理的")
+                                buildCache(a, box)
+                            }
+                        }
+                        .setNegativeButton("取消", null)
+                        .show()
+                }
+            }
+            box.addView(dupRow)
+            // `du -sk` 在 100GB 的树上要几秒 —— 绝不能压主线程（设置页会卡住不响应）
+            a.lifecycleScope.launch {
+                val size = withContext(Dispatchers.IO) {
+                    runCatching { PpcatImporter.trashSize() }.getOrDefault(0L)
+                }
+                dupVal.text = if (size > 0L) "${fmt(size)} · 重复占用" else "无"
+            }
+        }
         // ---------- 书架体检：文件丢失的副本（点开会失败的静默坏）----------
         box.addView(UiKit.rowAction(a, R.drawable.ic_warn, "书架体检（找打不开的书）",
             runCatching { "${ComicCache.missingFiles(a).size} 本异常" }.getOrDefault("…")) {
@@ -2460,7 +2566,17 @@ object Pages {
                 // 这里原来是一个 34×46 的纯色 View（bg_cover_ph）—— 从来不放图，
                 // 就是一块空占位。缓存页的核心用途是"腾空间"，不需要真封面，
                 // 但需要一个视觉锚点把行分段，跟在线漫画的书源列表统一成首字头像。
-                row.addView(UiKit.text(
+                // ★ 2026-11-15：**真封面**。
+                //   原来只有一个"首字头像"（`bg_cover_ph` 那种纯色块），
+                //   书多了根本分不清是哪本 —— 缓存页最常做的事是"认出这本书再决定删不删"，
+                //   没有封面这一步就是瞎猜。这里叠一个 ImageView 在首字上，
+                //   图加载出来就盖住占位；加载失败保留首字（不会变空白）。
+                val thumbBox = FrameLayout(a).apply {
+                    layoutParams = LinearLayout.LayoutParams(
+                        UiKit.dp(a, 40), UiKit.dp(a, 52)
+                    ).apply { marginEnd = UiKit.dp(a, 12) }
+                }
+                thumbBox.addView(UiKit.text(
                     a,
                     e.title.trim().take(2).ifEmpty { "?" },
                     13f,
@@ -2472,10 +2588,17 @@ object Pages {
                         cornerRadius = UiKit.dp(a, 9).toFloat()
                         setColor(ContextCompat.getColor(a, R.color.accent_soft))
                     }
-                    layoutParams = LinearLayout.LayoutParams(
-                        UiKit.dp(a, 36), UiKit.dp(a, 36)
-                    ).apply { marginEnd = UiKit.dp(a, 12) }
+                    layoutParams = FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
+                    )
                 })
+                val thumb = ImageView(a).apply {
+                    scaleType = ImageView.ScaleType.CENTER_CROP
+                }
+                thumbBox.addView(thumb, FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
+                ))
+                row.addView(thumbBox)
                 val info = LinearLayout(a).apply {
                     orientation = LinearLayout.VERTICAL
                     layoutParams = LinearLayout.LayoutParams(
@@ -2508,30 +2631,93 @@ object Pages {
                         setPadding(0, UiKit.dp(a, 2), 0, 0)
                     }
                 )
+                // ★ 2026-11-15：补一行**阅读进度 + 最近阅读时间**。
+                //   缓存页原来只有"多少页 / 多大"，是纯"腾空间"视角 ——
+                //   本地导入的书在书架里和下载的分不清，这里看不出读没读过。
+                //   进度键用 ComicCache.toComic().key（与书架、阅读器写入侧一致）。
+                val comicKey = runCatching { ComicCache.toComic(a, e).key }.getOrDefault("")
+                val readPage = runCatching { Prefs.lastPage(a, comicKey) }.getOrDefault(0)
+                val openedTs = runCatching { Prefs.openedAt(a, comicKey) }.getOrDefault(0L)
+                if (comicKey.isNotEmpty() && openedTs > 0L) {
+                    val secs = (System.currentTimeMillis() - openedTs) / 1000
+                    val ago = when {
+                        secs < 60 -> "刚刚"
+                        secs < 3600 -> "${secs / 60} 分钟前"
+                        secs < 86400 -> "${secs / 3600} 小时前"
+                        else -> "${secs / 86400} 天前"
+                    }
+                    val pct = if (e.pageCount > 0) readPage * 100 / e.pageCount else 0
+                    info.addView(
+                        UiKit.text(
+                            a,
+                            if (readPage > 0) "读到 $readPage/${e.pageCount} 页（$pct%）· $ago"
+                            else "未读 · 打开过 $ago",
+                            11f, UiKit.cValue(a)
+                        ).apply {
+                            setPadding(0, UiKit.dp(a, 2), 0, 0)
+                        }
+                    )
+                }
+                // 封面异步加载：走 CoverLoader 的磁盘缓存，第二次进缓存页就是内存命中。
+                // 失败就保留首字占位，不弹错误（封面缺失不影响"删不删"的决策）。
+                runCatching { ComicCache.toComic(a, e) }.getOrNull()?.let { cc ->
+                    a.lifecycleScope.launch {
+                        val bmp = withContext(Dispatchers.IO) {
+                            runCatching {
+                                CoverLoader.load(a, cc, CoverLoader.GRID_COVER_SIZE)
+                            }.getOrNull()
+                        }
+                        if (bmp != null) thumb.setImageBitmap(bmp)
+                    }
+                }
                 row.addView(info)
+                // 删单本：图标按钮和长按菜单共用这一段，别写两份（删缓存的副作用
+                // ——保留收藏位、刷新书架、提示释放量——任何一处漏掉都会显得"删了没反应"）
+                val doDelete = {
+                    confirmClear(
+                        a, "删除「${e.title}」的缓存？",
+                        "将删除这本的离线副本（${fmt(e.bytes)}）。\n\n" +
+                            "原漫画文件不受影响，之后可重新「缓存到本地」。",
+                        "删除"
+                    ) {
+                        ShelfGhosts.keepFromEntry(a, e)   // 收藏位：删缓存后书仍留书架
+                        val ok = ComicCache.remove(a, e.id)
+                        buildCache(a, box)
+                        a.refreshShelf()
+                        a.flash(
+                            if (ok) "已删除「${e.title}」，释放 ${fmt(e.bytes)}（书架保留收藏位）"
+                            else "删除失败（可能已被清理）"
+                        )
+                    }
+                    Unit
+                }
+                // ★ 2026-11-15：长按给「归入合集」。
+                //   缓存页原来是死路一条（只能删），用户想给本地导入的书分类
+                //   必须回书架长按 —— 而缓存页恰恰是他"看得见每一本"的地方。
+                row.setOnLongClickListener {
+                    val items = ArrayList<String>(2)
+                    if (comicKey.isNotEmpty()) items += "归入合集…"
+                    items += "删除这本的缓存"
+                    android.app.AlertDialog.Builder(a)
+                        .setTitle(e.title.ifEmpty { "（未命名）" })
+                        .setItems(items.toTypedArray()) { _, which ->
+                            if (items[which] == "归入合集…") {
+                                a.assignCollection(setOf(comicKey))
+                            } else {
+                                doDelete()
+                            }
+                        }
+                        .setNegativeButton("取消", null)
+                        .show()
+                    true
+                }
                 row.addView(ImageView(a).apply {
                     setImageResource(R.drawable.ic_delete)
                     setColorFilter(ContextCompat.getColor(a, R.color.text_value))
                     layoutParams = LinearLayout.LayoutParams(UiKit.dp(a, 20), UiKit.dp(a, 20)).apply {
                         marginStart = UiKit.dp(a, 10)
                     }
-                    setOnClickListener {
-                        confirmClear(
-                            a, "删除「${e.title}」的缓存？",
-                            "将删除这本的离线副本（${fmt(e.bytes)}）。\n\n" +
-                                "原漫画文件不受影响，之后可重新「缓存到本地」。",
-                            "删除"
-                        ) {
-                            ShelfGhosts.keepFromEntry(a, e)   // 收藏位：删缓存后书仍留书架
-                            val ok = ComicCache.remove(a, e.id)
-                            buildCache(a, box)
-                            a.refreshShelf()
-                            a.flash(
-                                if (ok) "已删除「${e.title}」，释放 ${fmt(e.bytes)}（书架保留收藏位）"
-                                else "删除失败（可能已被清理）"
-                            )
-                        }
-                    }
+                    setOnClickListener { doDelete() }
                 })
                 box.addView(row)
             }
