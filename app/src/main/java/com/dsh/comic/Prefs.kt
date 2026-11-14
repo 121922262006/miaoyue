@@ -26,6 +26,7 @@ object Prefs {
     private const val K_ONBOARD = "onboarded"
     private const val K_READER_ONBOARD = "reader_onboarded"
     private const val K_PPCAT_CLEAN = "ppcat_clean_after_import"
+    private const val K_PPCAT_TRASH = "ppcat_trash_instead_of_delete"
     private const val K_NOTIFY_ASKED = "notify_permission_asked"
     private const val K_CACHE_LIMIT_MB = "cache_limit_mb"
     private const val K_AUTO_TRIM = "cache_auto_trim"
@@ -1147,6 +1148,22 @@ object Prefs {
     /** 从皮皮猫导入后，是否顺手清掉那边的源缓存（省一半空间） */
     fun ppcatClean(c: Context): Boolean = sp(c).getBoolean(K_PPCAT_CLEAN, false)
     fun setPpcatClean(c: Context, v: Boolean) { sp(c).edit().putBoolean(K_PPCAT_CLEAN, v).apply() }
+
+    /**
+     * 「清理源缓存」改成**移入回收区**而不是逐页删除（2026-11-14，默认关）。
+     *
+     * 为什么需要这个开关：
+     * - **快**：鸿蒙上源目录在 bindfs 共享存储、书架在 `/data`，跨文件系统
+     *   `renameTo` 必然失败，只能逐页复制 + 逐页删除；逐页删要过一次容器桥，
+     *   实测 **3 分钟一章**。而 `/sdcard` **内部**改名是纯元数据操作，
+     *   整本书一次 rename 就完事。
+     * - **安全**：回收区 `DownData/_喵阅已导入/` 里只会有**已经完整导入**的内容，
+     *   用户想手动腾空间，删这一个文件夹就行，不可能误删还没导入的书。
+     *
+     * 代价：改名不释放空间，得等用户（或系统的文件管理）真把回收区删掉。
+     */
+    fun ppcatTrash(c: Context): Boolean = sp(c).getBoolean(K_PPCAT_TRASH, false)
+    fun setPpcatTrash(c: Context, v: Boolean) { sp(c).edit().putBoolean(K_PPCAT_TRASH, v).apply() }
 
     /**
      * 是否已经为"追更通知"申请过一次权限。

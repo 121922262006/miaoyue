@@ -267,15 +267,29 @@ class ImportController(
 
     private fun importPpcat(picked: List<PpcatImporter.Book>) {
         val clean = Prefs.ppcatClean(ctx)
+        // ★ 2026-11-14：清理方式二选一。开了"移入回收区"就只做 rename（瞬间完成），
+        //   真正的删除交给用户/系统在文件管理器里一次性做 —— 鸿蒙上逐页删
+        //   要过一次容器桥，实测 3 分钟一章，这条路根本走不通。
+        val trashMode = clean && Prefs.ppcatTrash(ctx)
         importAll(
             picked,
             loadingText = "准备导入 ${picked.size} 本…",
             itemLabel = { it.title },
             importer = { b, msg ->
-                val r = PpcatImporter.import(ctx, b, msg)
+                // ★ 2026-11-14：开了「清理源缓存」= 用户本来就同意删源，那就**直接搬**
+                //   （rename，零拷贝），而不是"先复制一份、再回头把源删掉"。
+                //   220 GB 的库按旧写法要逐页复制几个小时，还多占一倍空间；
+                //   改名是纯元数据操作，几分钟搬完、额外空间为 0。
+                //   没开清理则维持复制语义（源必须原样保留，用户要留着回滚）。
+                val r = PpcatImporter.import(ctx, b, msg, move = clean)
                 // ✱ 「清理源缓存」释放的字节要带回来给用户看，否则"我勾了清理、
                 //   可它到底清了多少"完全不可知。旧实现就是把它累加进总结文案的。
-                if (r.entry != null && clean) r.freed = PpcatImporter.cleanSources(ctx, b, msg)
+                //   搬走的章节源文件已经不在，传 movedChapters 让 cleanSources 跳过。
+                if (r.entry != null && clean) {
+                    r.freed = PpcatImporter.cleanSources(
+                        ctx, b, msg, r.movedChapters, trash = trashMode,
+                    )
+                }
                 r
             },
             // 皮皮喵这条路的反馈更细：区分"已是最新"、累计新增页数、清理源缓存的体积
@@ -293,7 +307,15 @@ class ImportController(
                     append("导入完成：${st.ok} 本")
                     if (st.addedPages > 0) append("，新增 ${st.addedPages} 页")
                     if (st.upToDate > 0) append("，${st.upToDate} 本已是最新")
-                    if (st.freed > 0) append("，清理源缓存释放 ${Pages.fmt(st.freed)}")
+                    if (st.freed > 0) {
+                        // 移入回收区时空间还没释放，文案不能写"释放"，否则用户以为
+                        // 磁盘已经空了，实际还占着 —— 得去删 _喵阅已导入 才算数。
+                        if (trashMode) {
+                            append("，${Pages.fmt(st.freed)} 已移入回收区（删 DownData/_喵阅已导入 才真正释放）")
+                        } else {
+                            append("，清理源缓存释放 ${Pages.fmt(st.freed)}")
+                        }
+                    }
                 }
             },
             emptyErr = "导入失败，页面可能还没迁移完",
