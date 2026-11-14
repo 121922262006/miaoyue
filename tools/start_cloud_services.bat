@@ -73,11 +73,13 @@ echo --- Outside OCR via VPS ---
 curl -s -k -f -o NUL --max-time 20 "%GW_OCR%"
 if errorlevel 1 (echo     FAILED - outside OCR will fall back to on-device ML Kit) else (echo     OK 200)
 echo.
-echo [4/4] Start the resident guard (single instance enforced by mutex)
-start "MiaoYue Cloud Guard" /MIN "%PWSH%" -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "%PROJ%\tools\ocr_cloud_guard.ps1" -Watch
+echo [4/4] Guard is managed by scheduled task MiaoYue-OCR-CloudGuard
+REM 不再拉常驻 pwsh：实测长驻进程会被系统以 Ctrl+C 结束（0xC000013A）。
+REM 计划任务每 2 分钟跑一次 -Once 短命自检，挂了自动补，可靠性更高。
+"%PWSH%" -NoProfile -ExecutionPolicy Bypass -Command "Start-ScheduledTask -TaskName 'MiaoYue-OCR-CloudGuard'"
 
 echo.
-echo Done. The guard also auto-starts at logon via scheduled task.
+echo Done. Scheduled task runs a short self-check every 2 minutes.
 echo   at home : http://192.168.31.83:8770/ocr + HomeSakura 11434
 echo   outside : https://198-44-55-219.nip.io:9443/ocr + VPS-gw
 echo   guard log: %PROJ%\out\ocr_cloud_guard.log
