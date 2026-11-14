@@ -208,17 +208,17 @@ class ImportController(
             return
         }
 
-        val loader = Feedback.loading(ctx, "正在扫描皮皮喵缓存…")
+        // ★ 2026-11-15【流式】这里只列目录名/书名（一次 readdir/本），
+        //   不再把全库每本的每个页文件都 stat 一遍才让用户选。
+        val loader = Feedback.loading(ctx, "正在列出皮皮喵缓存目录…")
         scope.launch {
-            val books = withContext(Dispatchers.IO) {
-                PpcatImporter.scan { msg -> ctx.runOnUiThread { loader.setText(msg) } }
-            }
+            val summaries = withContext(Dispatchers.IO) { PpcatImporter.summaries() }
             loader.dismiss()
-            if (books.isEmpty()) {
+            if (summaries.isEmpty()) {
                 AlertDialog.Builder(ctx)
                     .setTitle("目录里还没有可导入的漫画")
                     .setMessage(
-                        "找到了目录，但里面还没有完整的章节页面。\n\n" +
+                        "找到了目录，但里面还没有章节。\n\n" +
                             "可能迁移还在进行中——皮皮喵搬完一本的时间取决于体积，\n" +
                             "等一会儿再点一次试试。"
                     )
@@ -226,35 +226,33 @@ class ImportController(
                     .show()
                 return@launch
             }
-            showPpcatPicker(books)
+            showPpcatPicker(summaries)
         }
     }
 
-    /** 列出可导入的书，让用户挑 */
-    private fun showPpcatPicker(books: List<PpcatImporter.Book>) {
-        val labels = books.map { b ->
-            val done = PpcatImporter.importedChapters(ctx, b)
+    /**
+     * 列出可导入的书，让用户挑。列表基于轻量摘要（没有页数/体积），
+     * 真正的章节读取推迟到导入循环里逐本进行。
+     */
+    private fun showPpcatPicker(summaries: List<PpcatImporter.BookSummary>) {
+        val freshCounts = summaries.map { PpcatImporter.newChapterCount(ctx, it) }
+        val labels = summaries.mapIndexed { i, s ->
             buildString {
-                append(b.title)
+                append(s.title)
                 append("   ")
-                append("${b.chapterCount} 章 / ${b.pageCount} 页 / ${Pages.fmt(b.bytes)}")
-                when {
-                    done == 0 -> {}
-                    done >= b.chapterCount -> append("   [已全部导入]")
-                    else -> append("   [已导入 $done 章]")
-                }
+                append("本批 ${s.chapterNames.size} 章")
+                if (freshCounts[i] == 0) append("   [本批已导入]")
+                else append("   [待导 ${freshCounts[i]} 章]")
             }
         }.toTypedArray()
-        // 已全部导入的默认不勾；有增量的默认勾上，一键补齐
-        val checked = BooleanArray(books.size) {
-            PpcatImporter.importedChapters(ctx, books[it]) < books[it].chapterCount
-        }
+        // 只按「这一批有没有新章节」勾选，一键补齐所有批次。
+        val checked = BooleanArray(summaries.size) { freshCounts[it] > 0 }
 
         AlertDialog.Builder(ctx)
-            .setTitle("从皮皮猫导入（${books.size} 本）")
+            .setTitle("从皮皮猫导入（${summaries.size} 本 · 逐本读取导入）")
             .setMultiChoiceItems(labels, checked) { _, which, isChecked -> checked[which] = isChecked }
             .setPositiveButton("导入") { _, _ ->
-                val picked = books.filterIndexed { i, _ -> checked[i] }
+                val picked = summaries.filterIndexed { i, _ -> checked[i] }
                 if (picked.isEmpty()) {
                     host.info("没有选中任何一本")
                     return@setPositiveButton
@@ -265,7 +263,7 @@ class ImportController(
             .show()
     }
 
-    private fun importPpcat(picked: List<PpcatImporter.Book>) {
+    private fun importPpcat(picked: List<PpcatImporter.BookSummary>) {
         val clean = Prefs.ppcatClean(ctx)
         // ★ 2026-11-14：清理方式二选一。开了"移入回收区"就只做 rename（瞬间完成），
         //   真正的删除交给用户/系统在文件管理器里一次性做 —— 鸿蒙上逐页删
@@ -273,24 +271,28 @@ class ImportController(
         val trashMode = clean && Prefs.ppcatTrash(ctx)
         importAll(
             picked,
-            loadingText = "准备导入 ${picked.size} 本…",
+            loadingText = "准备逐本导入 ${picked.size} 本…",
             itemLabel = { it.title },
-            importer = { b, msg ->
-                // ★ 2026-11-14：开了「清理源缓存」= 用户本来就同意删源，那就**直接搬**
-                //   （rename，零拷贝），而不是"先复制一份、再回头把源删掉"。
-                //   220 GB 的库按旧写法要逐页复制几个小时，还多占一倍空间；
-                //   改名是纯元数据操作，几分钟搬完、额外空间为 0。
-                //   没开清理则维持复制语义（源必须原样保留，用户要留着回滚）。
-                val r = PpcatImporter.import(ctx, b, msg, move = clean)
-                // ✱ 「清理源缓存」释放的字节要带回来给用户看，否则"我勾了清理、
-                //   可它到底清了多少"完全不可知。旧实现就是把它累加进总结文案的。
-                //   搬走的章节源文件已经不在，传 movedChapters 让 cleanSources 跳过。
-                if (r.entry != null && clean) {
-                    r.freed = PpcatImporter.cleanSources(
-                        ctx, b, msg, r.movedChapters, trash = trashMode,
-                    )
+            importer = { s, msg ->
+                // ★ 2026-11-15【流式】这里才真正读这一本的章节页：读一本 → 立刻导入
+                //   → 立刻清理源，然后才轮到下一本。不再先扫完全库再开导。
+                msg("正在读取  ${s.title}")
+                val b = PpcatImporter.scanBook(s.dir)
+                if (b == null) {
+                    msg("${s.title}  章节页面还没迁移完，跳过")
+                    null
+                } else {
+                    // 开了「清理源缓存」= 用户同意删源，追加路径直接 rename 零拷贝搬页；
+                    // 没开则复制，源必须原样保留，用户要留着回滚。
+                    val r = PpcatImporter.import(ctx, b, msg, move = clean)
+                    // 搬走的章节源文件已经不在，传 movedChapters 让 cleanSources 跳过。
+                    if (r.entry != null && clean) {
+                        r.freed = PpcatImporter.cleanSources(
+                            ctx, b, msg, r.movedChapters, trash = trashMode,
+                        )
+                    }
+                    r
                 }
-                r
             },
             // 皮皮喵这条路的反馈更细：区分"已是最新"、累计新增页数、清理源缓存的体积
             onResult = { r, st ->

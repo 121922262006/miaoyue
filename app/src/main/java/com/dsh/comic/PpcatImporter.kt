@@ -30,6 +30,56 @@ import java.io.File
  *   - **增量**：已导入的章节原样保留，只追加新章节（靠 .miao.json 记录章节指纹）
  *   - 章节顺序变了（比如中间插了新章）则自动全量重来，保证页码顺序正确
  */
+/**
+ * 一个章节的"清单记录"。[hasIndex] 为 false 表示老 manifest 里没写 chapterIndex。
+ *
+ * ★ 2026-11-15：皮皮喵「导出到外部数据」是**一批批**来的 —— 同一本书这次导出
+ *   前几章、下次导出后几章，源目录里往往只是这本书的一部分章节，且 index 不连续。
+ *   所以书架里的 manifest 是**各批次的并集**，源目录只是「本次待合并的一批」。
+ */
+internal data class MergeRec(
+    val hash: String,
+    val pages: Int,
+    val index: Int,
+    val hasIndex: Boolean,
+    val name: String = "",
+)
+
+/** 纯逻辑：把「书架已有章节」与「源目录这一批」合并成目标章节序列。可单测。 */
+internal object MergePlanner {
+
+    fun plan(old: List<MergeRec>, batch: List<MergeRec>): List<MergeRec> {
+        if (batch.isEmpty()) return old
+        // 老 manifest 缺 index：无法可靠判断绝对顺序，保守地保持旧顺序、只把新章追加在后面。
+        if (old.any { !it.hasIndex }) {
+            val known = old.mapTo(HashSet()) { it.hash }
+            return old + batch.filter { it.hash !in known }
+        }
+        val byHash = LinkedHashMap<String, MergeRec>()
+        old.forEach { byHash[it.hash] = it }
+        batch.forEach { c ->
+            val prev = byHash[c.hash]
+            when {
+                prev == null -> byHash[c.hash] = c
+                // 同一章重新导出：源页数变少时（正在写入/没导完）绝不替换书架里的完整页。
+                c.pages >= prev.pages -> byHash[c.hash] = c.copy(pages = maxOf(c.pages, prev.pages))
+            }
+        }
+        // index 相同（番外、重复章号）时用 hash 兜底，保证顺序稳定不抖动。
+        return byHash.values.sortedWith(compareBy<MergeRec> { it.index }.thenBy { it.hash })
+    }
+
+    /** 旧章节是否仍完整占据 plan 的前缀 —— 是则可以直接追加，无需重排已有页。 */
+    fun appendOnly(old: List<MergeRec>, plan: List<MergeRec>): Boolean {
+        if (plan.size < old.size) return false
+        return old.indices.all { i -> plan[i].hash == old[i].hash && plan[i].pages == old[i].pages }
+    }
+
+    /** 目标序列与书架现有序列完全一致（hash 与页数都对得上）= 已是最新。 */
+    fun upToDate(old: List<MergeRec>, plan: List<MergeRec>): Boolean =
+        plan.size == old.size && appendOnly(old, plan)
+}
+
 object PpcatImporter {
 
     val ROOT = File("/sdcard/皮皮喵/DownData")
@@ -123,8 +173,13 @@ object PpcatImporter {
             if (!marker.exists()) return@forEach
             val meta = runCatching { JSONObject(marker.readText()) }.getOrNull() ?: return@forEach
             if (title.isEmpty()) title = meta.optString("noteName")
+            // ★ 2026-11-15【流式提速】只看文件名，**不 stat 每个页文件**。
+            //   原来 `it.isFile && it.length() > 0` 会对每页各做一次 stat，在鸿蒙
+            //   bindfs 上每次都要过容器桥 —— 全库十几万页就是「点了还在读取」好几
+            //   分钟的元凶。章节目录里除 `.download` / `.content` 外全是纯数字页文件，
+            //   按名字筛足够；搬页时 movePage 自己会校验长度。
             val pages = DeviceScanner.safeList(f)
-                .filter { it.isFile && it.name.all { ch -> ch.isDigit() } && it.length() > 0 }
+                .filter { it.name.isNotEmpty() && it.name.all { ch -> ch.isDigit() } }
                 .sortedBy { it.name.toIntOrNull() ?: 0 }
             if (pages.isEmpty()) return@forEach          // 还没迁完的章节先跳过
             chapters.add(
@@ -134,6 +189,56 @@ object PpcatImporter {
         if (chapters.isEmpty()) return null
         if (title.isEmpty()) title = "皮皮喵漫画 ${cd.name.take(6)}"
         return Book(cd.name, title, chapters.sortedBy { it.index }, cover)
+    }
+
+    /** 只真正扫**一本**（给流式导入用：读一本、导一本，不等全库扫完）。 */
+    fun scanBook(cd: File): Book? = scanOne(cd)
+
+    /**
+     * 一本书的轻量摘要：目录名 + 书名 + 章节目录名。
+     *
+     * ★ 2026-11-15：导入列表原本靠 [scan] —— 它会把**全库每本的每个页文件**都
+     *   stat 一遍才弹出选择框，鸿蒙上要等好几分钟。这里只做一次 readdir/本，
+     *   再读第一个 `.download` 拿书名（1 次小文件 IO），不碰任何页文件。
+     *   真正的章节/页扫描推迟到 [scanBook]，且逐本进行。
+     */
+    data class BookSummary(
+        val dir: File,
+        val title: String,
+        val chapterNames: List<String>,
+    )
+
+    fun summaries(): List<BookSummary> {
+        if (!available()) return emptyList()
+        val out = ArrayList<BookSummary>()
+        val skip = setOf(TRASH_DIR, COLLECT_DIR, "Backups")
+        for (cd in DeviceScanner.safeList(ROOT)) {
+            if (!cd.isDirectory || cd.name in skip || cd.name.startsWith(".")) continue
+            val chapters = DeviceScanner.safeList(cd)
+                .filter { it.isDirectory && !it.name.startsWith(".") }
+                .map { it.name }
+            if (chapters.isEmpty()) continue
+            var title = ""
+            for (name in chapters.take(3)) {
+                val marker = File(File(cd, name), MARKER)
+                if (!marker.exists()) continue
+                title = runCatching { JSONObject(marker.readText()).optString("noteName") }
+                    .getOrNull().orEmpty()
+                if (title.isNotEmpty()) break
+            }
+            if (title.isEmpty()) title = "皮皮喵漫画 ${cd.name.take(6)}"
+            out.add(BookSummary(cd, title, chapters))
+        }
+        return out.sortedBy { it.title }
+    }
+
+    /** 轻量版「这一批有几章新章」：只比章节目录名，不数页（数页在 [import] 里做）。 */
+    fun newChapterCount(ctx: Context, s: BookSummary): Int {
+        val id = ComicCache.remoteId("ppcat://${s.dir.name}")
+        val recs = loadManifestRecs(File(ComicCache.dir(ctx), id))
+        if (recs.isEmpty()) return s.chapterNames.size
+        val known = recs.mapTo(HashSet()) { it.hash }
+        return s.chapterNames.count { it !in known }
     }
 
     // ================= 状态判断 =================
@@ -168,11 +273,48 @@ object PpcatImporter {
     }
 
     private fun saveManifest(dir: File, chapters: List<Chapter>) {
+        saveManifestRecs(dir, chapters.map {
+            MergeRec(it.dir.name, it.pages.size, it.index, true, it.name)
+        })
+    }
+
+    /**
+     * 读**完整**清单（顺序 = 书架里页文件的章节顺序）。
+     *
+     * 老 manifest 没有 `index` 字段时 [MergeRec.hasIndex] 为 false，合并逻辑会退回
+     * 「保持旧顺序、只追加」，绝不拿绝对章号去猜一个没记录过的顺序。
+     */
+    private fun loadManifestRecs(dir: File): List<MergeRec> {
+        val f = File(dir, MANIFEST)
+        if (!f.exists()) return emptyList()
+        val out = ArrayList<MergeRec>()
+        runCatching {
+            val o = JSONObject(f.readText())
+            val arr = o.optJSONArray("chapters") ?: return@runCatching
+            for (i in 0 until arr.length()) {
+                val c = arr.getJSONObject(i)
+                val hash = c.optString("hash")
+                if (hash.isEmpty()) continue
+                out.add(
+                    MergeRec(
+                        hash = hash,
+                        pages = c.optInt("pages"),
+                        index = c.optInt("index", i),
+                        hasIndex = c.has("index"),
+                        name = c.optString("name"),
+                    )
+                )
+            }
+        }
+        return out
+    }
+
+    private fun saveManifestRecs(dir: File, recs: List<MergeRec>) {
         val arr = JSONArray()
-        for (c in chapters) {
+        for (c in recs) {
             arr.put(JSONObject().apply {
-                put("hash", c.dir.name)
-                put("pages", c.pages.size)
+                put("hash", c.hash)
+                put("pages", c.pages)
                 put("name", c.name)
                 put("index", c.index)
             })
@@ -182,18 +324,139 @@ object PpcatImporter {
         }
     }
 
+    /**
+     * 源目录「这一批」里有多少章是书架还没有、或页数对不上的。
+     *
+     * ★ 2026-11-15：导入勾选框原来用 `importedChapters < b.chapterCount` 判断，
+     *   分批导出时会误判 —— 书架里累计已有 10 章、源目录这次只导出后 3 章，
+     *   `done >= 3` 就被标成「已全部导入」并默认不勾，后 3 章永远导不进来。
+     */
+    fun newChapterCount(ctx: Context, b: Book): Int {
+        val recs = loadManifestRecs(File(ComicCache.dir(ctx), idOf(b)))
+        if (recs.isEmpty()) return b.chapters.size
+        val byHash = recs.associateBy { it.hash }
+        return b.chapters.count { ch ->
+            val old = byHash[ch.dir.name]
+            old == null || old.pages != ch.pages.size
+        }
+    }
+
+    private class RebuildResult(
+        val ok: Boolean,
+        val pageCount: Int,
+        val movedChapters: Set<String>,
+    )
+
+    /**
+     * 章节顺序变了（后到的批次插在前面）时，按 chapterIndex **重排**书架目录。
+     *
+     * ## 为什么必须能回滚
+     * 书架里的页是扁平连续编号 `00000.jpg…`，插入章节就得整体重新编号。
+     * 这一步碰到的是用户已经导好的书，任何中途失败都必须原样还回去。
+     *
+     * 做法：先把整个 target 改名为 backup（元数据操作），再把页按新顺序
+     * **rename** 到 tmp（同分区、零拷贝），全部成功后 tmp 改名为 target。
+     * 任何失败都把 tmp 里来自 backup 的页改回去，再把 backup 改回 target。
+     *
+     * ## 为什么重建时源页一律复制
+     * 若用 rename 搬源页，中途失败会出现「源已搬走、书架又没建成」的双输。
+     * 重建只在分批乱序时发生（少数情况），复制的代价可以接受；源随后由
+     * `cleanSources` / 归集按章节粒度处理。
+     */
+    private fun rebuildTarget(
+        target: File,
+        old: List<MergeRec>,
+        plan: List<MergeRec>,
+        batchByHash: Map<String, Chapter>,
+        onProgress: (String) -> Unit,
+    ): RebuildResult {
+        val parent = target.parentFile ?: return RebuildResult(false, 0, emptySet())
+        val backup = File(parent, target.name + ".bak")
+        val tmp = File(parent, target.name + ".merge")
+        runCatching { backup.deleteRecursively() }
+        runCatching { tmp.deleteRecursively() }
+        if (!runCatching { target.renameTo(backup) }.getOrDefault(false) || !tmp.mkdirs()) {
+            runCatching { tmp.deleteRecursively() }
+            if (backup.exists() && !target.exists()) runCatching { backup.renameTo(target) }
+            return RebuildResult(false, 0, emptySet())
+        }
+
+        // manifest 的章节顺序 == 页文件顺序，按累计页数定位每章的页区间。
+        val oldByHash = old.associateBy { it.hash }
+        val offset = HashMap<String, Int>(old.size)
+        var acc = 0
+        for (r in old) {
+            offset[r.hash] = acc
+            acc += r.pages
+        }
+
+        val undo = ArrayList<Pair<File, File>>()   // (tmp 新位置, backup 原名)
+        var n = 0
+        var lastTick = 0L
+
+        fun rollback(): RebuildResult {
+            for ((t, b) in undo) runCatching { t.renameTo(b) }
+            runCatching { tmp.deleteRecursively() }
+            if (backup.exists() && !target.exists()) runCatching { backup.renameTo(target) }
+            return RebuildResult(false, 0, emptySet())
+        }
+
+        for ((ci, rec) in plan.withIndex()) {
+            val now = System.currentTimeMillis()
+            if (now - lastTick >= PROGRESS_MS) {
+                lastTick = now
+                onProgress("正在按章节号重排  ${rec.name}  ${ci + 1}/${plan.size}")
+            }
+            val oldRec = oldByHash[rec.hash]
+            // 页数没变才复用书架里的旧页（零拷贝）；页数变了必须整章用源页重建。
+            val reuseOld = oldRec != null && oldRec.pages == rec.pages
+            val srcCh = if (reuseOld) null else batchByHash[rec.hash] ?: return rollback()
+            for (k in 0 until rec.pages) {
+                val dst = File(tmp, String.format("%05d.jpg", n))
+                val ok = if (reuseOld) {
+                    val start = offset[rec.hash] ?: return rollback()
+                    val src = File(backup, String.format("%05d.jpg", start + k))
+                    if (runCatching { src.renameTo(dst) }.getOrDefault(false)) {
+                        undo.add(dst to src)
+                        true
+                    } else {
+                        runCatching {
+                            src.inputStream().use { ins ->
+                                dst.outputStream().use { outs -> ins.copyTo(outs, 128 * 1024) }
+                            }
+                        }.isSuccess && dst.length() == src.length()
+                    }
+                } else {
+                    val p = srcCh!!.pages[k]
+                    val copied = runCatching {
+                        p.inputStream().use { ins ->
+                            dst.outputStream().use { outs -> ins.copyTo(outs, 128 * 1024) }
+                        }
+                    }.isSuccess
+                    copied && dst.length() == p.length()
+                }
+                if (!ok) return rollback()
+                n++
+            }
+        }
+        saveManifestRecs(tmp, plan)
+        if (!runCatching { tmp.renameTo(target) }.getOrDefault(false)) return rollback()
+        runCatching { backup.deleteRecursively() }
+        return RebuildResult(true, n, emptySet())
+    }
+
     // ================= 导入 =================
 
     /**
-     * 增量导入。
-     * - 已导入的章节指纹与源的前 N 章完全一致 → 只追加后面的新章节
-     * - 全部一致 → 直接返回，不做任何复制
-     * - 顺序不一致 → 全量重来（保证页码顺序）
+     * 分批导出安全的合并导入（2026-11-15 重写）。
      *
-     * @param move 为 true 时**优先用 rename 把页搬过来**（同分区 = 零拷贝）。
-     *   由调用方按「清理源缓存」开关决定：用户既然勾了清理，源本来就要删，
-     *   那就没有理由先复制一份、再回头把源删掉——那是把同样的数据读写两遍。
-     *   rename 失败（跨分区）会自动退回逐页复制，语义与旧实现一致。
+     * - **源目录 = 本次导出的一批章节**，不是全书；书架 `.miao.json` 才是各批次并集
+     * - 按 `chapterIndex` 合并：后到的前几章会插到正确位置，不会把已导入的章删掉重建
+     * - 旧章仍占前缀 → 零拷贝直接追加；顺序变了 → 带回滚的零拷贝重排
+     * - 全部一致 → 直接返回，不做任何复制
+     *
+     * @param move 为 true 时**追加路径**优先用 rename 把源页搬过来（同分区 = 零拷贝）。
+     *   重排路径为保数据安全一律复制源页，源随后由清理/归集按章节粒度处理。
      */
     fun import(
         ctx: Context,
@@ -204,65 +467,68 @@ object PpcatImporter {
         val id = idOf(b)
         val target = File(ComicCache.dir(ctx), id)
         val existedBefore = target.isDirectory
-        val old = if (existedBefore) loadManifest(target) else emptyMap()
+        val old = if (existedBefore) loadManifestRecs(target) else emptyList()
+        val pagesBefore = old.sumOf { it.pages }
 
-        val pagesBefore = old.values.sum()
-        val prefixOk = old.isNotEmpty() && old.size <= b.chapters.size &&
-            b.chapters.take(old.size).all { old[it.dir.name] == it.pages.size }
-
-        // ★ 2026-11-14【数据安全】源缓存被清理过时的保护。
-        //
-        //   `cleanSources` 会把「已完整导入」的章节目录从源里删掉，于是下次扫描
-        //   源目录时 `b.chapters` 只剩下**还没导的那几章**，出现
-        //   `old.size > b.chapters.size`。
-        //
-        //   而旧逻辑里 `prefixOk` 此时必为 false（因为 `old.size <= b.chapters.size`
-        //   不成立）→ `append = false` → 走「全量重来」→ `target.deleteRecursively()`
-        //   把已经导入的章节**全删掉**，再用源里剩下的那几章重建。
-        //   **等于把用户已经导好的书毁了。**
-        //
-        //   这个状态是本 App 自己造成的（清理源缓存），所以它一定会出现，
-        //   不是理论边界。宁可这本书这次不追加，也绝不能删掉已导入的内容。
-        if (existedBefore && old.size > b.chapters.size) {
-            onProgress("${b.title}  源缓存已清理过，跳过（避免覆盖已导入的章节）")
-            return Result(null, 0, 0, true)
+        // ★ 2026-11-15【分批导出】：源目录只是「这次导出的一批」，不是全书。
+        //   可能只有前几章、也可能只有后几章；书架 manifest 才是各批次的并集。
+        val batchByHash = b.chapters.associateBy { it.dir.name }
+        val batch = b.chapters.map {
+            MergeRec(it.dir.name, it.pages.size, it.index, true, it.name)
         }
+        val plan = MergePlanner.plan(old, batch)
 
-        if (prefixOk && old.size == b.chapters.size && existedBefore) {
+        if (existedBefore && MergePlanner.upToDate(old, plan)) {
             onProgress("${b.title}  已是最新")
-            // ★ 2026-10-25：这里原来把 bytes 写死 **0**。后果不是"数字难看"——
-            //   重跑一次「从皮皮猫导入」，这本在索引里的体积就被清零，
-            //   而缓存页总数、缓存上限、LRU 清理**全部按 Entry.bytes 算**，
-            //   等于这本书在存储账上彻底隐形。真机实测：「江口家的純情魅魔」
-            //   磁盘占 155.2 MB，索引里是 0，整库差额 167 MB 里它一个人占 155。
-            //   早退分支不复制任何文件，但**必须把磁盘实况读回来**。
+            // 早退分支不复制任何文件，但必须把磁盘实况读回来：Entry.bytes 参与
+            // 缓存上限 / LRU 计算，写死 0 会让这本书在存储账上彻底隐形。
             val bytes = target.walkTopDown().filter { it.isFile }.sumOf { it.length() }
             val e = ComicCache.registerDir(ctx, id, b.title, pagesBefore, bytes, originOf(b))
             return Result(e, 0, 0, true)
         }
 
-        val append = prefixOk && existedBefore
-        var n: Int
-        if (append) {
-            n = pagesBefore
-            onProgress("${b.title}  发现 ${b.chapters.size - old.size} 个新章节，只补这些")
+        // 后到的批次插在已有章节前面（先导出后几章、再导出前几章）→ 按章号重排。
+        // 正常的「往后追加」不走这里，保持零拷贝追加。
+        if (existedBefore && !MergePlanner.appendOnly(old, plan)) {
+            onProgress("${b.title}  章节顺序有变化，正在按章节号重排")
+            val r = rebuildTarget(target, old, plan, batchByHash, onProgress)
+            if (!r.ok) {
+                onProgress("${b.title}  重排失败，原有内容已保留")
+                return Result(null, 0, 0, false)
+            }
+            saveManifestRecs(target, plan)
+            val bytes = target.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+            val e = ComicCache.registerDir(ctx, id, b.title, r.pageCount, bytes, originOf(b))
+            if (e != null) {
+                val key = ComicCache.toComic(ctx, e).key
+                runCatching {
+                    b.cover?.let { c -> CoverLoader.putDisk(ctx, key, c, CoverLoader.BANNER_COVER_SIZE) }
+                }
+            }
+            return Result(
+                e, (r.pageCount - pagesBefore).coerceAtLeast(0),
+                plan.size - old.size, false, movedChapters = r.movedChapters,
+            )
+        }
+
+        val startChapter = if (existedBefore) old.size else 0
+        var n = pagesBefore
+        if (existedBefore) {
+            onProgress("${b.title}  发现 ${plan.size - old.size} 个新章节，只补这些")
         } else {
             if (target.exists()) target.deleteRecursively()
             if (!target.mkdirs()) return Result(null, 0, 0, false)
-            n = 0
         }
-
-        val startChapter = if (append) old.size else 0
         var added = 0
         val movedChapters = HashSet<String>()
         var lastTick = 0L
-        for (ci in startChapter until b.chapters.size) {
-            val ch = b.chapters[ci]
+        for (ci in startChapter until plan.size) {
+            // 追加段必然来自源目录这一批；书架已有章节走不到这里（重排路径单独处理）。
+            val ch = batchByHash[plan[ci].hash]
+                ?: return Result(null, added, ci - startChapter, false, movedChapters = movedChapters)
             var chapterFullyMoved = true
             for ((pi, page) in ch.pages.withIndex()) {
-                // ★ 2026-11-14：进度回调原来是**逐页**往主线程 post 一次。
-                //   几千上万页会把主线程队列灌满，进度条严重滞后——用户看到的现象
-                //   是「明明在动，却像卡死」。改成按时间节流，章节首帧必发。
+                // 进度按时间节流，章节首帧必发（逐页 post 会灌满主线程队列）。
                 val now = System.currentTimeMillis()
                 if (pi == 0 || now - lastTick >= PROGRESS_MS) {
                     lastTick = now
@@ -272,7 +538,13 @@ object PpcatImporter {
                 val r = movePage(page, dst, move)
                 if (!r.ok) {
                     dst.delete()
-                    if (!append) target.deleteRecursively()
+                    if (!existedBefore) {
+                        target.deleteRecursively()
+                    } else if (ci > startChapter) {
+                        // 已经整章收下的部分必须落进清单：否则下次会当成新章重搬，
+                        // 而开了「清理源缓存」时源可能已经被 rename 走了。
+                        runCatching { saveManifestRecs(target, plan.take(ci)) }
+                    }
                     return Result(null, added, ci - startChapter, false, movedChapters = movedChapters)
                 }
                 if (!r.renamed) chapterFullyMoved = false
@@ -282,7 +554,7 @@ object PpcatImporter {
             if (chapterFullyMoved) movedChapters.add(ch.dir.name)
         }
 
-        saveManifest(target, b.chapters)
+        saveManifestRecs(target, plan)
         val bytes = target.walkTopDown().filter { it.isFile }.sumOf { it.length() }
         onProgress("正在登记  ${b.title}")
         val e = ComicCache.registerDir(ctx, id, b.title, n, bytes, originOf(b))
@@ -294,7 +566,7 @@ object PpcatImporter {
             }
         }
         return Result(
-            e, added, b.chapters.size - startChapter, false,
+            e, added, plan.size - startChapter, false,
             movedChapters = movedChapters,
         )
     }
@@ -534,28 +806,12 @@ object PpcatImporter {
          */
         fun sizeOf(f: File): Long = nativeSize(f.absolutePath)
 
-        // ① 整本都导过 → 整本一次改名，最快（1 次元数据操作）
-        //
-        //    但**回收区里已经有同名目录**时不能走这条路：那说明上次只搬了一部分，
-        //    再整本 rename 会变成 `书名 (2)`，同一本书被拆进两个目录，用户根本认不出。
-        //    这种情况交给 ② 逐章并入同一个目录。
-        val allImported = b.chapters.isNotEmpty() &&
-            b.chapters.all { imported[it.dir.name] == it.pages.size }
         val dstBook = File(root, bookDir.name)
-        if (allImported && bookDir.exists() && !dstBook.exists()) {
-            onProgress("正在移入回收区  ${b.title}")
-            val bytes = sizeOf(bookDir)
-            val ok = runCatching { bookDir.renameTo(dstBook) }.getOrDefault(false) && dstBook.isDirectory
-            // ★ 2026-11-15：**必须校验**。原来这里不看返回值就直接 `return bytes`，
-            //   而跨分区/权限不足时 renameTo 返回 false —— 用户看到"已移入回收区"，
-            //   源文件其实原地没动、空间一点没释放，于是"清理了却还是满的"。
-            //   失败就明确说出来，源保持原样（回收区的语义就是"不动数据"）。
-            if (ok) return bytes
-            onProgress("${b.title}  移入回收区失败（跨分区或权限不足），源文件未改动")
-        }
 
-        // ② 只导了一部分（或回收区已有同名目录）→ 逐章改名。
-        //    **没导过的章节原样留在源里，绝不动。**
+        // ★ 2026-11-15：删掉「整本一次 rename」的快速路径。
+        //   皮皮喵导出到外部数据是一批批的，`allImported` 只能证明「这一批都导过了」，
+        //   整本搬走会让后续批次无处可落、再导入时章节顺序也对不上。
+        //   一律逐章搬，父书目录留在原位；没导过的章节原样留着，绝不动。
         var bytes = 0L
         var failed = 0
         for (ch in b.chapters) {
@@ -594,22 +850,20 @@ object PpcatImporter {
     fun collectDir(): File = File(ROOT, COLLECT_DIR)
 
     /**
-     * 把「整本都导入到书架」的源书目录 **搬到** DownData/喵阅可删除/。
+     * 把「已确认导入的**章节目录**」搬到 DownData/喵阅可删除/&lt;书哈希&gt;/。
      *
-     * ★ 2026-11-15：为什么必须有这一步。源目录在 anco 安卓容器的 bindfs 上，
-     *   逐页 unlink 每次都要过一次 FUSE 桥，实测 0.09 MB/s —— 清 60 G 要上百小时，
-     *   `rm -rf` 也一样绕不过去。但鸿蒙侧的**系统文件管理器**能直接看到 DownData，
-     *   从那边删目录不走这层桥。于是把「可删」的东西先归到一个文件夹，
-     *   用户就能在系统文件管理器里一次删掉，几分钟完事。
+     * ★ 2026-11-15【分批导出修复】原来是整本搬：
+     *   判据 `names.all { it in manifest }` 只能说明「源目录里这一批都导过了」，
+     *   而皮皮喵导出到外部数据是**一批批**的 —— 源目录里可能只有这本书的前几章
+     *   或后几章。于是「只导入了部分章节」的书被判成整本已导入、整个目录被搬走；
+     *   用户在系统文件管理器里一删，后续批次就没地方落，再导入时章节顺序也对不上。
      *
-     * **只搬不删，完全可逆。** 判据（宁可漏、绝不误伤）：
-     *   - origin 必须在书架索引里（ComicCache.list 的 originUri）
-     *   - 该书必须有导入 manifest
-     *   - 源书目录里除 Cover / 隐藏文件外的**每一个**条目，都必须是 manifest 里记着的章
-     *     —— 只要有一章没导过，整本原样不动（孤本/半导入绝不会被搬走）
-     *   - 全程只做目录级 readdir（File.list），不 stat 每一页，不枚举页文件
+     * 现在**根本不判断整本是否完整**：只逐章搬「manifest 记着、且源页数完全对得上」
+     * 的章节目录；没导过的、导了一半的一律留在原位；**父书目录永远保留**，
+     * 下一批导出还能继续往里写。用户在系统侧删「喵阅可删除」整个文件夹即可，
+     * 体验不变。只搬不删，完全可逆。
      *
-     * 返回 Triple(已归集本数, 保留本数, rename 失败本数)。
+     * 返回 Triple(有章节被归集的书数, 一章都没搬的书数, 有搬移失败的书数)。
      */
     fun collectImported(ctx: Context, onProgress: (String) -> Unit): Triple<Int, Int, Int> {
         if (!available()) return Triple(0, 0, 0)
@@ -620,33 +874,46 @@ object PpcatImporter {
         val dirs = (ROOT.list() ?: emptyArray())
             .filter { it != TRASH_DIR && it != COLLECT_DIR && it != "Backups" && !it.startsWith(".") }
             .map { File(ROOT, it) }
+            .filter { it.isDirectory }
         var moved = 0
         var kept = 0
         var failed = 0
         for ((i, cd) in dirs.withIndex()) {
             val origin = "ppcat://${cd.name}"
-            val manifest = runCatching {
-                loadManifest(File(ComicCache.dir(ctx), ComicCache.remoteId(origin)))
-            }.getOrDefault(emptyMap())
-            val names = (cd.list() ?: emptyArray())
-                .filter { it != "Cover" && !it.startsWith(".") }
-            val complete = origin in importedOrigins && manifest.isNotEmpty() &&
-                names.isNotEmpty() && names.all { it in manifest }
-            if (!complete) {
-                kept++
-                continue
+            if (origin !in importedOrigins) { kept++; continue }
+            val recs = runCatching {
+                loadManifestRecs(File(ComicCache.dir(ctx), ComicCache.remoteId(origin)))
+            }.getOrDefault(emptyList())
+            if (recs.isEmpty()) { kept++; continue }
+            val byHash = recs.associateBy { it.hash }
+            val chapters = runCatching { cd.listFiles() ?: emptyArray() }
+                .getOrDefault(emptyArray())
+                .filter { it.isDirectory && !it.name.startsWith(".") }
+            var movedCh = 0
+            var failedCh = 0
+            for (chDir in chapters) {
+                val rec = byHash[chDir.name] ?: continue   // 没导入过的章：原样留着
+                // 页数必须完全对得上，避免把「还在写入 / 只导了一半」的章搬走。
+                val pages = runCatching { chDir.list() ?: emptyArray() }
+                    .getOrDefault(emptyArray())
+                    .count { n -> n.isNotEmpty() && n.all { c -> c.isDigit() } }
+                if (pages != rec.pages) continue
+                onProgress("正在归集 ${i + 1}/${dirs.size}  ${cd.name.take(10)} · ${chDir.name.take(8)}")
+                if (!dest.isDirectory) dest.mkdirs()
+                val dstBook = File(dest, cd.name)
+                if (!dstBook.isDirectory) dstBook.mkdirs()
+                // 目标重名绝不覆盖：上次可能已经搬过同名章，加序号保留两份。
+                var dst = File(dstBook, chDir.name)
+                var k = 2
+                while (dst.exists()) { dst = File(dstBook, "${chDir.name} ($k)"); k++ }
+                val ok = runCatching { chDir.renameTo(dst) }.getOrDefault(false) && dst.isDirectory
+                if (ok) movedCh++ else failedCh++
             }
-            onProgress("正在归集 ${i + 1}/${dirs.size}  ${cd.name.take(10)}")
-            if (!dest.isDirectory) dest.mkdirs()
-            var dst = File(dest, cd.name)
-            var n = 2
-            while (dst.exists()) {
-                dst = File(dest, "${cd.name}($n)")
-                n++
+            when {
+                failedCh > 0 -> failed++
+                movedCh > 0 -> moved++
+                else -> kept++
             }
-            // 必须校验返回值：0.13.99 就是不检查，rename 失败了还报「已移入回收区」。
-            val ok = runCatching { cd.renameTo(dst) }.getOrDefault(false) && dst.isDirectory
-            if (ok) moved++ else failed++
         }
         return Triple(moved, kept, failed)
     }
