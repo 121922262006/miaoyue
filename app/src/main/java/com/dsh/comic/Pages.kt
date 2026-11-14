@@ -2443,19 +2443,32 @@ object Pages {
                 a, R.drawable.ic_archive, "源缓存副本（与书架重复）", "计算中…"
             ) {
                 a.lifecycleScope.launch {
-                    val size = withContext(Dispatchers.IO) {
-                        runCatching { PpcatImporter.trashSize() }.getOrDefault(0L)
+                    // ★ 2026-11-15：顺手把**回收区里有哪些书**列出来。
+                    //   只报一个总字节数，用户没法确认"这 60G 到底是不是我的书"，
+                    //   而回收区在容器沙箱里、外面根本看不见（实测 hdc 和文件管理器
+                    //   都进不去），所以这里必须能点名。
+                    val (size, books) = withContext(Dispatchers.IO) {
+                        runCatching { PpcatImporter.trashSize() to PpcatImporter.trashBooks() }
+                            .getOrDefault(0L to emptyList())
                     }
                     if (size <= 0L) {
                         a.toastOk("没有重复占用")
                         return@launch
                     }
+                    val listText = if (books.isEmpty()) "" else buildString {
+                        append("\n\n回收区里的书（共 ")
+                        append(books.size).append(" 本")
+                        append("）：\n")
+                        books.take(10).forEach { (n, b) -> append("· ").append(n).append("  ").append(fmt(b)).append('\n') }
+                        if (books.size > 10) append("…")
+                    }
                     android.app.AlertDialog.Builder(a)
                         .setTitle("清理重复的源缓存")
                         .setMessage(
                             "将删除 ${fmt(size)} 的源缓存副本。\n\n" +
+                                "位置：皮皮喵/DownData/_喵阅已导入\n" +
                                 "书架里的漫画**不受影响** —— 这里删的只是导入完成后剩下的源文件，\n" +
-                                "删掉之后同一本书就不再占两份空间。"
+                                "删掉之后同一本书就不再占两份空间。" + listText
                         )
                         .setPositiveButton("删除") { _, _ ->
                             a.lifecycleScope.launch {

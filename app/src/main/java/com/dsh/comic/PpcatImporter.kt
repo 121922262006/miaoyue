@@ -360,6 +360,11 @@ object PpcatImporter {
         //   失败（没有 rm / 权限不够）自动退回 Java 递归删，语义不变。
         var freed = 0L
         for (ch in b.chapters) {
+            // ★ 2026-11-15：`skip` 以前是个**从未被读过**的参数（签名有、循环里没判），
+            //   于是 `import(move=true)` 已经整章改名搬走的那批还会被再走一遍。
+            //   当前后果只是白跑（目录已不存在 → deleteTree 返回 0），但语义是错的：
+            //   调用方明确说了"这些章别动"，就必须真的别动。
+            if (ch.dir.name in skip) continue
             if (imported[ch.dir.name] != ch.pages.size) continue   // 没导过或页数对不上，不动它
             onProgress("正在清理源缓存  ${b.title}\n${ch.name}")
             freed += deleteTree(ch.dir)
@@ -414,6 +419,24 @@ object PpcatImporter {
     fun trashSize(): Long = runCatching { nativeSize(trashDir().absolutePath) }.getOrDefault(0L)
 
     /**
+     * 回收区里到底有哪些书（书名 → 占用字节）。**要在后台线程调。**
+     *
+     * ★ 2026-11-15：加这个是因为「移入回收区」之后用户完全无从确认自己的东西去哪了
+     * —— 回收区在容器沙箱里，系统文件管理器和 hdc 都看不见。只给一个总占用字节数
+     * 不足以让人放心（"这 60G 是我的书还是缓存？"），必须能点名。
+     * 只量前 [limit] 本，避免几百本时卡住对话框。
+     */
+    fun trashBooks(limit: Int = 12): List<Pair<String, Long>> = runCatching {
+        val root = trashDir()
+        if (!root.isDirectory) return emptyList()
+        (root.listFiles() ?: emptyArray())
+            .filter { it.isDirectory }
+            .sortedBy { it.name }
+            .take(limit)
+            .map { it.name to nativeSize(it.absolutePath) }
+    }.getOrDefault(emptyList())
+
+    /**
      * 清空回收区，返回释放的字节数。
      *
      * 为什么必须有这个入口：「移入回收区」只做 rename，**不释放空间**。
@@ -462,35 +485,72 @@ object PpcatImporter {
         val bookDir = b.chapters.firstOrNull()?.dir?.parentFile ?: return 0
         val downData = bookDir.parentFile ?: return 0
         val root = File(downData, TRASH_DIR)
-        val dstBook = File(root, bookDir.name)
+        if (!root.isDirectory) root.mkdirs()
 
-        fun sizeOf(f: File): Long = runCatching {
-            f.walkTopDown().filter { it.isFile }.sumOf { it.length() }
-        }.getOrDefault(0L)
-
-        // ① 整本都导过 → 整本一次改名，最快（1 次元数据操作）
-        val allImported = b.chapters.isNotEmpty() &&
-            b.chapters.all { imported[it.dir.name] == it.pages.size }
-        if (allImported && bookDir.exists()) {
-            onProgress("正在移入回收区  ${b.title}")
-            val bytes = sizeOf(bookDir)
-            if (!root.isDirectory) root.mkdirs()
-            if (dstBook.exists()) runCatching { dstBook.deleteRecursively() }
-            if (runCatching { bookDir.renameTo(dstBook) }.getOrDefault(false)) return bytes
+        /**
+         * 目标重名时**绝不覆盖**。
+         *
+         * ★ 2026-11-15：原来这里写的是 `if (dst.exists()) dst.deleteRecursively()`，
+         *   等于"回收区里上次搬进去的那本，这次直接删掉"。回收区是用户眼里
+         *   「我的源文件还在这儿」的地方，偷偷删掉是最不能接受的失败方式
+         *   —— 尤其它可能正是用户唯一的那份。改成加序号，一个字节都不删。
+         */
+        fun uniqueDst(dir: File, name: String): File {
+            var c = File(dir, name)
+            var i = 2
+            while (c.exists()) {
+                c = File(dir, "$name ($i)")
+                i++
+                if (i > 99) break
+            }
+            return c
         }
 
-        // ② 只导了一部分 → 逐章改名。**没导过的章节原样留在源里，绝不动。**
+        /**
+         * 尺寸用 `du -sk` 量（一次 native 遍历）。
+         *
+         * ★ 2026-11-15：原来是 `walkTopDown().sumOf { length() }`，在鸿蒙的
+         *   bindfs 上每个文件都要过一次容器桥 —— 60 GB / 十几万页的库光"量一下"
+         *   就要几分钟，和当初清理慢是同一个坑。
+         */
+        fun sizeOf(f: File): Long = nativeSize(f.absolutePath)
+
+        // ① 整本都导过 → 整本一次改名，最快（1 次元数据操作）
+        //
+        //    但**回收区里已经有同名目录**时不能走这条路：那说明上次只搬了一部分，
+        //    再整本 rename 会变成 `书名 (2)`，同一本书被拆进两个目录，用户根本认不出。
+        //    这种情况交给 ② 逐章并入同一个目录。
+        val allImported = b.chapters.isNotEmpty() &&
+            b.chapters.all { imported[it.dir.name] == it.pages.size }
+        val dstBook = File(root, bookDir.name)
+        if (allImported && bookDir.exists() && !dstBook.exists()) {
+            onProgress("正在移入回收区  ${b.title}")
+            val bytes = sizeOf(bookDir)
+            val ok = runCatching { bookDir.renameTo(dstBook) }.getOrDefault(false) && dstBook.isDirectory
+            // ★ 2026-11-15：**必须校验**。原来这里不看返回值就直接 `return bytes`，
+            //   而跨分区/权限不足时 renameTo 返回 false —— 用户看到"已移入回收区"，
+            //   源文件其实原地没动、空间一点没释放，于是"清理了却还是满的"。
+            //   失败就明确说出来，源保持原样（回收区的语义就是"不动数据"）。
+            if (ok) return bytes
+            onProgress("${b.title}  移入回收区失败（跨分区或权限不足），源文件未改动")
+        }
+
+        // ② 只导了一部分（或回收区已有同名目录）→ 逐章改名。
+        //    **没导过的章节原样留在源里，绝不动。**
         var bytes = 0L
+        var failed = 0
         for (ch in b.chapters) {
             if (imported[ch.dir.name] != ch.pages.size) continue
             if (!ch.dir.exists()) continue
             onProgress("正在移入回收区  ${b.title}\n${ch.name}")
-            bytes += sizeOf(ch.dir)
             if (!root.isDirectory) root.mkdirs()
             if (!dstBook.isDirectory) dstBook.mkdirs()
-            val dst = File(dstBook, ch.dir.name)
-            if (dst.exists()) runCatching { dst.deleteRecursively() }
-            runCatching { ch.dir.renameTo(dst) }
+            val dst = uniqueDst(dstBook, ch.dir.name)
+            val ok = runCatching { ch.dir.renameTo(dst) }.getOrDefault(false) && dst.isDirectory
+            if (ok) bytes += sizeOf(dst) else failed++
+        }
+        if (failed > 0) {
+            onProgress("${b.title}  $failed 章没能移入回收区（源保持原样）")
         }
         return bytes
     }
