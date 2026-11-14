@@ -51,7 +51,12 @@ from pathlib import Path
 # transformers / fugashi 装在独立目录里，先挂进 sys.path 再 import
 _EXTRA = os.environ.get("MOCR_PY") or r"C:\Users\17003\mocr-py"
 if os.path.isdir(_EXTRA) and _EXTRA not in sys.path:
-    sys.path.append(_EXTRA)
+    # 2026-11-15：必须前置，不能 append。venv 里若被装了更高版本的
+    # tokenizers（实测 0.23.3），append 会让它先于 _EXTRA 的 0.22.2 被导入，
+    # transformers 4.57.6 的 require_version(<=0.23.0) 直接抛 ImportError，
+    # 服务在「加载模型」阶段就崩。两边 numpy 同为 2.5.4，且 torch/cv2/
+    # onnxruntime 只存在于 venv，前置 _EXTRA 不会盖掉它们。
+    sys.path.insert(0, _EXTRA)
 
 os.environ.setdefault("TRANSFORMERS_OFFLINE", "1")
 os.environ.setdefault("HF_HUB_OFFLINE", "1")
@@ -216,7 +221,10 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
-        if self.path.startswith("/health"):
+        # 2026-11-15：App 的 MangaOcr.probeCloudOcr() 用 GET 直接打设置里填的
+        # `/ocr` 地址探活（只看 2xx）。重建服务时只留了 /health，导致 GET /ocr
+        # 返回 404 → 探活误判「云端不可达」。两个路径都回 200。
+        if self.path.startswith("/health") or self.path.startswith("/ocr"):
             assert ENGINE is not None
             self._send(200, {"ok": True, "device": ENGINE.dev, "max_side": ENGINE.max_side})
         else:
