@@ -92,29 +92,42 @@ object PpcatImporter {
         val comicDirs = DeviceScanner.safeList(ROOT).filter { it.isDirectory }
         for (cd in comicDirs) {
             onProgress("正在读取 ${cd.name.take(8)}…")
-            val chapters = ArrayList<Chapter>()
-            var title = ""
-            var cover: File? = null
-            DeviceScanner.safeList(cd).forEach { f ->
-                if (f.isFile && f.name == "Cover") { cover = f; return@forEach }
-                if (!f.isDirectory) return@forEach
-                val marker = File(f, MARKER)
-                if (!marker.exists()) return@forEach
-                val meta = runCatching { JSONObject(marker.readText()) }.getOrNull() ?: return@forEach
-                if (title.isEmpty()) title = meta.optString("noteName")
-                val pages = DeviceScanner.safeList(f)
-                    .filter { it.isFile && it.name.all { ch -> ch.isDigit() } && it.length() > 0 }
-                    .sortedBy { it.name.toIntOrNull() ?: 0 }
-                if (pages.isEmpty()) return@forEach          // 还没迁完的章节先跳过
-                chapters.add(
-                    Chapter(f, meta.optInt("chapterIndex", 0), meta.optString("chapterName"), pages)
-                )
-            }
-            if (chapters.isEmpty()) continue
-            if (title.isEmpty()) title = "皮皮喵漫画 ${cd.name.take(6)}"
-            out.add(Book(cd.name, title, chapters.sortedBy { it.index }, cover))
+            scanOne(cd)?.let { out.add(it) }
         }
         return out.sortedBy { it.title }
+    }
+
+    /**
+     * 只扫描**一本书**（[scan] 的单本版本）。
+     *
+     * ★ 2026-11-15：抽出来是为了「清理源缓存」能**扫一本删一本**。
+     *   整库扫描在鸿蒙上要遍历十几万个页文件（每个文件都要过一次容器桥），
+     *   真机实测用户盯着"还在读取"好几分钟、空间一个字节没动 ——
+     *   而这种时刻用户往往正是快满盘了，等的就是空间。
+     *   逐本处理后第一本书几秒钟就能开始删。
+     */
+    private fun scanOne(cd: File): Book? {
+        val chapters = ArrayList<Chapter>()
+        var title = ""
+        var cover: File? = null
+        DeviceScanner.safeList(cd).forEach { f ->
+            if (f.isFile && f.name == "Cover") { cover = f; return@forEach }
+            if (!f.isDirectory) return@forEach
+            val marker = File(f, MARKER)
+            if (!marker.exists()) return@forEach
+            val meta = runCatching { JSONObject(marker.readText()) }.getOrNull() ?: return@forEach
+            if (title.isEmpty()) title = meta.optString("noteName")
+            val pages = DeviceScanner.safeList(f)
+                .filter { it.isFile && it.name.all { ch -> ch.isDigit() } && it.length() > 0 }
+                .sortedBy { it.name.toIntOrNull() ?: 0 }
+            if (pages.isEmpty()) return@forEach          // 还没迁完的章节先跳过
+            chapters.add(
+                Chapter(f, meta.optInt("chapterIndex", 0), meta.optString("chapterName"), pages)
+            )
+        }
+        if (chapters.isEmpty()) return null
+        if (title.isEmpty()) title = "皮皮喵漫画 ${cd.name.take(6)}"
+        return Book(cd.name, title, chapters.sortedBy { it.index }, cover)
     }
 
     // ================= 状态判断 =================
@@ -573,11 +586,22 @@ object PpcatImporter {
      */
     fun cleanAllImported(ctx: Context, onProgress: (String) -> Unit): Long {
         if (!available()) return 0L
-        val books = scan(onProgress)
+        // 先拿「已导入」的 origin 集合：没导入过的书**连章节都不用列**，
+        // 光这一步就能省掉整库绝大部分遍历（402 本里真正导过的是少数）。
+        val importedOrigins = runCatching {
+            ComicCache.list(ctx).map { it.originUri }.toHashSet()
+        }.getOrDefault(HashSet())
+        val dirs = DeviceScanner.safeList(ROOT)
+            .filter { it.isDirectory && "ppcat://${it.name}" in importedOrigins }
+        if (dirs.isEmpty()) {
+            onProgress("源目录里没有已导入的书（可能已经清过了）")
+            return 0L
+        }
         var freed = 0L
-        for ((i, b) in books.withIndex()) {
+        for ((i, cd) in dirs.withIndex()) {
+            onProgress("正在清理 ${i + 1}/${dirs.size}  ${cd.name.take(10)}")
+            val b = scanOne(cd) ?: continue
             if (importedChapters(ctx, b) <= 0) continue
-            onProgress("正在清理 ${i + 1}/${books.size}  ${b.title}")
             freed += cleanSources(ctx, b, onProgress)
         }
         return freed
