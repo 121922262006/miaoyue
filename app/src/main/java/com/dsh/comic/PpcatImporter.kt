@@ -558,4 +558,28 @@ object PpcatImporter {
     fun remove(ctx: Context, b: Book) {
         ComicCache.remove(ctx, idOf(b))
     }
+
+    /**
+     * 一次性清掉**已经完整导入**的源缓存，返回释放的字节数。（2026-11-15）
+     *
+     * ## 为什么需要这个独立入口
+     * 原来「清理源缓存」只挂在导入流程里：用户想腾空间，必须把几百本书
+     * 重新扫一遍、再走一次导入，才轮得到 [cleanSources]。而真机上正好卡在
+     * 这个位置 —— 60 GB 导完，`/data` 只剩 4 G，人却没有任何"只清源"的按钮。
+     *
+     * ## 安全边界（和导入流程里那条**完全一样**，没有任何放宽）
+     * 只删 `manifest` 里记着、且**页数对得上**的章；没导过的、导了一半的、
+     * 页数不符的一律不动。这条规则由 [cleanSources] 内部保证，这里只负责遍历。
+     */
+    fun cleanAllImported(ctx: Context, onProgress: (String) -> Unit): Long {
+        if (!available()) return 0L
+        val books = scan(onProgress)
+        var freed = 0L
+        for ((i, b) in books.withIndex()) {
+            if (importedChapters(ctx, b) <= 0) continue
+            onProgress("正在清理 ${i + 1}/${books.size}  ${b.title}")
+            freed += cleanSources(ctx, b, onProgress)
+        }
+        return freed
+    }
 }

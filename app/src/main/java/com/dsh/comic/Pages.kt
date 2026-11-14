@@ -2498,6 +2498,41 @@ object Pages {
                 dupVal.text = if (size > 0L) "${fmt(size)} · 重复占用" else "无"
             }
         }
+        // ★ 2026-11-15：独立的「清理源缓存」入口。
+        //   原来这件事只能在导入流程里发生 —— 用户导完 60 G、`/data` 只剩 4 G 时，
+        //   想腾空间就得把几百本书重扫一遍再导入一次，实际上没有可用的按钮。
+        //   这里只做一件事：把**已经完整导入**的源章删掉（判据与导入流程完全一致，
+        //   页数对不上的一律不动）。
+        if (runCatching { PpcatImporter.available() }.getOrDefault(false)) {
+            box.addView(UiKit.rowAction(a, R.drawable.ic_delete, "清理皮皮猫源缓存（只删已导入的）",
+                "没导过 / 导了一半的章节一律不动") {
+                android.app.AlertDialog.Builder(a)
+                    .setTitle("清理源缓存")
+                    .setMessage(
+                        "把「已经完整导入到书架」的源文件删掉，释放磁盘空间。\n\n" +
+                            "· 没导入过的书：不动\n" +
+                            "· 只导了一部分的书：只删已导入的那几章，其余原样保留\n" +
+                            "· 书架里的漫画：**完全不受影响**\n\n" +
+                            "清理走原生 rm，速度取决于文件数，几十 G 大概需要一两分钟。"
+                    )
+                    .setPositiveButton("开始清理") { _, _ ->
+                        a.lifecycleScope.launch {
+                            val dlg = Feedback.loading(a, "正在扫描…")
+                            val freed = withContext(Dispatchers.IO) {
+                                runCatching {
+                                    PpcatImporter.cleanAllImported(a) { m ->
+                                        a.runOnUiThread { dlg.setText(m) }
+                                    }
+                                }.getOrDefault(0L)
+                            }
+                            dlg.dismiss()
+                            a.toastOk(if (freed > 0L) "已释放 ${fmt(freed)}" else "没有可清理的源缓存")
+                        }
+                    }
+                    .setNegativeButton("取消", null)
+                    .show()
+            })
+        }
         // ---------- 书架体检：文件丢失的副本（点开会失败的静默坏）----------
         box.addView(UiKit.rowAction(a, R.drawable.ic_warn, "书架体检（找打不开的书）",
             runCatching { "${ComicCache.missingFiles(a).size} 本异常" }.getOrDefault("…")) {
