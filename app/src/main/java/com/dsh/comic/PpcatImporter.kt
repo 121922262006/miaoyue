@@ -598,12 +598,72 @@ object PpcatImporter {
             return 0L
         }
         var freed = 0L
+        var deleted = 0
         for ((i, cd) in dirs.withIndex()) {
-            onProgress("正在清理 ${i + 1}/${dirs.size}  ${cd.name.take(10)}")
-            val b = scanOne(cd) ?: continue
-            if (importedChapters(ctx, b) <= 0) continue
-            freed += cleanSources(ctx, b, onProgress)
+            val id = ComicCache.remoteId("ppcat://${cd.name}")
+            val manifest = loadManifest(File(ComicCache.dir(ctx), id))
+            if (manifest.isEmpty()) continue
+            onProgress("正在清理 ${i + 1}/${dirs.size}  ${cd.name.take(10)}（${manifest.size} 章）")
+            val r = cleanBookNative(ctx, cd, manifest)
+            freed += r.first
+            deleted += r.second
         }
+        onProgress("清理完成：共删 $deleted 章")
         return freed
     }
+
+    /** shell 单引号转义（章节名里可能有空格、引号、中文）。 */
+    private fun shq(s: String): String = "'" + s.replace("'", "'\\''") + "'"
+
+    /**
+     * **一本书的清理压成一条 shell 命令**，返回 (释放字节, 删除章数)。
+     *
+     * ★ 2026-11-15【为什么必须这样写】
+     *
+     *   逐本版仍然慢到用户看不到进展，根因不在"删"而在"数"：
+     *   `cleanSources` 要用 `ch.pages.size` 和 manifest 比对页数，而
+     *   `scanOne` 是 **Java 逐个 File 去 stat** 每一页。一章上百页、整库几万页，
+     *   每次 stat 都要过一次容器桥（bindfs 上这就是当初"3 分钟一章"的同一笔开销），
+     *   于是"数页数"比"删文件"还贵几十倍。
+     *
+     *   改成把「逐章判断 + 数页 + 量大小 + 删除」整段交给 `sh -c`：
+     *   一个进程内部完成全部 readdir/unlinkat，**一本书只付一次进程启动开销**。
+     *   页数只在 shell 里用 `ls | grep -c '^[0-9]*$'` 数（和 Java 侧同一条判据：
+     *   只数纯数字文件名，`.download` 之类的标记不计入）。
+     *
+     *   删不删仍然只由**页数完全一致**决定 —— 判据没有放宽，只是换了执行者。
+     */
+    private fun cleanBookNative(ctx: Context, bookDir: File, manifest: Map<String, Int>): Pair<Long, Int> {
+        val sb = StringBuilder()
+        sb.append("cd ").append(shq(bookDir.absolutePath)).append(" 2>/dev/null || exit 9\n")
+        sb.append("freed=0; cnt=0\n")
+        for ((name, want) in manifest) {
+            val q = shq(name)
+            sb.append("if [ -d ").append(q).append(" ]; then ")
+            sb.append("n=\$(ls -1 ").append(q).append(" 2>/dev/null | grep -c '^[0-9][0-9]*\$'); ")
+            sb.append("if [ \"\$n\" = \"").append(want).append("\" ]; then ")
+            sb.append("freed=\$((freed + \$(du -sk ").append(q).append(" 2>/dev/null | cut -f1))); ")
+            sb.append("rm -rf ").append(q).append("; cnt=\$((cnt+1)); fi; fi\n")
+        }
+        sb.append("echo RESULT:\$freed:\$cnt\n")
+
+        val (out, code) = runCatching {
+            val p = Runtime.getRuntime().exec(arrayOf("/system/bin/sh", "-c", sb.toString()))
+            val text = p.inputStream.bufferedReader().use { it.readText() }
+            val rc = p.waitFor()
+            text to rc
+        }.getOrElse { "" to -1 }
+        if (code != 0) {
+            // 没 sh / 没权限 / 脚本异常：退回 Java 逐章删（慢，但语义一致，不能什么都不做）
+            android.util.Log.w("PpcatClean", "native 清理失败(code=$code) ${bookDir.name}，退回 Java 路径")
+            val b = scanOne(bookDir) ?: return 0L to 0
+            return cleanSources(ctx, b, {}) to manifest.size
+        }
+        val line = out.lineSequence().lastOrNull { it.startsWith("RESULT:") } ?: return 0L to 0
+        val parts = line.removePrefix("RESULT:").trim().split(":")
+        val kb = parts.getOrNull(0)?.toLongOrNull() ?: 0L
+        val cnt = parts.getOrNull(1)?.toIntOrNull() ?: 0
+        return kb * 1024L to cnt
+    }
+
 }
