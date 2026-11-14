@@ -2504,8 +2504,8 @@ object Pages {
         //   这里只做一件事：把**已经完整导入**的源章删掉（判据与导入流程完全一致，
         //   页数对不上的一律不动）。
         if (runCatching { PpcatImporter.available() }.getOrDefault(false)) {
-            box.addView(UiKit.rowAction(a, R.drawable.ic_delete, "清理皮皮猫源缓存（只删已导入的）",
-                "没导过 / 导了一半的章节一律不动") {
+            box.addView(UiKit.rowAction(a, R.drawable.ic_delete, "清理皮皮猫源缓存（容器内删除，很慢）",
+                "建议改用下方「归集可删源缓存」") {
                 android.app.AlertDialog.Builder(a)
                     .setTitle("清理源缓存")
                     .setMessage(
@@ -2513,7 +2513,9 @@ object Pages {
                             "· 没导入过的书：不动\n" +
                             "· 只导了一部分的书：只删已导入的那几章，其余原样保留\n" +
                             "· 书架里的漫画：**完全不受影响**\n\n" +
-                            "清理走原生 rm，速度取决于文件数，几十 G 大概需要一两分钟。"
+                            "⚠️ 实测：源目录在安卓容器的 bindfs 上，逐页删除约 0.09 MB/s，\n" +
+                                "几十 G 需要上百小时。除非只有少量文件，否则请用下方\n" +
+                                "「归集可删源缓存」，从系统文件管理器删，几分钟即可。"
                     )
                     .setPositiveButton("开始清理") { _, _ ->
                         a.lifecycleScope.launch {
@@ -2527,6 +2529,47 @@ object Pages {
                             }
                             dlg.dismiss()
                             a.toastOk(if (freed > 0L) "已释放 ${fmt(freed)}" else "没有可清理的源缓存")
+                        }
+                    }
+                    .setNegativeButton("取消", null)
+                    .show()
+            })
+        }
+        // ★ 2026-11-15：归集入口（不删文件，只把可删的书搬到一个文件夹）。
+        //   容器内逐页 unlink 实测 0.09 MB/s（bindfs/FUSE 桥），清 60 G 要上百小时；
+        //   而鸿蒙系统文件管理器删目录不走这层桥。把「整本都导过」的先归集，
+        //   用户就能在系统侧一次删掉，且孤本原样不动。
+        if (runCatching { PpcatImporter.available() }.getOrDefault(false)) {
+            box.addView(UiKit.rowAction(a, R.drawable.ic_archive, "归集可删源缓存（只搬不删）",
+                "孤本原样保留 · 搬完去系统文件管理器删") {
+                android.app.AlertDialog.Builder(a)
+                    .setTitle("归集可删的源缓存")
+                    .setMessage(
+                        "把「整本都已导入书架」的源书目录搬到\n" +
+                            "皮皮喵 / DownData / 喵阅可删除 /\n\n" +
+                            "· 没导入过的（孤本）：原样不动\n" +
+                            "· 只导了一部分的：整本原样不动\n" +
+                            "· 书架里找不到副本的：原样不动\n" +
+                            "· 这一步不删除任何文件，完全可逆\n\n" +
+                            "搬完后请到系统「文件管理」里，删掉「喵阅可删除」这个文件夹。\n" +
+                            "从系统侧删不走容器桥，几十 G 几分钟就能清完。"
+                    )
+                    .setPositiveButton("开始归集") { _, _ ->
+                        a.lifecycleScope.launch {
+                            val dlg = Feedback.loading(a, "正在归集…")
+                            val r = withContext(Dispatchers.IO) {
+                                runCatching {
+                                    PpcatImporter.collectImported(a) { m ->
+                                        a.runOnUiThread { dlg.setText(m) }
+                                    }
+                                }.getOrDefault(Triple(0, 0, 0))
+                            }
+                            dlg.dismiss()
+                            a.toastOk(
+                                "已归集 ${r.first} 本 →「喵阅可删除」\n" +
+                                    "保留 ${r.second} 本（孤本/未导完）\n" +
+                                    "搬移失败 ${r.third} 本"
+                            )
                         }
                     }
                     .setNegativeButton("取消", null)

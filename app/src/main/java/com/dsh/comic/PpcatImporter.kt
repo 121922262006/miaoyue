@@ -44,6 +44,12 @@ object PpcatImporter {
      */
     private const val TRASH_DIR = "_喵阅已导入"
 
+    /**
+     * 「可删源缓存」归集目录（在 `DownData/` 下）。
+     * 用中文名是故意的：用户要在系统文件管理器里一眼认出、并放心地整个删掉。
+     */
+    private const val COLLECT_DIR = "喵阅可删除"
+
     /** 进度回调节流间隔：80 ms 足够让进度条看着是连续的，又不至于灌满主线程队列 */
     private const val PROGRESS_MS = 80L
 
@@ -584,6 +590,67 @@ object PpcatImporter {
      * 只删 `manifest` 里记着、且**页数对得上**的章；没导过的、导了一半的、
      * 页数不符的一律不动。这条规则由 [cleanSources] 内部保证，这里只负责遍历。
      */
+    /** 归集目录（DownData/喵阅可删除/）。 */
+    fun collectDir(): File = File(ROOT, COLLECT_DIR)
+
+    /**
+     * 把「整本都导入到书架」的源书目录 **搬到** DownData/喵阅可删除/。
+     *
+     * ★ 2026-11-15：为什么必须有这一步。源目录在 anco 安卓容器的 bindfs 上，
+     *   逐页 unlink 每次都要过一次 FUSE 桥，实测 0.09 MB/s —— 清 60 G 要上百小时，
+     *   `rm -rf` 也一样绕不过去。但鸿蒙侧的**系统文件管理器**能直接看到 DownData，
+     *   从那边删目录不走这层桥。于是把「可删」的东西先归到一个文件夹，
+     *   用户就能在系统文件管理器里一次删掉，几分钟完事。
+     *
+     * **只搬不删，完全可逆。** 判据（宁可漏、绝不误伤）：
+     *   - origin 必须在书架索引里（ComicCache.list 的 originUri）
+     *   - 该书必须有导入 manifest
+     *   - 源书目录里除 Cover / 隐藏文件外的**每一个**条目，都必须是 manifest 里记着的章
+     *     —— 只要有一章没导过，整本原样不动（孤本/半导入绝不会被搬走）
+     *   - 全程只做目录级 readdir（File.list），不 stat 每一页，不枚举页文件
+     *
+     * 返回 Triple(已归集本数, 保留本数, rename 失败本数)。
+     */
+    fun collectImported(ctx: Context, onProgress: (String) -> Unit): Triple<Int, Int, Int> {
+        if (!available()) return Triple(0, 0, 0)
+        val importedOrigins = runCatching {
+            ComicCache.list(ctx).map { it.originUri }.toHashSet()
+        }.getOrDefault(HashSet())
+        val dest = collectDir()
+        val dirs = (ROOT.list() ?: emptyArray())
+            .filter { it != TRASH_DIR && it != COLLECT_DIR && it != "Backups" && !it.startsWith(".") }
+            .map { File(ROOT, it) }
+        var moved = 0
+        var kept = 0
+        var failed = 0
+        for ((i, cd) in dirs.withIndex()) {
+            val origin = "ppcat://${cd.name}"
+            val manifest = runCatching {
+                loadManifest(File(ComicCache.dir(ctx), ComicCache.remoteId(origin)))
+            }.getOrDefault(emptyMap())
+            val names = (cd.list() ?: emptyArray())
+                .filter { it != "Cover" && !it.startsWith(".") }
+            val complete = origin in importedOrigins && manifest.isNotEmpty() &&
+                names.isNotEmpty() && names.all { it in manifest }
+            if (!complete) {
+                kept++
+                continue
+            }
+            onProgress("正在归集 ${i + 1}/${dirs.size}  ${cd.name.take(10)}")
+            if (!dest.isDirectory) dest.mkdirs()
+            var dst = File(dest, cd.name)
+            var n = 2
+            while (dst.exists()) {
+                dst = File(dest, "${cd.name}($n)")
+                n++
+            }
+            // 必须校验返回值：0.13.99 就是不检查，rename 失败了还报「已移入回收区」。
+            val ok = runCatching { cd.renameTo(dst) }.getOrDefault(false) && dst.isDirectory
+            if (ok) moved++ else failed++
+        }
+        return Triple(moved, kept, failed)
+    }
+
     fun cleanAllImported(ctx: Context, onProgress: (String) -> Unit): Long {
         if (!available()) return 0L
         // 先拿「已导入」的 origin 集合：没导入过的书**连章节都不用列**，
