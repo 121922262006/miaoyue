@@ -599,6 +599,8 @@ object PpcatImporter {
         }
         var freed = 0L
         var deleted = 0
+        // 释放量用 StatFs 前后相减：零成本、且比逐章 du 更准（du 会把硬链接/稀疏文件算重）。
+        val freeBefore = dataFreeBytes()
         for ((i, cd) in dirs.withIndex()) {
             val id = ComicCache.remoteId("ppcat://${cd.name}")
             val manifest = loadManifest(File(ComicCache.dir(ctx), id))
@@ -608,9 +610,15 @@ object PpcatImporter {
             freed += r.first
             deleted += r.second
         }
+        val delta = (dataFreeBytes() - freeBefore).coerceAtLeast(0L)
         onProgress("清理完成：共删 $deleted 章")
-        return freed
+        return if (delta > 0L) delta else freed
     }
+
+    /** `/data` 当前可用字节（数据分区；StatFs 只读一次超级块，几乎无成本）。 */
+    private fun dataFreeBytes(): Long = runCatching {
+        android.os.StatFs("/data").availableBytes
+    }.getOrDefault(0L)
 
     /** shell 单引号转义（章节名里可能有空格、引号、中文）。 */
     private fun shq(s: String): String = "'" + s.replace("'", "'\\''") + "'"
@@ -642,7 +650,12 @@ object PpcatImporter {
             sb.append("if [ -d ").append(q).append(" ]; then ")
             sb.append("n=\$(ls -1 ").append(q).append(" 2>/dev/null | grep -c '^[0-9][0-9]*\$'); ")
             sb.append("if [ \"\$n\" = \"").append(want).append("\" ]; then ")
-            sb.append("freed=\$((freed + \$(du -sk ").append(q).append(" 2>/dev/null | cut -f1))); ")
+            // ★ 2026-11-15【真机实测：`du` 是新的瓶颈，必须去掉】
+            //   这里原来还有 `freed=$((freed + $(du -sk ...)))`。`du` 虽然是 native，
+            //   但它要 **stat 每一个文件**，而 bindfs 上每次 stat 都要过一次 FUSE 桥 ——
+            //   8 章的一本书光"量大小"就要一分多钟（界面卡在 10/486 超过 60 秒就是它）。
+            //   而 `ls | grep -c` 只走 readdir、不逐文件 stat，便宜得多。
+            //   释放量改由调用方用 StatFs 前后相减得到（零成本且更准）。
             sb.append("rm -rf ").append(q).append("; cnt=\$((cnt+1)); fi; fi\n")
         }
         sb.append("echo RESULT:\$freed:\$cnt\n")
