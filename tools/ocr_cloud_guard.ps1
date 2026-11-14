@@ -62,8 +62,10 @@ if ($Watch) {
         Write-Host ('互斥创建失败，按单实例规则退出: {0}' -f $_.Exception.Message)
         exit 0
     }
+    # 必须以 -Watch 收尾才算同类实例：调用方（手动命令、计划任务注册脚本）
+    # 的命令行里也会出现脚本名和 -Watch 字样，但不会以它结尾，不能误判。
     $peers = @(Get-CimInstance Win32_Process -Filter "Name='pwsh.exe'" -ErrorAction SilentlyContinue |
-        Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -match 'ocr_cloud_guard\.ps1' -and $_.CommandLine -match '\-Watch' })
+        Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine.TrimEnd() -like '*-Watch' -and $_.CommandLine -match 'ocr_cloud_guard\.ps1' })
     if ($peers.Count -gt 0) {
         Write-Host '已有守护实例在运行，本实例退出'
         exit 0
@@ -125,17 +127,15 @@ function Ensure-Ollama {
 
 function Invoke-TunnelRepair {
     Write-Log '重连反向隧道（VPS:18770 -> 本机:8770）'
-    # 只杀命令行里带 18770 的 ssh，不误伤其他 ssh 会话
+    # 只杀「反向转发」那条 ssh：执行远程命令的临时 ssh 不能误杀，
+    # 其他无关 ssh 会话更不能动。
     Get-CimInstance Win32_Process -Filter "Name='ssh.exe'" -ErrorAction SilentlyContinue |
-        Where-Object { $_.CommandLine -match '18770' } |
+        Where-Object { $_.CommandLine -match '\-R\s+18770:127\.0\.0\.1:8770' } |
         ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
-    Start-Sleep -Seconds 2
-
-    # 关键：旧 sshd 常仍占着 18770，VPS 不清理的话新 ssh 会因
-    # ExitOnForwardFailure=yes 立刻退出，形成「每 2 分钟重开一次」的死循环。
-    & $Ssh -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL `
-           -o ConnectTimeout=12 $Vps 'fuser -k -n tcp 18770 2>/dev/null; exit 0' 2>$null | Out-Null
-    Start-Sleep -Seconds 1
+    # 等 VPS 侧 sshd 自行释放 18770：本地 ssh 进程一退出，它为该连接建立的
+    # 转发监听就会消失。实测用 fuser -k 远程清端口反而会让那条远程 ssh 挂住
+    # 不返回，整个重连流程卡死、隧道永远建不起来 —— 已弃用。
+    Start-Sleep -Seconds 4
 
     Start-Process -FilePath $Ssh -WindowStyle Hidden -ArgumentList @(
         '-N', '-T',
