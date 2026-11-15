@@ -11,7 +11,8 @@
 #   $env:SKIP_GATE=1                             # 临时跳过（等同 git commit --no-verify）
 param(
     [switch]$Full,
-    [int]$TimeoutSec = 180
+    # 2026-11-16：默认 180s 边距太窄（全量重编实测 144s），提交时常误判超时 → 放宽到 300s
+    [int]$TimeoutSec = 300
 )
 
 $ErrorActionPreference = 'Continue'   # 原生命令的非零退出由我们自己判断，不靠异常
@@ -41,13 +42,26 @@ if ($changed.Count -gt 0) {
     Write-Host "[gate] 涉及代码文件 $($code.Count) 个，开始检查" -ForegroundColor Cyan
 }
 
-# ⚠ 本机有两套工具链：这里用 C:\Java\...（门禁实测可 BUILD SUCCESSFUL），
-#   交接文档 §4.1 里的 C:\Users\17003\android-dev\... 是手动构建用的那套。
-#   升级 JDK / Gradle 时两处都要看，别只改一处。
-$env:JAVA_HOME = 'C:\Java\temurin-17'
-$env:ANDROID_HOME = 'C:\Users\17003\AppData\Local\Android\Sdk'
+# ★ 2026-11-16：不再写死工具链绝对路径。写死的后果是「换台机器门禁直接跑不起来」，
+#   而门禁最需要能跑的地方恰恰是别人的机器和 CI。
+#   顺序：已有环境变量 > 本机默认安装位置 > 报错让人自己设。
+if (-not $env:JAVA_HOME) {
+    foreach ($c in @('C:\Java\temurin-17', "$env:LOCALAPPDATA\Programs\Android Studio\jbr")) {
+        if (Test-Path $c) { $env:JAVA_HOME = $c; break }
+    }
+}
+if (-not $env:ANDROID_HOME) {
+    $sdk = Join-Path $env:LOCALAPPDATA 'Android\Sdk'
+    if (Test-Path $sdk) { $env:ANDROID_HOME = $sdk }
+}
+if (-not $env:JAVA_HOME -or -not $env:ANDROID_HOME) {
+    Write-Host "[gate] x 找不到 JDK 或 Android SDK：请先设 JAVA_HOME / ANDROID_HOME" -ForegroundColor Red
+    exit 1
+}
 $env:ANDROID_SDK_ROOT = $env:ANDROID_HOME
-$gradle = 'C:\Java\gradle-8.7\bin\gradle.bat'
+# 优先用仓库自带的 wrapper（Gradle 版本跟着仓库走），缺失时才回退到本机绝对路径
+$wrapper = Join-Path $root 'gradlew.bat'
+$gradle = if (Test-Path $wrapper) { $wrapper } else { 'C:\Java\gradle-8.7\bin\gradle.bat' }
 
 # 用守护进程（不加 --no-daemon）：门禁会在每次提交时跑，冷启动 60s 太痛
 # ⚠ 必须显式声明 [string[]]：PowerShell 会把 `if` 输出的**单元素数组塌缩成字符串**，
