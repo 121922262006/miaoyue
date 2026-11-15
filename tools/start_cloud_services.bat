@@ -46,7 +46,13 @@ if errorlevel 1 (
   set "http_proxy="
   set "https_proxy="
   set "NO_PROXY=127.0.0.1,localhost"
+  set "no_proxy=127.0.0.1,localhost"
   set "OLLAMA_HOST=0.0.0.0:11434"
+  set "OLLAMA_KEEP_ALIVE=-1"
+  set "CUDA_VISIBLE_DEVICES=0"
+  REM Without KEEP_ALIVE the model is unloaded after 5 min idle and the next
+  REM page waits ~13 s. If VRAM is busy when serve starts, Ollama may cache
+  REM "no GPU" and run on CPU - 80 s for a short reply, size_vram = 0.
   cd /d "%OLLAMA_DIR%"
   start "MiaoYue LLM 11434" /MIN "%OLLAMA_EXE%" serve
 ) else (
@@ -57,9 +63,14 @@ echo.
 echo Waiting 25s for the OCR model to load ...
 timeout /t 25 /nobreak >nul
 
+echo --- warm up Sakura into VRAM (keep_alive=-1) ---
+echo {"model":"sakura-7b","messages":[{"role":"user","content":"hi"}],"stream":false,"keep_alive":-1,"options":{"num_predict":8}} | curl -s -m 90 -H "Content-Type: application/json" -d @- http://127.0.0.1:11434/api/chat >nul
+echo --- LLM /api/ps : size_vram must be nonzero, else it fell back to CPU ---
+curl -s -m 8 http://127.0.0.1:11434/api/ps
+
 echo [3/3] Cloud guard - layered self-check and repair
-REM 旧做法只看公网 /ocr 是否 200，会把「上游 404 / 本机服务没起」误判成隧道断，
-REM 反复杀 ssh 反而打断好链路。改由 ocr_cloud_guard.ps1 分层定位再修。
+REM The old guard only checked public /ocr for 200, so an upstream 404 or a
+REM dead local service looked like "tunnel down" and killed good ssh links.
 "%PWSH%" -NoProfile -ExecutionPolicy Bypass -File "%PROJ%\tools\ocr_cloud_guard.ps1" -Once
 
 echo.
@@ -74,8 +85,8 @@ curl -s -k -f -o NUL --max-time 20 "%GW_OCR%"
 if errorlevel 1 (echo     FAILED - outside OCR will fall back to on-device ML Kit) else (echo     OK 200)
 echo.
 echo [4/4] Guard is managed by scheduled task MiaoYue-OCR-CloudGuard
-REM 不再拉常驻 pwsh：实测长驻进程会被系统以 Ctrl+C 结束（0xC000013A）。
-REM 计划任务每 2 分钟跑一次 -Once 短命自检，挂了自动补，可靠性更高。
+REM No resident pwsh: a long-running one gets killed with Ctrl+C (0xC000013A).
+REM The scheduled task runs a short -Once check every 2 minutes instead.
 "%PWSH%" -NoProfile -ExecutionPolicy Bypass -Command "Start-ScheduledTask -TaskName 'MiaoYue-OCR-CloudGuard'"
 
 echo.
