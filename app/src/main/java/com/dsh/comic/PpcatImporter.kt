@@ -512,6 +512,30 @@ object PpcatImporter {
         }
 
         val startChapter = if (existedBefore) old.size else 0
+
+        // ★ 2026-11-15【原生批量搬移】把追加段每页的目标序号先算好。
+        //   目标是书架目录里的连续编号页（%05d.jpg），章节要合并进同一目录，
+        //   所以「整章目录一次 rename」在目标侧行不通，只能逐页搬 ——
+        //   但**执行方式**可以换：把几百次 Java renameTo（每次都过一遍鸿蒙
+        //   anco_service_broker 容器桥，皮皮喵同时迁移 225G 时每次都排队）
+        //   写成一个 sh 脚本、交给**一个**原生进程循环 rename —— N 次往返压成 1 次。
+        //   与 [deleteTree] 的 `rm -rf`、[nativeSize] 的 `du -sk` 是同一个思路。
+        val seq = ArrayList<Triple<String, File, File>>()   // (章节名, 源页, 目标页)
+        run {
+            var seqN = pagesBefore
+            for (ci in startChapter until plan.size) {
+                val ch = batchByHash[plan[ci].hash] ?: return Result(null, 0, 0, false)
+                for (page in ch.pages) {
+                    seq.add(Triple(ch.name, page, File(target, String.format("%05d.jpg", seqN))))
+                    seqN++
+                }
+            }
+        }
+        // move=true 时整批预执行；返回 null = 脚本没跑起来，退回 Java 逐页（不比现在差）
+        val batchRenamed: Set<String>? = if (move && seq.isNotEmpty()) {
+            nativeMoveBatch(ctx, seq) { chName -> onProgress("正在收进书架  ${b.title}\n$chName") }
+        } else null
+
         var n = pagesBefore
         if (existedBefore) {
             onProgress("${b.title}  发现 ${plan.size - old.size} 个新章节，只补这些")
@@ -528,14 +552,19 @@ object PpcatImporter {
                 ?: return Result(null, added, ci - startChapter, false, movedChapters = movedChapters)
             var chapterFullyMoved = true
             for ((pi, page) in ch.pages.withIndex()) {
-                // 进度按时间节流，章节首帧必发（逐页 post 会灌满主线程队列）。
-                val now = System.currentTimeMillis()
-                if (pi == 0 || now - lastTick >= PROGRESS_MS) {
-                    lastTick = now
-                    onProgress("正在收进书架  ${b.title}\n${ch.name}  ${pi + 1}/${ch.pages.size}")
-                }
                 val dst = File(target, String.format("%05d.jpg", n))
-                val r = movePage(page, dst, move)
+                // 批量预执行已经 rename 成功的页：源已不在原位，直接登记，
+                // 不再发逐页进度（一个 sh 进程内native 循环，进度由 MIAO_CH 按章推）。
+                val preRenamed = batchRenamed != null && page.absolutePath in batchRenamed
+                val r = if (preRenamed) MoveResult(true, true) else {
+                    // 进度按时间节流，章节首帧必发（逐页 post 会灌满主线程队列）。
+                    val now = System.currentTimeMillis()
+                    if (pi == 0 || now - lastTick >= PROGRESS_MS) {
+                        lastTick = now
+                        onProgress("正在收进书架  ${b.title}\n${ch.name}  ${pi + 1}/${ch.pages.size}")
+                    }
+                    movePage(page, dst, move)
+                }
                 if (!r.ok) {
                     dst.delete()
                     if (!existedBefore) {
@@ -610,6 +639,157 @@ object PpcatImporter {
         return MoveResult(true, false)
     }
 
+    // ================= 原生批量执行（把 N 次跨桥往返压成 1 个进程） =================
+
+    /**
+     * 单引号 shell 转义：`'` → `'\''`。源/目标都是纯数字或 hash 命名，
+     * 实际碰不到单引号，但转义必须正确 —— 这是安全底线，不能靠「碰不到」。
+     */
+    internal fun shQuote(s: String): String = "'" + s.replace("'", "'\\''") + "'"
+
+    /**
+     * 生成「逐页 rename」的 sh 脚本。
+     *
+     * - 每章第一次出现时 `echo MIAO_CH:<章节名>`，供进度按章推进；
+     * - 每行 `mv src dst || echo MIAO_FAIL:<src>`：失败的页源还在原位，
+     *   调用方对失败页退回 Java [movePage]（复制语义）兜底；
+     * - `mv` 在同一块 UFS 上是纯元数据操作，成功即零拷贝。
+     */
+    internal fun buildMoveScript(entries: List<Triple<String, String, String>>): String {
+        val sb = StringBuilder()
+        var lastChapter = ""
+        for ((chapter, src, dst) in entries) {
+            if (chapter != lastChapter) {
+                sb.append("echo ").append(shQuote("MIAO_CH:$chapter")).append('\n')
+                lastChapter = chapter
+            }
+            sb.append("mv ").append(shQuote(src)).append(' ').append(shQuote(dst))
+                .append(" || echo ").append(shQuote("MIAO_FAIL:$src")).append('\n')
+        }
+        return sb.toString()
+    }
+
+    /**
+     * 生成「移入回收区」的 sh 脚本：全部章节的 `mv` + **一次** `du -sk` 量完所有
+     * 目标目录（原来每章起一个 du 进程，213 本 × 6 章 = 上千次进程创建）。
+     * 失败回显用 `MIAO_FAIL:<目标路径>`（含重名规避加的 " (2)" 后缀，便于定位）。
+     */
+    internal fun buildTrashScript(moves: List<Pair<String, String>>, duTargets: List<String>): String {
+        val sb = StringBuilder()
+        for ((src, dst) in moves) {
+            sb.append("mv ").append(shQuote(src)).append(' ').append(shQuote(dst))
+                .append(" || echo ").append(shQuote("MIAO_FAIL:$dst")).append('\n')
+        }
+        if (duTargets.isNotEmpty()) {
+            sb.append("du -sk")
+            for (t in duTargets) sb.append(' ').append(shQuote(t))
+            sb.append('\n')
+        }
+        return sb.toString()
+    }
+
+    /** 在一个原生 `sh` 进程里跑脚本，逐行回传输出。false = 进程没能启动。 */
+    private fun runScript(script: File, onLine: (String) -> Unit): Boolean = runCatching {
+        val p = ProcessBuilder("sh", script.absolutePath).redirectErrorStream(true).start()
+        p.inputStream.bufferedReader().forEachLine(onLine)
+        p.waitFor()
+        script.delete()
+        true
+    }.getOrDefault(false)
+
+    private fun writeScript(ctx: Context, body: String): File? = runCatching {
+        File(ctx.cacheDir, "miao_batch_${System.nanoTime()}.sh").apply { writeText(body) }
+    }.getOrNull()
+
+    /**
+     * 把一批 (章节名, 源页, 目标页) 交给**一个**原生 sh 进程批量 rename。
+     *
+     * @return 被 rename 搬走的**源绝对路径**集合（源已不在原位）；
+     *   null = 脚本没能执行（无 sh / 写脚本失败），调用方退回 Java 逐页。
+     *   失败页不在集合里：源还在原位，退回 [movePage] 复制兜底。
+     */
+    private fun nativeMoveBatch(
+        ctx: Context,
+        entries: List<Triple<String, File, File>>,
+        onChapter: (String) -> Unit,
+    ): Set<String>? {
+        if (entries.isEmpty()) return emptySet()
+        val script = writeScript(ctx, buildMoveScript(
+            entries.map { Triple(it.first, it.second.absolutePath, it.third.absolutePath) }
+        )) ?: return null
+        val fails = HashSet<String>()
+        val ok = runScript(script) { line ->
+            when {
+                line.startsWith("MIAO_FAIL:") -> fails.add(line.removePrefix("MIAO_FAIL:"))
+                line.startsWith("MIAO_CH:") -> onChapter(line.removePrefix("MIAO_CH:"))
+            }
+        }
+        if (!ok) return null
+        val all = entries.mapTo(HashSet()) { it.second.absolutePath }
+        all.removeAll(fails)
+        return all
+    }
+
+    // ================= 原生批处理（桥往返压缩） =================
+
+    /**
+     * ★ 2026-11-15【移入回收区/导入变慢的根治】
+     *
+     * 鸿蒙 ANCO 容器上，Java 侧**每一次**文件系统调用都要过一次
+     * `anco_service_broker` 桥；皮皮喵同时在迁移几百 G 时每次都要排队。
+     * 逐页 rename（一章几百页）、逐章 stat、每章一个 `du` 进程 —— 全是 N 次往返。
+     * 与 `rm -rf` / `du -sk` 已验证的思路一致：把 N 次往返压成**一个 sh 进程**，
+     * 在 native 里循环执行。
+     *
+     * 协议：脚本里每行 `mv src dst && echo 'MIAO_OK:<序号>' || echo 'MIAO_FAIL:<序号>'`。
+     * **汇报过 OK 的才算搬走**；FAIL 或没汇报的（脚本中途死掉）由调用方走 Java
+     * 逐条兜底 —— 源还在原位，语义与旧实现完全一致，绝不丢数据。
+     */
+
+    /** 单引号包裹的 shell 字面量（路径出现单引号时闭合转义）。纯函数，可单测。 */
+    internal fun shellQuote(s: String): String = "'" + s.replace("'", "'\\''") + "'"
+
+    /** 一批同属一个章节的搬移任务（[label] 用于进度显示）。 */
+    internal class MoveBatch(val label: String, val items: List<Pair<File, File>>)
+
+    /**
+     * 生成批量 mv 脚本：每批先 `echo MIAO_CH:<批序号>`（进度标记），再逐行 mv。
+     * 序号是**跨批连续**的全局序号，与调用方展开的 (src,dst) 列表一一对应。
+     * 纯函数，可单测。
+     */
+    internal fun buildBatchMoveScript(batches: List<MoveBatch>): String = buildString {
+        var idx = 0
+        for ((bi, b) in batches.withIndex()) {
+            append("echo 'MIAO_CH:").append(bi).append("'\n")
+            for ((src, dst) in b.items) {
+                append("mv ").append(shellQuote(src.absolutePath)).append(' ')
+                    .append(shellQuote(dst.absolutePath))
+                    .append(" && echo 'MIAO_OK:").append(idx)
+                    .append("' || echo 'MIAO_FAIL:").append(idx).append("'\n")
+                idx++
+            }
+        }
+    }
+
+    /**
+     * 把脚本交给一个 `sh` 进程执行，逐行回调合并后的输出。
+     *
+     * @return 退出码；**null = 进程没起来**（无 sh / 被禁），调用方整体退回 Java 逐条。
+     */
+    private fun runShellScript(ctx: Context, script: String, onLine: (String) -> Unit): Int? {
+        val f = File(ctx.cacheDir, "miao_batch_${System.nanoTime()}.sh")
+        return try {
+            f.writeText(script)
+            val p = ProcessBuilder("sh", f.absolutePath).redirectErrorStream(true).start()
+            p.inputStream.bufferedReader().forEachLine(onLine)
+            p.waitFor()
+        } catch (t: Throwable) {
+            null
+        } finally {
+            runCatching { f.delete() }
+        }
+    }
+
     // ================= 导入后清理源 =================
 
     /**
@@ -633,7 +813,7 @@ object PpcatImporter {
         if (imported.isEmpty()) return 0
 
         // 移入回收区：一次 rename 顶掉几千次 delete，见 [moveToTrash] 的注释
-        if (trash) return moveToTrash(b, imported, onProgress)
+        if (trash) return moveToTrash(ctx, b, imported, onProgress)
 
         // ★ 2026-11-14【鸿蒙真机实测】清理改成**整章交给原生 `rm -rf`**。
         //
@@ -769,6 +949,7 @@ object PpcatImporter {
      *   要等回收区被删掉，所以调用方的文案得说"移入回收区"而不是"释放"。
      */
     private fun moveToTrash(
+        ctx: Context,
         b: Book,
         imported: Map<String, Int>,
         onProgress: (String) -> Unit,
@@ -776,7 +957,6 @@ object PpcatImporter {
         val bookDir = b.chapters.firstOrNull()?.dir?.parentFile ?: return 0
         val downData = bookDir.parentFile ?: return 0
         val root = File(downData, TRASH_DIR)
-        if (!root.isDirectory) root.mkdirs()
 
         /**
          * 目标重名时**绝不覆盖**。
@@ -785,44 +965,80 @@ object PpcatImporter {
          *   等于"回收区里上次搬进去的那本，这次直接删掉"。回收区是用户眼里
          *   「我的源文件还在这儿」的地方，偷偷删掉是最不能接受的失败方式
          *   —— 尤其它可能正是用户唯一的那份。改成加序号，一个字节都不删。
+         *
+         * ★ 2026-11-15【批量版】重名检测从「每章一次 exists() stat」改成
+         *   「每本一次 listFiles() readdir」：目录内容读进 used 集合，纯内存去重。
          */
-        fun uniqueDst(dir: File, name: String): File {
-            var c = File(dir, name)
+        fun uniqueName(used: MutableSet<String>, name: String): String {
+            if (name !in used) { used.add(name); return name }
             var i = 2
-            while (c.exists()) {
-                c = File(dir, "$name ($i)")
+            while (i <= 99) {
+                val c = "$name ($i)"
+                if (c !in used) { used.add(c); return c }
                 i++
-                if (i > 99) break
             }
+            val c = "$name (${System.currentTimeMillis()})"
+            used.add(c)
             return c
         }
-
-        /**
-         * 尺寸用 `du -sk` 量（一次 native 遍历）。
-         *
-         * ★ 2026-11-15：原来是 `walkTopDown().sumOf { length() }`，在鸿蒙的
-         *   bindfs 上每个文件都要过一次容器桥 —— 60 GB / 十几万页的库光"量一下"
-         *   就要几分钟，和当初清理慢是同一个坑。
-         */
-        fun sizeOf(f: File): Long = nativeSize(f.absolutePath)
-
-        val dstBook = File(root, bookDir.name)
 
         // ★ 2026-11-15：删掉「整本一次 rename」的快速路径。
         //   皮皮喵导出到外部数据是一批批的，`allImported` 只能证明「这一批都导过了」，
         //   整本搬走会让后续批次无处可落、再导入时章节顺序也对不上。
         //   一律逐章搬，父书目录留在原位；没导过的章节原样留着，绝不动。
+        //
+        // ★ 2026-11-15【原生批量】整本的章节 rename + 体积统计写进**一个** sh 脚本：
+        //   原来 Java 逐章搬，每章 5~6 次 exists/mkdirs 跨桥 stat + 1 次 rename +
+        //   1 个 du 进程；皮皮喵同时迁移 225G 时每次跨桥都在排队，一章 15 秒。
+        //   现在一本书 = 1 次进程启动 + native 循环（与 rm -rf / du -sk 同一思路）。
+        val chapters = b.chapters.filter { imported[it.dir.name] == it.pages.size }
+        if (chapters.isEmpty()) return 0
+        if (!root.isDirectory) root.mkdirs()
+        val dstBook = File(root, bookDir.name)
+        if (!dstBook.isDirectory) dstBook.mkdirs()
+        val used = dstBook.listFiles()?.mapTo(HashSet()) { it.name } ?: HashSet()
+        val names = LinkedHashMap<String, String>()          // 源章目录名 → 回收区目录名
+        for (ch in chapters) names[ch.dir.name] = uniqueName(used, ch.dir.name)
+
+        val moves = chapters.mapNotNull { ch ->
+            names[ch.dir.name]?.let { ch.dir.absolutePath to File(dstBook, it).absolutePath }
+        }
+        val duTargets = moves.map { it.second }
+        onProgress("正在移入回收区  ${b.title}\n（原生批量 ${chapters.size} 章）")
+
+        val script = writeScript(ctx, buildTrashScript(moves, duTargets))
         var bytes = 0L
         var failed = 0
-        for (ch in b.chapters) {
-            if (imported[ch.dir.name] != ch.pages.size) continue
-            if (!ch.dir.exists()) continue
-            onProgress("正在移入回收区  ${b.title}\n${ch.name}")
-            if (!root.isDirectory) root.mkdirs()
-            if (!dstBook.isDirectory) dstBook.mkdirs()
-            val dst = uniqueDst(dstBook, ch.dir.name)
-            val ok = runCatching { ch.dir.renameTo(dst) }.getOrDefault(false) && dst.isDirectory
-            if (ok) bytes += sizeOf(dst) else failed++
+        if (script == null) {
+            // 退回 Java 逐章（老行为）：慢，但语义完全一致
+            for (ch in chapters) {
+                val dst = File(dstBook, names[ch.dir.name] ?: continue)
+                val ok = runCatching { ch.dir.renameTo(dst) }.getOrDefault(false) && dst.isDirectory
+                if (ok) bytes += nativeSize(dst.absolutePath) else failed++
+            }
+            if (failed > 0) onProgress("${b.title}  $failed 章没能移入回收区（源保持原样）")
+            return bytes
+        }
+        val duKb = HashMap<String, Long>()
+        val ok = runScript(script) { line ->
+            when {
+                line.startsWith("MIAO_FAIL:") -> failed++
+                // du 输出："<KB>\t<路径>"
+                line.contains('\t') && line.split('\t').firstOrNull()?.toLongOrNull() != null -> {
+                    val (kb, path) = line.split('\t', limit = 2)
+                    duKb[path] = (kb.toLongOrNull() ?: 0L)
+                }
+            }
+        }
+        if (!ok) {
+            // 理论到不了（runScript 只有 exec 失败才 false，脚本可能已部分执行）；
+            // 保险：失败的章按失败计，已搬走的用 du 结果算。
+            script.delete()
+        }
+        for (ch in chapters) {
+            val dstName = names[ch.dir.name] ?: continue
+            val dstPath = File(dstBook, dstName).absolutePath
+            if (dstPath in duKb) bytes += (duKb[dstPath] ?: 0L) * 1024L else failed++
         }
         if (failed > 0) {
             onProgress("${b.title}  $failed 章没能移入回收区（源保持原样）")
