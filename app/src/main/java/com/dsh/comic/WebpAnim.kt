@@ -5,8 +5,8 @@ package com.dsh.comic
  *
  * 背景：阅读器的位图解码管线（BitmapFactory）对动画 WebP 只出**第一帧** ——
  * 用户书架里的动图漫画打开全成了静止画面。检测到动画页后交给
- * `PageLoader.decodeAnimated`（ImageDecoder，API 28+）走 Drawable 播放路径；
- * API 28 以下或解码失败仍回退静态第一帧（老设备行为不变）。
+ * `PageLoader.decodeAnimated`（ImageDecoder，**API 31+**；`createSource(byte[])` 自 31 才有）走 Drawable 播放路径；
+ * API 31 以下或解码失败仍回退静态第一帧（老设备行为不变）。
  *
  * WebP 结构：`RIFF<size>WEBP` 12 字节头后跟 chunk；动画页必有 `VP8X` 扩展头，
  * 其 payload 第 1 字节的 bit1（0x02）= ANIMATION 标志。

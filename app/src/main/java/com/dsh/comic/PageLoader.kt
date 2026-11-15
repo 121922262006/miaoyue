@@ -174,11 +174,17 @@ class PageLoader(
     }
 
     /**
-     * 动画 WebP 解码（ImageDecoder，API 28+；低版本/非动画页/失败 → null，
+     * 动画 WebP 解码（ImageDecoder，**API 31+**；低版本/非动画页/失败 → null，
      * 调用方退回静态路径 —— 第一帧，即旧行为）。
+     *
+     * 门槛为什么是 31 而不是 28：`createSource(File)` 确实是 API 28，但本方法传的是
+     * `ByteArray`，走的是 `createSource(byte[])` —— `api-versions.xml` 里标 `since="31"`。
+     * 28–30 上调下去必抛 `NoSuchMethodError`，被下面的 `runCatching` 吞掉，
+     * 表现成"静默退第一帧"，实际是**每页白抛一次异常**。
+     * 门槛提到 `isAnimatedPage` 之前，顺带省掉一次 64KB 头读。
      */
     fun decodeAnimated(index: Int): android.graphics.drawable.AnimatedImageDrawable? {
-        if (android.os.Build.VERSION.SDK_INT < 28) return null
+        if (android.os.Build.VERSION.SDK_INT < 31) return null
         if (!isAnimatedPage(index)) return null
         return runCatching {
             val bytes = session.imageBytes(index)
