@@ -7,11 +7,18 @@
 #   构建 APK 会走到资源/清单/打包这些单测覆盖不到的环节，代价约 10~30 秒。
 #
 # 紧急绕过：git push --no-verify
+# 输出必须落到文件再回显：Gradle 守护进程会继承 stdout，跑完也不关，
+# git 传出去的管道就永远等不到 EOF —— push 实际早已完成，进程却挂十几分钟
+# （2026-11-16 实测：01:51 refs 已写进远端，02:03 还在"运行"）。
 HERE=$(dirname "$0")
 GATE="$HERE/../scripts/gate.ps1"
+LOG="$HERE/../out/gate-prepush.log"
+mkdir -p "$HERE/../out"
 if command -v pwsh >/dev/null 2>&1; then
-    pwsh -NoProfile -File "$GATE" -Full
+    pwsh -NoProfile -File "$GATE" -Full >"$LOG" 2>&1
 else
-    powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$GATE" -Full
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$GATE" -Full >"$LOG" 2>&1
 fi
-exit $?
+rc=$?
+tail -n 15 "$LOG"
+exit $rc

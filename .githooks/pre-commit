@@ -5,11 +5,17 @@
 # - 不做联网、不构建 APK（发布前用 `powershell -File scripts/gate.ps1 -Full`）；
 # - 只改文档的提交会被脚本自己跳过，不浪费十几秒；
 # - 紧急绕过：git commit --no-verify 或 SKIP_GATE=1。
+# 输出重定向到文件再回显，理由同 pre-push：Gradle 守护进程继承 stdout
+# 且不退出，直接接管管道会让 commit 在门禁跑完后仍挂住。
 HERE=$(dirname "$0")
 GATE="$HERE/../scripts/gate.ps1"
+LOG="$HERE/../out/gate-precommit.log"
+mkdir -p "$HERE/../out"
 if command -v pwsh >/dev/null 2>&1; then
-    pwsh -NoProfile -File "$GATE"
+    pwsh -NoProfile -File "$GATE" >"$LOG" 2>&1
 else
-    powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$GATE"
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$GATE" >"$LOG" 2>&1
 fi
-exit $?
+rc=$?
+tail -n 15 "$LOG"
+exit $rc
