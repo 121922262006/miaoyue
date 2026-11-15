@@ -82,6 +82,37 @@ class NativeBatchScriptTest {
         assertEquals("", script.trim())
     }
 
+    // ---------- buildCollectScript（归集批量：校验+搬移都在 native 进程内） ----------
+
+    @Test
+    fun collectScriptValidatesPageCountBeforeMove() {
+        val script = PpcatImporter.buildCollectScript(
+            listOf("/sdcard/x/喵阅可删除", "/sdcard/x/喵阅可删除/book1"),
+            listOf(PpcatImporter.CollectMove("/src/book1/ch1", "/c/book1/ch1", 42, "ch1")),
+        )
+        val lines = script.trim().split('\n')
+        assertEquals("两条 mkdir + 一行校验搬运", 3, lines.size)
+        assertTrue(lines[0].startsWith("mkdir -p"))
+        assertTrue(lines[1].startsWith("mkdir -p"))
+        // 校验：页数必须等于 manifest 记录；不符 → MIAO_PAGES，mv 失败 → MIAO_FAIL
+        assertTrue(lines[2].contains("ls '/src/book1/ch1' | grep -cE '^[0-9]+$'"))
+        assertTrue(lines[2].contains("= \"42\""))
+        assertTrue(lines[2].contains("MIAO_FAIL:ch1"))
+        assertTrue(lines[2].contains("MIAO_PAGES:ch1"))
+    }
+
+    @Test
+    fun collectScriptSuccessLineIsSilent() {
+        // 搬成功的章不能有输出：Java 侧用 moves.size - skip 数 算成功数，
+        // mv 成功若回显会把这个算式搞错
+        val script = PpcatImporter.buildCollectScript(
+            emptyList(),
+            listOf(PpcatImporter.CollectMove("/s", "/d", 1, "ch")),
+        )
+        assertTrue(script.contains("then mv '/s' '/d'"))
+        assertFalse(script.contains("MIAO_OK"))
+    }
+
     // ---------- 安全底线 ----------
 
     @Test

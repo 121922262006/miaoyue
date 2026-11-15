@@ -697,9 +697,57 @@ object PpcatImporter {
         true
     }.getOrDefault(false)
 
+    /** 归集脚本的一行：源章目录、目标章目录、期望页数（原地校验）、源章名（回显用）。 */
+    internal data class CollectMove(val src: String, val dst: String, val pages: Int, val srcName: String)
+
+    /**
+     * 生成「归集」的 sh 脚本：**校验和搬移都在 native 进程里完成**。
+     *
+     * - 每行：页数校验（`ls | grep -cE '^[0-9]+$'`，一次 readdir）通过才 `mv`；
+     *   页数不符 → `MIAO_PAGES:<章名>`；mv 失败 → `MIAO_FAIL:<章名>`；
+     *   搬成功 → 无输出。Java 侧用 `moves.size - skip 数` 算成功数。
+     * - 校验在脚本里做意味着 Java 侧**完全不用逐章 readdir** —— 原来每章
+     *   「1 次 readdir 数页 + 3 次 exists/mkdirs stat + 1 次 rename」全在跨桥排队，
+     *   皮皮喵占桥时一章要几分钟；现在一本书 = 1 个进程。
+     */
+    internal fun buildCollectScript(mkdirs: List<String>, moves: List<CollectMove>): String {
+        val sb = StringBuilder()
+        for (d in mkdirs) sb.append("mkdir -p ").append(shQuote(d)).append('\n')
+        for (m in moves) {
+            sb.append("if [ \"$(ls ").append(shQuote(m.src))
+                .append(" | grep -cE '^[0-9]+$')\" = \"").append(m.pages)
+                .append("\" ]; then mv ").append(shQuote(m.src)).append(' ').append(shQuote(m.dst))
+                .append(" || echo ").append(shQuote("MIAO_FAIL:" + m.srcName))
+                .append("; else echo ").append(shQuote("MIAO_PAGES:" + m.srcName))
+                .append("; fi").append('\n')
+        }
+        return sb.toString()
+    }
+
     private fun writeScript(ctx: Context, body: String): File? = runCatching {
         File(ctx.cacheDir, "miao_batch_${System.nanoTime()}.sh").apply { writeText(body) }
     }.getOrNull()
+
+    /**
+     * 目标重名**绝不覆盖**：加 " (2)" 序号。
+     *
+     * ★ 2026-11-15：回收区/归集区都是用户眼里「我的源文件还在这儿」的地方，
+     *   偷偷覆盖掉上次搬进去的内容是最不能接受的失败方式 —— 一个字节都不删。
+     * ★ 2026-11-15【批量版】重名检测从「每章一次 exists() stat」改成
+     *   「每本一次 listFiles() readdir」：目录内容读进 used 集合，纯内存去重。
+     */
+    private fun uniqueName(used: MutableSet<String>, name: String): String {
+        if (name !in used) { used.add(name); return name }
+        var i = 2
+        while (i <= 99) {
+            val c = "$name ($i)"
+            if (c !in used) { used.add(c); return c }
+            i++
+        }
+        val c = "$name (${System.currentTimeMillis()})"
+        used.add(c)
+        return c
+    }
 
     /**
      * 把一批 (章节名, 源页, 目标页) 交给**一个**原生 sh 进程批量 rename。
@@ -965,22 +1013,8 @@ object PpcatImporter {
          *   等于"回收区里上次搬进去的那本，这次直接删掉"。回收区是用户眼里
          *   「我的源文件还在这儿」的地方，偷偷删掉是最不能接受的失败方式
          *   —— 尤其它可能正是用户唯一的那份。改成加序号，一个字节都不删。
-         *
-         * ★ 2026-11-15【批量版】重名检测从「每章一次 exists() stat」改成
-         *   「每本一次 listFiles() readdir」：目录内容读进 used 集合，纯内存去重。
+         *   （实现已提升为 [uniqueName]，归集路径共用。）
          */
-        fun uniqueName(used: MutableSet<String>, name: String): String {
-            if (name !in used) { used.add(name); return name }
-            var i = 2
-            while (i <= 99) {
-                val c = "$name ($i)"
-                if (c !in used) { used.add(c); return c }
-                i++
-            }
-            val c = "$name (${System.currentTimeMillis()})"
-            used.add(c)
-            return c
-        }
 
         // ★ 2026-11-15：删掉「整本一次 rename」的快速路径。
         //   皮皮喵导出到外部数据是一批批的，`allImported` 只能证明「这一批都导过了」，
@@ -1105,25 +1139,51 @@ object PpcatImporter {
             val chapters = runCatching { cd.listFiles() ?: emptyArray() }
                 .getOrDefault(emptyArray())
                 .filter { it.isDirectory && !it.name.startsWith(".") }
-            var movedCh = 0
-            var failedCh = 0
+            if (chapters.isEmpty()) { kept++; continue }
+            val dstBook = File(dest, cd.name)
+            val used = dstBook.listFiles()?.mapTo(HashSet()) { it.name } ?: HashSet()
+            val moves = ArrayList<CollectMove>()
             for (chDir in chapters) {
                 val rec = byHash[chDir.name] ?: continue   // 没导入过的章：原样留着
-                // 页数必须完全对得上，避免把「还在写入 / 只导了一半」的章搬走。
-                val pages = runCatching { chDir.list() ?: emptyArray() }
-                    .getOrDefault(emptyArray())
-                    .count { n -> n.isNotEmpty() && n.all { c -> c.isDigit() } }
-                if (pages != rec.pages) continue
-                onProgress("正在归集 ${i + 1}/${dirs.size}  ${cd.name.take(10)} · ${chDir.name.take(8)}")
-                if (!dest.isDirectory) dest.mkdirs()
-                val dstBook = File(dest, cd.name)
-                if (!dstBook.isDirectory) dstBook.mkdirs()
-                // 目标重名绝不覆盖：上次可能已经搬过同名章，加序号保留两份。
-                var dst = File(dstBook, chDir.name)
-                var k = 2
-                while (dst.exists()) { dst = File(dstBook, "${chDir.name} ($k)"); k++ }
-                val ok = runCatching { chDir.renameTo(dst) }.getOrDefault(false) && dst.isDirectory
-                if (ok) movedCh++ else failedCh++
+                moves.add(CollectMove(
+                    src = chDir.absolutePath,
+                    dst = File(dstBook, uniqueName(used, chDir.name)).absolutePath,
+                    pages = rec.pages,
+                    srcName = chDir.name,
+                ))
+            }
+            if (moves.isEmpty()) { kept++; continue }
+
+            // ★ 2026-11-15【原生批量】页数校验 + mv 全部写进一个 sh 进程：
+            //   原来每章「1 次 readdir 数页 + 3 次跨桥 stat + 1 次 rename」，皮皮喵
+            //   占桥时一章要几分钟、296 本按天算；现在一本书 = 1 个进程。
+            onProgress("正在归集 ${i + 1}/${dirs.size}  ${cd.name.take(10)}（原生批量 ${moves.size} 章）")
+            val script = writeScript(ctx, buildCollectScript(
+                listOf(dest.absolutePath, dstBook.absolutePath), moves))
+            var movedCh = 0
+            var failedCh = 0
+            if (script == null) {
+                // 退回 Java 逐章（老行为）：慢，但语义完全一致
+                for (m in moves) {
+                    val src = File(m.src)
+                    val pages = runCatching { src.list() ?: emptyArray() }
+                        .getOrDefault(emptyArray())
+                        .count { n -> n.isNotEmpty() && n.all { c -> c.isDigit() } }
+                    if (pages != m.pages) continue
+                    val ok = runCatching { src.renameTo(File(m.dst)) }.getOrDefault(false) &&
+                        File(m.dst).isDirectory
+                    if (ok) movedCh++ else failedCh++
+                }
+            } else {
+                var skippedPages = 0
+                val ok = runScript(script) { line ->
+                    when {
+                        line.startsWith("MIAO_FAIL:") -> failedCh++
+                        line.startsWith("MIAO_PAGES:") -> skippedPages++
+                    }
+                }
+                movedCh = if (ok) moves.size - failedCh - skippedPages else 0
+                if (!ok) failedCh = moves.size
             }
             when {
                 failedCh > 0 -> failed++
