@@ -2670,7 +2670,14 @@ class LibraryActivity : AppCompatActivity() {
         openReader(c)
     }
 
-    private fun openReader(comic: Comic) {
+    /**
+     * 打开阅读器：书架、继续阅读、缓存页共用这一条路径。
+     *
+     * 为什么不是 private：缓存页（`Pages.buildCache`）也要能"点一本就读"，
+     * 而它必须走**同一个**入口 —— 打开时间 `openedAt` 的写入、Intent 三个 extra
+     * 的约定都在这里，复制一份到 Pages 里迟早会漂。
+     */
+    internal fun openReader(comic: Comic) {
         Prefs.setOpenedAt(this, comic.key, System.currentTimeMillis())
         startActivity(Intent(this, ReaderActivity::class.java).apply {
             putExtra(ReaderActivity.EXTRA_URI, comic.uri.toString())

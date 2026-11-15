@@ -2679,7 +2679,7 @@ object Pages {
         // 按大小降序：来缓存页的核心诉求是腾空间，最占地方的书排最前（标占比）
         val cachedBooks = PrivateShelf.visibleEntries(a).sortedByDescending { it.bytes }
         if (cachedBooks.isNotEmpty()) {
-            box.addView(UiKit.text(a, "已下载的漫画 · 点右侧可删单本", 12f, UiKit.cValue(a)).apply {
+            box.addView(UiKit.text(a, "已下载的漫画 · 点一下阅读，右侧可删单本", 12f, UiKit.cValue(a)).apply {
                 setPadding(UiKit.dp(a, 18), UiKit.dp(a, 6), UiKit.dp(a, 18), UiKit.dp(a, 2))
             })
             for (e in cachedBooks) {
@@ -2760,7 +2760,10 @@ object Pages {
                 //   缓存页原来只有"多少页 / 多大"，是纯"腾空间"视角 ——
                 //   本地导入的书在书架里和下载的分不清，这里看不出读没读过。
                 //   进度键用 ComicCache.toComic().key（与书架、阅读器写入侧一致）。
-                val comicKey = runCatching { ComicCache.toComic(a, e).key }.getOrDefault("")
+                // ★ 2026-11-16：原来这里只为拿一个 key 就临时构造一次 Comic。
+                //   现在「点一下直接读」也要这本书对象，留下复用 —— key / 封面 / 点击三处共用。
+                val comicObj = runCatching { ComicCache.toComic(a, e) }.getOrNull()
+                val comicKey = comicObj?.key ?: ""
                 val readPage = runCatching { Prefs.lastPage(a, comicKey) }.getOrDefault(0)
                 val openedTs = runCatching { Prefs.openedAt(a, comicKey) }.getOrDefault(0L)
                 if (comicKey.isNotEmpty() && openedTs > 0L) {
@@ -2785,7 +2788,7 @@ object Pages {
                 }
                 // 封面异步加载：走 CoverLoader 的磁盘缓存，第二次进缓存页就是内存命中。
                 // 失败就保留首字占位，不弹错误（封面缺失不影响"删不删"的决策）。
-                runCatching { ComicCache.toComic(a, e) }.getOrNull()?.let { cc ->
+                comicObj?.let { cc ->
                     a.lifecycleScope.launch {
                         val bmp = withContext(Dispatchers.IO) {
                             runCatching {
@@ -2796,6 +2799,31 @@ object Pages {
                     }
                 }
                 row.addView(info)
+                // ★ 2026-11-16：点一下直接读。
+                //   这一行原来只有两个出口 —— 右侧垃圾桶（删）和长按（归入合集 / 删）——
+                //   想读一本已经在本地的书，得退回书架去翻。缓存页恰恰是「本地到底有哪些书」
+                //   最直观的地方，读不了的话它只是个腾空间的工具。
+                //   走 `LibraryActivity.openReader` 这同一条路径：写 openedAt、带上
+                //   ReaderActivity 约定的三个 extra，与书架点击的语义完全一致
+                //   （阅读器自己按 Prefs.lastPage 续读，不需要在这里算页号）。
+                if (comicObj != null) {
+                    row.isClickable = true
+                    runCatching {
+                        val tv = android.util.TypedValue()
+                        a.theme.resolveAttribute(android.R.attr.selectableItemBackground, tv, true)
+                        row.background = ContextCompat.getDrawable(a, tv.resourceId)
+                    }
+                    row.setOnClickListener {
+                        // 索引里有、文件没了（被系统清理或手动删）：直接进阅读器只会得到
+                        // 一个打不开的书，不如当场说清楚。只在这一下 stat 一次，不进列表循环。
+                        val f = comicObj.uri.path?.let { java.io.File(it) }
+                        if (f != null && !f.exists()) {
+                            Feedback.info(a, "这本书的离线副本已不在（可能被系统清理），可从书架重新缓存", 24)
+                            return@setOnClickListener
+                        }
+                        a.openReader(comicObj)
+                    }
+                }
                 // 删单本：图标按钮和长按菜单共用这一段，别写两份（删缓存的副作用
                 // ——保留收藏位、刷新书架、提示释放量——任何一处漏掉都会显得"删了没反应"）
                 val doDelete = {
