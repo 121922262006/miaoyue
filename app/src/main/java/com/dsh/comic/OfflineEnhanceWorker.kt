@@ -132,7 +132,11 @@ class OfflineEnhanceWorker(ctx: Context, params: WorkerParameters) : CoroutineWo
                     if (isStopped) return saved
                     if (done >= MAX_PAGES_PER_RUN) break
                     if (System.currentTimeMillis() >= deadline) break
-                    if (OfflineEnhanceStore.has(ctx, key, level, i, backendId)) { done++; continue }
+                    // 已落盘 / 已被门禁判过「不落盘」都算处理完：后者若不复用标记，
+                    // 下一轮会重新增强再拦一次，白烧算力且永远跑不完（见 OfflineEnhanceStore.isRejected）。
+                    if (OfflineEnhanceStore.has(ctx, key, level, i, backendId) ||
+                        OfflineEnhanceStore.isRejected(ctx, key, level, i, backendId)
+                    ) { done++; continue }
                     // 读尺寸可能抛（坏页/截断的压缩包）——不能让它把整本任务打成 retry 循环
                     val size = runCatching { s.pageSize(i) }.getOrNull() ?: continue
                     // 判据挂在**后端**上：上色后端不看显示倍率（它与页面大小无关），
@@ -178,19 +182,32 @@ class OfflineEnhanceWorker(ctx: Context, params: WorkerParameters) : CoroutineWo
                         // ★ 自检在 save 之前量：此时原页 bmp 与成图 r.bitmap 都在内存里，
                         //   顺手量一份几乎零成本（<50ms，对比 12s/页的增强）。
                         //   只打日志不拦截 —— 自检是体检报告，不是质检门禁（见 BookQc 注释）。
-                        if (com.dsh.comic.color.BookQc.ENABLED) {
+                        // ★ 2026-11-16：从「体检报告」升级成「门禁」——超标即不落盘，阅读端退回原图。
+                        //   这是"上色不影响阅读"唯一的硬保证。
+                        //   两个边界条件：
+                        //   ① 只对**改色**后端生效（backend.changesColor）：超分/锐化不改色，
+                        //      量出来的偏色是原扫描件本来就有的，拦它等于白丢合格结果；
+                        //   ② 拦下的页写 .rejected 标记：否则下一轮会重新增强再拦一次，
+                        //      一本 200 页里 90 页被挡 = 每轮白烧约 18 分钟算力。
+                        if (com.dsh.comic.color.BookQc.ENABLED && backend.changesColor) {
                             val qc = runCatching {
                                 com.dsh.comic.color.BookQc.measure(r.bitmap, bmp)
                             }.getOrNull()
                             if (qc != null) {
                                 qcTotal++
                                 val v = qc.violations()
-                                if (v.isNotEmpty()) qcFlagged++
-                                android.util.Log.i(
-                                    "BookQc",
-                                    "$key p$i ${qc.describe()}" +
-                                        if (v.isEmpty()) "" else " ⚠ ${v.joinToString("；")}"
-                                )
+                                if (v.isNotEmpty()) {
+                                    qcFlagged++
+                                    android.util.Log.i(
+                                        "BookQc",
+                                        "$key p$i ${qc.describe()} ⚠ ${v.joinToString("；")} → 不落盘"
+                                    )
+                                    OfflineEnhanceStore.markRejected(ctx, key, level, i, backendId)
+                                    // 算力已经花掉了，计入本轮预算，否则 MAX_PAGES_PER_RUN 会失效
+                                    done++
+                                    continue
+                                }
+                                android.util.Log.i("BookQc", "$key p$i ${qc.describe()}")
                             }
                         }
                         if (OfflineEnhanceStore.save(ctx, key, level, i, r.bitmap, backendId)) {
@@ -212,7 +229,7 @@ class OfflineEnhanceWorker(ctx: Context, params: WorkerParameters) : CoroutineWo
                         "BookQc",
                         "本书自检：$qcFlagged/$qcTotal 页点名" +
                             if (qcFlagged == 0) "（三项全过）"
-                            else "（阈值：纸白≤10 暗部≤14 暖偏≤6 页边≤10）"
+                            else "（阈值：纸白≤10 暗部≤14 暖偏≤6 页边≤10；已拦下不落盘，阅读时退回原图）"
                     )
                 }
                 saved

@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Android 12 及以下（manifest 的 android:fullBackupContent）的备份排除名单。
+
+  为什么要它：manifest 里 allowBackup="true"，默认会把整个私有目录打进云备份 ——
+  包括几千页预增强结果、漫画缓存、GB 级模型、译文。既撑爆备份配额，也把私密内容
+  搬上了第三方云。
+
+  排除的是「可重建 / 体积大 / 敏感」三类：
+    offline/           预增强结果，一本几百 MB，换机重跑即可
+    comics/            在线漫画缓存（章节图）
+    llm/               本地大模型
+    palette/           上色调色板缓存，重跑会重建
+    translate/         译文（含术语表与人工修订）—— 体积小但属于私密内容
+    articles/ feeds/   RSS 正文与列表缓存
+    translate_cache.json / ocr_last.txt / colorize_debug  调试与中间产物
+
+  ★ 凭据不在这里处理：WebDAV 地址 / 用户名 / 密码、彩云 Token 已全部走 SecretStore
+    （Keystore 设备绑定密钥）加密，备份出去的也是密文，换机解不开 —— 见 Prefs 里的说明。
+-->
+<full-backup-content>
+    <exclude domain="file" path="offline" />
+    <exclude domain="file" path="comics" />
+    <exclude domain="file" path="llm" />
+    <exclude domain="file" path="palette" />
+    <exclude domain="file" path="translate" />
+    <exclude domain="file" path="articles" />
+    <exclude domain="file" path="feeds" />
+    <exclude domain="file" path="translate_cache.json" />
+    <exclude domain="file" path="ocr_last.txt" />
+    <exclude domain="file" path="colorize_debug" />
+    <exclude domain="external" path="." />
+</full-backup-content>

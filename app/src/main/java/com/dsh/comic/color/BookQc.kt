@@ -29,8 +29,14 @@ import kotlin.math.hypot
  *
  * ## 结果去哪
  *
- * 只打日志（tag `BookQc`），**不落盘、不拦截保存**——自检是给你开 AP log 后看的
- * 体检报告，不是质检门禁；真要拦截，等 B 线（服务端渲染）重出整本时再做。
+ * 打日志（tag `BookQc`），并且**已经是门禁**（2026-11-16 起）：任一项超标 → 调用方不落盘，
+ * 阅读端退回原图。这是"上色不影响阅读"唯一的硬保证，不是概率问题。
+ *
+ * 两个边界：
+ * - 只对 `EnhanceBackend.changesColor` 为 true 的后端生效。超分/锐化不改色，量出来的偏色
+ *   是原扫描件本来就有的，拦它等于把合格结果白白丢掉。
+ * - 被拦的页由 `OfflineEnhanceStore.markRejected` 打标记，下一轮直接跳过 ——
+ *   否则会重新增强再拦一次，白烧算力且永远跑不完。
  */
 object BookQc {
 
@@ -102,8 +108,9 @@ object BookQc {
 
         val ringW = (10 * scale).toInt().coerceIn(2, w / 4)
 
-        // 单块复用的采样缓冲：四个指标各扫一遍掩膜，省 4 份全页 FloatArray（约 6 MB）
-        val scratch = FloatArray(n)
+        // 四个掩膜各一个采样缓冲（512 长边下约 3 MB）。
+        // 原来这里还声明过一个 `scratch` 想"单块复用"，但四个指标是在同一轮循环里
+        // 各自累积的，复用需要来回搬运，实际从未用上 —— 2026-11-16 删掉。
         val paperBuf = FloatArray(n)
         val darkBuf = FloatArray(n)
         val warmBuf = FloatArray(n)

@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Android 12+（manifest 的 android:dataExtractionRules）的备份排除名单。
+  规则与 backup_rules.xml 一致，只是 API 31 起换成了这个 schema，并且
+  把「云备份」和「换机直传」分开写 —— 两者默认都会带走全部私有文件。
+
+  cloud-backup：上传到 Google Drive，第三方可见 → 与 backup_rules 同样严格。
+  device-transfer：新旧机直连传输，不经过云 → 仍然排除大目录（体积），
+                   译文也一并排除（换机能重新生成，没必要占传输时间）。
+-->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="file" path="offline" />
+        <exclude domain="file" path="comics" />
+        <exclude domain="file" path="llm" />
+        <exclude domain="file" path="palette" />
+        <exclude domain="file" path="translate" />
+        <exclude domain="file" path="articles" />
+        <exclude domain="file" path="feeds" />
+        <exclude domain="file" path="translate_cache.json" />
+        <exclude domain="file" path="ocr_last.txt" />
+        <exclude domain="file" path="colorize_debug" />
+        <exclude domain="external" path="." />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="file" path="offline" />
+        <exclude domain="file" path="comics" />
+        <exclude domain="file" path="llm" />
+        <exclude domain="file" path="palette" />
+        <exclude domain="file" path="translate" />
+        <exclude domain="file" path="articles" />
+        <exclude domain="file" path="feeds" />
+        <exclude domain="file" path="translate_cache.json" />
+        <exclude domain="file" path="ocr_last.txt" />
+        <exclude domain="file" path="colorize_debug" />
+        <exclude domain="external" path="." />
+    </device-transfer>
+</data-extraction-rules>

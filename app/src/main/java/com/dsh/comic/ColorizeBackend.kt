@@ -46,6 +46,9 @@ object ColorizeBackend : EnhanceBackend {
 
     override val id: String = "color"
 
+    /** 上色后端改色 —— 出书自检（BookQc）对它生效，超标即不落盘。 */
+    override val changesColor: Boolean get() = true
+
     // 0.13.51：`PALETTE_K` / `PALETTE_STRENGTH`（k-means 吸附的两个参数）删掉了 ——
     // 吸附路线实测无效（redmean 距离 227 被门限全挡、最近邻改不了色相），
     // 换成 `HueRef` 的彩页色相校准。`Palette` / `PaletteStore.applyTo` 作为

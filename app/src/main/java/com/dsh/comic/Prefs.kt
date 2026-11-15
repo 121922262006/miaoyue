@@ -497,11 +497,16 @@ object Prefs {
      * https://platform.caiyunapp.com 申请的 Token（新用户免费 100 万字/月）。
      * 存空串时按默认 Token 处理（彩云挂了还有 Google gtx 兜底，见 [PageTranslator]）。
      */
-    fun caiyunToken(c: Context): String =
-        sp(c).getString(K_CAIYUN_TOKEN, "").orEmpty().ifEmpty { PageTranslator.PUBLIC_TOKEN }
+    fun caiyunToken(c: Context): String = SecretStore.readAndMigrate(
+        K_CAIYUN_TOKEN,
+        get = { k: String -> sp(c).getString(k, "") },
+        put = { k: String, v: String -> sp(c).edit().putString(k, v).apply() },
+    ).ifEmpty { PageTranslator.PUBLIC_TOKEN }
 
-    fun setCaiyunToken(c: Context, v: String?) =
-        sp(c).edit().putString(K_CAIYUN_TOKEN, v?.trim().orEmpty()).apply()
+    fun setCaiyunToken(c: Context, v: String?) {
+        val t = v?.trim().orEmpty()
+        sp(c).edit().putString(K_CAIYUN_TOKEN, if (t.isEmpty()) "" else SecretStore.encrypt(t)).apply()
+    }
 
     // ---- 云端 LLM 翻译通道（2026-11-10）----
     //
@@ -853,11 +858,32 @@ object Prefs {
     //
     // 只存用户自己的 WebDAV 凭据，且**只在本机**；App 不参与任何中转。
 
-    fun syncUrl(c: Context): String = sp(c).getString(K_SYNC_URL, "") ?: ""
-    fun setSyncUrl(c: Context, v: String) { sp(c).edit().putString(K_SYNC_URL, v.trim()).apply() }
+    // ★ 2026-11-16：URL / 用户名 / Token 全部走 [SecretStore] 加密。
+    //   原来只有密码加密，而 `allowBackup=true` 下整个 `comic_reader.xml` 会被云备份带走 ——
+    //   服务器地址 + 用户名 + 彩云 Token 明文躺在备份包里，等于密码加密白做。
+    //   Keystore 密钥是设备绑定的，所以换机后这几项解不开 → 返回空串 → UI 当"未配置"处理，
+    //   用户重填即可。凭据本来就不该跟着备份跑。
+    fun syncUrl(c: Context): String = SecretStore.readAndMigrate(
+        K_SYNC_URL,
+        get = { k: String -> sp(c).getString(k, "") },
+        put = { k: String, v: String -> sp(c).edit().putString(k, v).apply() },
+    )
 
-    fun syncUser(c: Context): String = sp(c).getString(K_SYNC_USER, "") ?: ""
-    fun setSyncUser(c: Context, v: String) { sp(c).edit().putString(K_SYNC_USER, v.trim()).apply() }
+    fun setSyncUrl(c: Context, v: String) {
+        val t = v.trim()
+        sp(c).edit().putString(K_SYNC_URL, if (t.isEmpty()) "" else SecretStore.encrypt(t)).apply()
+    }
+
+    fun syncUser(c: Context): String = SecretStore.readAndMigrate(
+        K_SYNC_USER,
+        get = { k: String -> sp(c).getString(k, "") },
+        put = { k: String, v: String -> sp(c).edit().putString(k, v).apply() },
+    )
+
+    fun setSyncUser(c: Context, v: String) {
+        val t = v.trim()
+        sp(c).edit().putString(K_SYNC_USER, if (t.isEmpty()) "" else SecretStore.encrypt(t)).apply()
+    }
 
     /**
      * WebDAV 密码：**加密存储**（见 [SecretStore]）。

@@ -17,6 +17,13 @@
           1) 读取其他应用写在 /sdcard/Android/data/<pkg>/ 里的漫画（Android 11+ 只有这个权限能读）
           2) 让「分享/打开」过来的 file:// 文件也能收进来
         纯本机文件访问，不涉及任何网络抓取。需要用户在系统设置里手动授予。
+
+        ★ 2026-11-16 复核「能不能降级成 SAF」：**不能**。
+          SAF 的 DocumentProvider 在 Android 11+ 明确拒绝授权 `Android/data/<pkg>` 子树，
+          而「从皮皮猫导入」读的正是 `/sdcard/Android/data/com.gentle.ppcat`。
+          降级 SAF 等于直接砍掉这条功能，不是"换个写法"。
+          代价要说清楚：这个权限在 Google Play 需要单独申请豁免且大概率被拒，
+          所以本项目**不上架 Play**，走 GitHub Release 分发 —— README 必须写明。
     -->
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
         tools:ignore="ScopedStorage" />
@@ -24,6 +31,9 @@
     <application
         android:name=".App"
         android:allowBackup="true"
+        android:fullBackupContent="@xml/backup_rules"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        tools:targetApi="s"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:label="@string/app_name"
@@ -142,10 +152,13 @@
             android:name=".OpenFileActivity"
             android:exported="true"
             android:excludeFromRecents="true"
-            android:theme="@style/Theme.Comic.Transparent">            <intent-filter>
+            android:theme="@style/Theme.Comic.Transparent">
+
+            <!-- VIEW：这里只有 mimeType、没有 scheme，BROWSABLE 不起任何作用（浏览器只会发带 scheme 的链接），
+                 2026-11-16 移除。文件管理器 / 网盘的「用其他应用打开」走 DEFAULT，不受影响。 -->
+            <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
                 <data android:mimeType="application/pdf" />
                 <data android:mimeType="application/zip" />
                 <data android:mimeType="application/x-cbz" />

@@ -55,6 +55,9 @@ object ServerColorizeBackend : EnhanceBackend {
 
     override val id: String = "server"
 
+    /** 上色后端改色 —— 出书自检（BookQc）对它生效，超标即不落盘。 */
+    override val changesColor: Boolean get() = true
+
     /**
      * 上色质量档 —— 服务端的 `res` × `ensemble` 两个参数就是四档
      * （`docs/实施-20261108-后训练可行性验证.md` §22.3）。

@@ -24,6 +24,9 @@ object OfflineEnhanceStore {
     /** 落盘 JPEG 质量。 */
     const val JPEG_QUALITY = 92
 
+    /** 门禁拦下的页标记后缀（见 [isRejected]）。 */
+    private const val REJECTED_SUFFIX = ".rejected"
+
     private fun root(ctx: Context): File = File(ctx.filesDir, OfflineEnhance.DIR)
 
     /** 某本书某后端某档位的目录（不保证存在）。 */
@@ -54,6 +57,45 @@ object OfflineEnhanceStore {
         index: Int,
         backendId: String = OfflineEnhance.DEFAULT_BACKEND,
     ): Boolean = fileFor(ctx, comicKey, level, index, backendId).isFile
+
+    /**
+     * 这一页是否已被出书自检（[com.dsh.comic.color.BookQc]）判定「不落盘」。
+     *
+     * ## 为什么必须有这个标记
+     * 门禁拦下的页不会产出 jpg，于是 `has()` 恒为 false —— 下一轮会**重新增强一遍、
+     * 再拦一次**。20 页样本里 9 页被挡，按一本 200 页、12s/页算，每轮白烧约 18 分钟算力，
+     * 而且永远跑不完。标记存在即跳过，把"挡一次"变成"挡一次就记住"。
+     *
+     * ## 为什么是后缀而不是别的
+     * 文件名形如 `12.jpg.rejected`：`countFor` 只数 `.jpg` 结尾、阅读端 `fileOrNull`
+     * 也只看 `.jpg`，加这个后缀不会污染任何既有判据。清除预增强（[clearFor] / [clearAll]）
+     * 会把它们一起删掉，所以换阈值重跑时不会残留。
+     */
+    fun isRejected(
+        ctx: Context,
+        comicKey: String,
+        level: Int,
+        index: Int,
+        backendId: String = OfflineEnhance.DEFAULT_BACKEND,
+    ): Boolean = File(
+        dirFor(ctx, comicKey, level, backendId),
+        OfflineEnhance.fileName(index) + REJECTED_SUFFIX,
+    ).isFile
+
+    /** 记下「这页被门禁拦了」。空文件，只看存在性；写失败不影响主流程。 */
+    fun markRejected(
+        ctx: Context,
+        comicKey: String,
+        level: Int,
+        index: Int,
+        backendId: String = OfflineEnhance.DEFAULT_BACKEND,
+    ) {
+        runCatching {
+            val dir = dirFor(ctx, comicKey, level, backendId)
+            if (!dir.exists() && !dir.mkdirs()) return
+            File(dir, OfflineEnhance.fileName(index) + REJECTED_SUFFIX).createNewFile()
+        }
+    }
 
     /**
      * 写入一页。**原子写**：先写 `.tmp` 再 rename，避免半截文件被当成有效结果读出来。
