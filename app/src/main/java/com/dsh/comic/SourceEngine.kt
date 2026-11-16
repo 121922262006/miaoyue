@@ -96,7 +96,9 @@ object SourceEngine {
             runCatching { dir.deleteRecursively() }
             throw e
         }
-        return ComicCache.registerDir(ctx, id, title, imgs.size, bytes, origin)
+        // bookTitle 一起落盘：「清除本书译文」只有书级 key，靠它精确区分
+        // 《X》与《X · 番外》这类书名互为前缀的两本书（2026-11-17 真机复现误删）。
+        return ComicCache.registerDir(ctx, id, title, imgs.size, bytes, origin, bookTitle = bookTitle)
     }
 
     /** 只探测图片数量（详情页里预估章节大小用；不落盘）。 */

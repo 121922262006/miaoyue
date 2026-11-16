@@ -66,6 +66,45 @@ class ComicCacheRobolectricTest {
         assertEquals(ComicCache.idOf(c), ComicCache.idOf(c))
     }
 
+    /**
+     * `keyOfEntry` 的契约：**必须**等于 `toComic().key`。
+     *
+     * ★ 2026-11-17（真机推翻旧结论）：`keyOfEntry` 原来无条件拼 `<id><ext>`，
+     *   而目录型条目的 `localFile()` 是 `File(dir, id)`（无扩展名）→ 实际 key 是 `<id>`。
+     *   多出来的 `.bin` 让译文反解出来的章 key 与阅读器写入的 key 不是一个字符串，
+     *   「清除本书译文」在在线多章书上清 0 页却提示成功。这条用例按三种真实形态钉住契约。
+     */
+    @Test
+    fun keyOfEntryEqualsComicKeyForEveryShape() {
+        val shapes = listOf(
+            // 目录型：在线章缓存（fetchChapter → registerDir）
+            ComicCache.Entry(
+                id = "dir1", title = "书 · 第1话", kind = "FOLDER", pageCount = 2,
+                bytes = 0L, isDir = true, addedAt = 0L, originUri = "online:src1:http://x/1",
+            ),
+            // 文件型：下载成 cbz 的离线副本
+            ComicCache.Entry(
+                id = "zip1", title = "书 · 第2话", kind = "ZIP", pageCount = 2,
+                bytes = 0L, isDir = false, addedAt = 0L, originUri = "online:src1:http://x/2",
+            ),
+            // 文件型：PDF
+            ComicCache.Entry(
+                id = "pdf1", title = "书 · 第3话", kind = "PDF", pageCount = 2,
+                bytes = 0L, isDir = false, addedAt = 0L, originUri = "online:src1:http://x/3",
+            ),
+        )
+        for (e in shapes) {
+            // Robolectric 跑在 Windows 上时 `Uri.fromFile(...).lastPathSegment` 会返回
+            // 整条路径（Uri 不认反斜杠），所以这里取文件名再比 —— 真机（Linux 路径）
+            // 上 lastPathSegment 本身就是文件名，两边等价。keyOfEntry 存在的理由正是绕开它。
+            val actual = java.io.File(ComicCache.toComic(ctx, e).key).name
+            assertEquals("$e", actual, ComicCache.keyOfEntry(e))
+        }
+        // 目录型不能带扩展名 —— 这正是旧实现的错处
+        assertEquals("dir1", ComicCache.keyOfEntry(shapes[0]))
+        assertEquals("zip1.cbz", ComicCache.keyOfEntry(shapes[1]))
+    }
+
     @Test
     fun idOfDiffersForDifferentOrigins() {
         assertNotEquals(ComicCache.idOf(comic("Comics/BookA")), ComicCache.idOf(comic("Comics/BookB")))

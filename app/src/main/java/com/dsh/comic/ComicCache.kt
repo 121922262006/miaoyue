@@ -48,7 +48,22 @@ object ComicCache {
          * 所以**不需要复制、不占额外空间、导入是秒级**。
          * 代价：原文件被删/移动后条目失效，需要提示用户重新定位。
          */
-        val refPath: String = ""
+        val refPath: String = "",
+        /**
+         * **所属书的书名**（只对在线章节缓存有意义；空 = 不知道 / 老条目）。
+         *
+         * 为什么要有它（2026-11-17 真机复现）：在线章的标题是
+         * `SourceEngine.titleOf(书名, 章名)` = 「书名 · 章名」，而「清除本书译文」
+         * 只有书级 key（`源id|书名`），只能拿标题去猜哪些章属于这本书。
+         *
+         * 猜法是「标题等于书名，或以「书名 · 」开头」—— 遇到
+         * 《本地测试漫画》与《本地测试漫画 · 番外》这种**书名互为前缀**的组合就误判：
+         * 清 A 会把 B 的译文（含手动改过的）一起删掉。真机实测确认。
+         *
+         * 现在缓存章节时把书名一起记下来，反解时优先**精确比对书名**；
+         * 老条目没有这个字段，才回退到标题前缀猜法。
+         */
+        val bookTitle: String = ""
     )
 
     fun dir(ctx: Context): File = File(ctx.filesDir, "comics").apply { if (!exists()) mkdirs() }
@@ -71,7 +86,8 @@ object ComicCache {
                         o.getString("id"), o.getString("title"), o.getString("kind"),
                         o.optInt("pageCount"), o.optLong("bytes"), o.optBoolean("isDir"),
                         o.optLong("addedAt"), o.optString("originUri"),
-                        o.optString("author"), o.optString("series"), o.optString("dhash")
+                        o.optString("author"), o.optString("series"), o.optString("dhash"),
+                        bookTitle = o.optString("bookTitle")
                     )
                 )
             }
@@ -139,6 +155,7 @@ object ComicCache {
                 if (e.author.isNotEmpty()) put("author", e.author)
                 if (e.series.isNotEmpty()) put("series", e.series)
                 if (e.dhash.isNotEmpty()) put("dhash", e.dhash)
+                if (e.bookTitle.isNotEmpty()) put("bookTitle", e.bookTitle)
             })
         }
         AtomicWrite.write(indexFile(ctx), arr.toString())
@@ -324,11 +341,31 @@ object ComicCache {
 
     /**
      * 缓存条目的**书架键**（= `toComic(ctx, e).key`，但不经 Uri —— 平台安全）。
-     * 真机上 Comic.key = file://…/<id><ext> 的 lastPathSegment = "<id><ext>"，
-     * 本函数给出同一结果且在 JVM 测试里不踩 Windows 反斜杠的坑。
-     * 收藏位（ShelfGhosts）必须用这个键，键断了进度/元数据就丢了。
+     *
+     * ★ 2026-11-17（真机推翻旧结论）：这里原来无条件写 `e.id + extOf(e.kind)`，
+     *   注释声称"= toComic().key"，实际只对**文件型**条目成立 ——
+     *   `localFile()` 对目录型条目返回的是 `File(dir, id)`（**没有扩展名**），
+     *   于是 `toComic().key` = `<id>`，本函数却给 `<id>.bin`。
+     *
+     *   后果不是"键不好看"：译文一律按 `Comic.key` 落盘，而
+     *   [com.dsh.comic.translate.TranslateStore.chapterKeysOfBook] 用它反解「这本书的章」，
+     *   两个口径一错，「清除本书译文」在**在线多章书**（章缓存全是目录型）上
+     *   删的是一堆不存在的 `<md5>.bin` 目录 → 提示清了多少页、实际一点没清。
+     *   旧单测没抓住是因为它拿 `kind="ZIP", isDir=false` 造数据 —— 与生产形状不符。
+     *
+     *   现在三种形态都与 `toComic().key` 对齐（由
+     *   `ComicCacheRobolectricTest.keyOfEntryEqualsComicKeyForEveryShape` 钉住）：
+     *   - 目录型（在线章缓存 / 本地目录导入）→ `<id>`
+     *   - 引用模式（`refPath`）→ 原目录名
+     *   - 文件型（ZIP/PDF）→ `<id><ext>`
+     *
+     * 收藏位（ShelfGhosts）与译文都靠这个键，键断了进度/元数据就丢了。
      */
-    fun keyOfEntry(e: Entry): String = e.id + extOf(e.kind)
+    fun keyOfEntry(e: Entry): String = when {
+        e.refPath.isNotEmpty() -> File(e.refPath).name
+        e.isDir -> e.id
+        else -> e.id + extOf(e.kind)
+    }
 
     /**
      * 「书架体检」：本地文件已丢失的离线副本条目（被系统空间清理/手动误删）。
@@ -674,7 +711,9 @@ object ComicCache {
     @Synchronized
     fun registerDir(
         ctx: Context, id: String, title: String, pageCount: Int, bytes: Long, origin: String,
-        refPath: String = ""
+        refPath: String = "",
+        /** 所属书名（在线章节缓存必传，见 [Entry.bookTitle]） */
+        bookTitle: String = "",
     ): Entry? {
         // 引用模式：不复制，直接指向用户原目录。bytes 记 0 —— 它不占应用私有空间，
         // 缓存页统计/上限判定/LRU 清理都按 0 处理才是对的。
@@ -683,7 +722,7 @@ object ComicCache {
             val list0 = list(ctx).toMutableList()
             list0.removeAll { it.id == id }
             val e0 = Entry(id, title, Comic.Kind.FOLDER.name, pageCount, 0L, true,
-                System.currentTimeMillis(), origin, refPath = refPath)
+                System.currentTimeMillis(), origin, refPath = refPath, bookTitle = bookTitle)
             list0.add(e0)
             saveIndex(ctx, list0)
             return e0
@@ -701,7 +740,7 @@ object ComicCache {
         val real = if (bytes > 0L) bytes else sizeOf(d)
         val e = Entry(
             id, title, Comic.Kind.FOLDER.name, if (pageCount > 0) pageCount else n,
-            real, true, System.currentTimeMillis(), origin
+            real, true, System.currentTimeMillis(), origin, bookTitle = bookTitle
         )
         list.add(e)
         saveIndex(ctx, list)

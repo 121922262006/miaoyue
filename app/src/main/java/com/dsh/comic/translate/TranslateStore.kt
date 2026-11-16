@@ -59,16 +59,24 @@ object TranslateStore {
      * ## 为什么需要它
      * 译文一律按**章级** key 存（`TranslateRunner.storeKey` 就是章的 key），
      * 而 UI 上有几处只有书级 key（`源id|书名`）。两者之间**没有文本关系**：
-     * 在线章的 key 是缓存文件名（`<id><ext>`，见 [ComicCache.keyOfEntry]），
-     * 不是"书 key + 后缀"，所以前缀匹配行不通，只能反查缓存索引。
+     * 在线章的 key 是缓存条目的名字（目录型是 `<md5>`、文件型是 `<md5><ext>`，
+     * 见 [ComicCache.keyOfEntry]），不是"书 key + 后缀"，所以前缀匹配行不通，
+     * 只能反查缓存索引。
+     *
+     * ⚠ 反解必须与**阅读器写入时**的 key 逐字相同（`ReaderActivity.chapterKeyOf`
+     * → `ChapterWindow.Seg.key` → `Comic.key`）。真机踩过：`keyOfEntry` 早先给目录型
+     * 条目多加了 `.bin`，本函数于是返回一堆不存在的键，清除时"提示成功、实际没清"。
      *
      * 之前「清除本书译文」直接拿书级 key 去 `clear`，在线多章书上删的是一个
      * 根本不存在的目录 → 提示「已清除 0 页」，脏数据与断点一点没清。
      *
      * ## 怎么认「同一本书」
-     * 两个条件同时成立：
-     * 1. `originUri` = `online:<源id>:<章url>`（`SourceEngine.originOf`）—— 同一个源；
-     * 2. `title` 等于书名、或以「书名 · 」开头（`SourceEngine.titleOf`）—— 排除同源的其它书。
+     * 先看缓存条目里记的 `bookTitle`（[ComicCache.Entry.bookTitle]，抓章时落盘）：
+     * 有就**精确比对**，这是唯一可靠的判据。
+     * 老条目没有这个字段，才回退到「`originUri` 是同一个源 + 标题等于书名或以
+     * 「书名 · 」开头」——回退会误伤《X》与《X · 番外》这种书名互为前缀的组合
+     * （2026-11-17 真机复现：清《本地测试漫画》把《本地测试漫画 · 番外》的译文也删了），
+     * 所以新缓存一律带书名。
      *
      * 只有**下载/打开过**的章才会有缓存条目，而没有条目的章本来也不可能存过译文，
      * 所以对「清除本书译文」来说这个集合是够用的。
@@ -85,8 +93,18 @@ object TranslateStore {
         runCatching {
             ComicCache.list(ctx).forEach { e ->
                 if (!e.originUri.startsWith(prefix)) return@forEach
-                val t = e.title
-                if (t != bookTitle && !t.startsWith("$bookTitle · ")) return@forEach
+                // ① 新条目：缓存时记了书名，**精确比对**即可。
+                //    不要退化成标题前缀猜法 —— 《X》与《X · 番外》互为前缀，
+                //    猜法会把番外的译文一起清掉（2026-11-17 真机复现）。
+                if (e.bookTitle.isNotEmpty()) {
+                    if (e.bookTitle != bookTitle) return@forEach
+                } else {
+                    // ② 老条目（升级前缓存，没有 bookTitle）：只能靠标题猜，
+                    //    判据是「等于书名」或「书名 · 章名」（SourceEngine.titleOf 的格式）。
+                    //    已知会误伤书名互为前缀的书，属于可接受的降级。
+                    val t = e.title
+                    if (t != bookTitle && !t.startsWith("$bookTitle · ")) return@forEach
+                }
                 out += ComicCache.keyOfEntry(e)
             }
         }

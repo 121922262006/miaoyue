@@ -3056,7 +3056,12 @@ class ReaderActivity : AppCompatActivity() {
                         androidx.appcompat.app.AlertDialog.Builder(this@ReaderActivity)
                             .setTitle("清除本书译文")
                             .setMessage(
-                                "会删除《${session?.comic?.title ?: ""}》全书已存的译文与渲染图，" +
+                                // ★ 2026-11-17 真机：原来用 `session?.comic?.title`，
+                                //   窗口模式下 session 指向**当前章**的缓存条目，标题是
+                                //   「书名 · 第6话 终章」—— 用户在"清除本书译文"的确认框里
+                                //   看到的是一个章名，会怀疑自己清错了范围。
+                                //   书级 key 旁边的 `chBookName` 才是书名，取它。
+                                "会删除《${chBookName.ifEmpty { session?.comic?.title ?: "" }}》全书已存的译文与渲染图，" +
                                     "并重置整本翻译的断点。\n\n原始漫画文件不受影响。"
                             )
                             .setPositiveButton("清除") { _, _ ->

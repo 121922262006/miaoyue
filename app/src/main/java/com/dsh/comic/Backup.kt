@@ -77,6 +77,9 @@ object Backup {
                     put("pageCount", e.pageCount); put("bytes", e.bytes)
                     put("isDir", e.isDir); put("addedAt", e.addedAt); put("originUri", e.originUri)
                     put("refPath", e.refPath)
+                    // 书级标题要一起备份：丢了之后「清除本书译文」对恢复回来的
+                    // 在线章只能靠标题前缀猜，书名互为前缀的两本书会互相误删。
+                    if (e.bookTitle.isNotEmpty()) put("bookTitle", e.bookTitle)
                 }
             )
         }
@@ -217,6 +220,7 @@ object Backup {
                     addedAt = o.optLong("addedAt"),
                     originUri = o.optString("originUri"),
                     refPath = refPath,
+                    bookTitle = o.optString("bookTitle"),
                 )
                 nIndex++
             }
