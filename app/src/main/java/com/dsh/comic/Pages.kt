@@ -283,10 +283,21 @@ object Pages {
                 .setTitle("翻译风格")
                 .setView(wrap)
                 .setPositiveButton("保存") { _, _ ->
-                    val cleaned = com.dsh.comic.llm.LlmPrompt.sanitizeStyleSuffix(et.text.toString())
+                    // ★ 审核修正（2026-11-17）：原来只要清洗结果是空就提示「已恢复默认风格」，
+                    //   于是用户输了一句含换行/「要求：」的话，被整句拒掉后界面还夸他恢复默认 ——
+                    //   输入被静默吞掉是最难自查的一类反馈。这里按「空输入 / 被拒 / 正常」分别提示。
+                    val raw = et.text.toString().trim()
+                    val cleaned = com.dsh.comic.llm.LlmPrompt.sanitizeStyleSuffix(raw)
                     Prefs.setLlmStyleSuffix(a, cleaned)
                     buildSettings(a, box)
-                    a.flash(if (cleaned.isEmpty()) "已恢复默认风格" else "风格已保存：$cleaned")
+                    a.flash(
+                        when {
+                            raw.isEmpty() -> "已恢复默认风格"
+                            cleaned.isEmpty() ->
+                                "这段内容不被接受（不能含换行或「要求：」等结构标记），已保持默认风格"
+                            else -> "风格已保存：$cleaned"
+                        }
+                    )
                 }
                 .setNegativeButton(android.R.string.cancel, null)
                 .show()
