@@ -1542,6 +1542,9 @@ class ReaderActivity : AppCompatActivity() {
         pairs: List<Pair<String, String>>,
         texts: List<String>,
         bookKey: String?,
+        storeKey: String? = null,
+        pageIndex: Int = -1,
+        bubbles: List<com.dsh.comic.translate.Bubble> = emptyList(),
     ) {
         // 术语统计要读内置 asset + 书级文件（IO），不能在主线程做
         lifecycleScope.launch {
@@ -1553,15 +1556,88 @@ class ReaderActivity : AppCompatActivity() {
                         TermExtractor.unmatched(texts, glossary.map { it.ja }.toSet())
                 }.getOrDefault(emptyList<com.dsh.comic.translate.GlossaryEntry>() to emptyList())
             }
-            buildTranslationDialog(pairs, hits, suspects, bookKey)
+            buildTranslationDialog(pairs, hits, suspects, bookKey, storeKey, pageIndex, bubbles)
         }
     }
+
+    /**
+     * P2-4：改完一句译文后重渲并当场生效。
+     *
+     * 写回走 `TranslateStore.updateTranslation`（章级 key + 章内页号），它会把渲染图
+     * 文件删掉；这里重新按 bubbles+新 zh 画一张，通过 `setOverride` 覆盖当前页 ——
+     * 用户不用退出对话框、也不用重翻一遍就能看到新字。
+     */
+    private fun applyManualTranslation(
+        storeKey: String,
+        pageIndex: Int,
+        pairs: MutableList<Pair<String, String>>,
+        position: Int,
+        newZh: String,
+        bubbles: List<com.dsh.comic.translate.Bubble>,
+        onDone: (String) -> Unit,
+    ) {
+        val (ja, _) = pairs[position]
+        lifecycleScope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                runCatching {
+                    TranslateStore.updateTranslation(
+                        this@ReaderActivity, storeKey, pageIndex, ja, newZh
+                    )
+                }.getOrDefault(false)
+            }
+            if (!ok) {
+                Feedback.err(this@ReaderActivity, "保存失败（这一页可能还没翻译）", 24)
+                return@launch
+            }
+            pairs[position] = ja to newZh.trim()
+            onDone(newZh.trim())
+
+            // 重渲：取当前页原图 → 按新译文画。取图可能失败，失败不影响文本已落盘。
+            val rendered = withContext(Dispatchers.IO) {
+                runCatching {
+                    // 与"翻译本页"同口径：getForOcr 返回**新建**位图（自己拥有、要回收），
+                    // get() 返回缓存位图（绝不能回收）。用布尔标记而不是比较对象引用 ——
+                    // 后者要再调一次 get()，既浪费又可能拿到不同对象。
+                    var ownsBmp = false
+                    val bmp = (chapterLoaders[currentChapter]?.getForOcr(current)
+                        ?: loader?.getForOcr(current))?.also { ownsBmp = true }
+                        ?: loader?.get(current) ?: return@runCatching null
+                    val updated = TranslateStore.load(this@ReaderActivity, storeKey)[pageIndex]
+                        ?: return@runCatching null
+                    try {
+                        BubbleRenderer.renderPage(bmp, updated.bubbles, updated.zh)
+                    } finally {
+                        if (ownsBmp) bmp.recycle()
+                    }
+                }.getOrNull()
+            }
+            if (rendered != null) adapter.setOverride(current, rendered)
+            Feedback.ok(this@ReaderActivity, "已保存并重绘本页", 20)
+        }
+    }
+
+    /**
+     * 4 参数重载：只读模式（不可编辑）。
+     *
+     * 保留它是因为 `ReaderDialogsSmokeTest` 用 `getDeclaredMethods` + 参数个数精确匹配反射调用，
+     * 而 Kotlin 的默认参数**不会**生成 Java 重载 —— 直接用 7 参数版本会让那个 smoke test
+     * 报「找不到方法 buildTranslationDialog/4」。显式重载同时满足反射和测试隔离（只读路径）。
+     */
+    private fun buildTranslationDialog(
+        pairs: List<Pair<String, String>>,
+        hits: List<com.dsh.comic.translate.GlossaryEntry>,
+        suspects: List<String>,
+        bookKey: String?,
+    ) = buildTranslationDialog(pairs, hits, suspects, bookKey, null, -1, emptyList())
 
     private fun buildTranslationDialog(
         pairs: List<Pair<String, String>>,
         hits: List<com.dsh.comic.translate.GlossaryEntry>,
         suspects: List<String>,
         bookKey: String?,
+        storeKey: String?,
+        pageIndex: Int,
+        bubbles: List<com.dsh.comic.translate.Bubble>,
     ) {
         val scroll = android.widget.ScrollView(this)
         val box = LinearLayout(this).apply {
@@ -1615,25 +1691,65 @@ class ReaderActivity : AppCompatActivity() {
             })
         }
         val missed = pairs.count { it.second.isEmpty() }
-        for ((ja, zh) in pairs) {
+        // P2-4：用可变副本，编辑后当场更新这一行，不用关掉对话框重开。
+        val editable = pairs.toMutableList()
+        for ((pos, pair) in editable.withIndex()) {
+            val ja = pair.first
+            var zh = pair.second
             box.addView(TextView(this).apply {
                 text = ja
                 setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12f)
                 setTextColor(color(R.color.text_value))
             })
-            box.addView(TextView(this).apply {
+            val zhView = TextView(this)
+            zhView.apply {
                 text = zh.ifEmpty { "（没译出来）" }
                 setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 15f)
                 // 缺译用 warn（要用户注意到），正常译文用 text_title（正文色）
                 setTextColor(color(if (zh.isEmpty()) R.color.warn else R.color.text_title))
                 setPadding(0, 0, 0, UiKit.dp(this@ReaderActivity, 12))
+                // 有落盘 key 时才能编辑
+                if (storeKey != null && pageIndex >= 0) {
+                    setOnClickListener {
+                        val input = android.widget.EditText(this@ReaderActivity).apply {
+                            setText(zh)
+                            setSelection(text.length)
+                            setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 16f)
+                        }
+                        android.app.AlertDialog.Builder(this@ReaderActivity)
+                            .setTitle("改译文")
+                            .setMessage(ja)
+                            .setView(input)
+                            .setPositiveButton("保存", null) // 用按钮的 OnClick 拦下自动关闭
+                            .setNegativeButton("取消", null)
+                            .show().apply {
+                                getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                                    val value = input.text.toString()
+                                    if (value.isBlank()) {
+                                        input.error = "译文不能为空"
+                                        return@setOnClickListener
+                                    }
+                                    dismiss()
+                                    applyManualTranslation(
+                                        storeKey, pageIndex, editable, pos, value, bubbles
+                                    ) { saved ->
+                                        zh = saved
+                                        zhView.text = saved
+                                        zhView.setTextColor(color(R.color.text_title))
+                                    }
+                                }
+                            }
+                    }
+                }
+                // 长按复制是既有功能，保留
                 setOnLongClickListener {
                     val cm = getSystemService(android.content.Context.CLIPBOARD_SERVICE)
                         as android.content.ClipboardManager
                     cm.setPrimaryClip(android.content.ClipData.newPlainText("译文", zh))
                     Feedback.ok(this@ReaderActivity, "已复制译文", 24); true
                 }
-            })
+            }
+            box.addView(zhView)
         }
         scroll.addView(box)
         android.app.AlertDialog.Builder(this)
@@ -1725,7 +1841,14 @@ class ReaderActivity : AppCompatActivity() {
             syncHint()
         }
         iv.setOnLongClickListener {
-            showTranslation(bubbles.map { it.text to (zh[it.text] ?: "") }, bubbles.map { it.text }, bookKeyOf())
+            showTranslation(
+                bubbles.map { it.text to (zh[it.text] ?: "") },
+                bubbles.map { it.text },
+                bookKeyOf(),
+                storeKey = chapterKeyOf(),
+                pageIndex = current,
+                bubbles = bubbles,
+            )
             true
         }
         // 点底部提示文字关闭，回到阅读器继续翻页
@@ -2873,6 +2996,9 @@ class ReaderActivity : AppCompatActivity() {
                         translated.bubbles.map { it.text to (translated.zh[it.text] ?: "") },
                         translated.bubbles.map { it.text },
                         bookKey,
+                        storeKey = chapterKeyOf(),
+                        pageIndex = current,
+                        bubbles = translated.bubbles,
                     )
                 }
             }

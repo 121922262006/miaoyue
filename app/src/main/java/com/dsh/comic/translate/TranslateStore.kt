@@ -176,6 +176,57 @@ object TranslateStore {
         }
     }
 
+    /**
+     * 手动改一句译文（P2-4）：只替换 [original] 对应的译文，其余原样保留。
+     *
+     * ## 为什么渲染图必须置空
+     *
+     * 用户改完译文后看到的应该是新字。`savePage` 的合并语义在「没有新增气泡」时
+     * 会保留旧渲染图（那是给「重复跑同一页」用的），但手动改译文恰恰没有新气泡 ——
+     * 若沿用那条逻辑，旧图还盖着旧字，用户会以为改动没生效。
+     * 所以这里显式把 [PageTranslation.rendered] 置 null，上层据此重渲。
+     *
+     * 纯函数、不碰 Context，便于单测。
+     *
+     * @return 修改后的页；若 [original] 在这页不存在则返回 null（不改动、调用方提示）
+     */
+    internal fun applyManualEdit(
+        page: PageTranslation,
+        original: String,
+        newZh: String,
+    ): PageTranslation? {
+        if (original !in page.zh) return null
+        val trimmed = newZh.trim()
+        if (trimmed == page.zh[original]) return page.copy(rendered = null)
+        val updated = LinkedHashMap(page.zh).apply { put(original, trimmed) }
+        return page.copy(zh = updated, rendered = null, updatedAt = System.currentTimeMillis())
+    }
+
+    /**
+     * 把手动改写的译文落盘：更新 manifest + 删掉旧的渲染页文件。
+     *
+     * 渲染页必须真删文件，光把 manifest 里的 [PageTranslation.rendered] 置 null 不够 ——
+     * 阅读器另有按文件名直接读图的路径（`ReaderActivity` 的 `renderedFile`），
+     * 留着旧 jpg 就还会显示旧字。
+     *
+     * @return true = 这一页确实存在该原文并已落盘
+     */
+    fun updateTranslation(
+        ctx: Context,
+        bookKey: String,
+        index: Int,
+        original: String,
+        newZh: String,
+    ): Boolean {
+        val all = load(ctx, bookKey).toMutableMap()
+        val page = all[index] ?: return false
+        val edited = applyManualEdit(page, original, newZh) ?: return false
+        all[index] = edited
+        runCatching { renderedFile(ctx, bookKey, index).delete() }
+        writeManifest(ctx, bookKey, all)
+        return true
+    }
+
     private fun writeManifest(ctx: Context, bookKey: String, pages: Map<Int, PageTranslation>) {
         val root = JSONObject().apply { put("schemaVersion", SCHEMA_VERSION); put("bookKey", bookKey) }
         val pageObj = JSONObject()
