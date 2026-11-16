@@ -71,6 +71,11 @@ object StartupTasks {
         Job("offline-enhance-enqueue") {
             OfflineEnhanceWorker.enqueueForLibrary(ctx)
         },
+        // P2-8：翻译队列的充电窗口恢复。进程被杀后 start() 没有调用点，
+        // 这里每次启动幂等重排（KEEP），补上"下次进 App 从断点续"的链路。
+        Job("translate-night-enqueue") {
+            com.dsh.comic.tasks.TranslateNightWorker.enqueue(ctx)
+        },
         Job("online-update-reschedule") {
             if (Prefs.onlineUpdateEnabled(ctx) && OnlineBooks.list(ctx).isNotEmpty()) {
                 OnlineUpdateWorker.reschedule(ctx)

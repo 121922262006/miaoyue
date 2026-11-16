@@ -81,13 +81,14 @@ class StartupTasksTest {
     // ---------------- jobs ----------------
 
     @Test
-    fun `清单是这四件事且名字不重复`() {
+    fun `清单是这五件事且名字不重复`() {
         val names = StartupTasks.jobs(ctx).map { it.name }
         assertEquals(
             listOf(
                 "follow-reschedule",
                 "auto-backup-reschedule",
                 "offline-enhance-enqueue",
+                "translate-night-enqueue",
                 "online-update-reschedule",
             ),
             names,
@@ -101,7 +102,7 @@ class StartupTasksTest {
         // 如果哪天有人在 jobs() 里直接调 Follow.list(ctx) 再包一层，
         // 主线程就又背上了读盘 —— 而这个退化在功能上完全看不出来。
         val jobs = StartupTasks.jobs(ctx)
-        assertEquals(4, jobs.size)
+        assertEquals(5, jobs.size)
         // 组装完没有任何可观察副作用：文件系统里不会多出东西
         val before = ctx.filesDir.list()?.size ?: 0
         StartupTasks.jobs(ctx)

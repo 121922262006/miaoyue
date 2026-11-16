@@ -407,6 +407,16 @@ object Prefs {
     fun setOfflineEnhanceOn(c: Context, v: Boolean) { sp(c).edit().putBoolean(K_OFFLINE_ENHANCE, v).apply() }
 
     /**
+     * P2-8（2026-11-17）：批量翻译队列在**充电时自动续跑**。
+     *
+     * 默认**关**：翻译会调云端 OCR / LLM、耗电也耗流量，不能像备份那样默认打开。
+     * 开了之后 WorkManager 只在充电窗口触发队列执行器；用户手动点「开始」仍然立即跑，
+     * 不受这个开关影响（见 `TranslateNightWorker` 的类注释）。
+     */
+    fun translateNightOn(c: Context): Boolean = sp(c).getBoolean(K_TRANSLATE_NIGHT, false)
+    fun setTranslateNightOn(c: Context, v: Boolean) { sp(c).edit().putBoolean(K_TRANSLATE_NIGHT, v).apply() }
+
+    /**
      * 连续滚动时「长条两侧留白」（P0-7③，2026-10-16）：dp 值。
      * 0 = 不留（默认，保持既有行为）；8/16/24 = 左右各留这么多。
      * 依据：Mihon 同款项 —— 条漫撑满宽度时两侧贴边，长时间阅读/单手捏持都累，
@@ -1044,6 +1054,7 @@ object Prefs {
     private const val K_KEEP_SCREEN = "reader_keep_screen_on"
     private const val K_AUTO_BACKUP = "auto_backup_on"
     private const val K_OFFLINE_ENHANCE = "offline_enhance_on"
+    private const val K_TRANSLATE_NIGHT = "translate_night_on"
     private const val K_LAST_AUTO_BACKUP = "auto_backup_last_at"
     private const val K_LONGSTRIP_PAD = "reader_longstrip_pad"
     private const val K_DIRMODE = "reader_dir_mode"

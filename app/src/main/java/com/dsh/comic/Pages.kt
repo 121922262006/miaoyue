@@ -461,6 +461,9 @@ object Pages {
                                 }
                                 com.dsh.comic.tasks.TranslateQueue.enqueue(a, add)
                                 com.dsh.comic.tasks.TranslateQueueRunner.start(a)
+                                // 补一次排期：Worker 可能已在之前那次 success 掉了，
+                                // 新入队的书要在下次充电窗口被接上（KEEP 幂等，已在跑也无副作用）
+                                com.dsh.comic.tasks.TranslateNightWorker.enqueue(a)
                                 buildSettings(a, box)
                                 a.flash("已加入 ${add.size} 本，开始串行翻译")
                             }
@@ -484,6 +487,25 @@ object Pages {
                 }
                 .show()
         })
+
+        // P2-8（2026-11-17）：夜间自动翻译。只对**队列**生效，手动点「开始」不受影响。
+        // 默认关：翻译走云端 OCR/LLM，耗电耗流量，不能像备份那样新装即开。
+        val (nightRow, _) = UiKit.rowSwitchSub(
+            a, R.drawable.ic_translate, "夜间自动翻译（充电时）",
+            com.dsh.comic.tasks.TranslateNightWorker.statusText(a),
+            Prefs.translateNightOn(a),
+        ) { v ->
+            Prefs.setTranslateNightOn(a, v)
+            if (v) {
+                com.dsh.comic.tasks.TranslateNightWorker.enqueue(a)
+                a.flash("已开启：充电后自动续跑翻译队列")
+            } else {
+                com.dsh.comic.tasks.TranslateNightWorker.cancel(a)
+                a.flash("已关闭夜间自动翻译")
+            }
+            buildSettings(a, box)
+        }
+        box.addView(nightRow)
 
         // C1 离线预增强：充电时把书库里的书提前增强好落盘（默认关，会占磁盘）。
         //
