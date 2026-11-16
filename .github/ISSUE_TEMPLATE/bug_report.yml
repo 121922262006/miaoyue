@@ -32,8 +32,7 @@ body:
     id: version
     attributes:
       label: 版本
-      description: 设置 → 关于 页可见
-      placeholder: 0.13.108
+      description: 设置 → 关于 页可见（0.13.N 的 N 是提交数，能直接对回源码）
     validations:
       required: true
 

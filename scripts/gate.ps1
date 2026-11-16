@@ -5,12 +5,14 @@
 # 但它们只有在"有人记得跑"的时候才起作用。门禁把它变成提交的硬约束。
 #
 # 门禁做三件事：技术债标记格式 → 编译 → 全量单测。
+# `-Full` 档再加两件：构建 APK + lint（基线之外 0 error 才算过）。
 #
 # 用法：
 #   powershell -File scripts/gate.ps1            # 默认：编译 + 单测
-#   powershell -File scripts/gate.ps1 -Full      # 额外构建 APK（发布前用）
+#   powershell -File scripts/gate.ps1 -Full      # 额外构建 APK + lint（pre-push 就是这个档）
 #   powershell -File scripts/gate.ps1 -TimeoutSec 240   # 机器慢时放宽客户端等待上限
 #   $env:SKIP_GATE=1                             # 临时跳过（等同 git commit --no-verify）
+#   $env:SKIP_LINT=1                             # 只跳 -Full 里的 lint，单测与 APK 照跑
 param(
     [switch]$Full,
     # 2026-11-16：默认 180s 边距太窄（全量重编实测 144s），提交时常误判超时 → 放宽到 300s
@@ -22,6 +24,20 @@ if ($env:SKIP_GATE -eq '1') {
     Write-Host "[gate] SKIP_GATE=1，跳过检查" -ForegroundColor Yellow
     exit 0
 }
+
+# ★ 2026-11-17：lint 进 -Full（也就是 pre-push）。
+#
+#   为什么放在 -Full 而不是默认档：lint 实测 4m46s，且期间把可用内存压到 0.28 GB。
+#   挂进 pre-commit 的后果不是"更安全"，而是"每次提交多等 5 分钟，然后大家开始用
+#   --no-verify"——那比不挂更糟。pre-push 本来就是低频动作，放这里才拦得住人。
+#
+#   为什么必须同时抬超时：默认 300s 是按"单测 + 打 APK"定的，加上 lint 必然不够，
+#   不够就会走"客户端超时 → 按日志兜底"那条路，把真正的 lint 失败读成成功。
+#   没显式传 -TimeoutSec 时自动放宽到 900s；显式传了就以调用方为准。
+#
+#   急着推又不想等：`$env:SKIP_LINT=1`（只跳 lint，单测与 APK 照跑）。
+$wantLint = $Full -and ($env:SKIP_LINT -ne '1')
+if ($wantLint -and -not $PSBoundParameters.ContainsKey('TimeoutSec')) { $TimeoutSec = 900 }
 
 $root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 Set-Location $root
@@ -84,6 +100,10 @@ $gradle = if (Test-Path $wrapper) { $wrapper } else { 'C:\Java\gradle-8.7\bin\gr
 # ⚠ 必须显式声明 [string[]]：PowerShell 会把 `if` 输出的**单元素数组塌缩成字符串**，
 #   而 `@tasks` 展开字符串时会按**字符**拆开 → Gradle 收到 "t"（报 "Task 't' is ambiguous"）。
 [string[]]$tasks = if ($Full) { @('testDebugUnitTest', 'tlsIntegrationTest', 'assembleDebug') } else { @('testDebugUnitTest', 'tlsIntegrationTest') }
+# lint 只在 -Full 档加（见文件头的取舍说明）。基线之外的 error 会让 lint 任务失败 → 门禁红。
+# 基线在 `app/lint-baseline.xml`：它记录的是"2026-11-16 逐条核过的存量 42 条"，
+# 不是"以后这条规则不用管了"——新增的仍会被报出。
+if ($wantLint) { $tasks += 'lintDebug' }
 # ⚠ 四个坑（都实测过）：
 #   1. 输出必须重定向到**文件**，不能用 `| Tee-Object`：无 TTY 时管道会让 Gradle 卡住不动；
 #   2. 必须 `--console=plain`，否则它按富终端渲染，在 hook 环境里同样会挂；
@@ -168,6 +188,12 @@ if ($reasons.Count -gt 0) {
     $out | Select-String -Pattern 'FAILED|error:|e: |Execution failed' | Select-Object -First 25 |
         ForEach-Object { Write-Host "    $($_.Line.Trim())" -ForegroundColor DarkRed }
     Write-Host "  完整日志：$log" -ForegroundColor DarkGray
+    # lint 失败时 Gradle 只会说"任务失败"，真正的原因在报告里逐条列着。
+    $lintReport = Join-Path $root 'app\build\reports\lint-results-debug.txt'
+    if ($wantLint -and (Test-Path $lintReport)) {
+        Write-Host "  lint 报告：$lintReport" -ForegroundColor DarkGray
+        Write-Host "  （存量问题已在 app/lint-baseline.xml 白名单里；报出来的是本次新增，别往基线里加）" -ForegroundColor DarkGray
+    }
     Write-Host "  修好后重试；确实要绕过：git commit --no-verify（提交）或 git push --no-verify（推送）" -ForegroundColor Yellow
     exit 1
 }
@@ -175,5 +201,5 @@ if ($reasons.Count -gt 0) {
 if ($timedOut) {
     Write-Host "[gate] ! 本次靠「日志 BUILD SUCCESSFUL + 单测统计」兜底放行（客户端未退出）；若反复出现请查进程句柄" -ForegroundColor Yellow
 }
-Write-Host "[gate] OK 通过：$total 项单测全绿（用时 $([int]$sw.Elapsed.TotalSeconds)s）" -ForegroundColor Green
+Write-Host "[gate] OK 通过：$total 项单测全绿$(if ($wantLint) { ' + lint（基线之外 0 error）' } else { '' })（用时 $([int]$sw.Elapsed.TotalSeconds)s）" -ForegroundColor Green
 exit 0

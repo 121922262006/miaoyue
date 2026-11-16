@@ -17,6 +17,46 @@ if (keystorePropsFile.exists()) {
 }
 def hasReleaseKey = keystorePropsFile.exists() && keystoreProps.getProperty("storeFile") != null
 
+// ★ 并行线 D-2（2026-11-17）：版本号自动推导，**不再手改**。
+//
+//   为什么改：最近 40 次提交里 23 次（58%）在改这个文件的 versionCode/versionName，
+//   而改它必然触发全量重编（实测 144s）——这正是提交门禁频繁误判超时的来源。
+//   版本号是"从 git 事实推导出来的值"，不是"人记得去 +1 的值"。
+//
+//   规则：
+//   - `versionCode` = 提交总数。单调递增，永远不用管；重写历史（rebase）会让它回退，
+//     那时必须手工抬到比上一版大——这是唯一需要人介入的情况。
+//   - `versionName` = 最近的 `v*` tag；HEAD 不在 tag 上时追加 `+N`（N = 距该 tag 的提交数）。
+//     一个 tag 都没有时退回 `0.13.<提交数>`，保持现在 `0.13.108` 这种三段的形状，
+//     且照样能一眼对回具体提交。
+//   - 取不到 git（源码压缩包、没装 git 的机器）时退回 `FALLBACK_*`，**绝不让构建挂掉**：
+//     版本号不准是小事，编不出来才是大事。
+def FALLBACK_CODE = 132        // 2026-11-16 手改时代的最后一个 versionCode
+def FALLBACK_NAME = '0.13.108'
+def gitText = { List<String> args ->
+    try {
+        providers.exec {
+            commandLine(['git'] + args)
+            // `git describe` 在没有匹配 tag 时退出码非 0。不 ignore 的话这一句会把
+            // 整个配置阶段带崩——版本号推导不该有这种权力。
+            ignoreExitValue = true
+        }.standardOutput.asText.get().trim()
+    } catch (Throwable ignored) {
+        ''   // 不是仓库 / 没装 git / 命令失败 —— 一律当"取不到"，由调用方回退
+    }
+}
+def countOf = { String s -> s != null && s.isInteger() ? s.toInteger() : -1 }
+def commitCount = countOf(gitText(['rev-list', '--count', 'HEAD']))
+def autoCode = commitCount > 0 ? commitCount : FALLBACK_CODE
+def tag = gitText(['describe', '--tags', '--abbrev=0', '--match', 'v[0-9]*'])
+def autoName
+if (tag) {
+    def sinceTag = countOf(gitText(['rev-list', '--count', tag + '..HEAD']))
+    autoName = sinceTag > 0 ? "${tag.substring(1)}+${sinceTag}" : tag.substring(1)
+} else {
+    autoName = commitCount > 0 ? "0.13.${commitCount}" : FALLBACK_NAME
+}
+
 android {
     namespace 'com.dsh.comic'
     compileSdk 34
@@ -29,8 +69,9 @@ android {
         //   已经没有真正在用的对象还会继续牺牲清晰度。
         minSdk 24
         targetSdk 34
-        versionCode 132
-        versionName "0.13.108"
+        // 自动推导，见文件头「并行线 D-2」。改版本号请打 tag，别再手改这两行。
+        versionCode autoCode
+        versionName autoName
         vectorDrawables { useSupportLibrary true }
         // ★ AI 上色带的 native 推理库（ORT）每个 ABI 都要 ~10 MB，
         //   四个 ABI 一起打会让 APK 涨到几百 MB。**只留 64 位**：
@@ -153,6 +194,32 @@ android {
         // 打开 BuildConfig：设置页的「版本」直接读 BuildConfig.VERSION_NAME，
         // 免得每次发版都忘了同步那个硬编码字符串。
         buildConfig true
+    }
+
+    // ★ 并行线 D 阶段一（2026-11-17）：lint 基线入链。
+    //
+    //   背景：lint 从来没进过门禁，所以 44 个 error 一直没人看见。2026-11-16 逐条核过
+    //   （`docs/体检-20261116-全面体检.md` P1-4）：**0 处会崩**，只有 1 处真缺陷
+    //   （动画 WebP 的 API 门槛，已修 `200eb14`）和 1 处冗余声明（已删 BROWSABLE）。
+    //   余下 43 条（本次实测 lint 报 43 error / 269 warning）按规则写进基线白名单，
+    //   从此"新增的真问题"才会被立刻看见。
+    //
+    //   一条要说明的：`AppLinkUrlError` 仍会报 —— `OpenFileActivity` 的 VIEW 过滤器
+    //   只有 mimeType、没有 scheme。2026-11-16 已按体检建议删掉无用的 BROWSABLE，
+    //   但 lint 只要看到 VIEW 过滤器就要求有 URL。这个场景靠 DEFAULT + mimeType
+    //   接「用其他应用打开」，本来就不需要 scheme，属误报，所以留在基线里。
+    //
+    //   基线是**快照**，不是免死金牌：它按"规则 + 文件 + 行号"记录，所以
+    //   ① 同一个文件里新增的同类问题仍会被报出（行号变了不会，但那是少数）；
+    //   ② 想收紧某条规则，把它从 baseline 里删掉再跑一次即可。
+    //   刻意**不用** `disable 'NewApi'` 这种整条忽略——那会把以后新增的真 NewApi 一起埋掉，
+    //   而 NewApi 恰恰是上面那个真缺陷所在的规则。
+    lint {
+        baseline = file("lint-baseline.xml")
+        // 基线之外还有 error → 构建失败。这是这条链唯一的牙齿。
+        abortOnError true
+        // 只查本模块源码，不查依赖库：依赖里的 NewApi 由库自己保证，我们改不动。
+        checkDependencies false
     }
 }
 

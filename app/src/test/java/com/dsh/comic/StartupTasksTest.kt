@@ -7,6 +7,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -112,18 +114,25 @@ class StartupTasksTest {
     // ---------------- schedule ----------------
 
     @Test
-    fun `schedule 立刻返回，任务在之后才跑`() = runBlocking {
-        val ran = AtomicInteger(0)
-        val scope = CoroutineScope(Dispatchers.Default)
+    fun `schedule 不在调用线程上执行任务`() = runBlocking {
+        // ★ 2026-11-17：这条断言原来写的是「schedule 返回时任务一定还没跑」（计数 == 0）。
+        //   那是在赌 Dispatchers.Default 的派发延迟——机器一忙，工作线程可能在
+        //   测试线程执行下一行之前就把任务跑完了，于是这条在纯负载下随机翻红
+        //   （实测门禁跑 lint 时挂过一次，单跑这条又是绿的）。
+        //   真正要守的意图是「不在调用线程上同步执行」，所以改成记录执行线程身份。
+        val ranOn = java.util.concurrent.atomic.AtomicReference<Thread?>(null)
         val job = StartupTasks.schedule(
-            listOf(StartupTasks.Job("probe") { ran.incrementAndGet() }),
-            scope,
+            listOf(StartupTasks.Job("probe") { ranOn.set(Thread.currentThread()) }),
+            CoroutineScope(Dispatchers.Default),
             delayMs = 0,
         )
-        // launch 只是派发，调用方不该被阻塞到任务跑完
-        assertEquals("schedule 不能在调用线程上同步执行任务", 0, ran.get())
         job.join()
-        assertEquals(1, ran.get())
+        val worker = ranOn.get()
+        assertNotNull("任务必须真的跑过", worker)
+        assertNotEquals(
+            "schedule 不能在调用线程上同步执行任务",
+            Thread.currentThread(), worker,
+        )
     }
 
     @Test
