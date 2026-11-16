@@ -1,0 +1,83 @@
+name: 报 Bug
+description: 崩溃、打不开、显示不对
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        崩溃日志在 App 内「设置 → 关于 → 崩溃日志」，可以直接复制粘贴过来。
+        里面只有设备型号、Android 版本和堆栈，没有个人信息。
+
+  - type: textarea
+    id: what
+    attributes:
+      label: 发生了什么
+      description: 预期是什么，实际是什么
+      placeholder: 预期：打开第 3 页能看到翻译气泡。实际：气泡位置全部堆在左上角。
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      placeholder: |
+        1. 打开某本书
+        2. 切到第 3 页
+        3. 长按 → 翻译本页
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: 版本
+      description: 设置 → 关于 页可见
+      placeholder: 0.13.108
+    validations:
+      required: true
+
+  - type: input
+    id: device
+    attributes:
+      label: 设备与系统版本
+      placeholder: 华为 JLN-AL00 / Android 12
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: 涉及模块
+      multiple: true
+      options:
+        - 阅读器
+        - 书架 / 导入
+        - 翻译 / OCR
+        - 上色 / 预增强
+        - 在线书源
+        - RSS 订阅
+        - 同步 / 备份
+        - 其它
+
+  - type: input
+    id: filefmt
+    attributes:
+      label: 涉及的文件格式
+      description: 「打不开」类问题必填。容器格式和图片格式决定走哪条解码路径，只说「打不开」没法定位。
+      placeholder: zip 容器 + webp 图片（含动画）
+
+  - type: textarea
+    id: log
+    attributes:
+      label: 崩溃日志 / 相关 logcat
+      description: 没有崩溃可以不填。有 `BookQc`、`OfflineEnhance` 相关日志的也贴一下。
+      render: shell
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: 提交前确认
+      options:
+        - label: 我搜索过现有 issue，没有重复
+          required: true

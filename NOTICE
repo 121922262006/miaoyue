@@ -1,0 +1,58 @@
+喵阅 (comic_reader)
+Copyright 2026 the comic_reader authors
+
+This product is licensed under the Apache License, Version 2.0.
+See the LICENSE file for the full terms.
+
+------------------------------------------------------------------------------
+第三方组件（随 APK 分发，按许可证要求列出）
+
+Anime4K — MIT License
+  https://github.com/bloc97/Anime4K
+  Copyright (c) 2019-2021 bloc97
+  收录于 app/src/main/assets/anime4k/（GLSL 着色器与 LICENSE.txt 原样保留）
+
+llama.cpp — MIT License
+  https://github.com/ggml-org/llama.cpp
+  构建期 git clone 引入，不入版本库；见 scripts/fetch_llama.sh
+  以 libllama_jni.so 形式随包分发
+
+ONNX Runtime (onnxruntime-android) — MIT License
+  https://github.com/microsoft/onnxruntime
+  Copyright (c) Microsoft Corporation
+
+manga-colorization-v2 ONNX 模型 — MIT License
+  https://github.com/Nyora-Manga/manga-colorization-v2-onnx
+  上游 qweasdd/manga-colorization-v2
+  源码树中不含该模型（.gitignore 排除），构建前用
+  scripts/fetch_colorize_model.sh 下载，随 APK 分发
+
+jsoup — MIT License
+  https://jsoup.org/
+  Copyright (c) Jonathan Hedley
+
+junrar — UnRAR License
+  https://github.com/junrar/junrar
+  ⚠ 该许可证允许自由使用于任何处理 RAR 归档的软件，但明确禁止
+    用于开发 RAR 兼容的压缩/归档工具。本项目仅用它解包阅读。
+
+Mozilla Rhino — Mozilla Public License 2.0
+  https://github.com/mozilla/rhino
+
+OkHttp — Apache License 2.0
+  https://square.github.io/okhttp/
+  Copyright (c) Square, Inc.
+
+AndroidX / Material Components / Kotlin / kotlinx.coroutines
+  — Apache License 2.0
+  Copyright (c) The Android Open Source Project / JetBrains s.r.o.
+
+Google ML Kit (text-recognition-japanese) — Google APIs Terms of Service
+  https://developers.google.com/ml-kit/terms
+  非开源组件，以预编译 AAR 形式随包分发，未做任何修改
+
+------------------------------------------------------------------------------
+运行时下载、不随包分发的模型
+
+Qwen2.5 GGUF — Apache License 2.0（用户首次使用时从镜像下载，见
+  app/src/main/java/com/dsh/comic/llm/LlmModelManager.kt）

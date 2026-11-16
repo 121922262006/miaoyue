@@ -1,0 +1,211 @@
+# 喵阅
+
+本地优先的 Android 漫画阅读器。内容到手之后，把它变成读得舒服的样子——生肉变熟肉、散图变有序的库、黑白变彩色（最后这条目前只在 PC 上成立）。
+
+**它不做什么**：不提供书源插件市场，不跟 [Mihon](https://github.com/mihonapp/mihon) 抢内容获取。Mihon 有 1,600+ 扩展和十年积累，那场仗打不赢也不该打。喵阅管的是「内容已经有了，然后呢」。
+
+---
+
+## 功能
+
+### 阅读
+
+- **容器**：ZIP / CBZ / RAR / CBR / PDF / 普通文件夹
+- **图片**：jpg / jpeg / png / webp（含动画）/ bmp / gif / avif / heic / jfif
+- **三种阅读方式**：左右翻页、连续滚动、纵向条漫
+- **适配**：适应宽度 / 完整页面 / 裁剪白边
+- **其它**：双指缩放、页内书签、音量键翻页、亮度与状态栏独立控制
+- **离线预增强**：充电时后台跑超分 / 锐化，阅读时直接读增强版，不再实时算
+
+### 书架
+
+- 网格 / 瀑布流、合集分组、置顶、6 种排序
+- **私密库**：PIN 解锁（PBKDF2-HMAC-SHA1，120,000 轮）。未解锁时不进书架、不进搜索、不进统计；进程切后台自动重新上锁
+- 缓存管理、查重、阅读统计
+
+### 翻译（主攻方向）
+
+- **OCR**：ML Kit 日文识别（端侧）
+- **四级兜底**：本地 llama.cpp（Qwen2.5 GGUF）→ 云端 OpenAI 兼容接口 → 彩云小译 → Google
+- 术语表、跨页上下文、竖排排版（`CjkWrap`）
+- 每页译文写进 `manifest.json`（逐气泡 `{l,t,r,b,ja,zh}` + `schemaVersion` + 原子写），可导出到 PC 精修后回传
+
+### 上色
+
+- **端侧 ONNX**：实验状态，**默认关闭**，详见「已知限制」
+- **PC 服务端**：局域网内 PC 跑扩散模型，质量最好（需自备，见 `tools/`）
+- **出书自检（BookQc）**：纸白 / 暗部 / 页边三项任一项超标 → 该页不落盘，阅读时退回原图
+
+### 其它
+
+- 在线书源：自备规则（Lucene 式 DSL + Rhino 脚本），不预置任何源
+- RSS 订阅
+- WebDAV 跨设备进度同步
+- 整库备份 / 恢复（JSON）
+
+---
+
+## 构建
+
+### 1. 环境
+
+| 项 | 版本 | 备注 |
+|---|---|---|
+| JDK | 17 | 项目用 `temurin-17` 验证过 |
+| Android SDK | compileSdk 34 / targetSdk 34 / minSdk 24 | |
+| NDK | 26.3.11579264 | llama.cpp 的 JNI 需要 |
+| CMake | 3.22.1 | 同上 |
+
+### 2. 先拉 llama.cpp（**跳过这步构建必失败**）
+
+`app/src/main/cpp/llama.cpp/` 是 vendored 源码，约 100 MB，**不进版本库**：
+
+```bash
+./scripts/fetch_llama.sh
+```
+
+脚本优先走 `gitclone.com` 镜像，失败再试 `ghfast.top`。版本策略是**钉在克隆时的 master 快照**，不追上游——JNI 贴的是 C API，上游改头文件会直接编译失败。
+
+### 3. 拉上色模型（可选，不影响编译）
+
+`app/src/main/assets/models/*.onnx` 同样**不进版本库**（61.6 MB）：
+
+```bash
+./scripts/fetch_colorize_model.sh
+```
+
+不跑也能编译、能正常阅读，只是「AI 上色」不可用——设置页会显示「模型不可用」，
+`ColorizeBackend.available()` 返回 false。脚本带 sha256 校验，先走 `ghfast.top` 镜像再试直连。
+
+### 4. 构建
+
+```bash
+export JAVA_HOME=/path/to/jdk17
+export ANDROID_HOME=/path/to/android-sdk
+
+./gradlew assembleDebug
+```
+
+**国内网络注意**：`gradle-wrapper.properties` 里的发行包地址已换成腾讯云镜像
+（`mirrors.cloud.tencent.com`）。官方源在国内经常连不上，海外环境可以改回
+`https://services.gradle.org/distributions/gradle-8.7-bin.zip`。
+
+**首次构建较慢**：要编 llama.cpp 的 native 库（只编 `libllama` core，examples/tools/server 全关）。
+
+### 5. 提交前跑门禁
+
+```bash
+pwsh -File scripts/gate.ps1          # 编译 + 全量单测（1600+ 项）
+pwsh -File scripts/gate.ps1 -Full    # 额外构建 APK，发布前用
+```
+
+`.githooks/pre-commit` 和 `pre-push` 会自动调用它。紧急绕过：`git commit --no-verify` 或 `SKIP_GATE=1`。
+
+---
+
+## 模型
+
+| 模型 | 体积 | 来源 |
+|---|---|---|
+| 上色（ONNX） | 61.6 MB | **不入库**，`./scripts/fetch_colorize_model.sh` 下载；构建后随 APK 分发 |
+| 翻译（llama.cpp GGUF） | 1–2 GB | App 内按需下载，默认走 `hf-mirror.com`（Qwen2.5-1.5B / 3B，q4_k_m） |
+| OCR | 由 ML Kit 提供 | 随依赖分发 |
+
+不上色、不本地翻译的话，只装 APK 即可，不需要额外下载。
+
+---
+
+## 权限
+
+| 权限 | 用途 |
+|---|---|
+| `INTERNET` / `ACCESS_NETWORK_STATE` | RSS、在线书源、云端翻译、WebDAV |
+| `POST_NOTIFICATIONS` | 追更新章通知 |
+| `FOREGROUND_SERVICE` + `DATA_SYNC` | 整章翻译保活 |
+| `READ_EXTERNAL_STORAGE`（≤ API 32） | 读本地漫画 |
+| **`MANAGE_EXTERNAL_STORAGE`** | 见下 |
+
+### 关于「所有文件访问」
+
+这个权限用于两件事：
+
+1. 读其他应用写在 `/sdcard/Android/data/<pkg>/` 里的漫画（Android 11+ 只有这个权限能读）
+2. 让「分享 / 打开」过来的 `file://` 文件也能收进来
+
+**为什么不能降级成 SAF**：SAF 的 DocumentProvider 在 Android 11+ 明确拒绝授权
+`Android/data/<pkg>` 子树，而「从皮皮猫导入」读的正是 `/sdcard/Android/data/com.gentle.ppcat`。
+降级 SAF 等于砍掉这条功能，不是换个写法。
+
+**代价要认**：这个权限在 Google Play 需要单独申请豁免且大概率被拒。
+所以**本项目不上架 Google Play**，只通过 GitHub Release 分发。介意的话，可以在系统设置里
+不给这个权限——除了上面两条导入路径，其它功能不受影响。
+
+---
+
+## 隐私
+
+- **默认全本地**：书库、进度、译文、上色结果都在应用私有目录，不经过任何服务器
+- **凭据加密**：WebDAV 地址 / 用户名 / 密码、彩云 Token 全部用 Android Keystore
+  里不可导出的 AES 密钥加密（`SecretStore`）。密钥设备绑定，**换机后解不开，需重填** ——
+  这是刻意的：凭据不该跟着备份跑
+- **系统备份**：`allowBackup=true`，但 `backup_rules.xml` / `data_extraction_rules.xml`
+  排除了离线增强结果、漫画缓存、模型、译文、RSS 缓存，以及外部存储
+- **没有统计、没有埋点、没有账号**
+
+---
+
+## 已知限制
+
+**手机端 AI 上色不可用。** 实测问题是结构性的：单一基准色相统一涂抹 → 「发色对了，肤色陪葬」。
+真正能看的方案（ColorizeDiffusion，6.8 GB）在 16 GB 内存的 PC 上都勉强，手机无解。
+代码保留但默认关闭，标注为实验；要用就接 PC 服务端。
+
+**翻译是半自动，不是全自动。** 到不了人工收尾的水平——BallonsTranslator 的竖排 issue 至今还开着。
+目标形态是：手机出初稿 → 导出 manifest → PC 精修 → 回传重渲染。
+
+**PDF 支持有限。** 逐页渲染，不做文本层提取。
+
+**私密库不是保险柜。** 它防的是「借手机时书架直接露出来」，不加密漫画文件，不防 root / ADB / 文件管理器，
+也不防知道 PIN 的人。
+
+---
+
+## 项目结构
+
+```
+app/src/main/java/com/dsh/comic/
+  ├── PageLoader.kt         页面解码 + 自适应 LruCache
+  ├── ReaderActivity.kt     阅读器
+  ├── Pages.kt              书架 / 缓存 / 设置 / 发现页的视图构建
+  ├── translate/            译文存储与渲染
+  ├── color/                上色后端与出书自检（BookQc）
+  ├── llm/                  llama.cpp JNI 与翻译器
+  └── source/               在线书源规则引擎
+
+app/src/main/cpp/           llama_jni（vendored llama.cpp 不入库）
+scripts/                    门禁、模型拉取、PC 端工具
+docs/                       设计与交接文档
+tools/                      PC 侧脚本（质检、评测、服务端）
+```
+
+---
+
+## 致谢
+
+- [llama.cpp](https://github.com/ggml-org/llama.cpp) — 本地推理
+- [ONNX Runtime](https://onnxruntime.ai/) — 端侧上色
+- [Anime4K](https://github.com/bloc97/Anime4K) — 超分着色器
+- [ML Kit](https://developers.google.com/ml-kit) — 日文 OCR
+- [junrar](https://github.com/junrar/junrar) / [jsoup](https://jsoup.org/) / [Rhino](https://github.com/mozilla/rhino)
+
+---
+
+## License
+
+**Apache-2.0**，全文见 [`LICENSE`](LICENSE)，第三方组件与模型清单见 [`NOTICE`](NOTICE)。
+
+意思是：你可以自由使用、修改、分发，包括闭源商用，只要保留版权声明与 `NOTICE`，
+并对修改过的文件作出说明。不提供任何担保。
+
+「喵阅」这个名字不在授权范围内（Apache-2.0 第 6 条明确不授予商标权）。
+基于本项目的衍生作品请另起名字，避免用户混淆。

@@ -1,0 +1,73 @@
+name: gate
+
+# 和本地 pre-commit 同一个口径：编译 + 全量单测。
+# 不跑 assembleDebug —— native 构建要先 clone llama.cpp（约 100 MB），
+# 而且 APK 产物在 CI 里没有用处；真要做发布包，在本地用 `gate.ps1 -Full`。
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  unit-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 装 JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      # ubuntu-latest 自带 Android SDK，但 compileSdk 34 不一定预装
+      - name: 确保 platform 34 与 build-tools
+        run: |
+          yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0" > /dev/null
+
+      # wrapper 里的 distributionUrl 是国内用的腾讯云镜像；GitHub 的 runner 在海外，
+      # 这里换回官方源，避免卡在下载发行包上。
+      # 注意 properties 里冒号是转义的（https\://），sed 模式必须带上反斜杠，否则匹配不上。
+      # chmod 是保险：Windows 上 core.filemode=false，可执行位靠索引里的 mode 位，
+      # 万一以后有人重新 add 丢了位，CI 会直接 Permission denied。
+      - name: 换回官方 Gradle 源 + 确保 gradlew 可执行
+        run: |
+          sed -i 's#https\\://mirrors.cloud.tencent.com/gradle/#https\\://services.gradle.org/distributions/#' \
+            gradle/wrapper/gradle-wrapper.properties
+          chmod +x gradlew
+          grep distributionUrl gradle/wrapper/gradle-wrapper.properties
+
+      # testDebugUnitTest 不触发 externalNativeBuild，所以不需要 NDK，也不需要 llama.cpp
+      - name: 全量单测
+        run: ./gradlew testDebugUnitTest --console=plain --no-daemon
+
+      - name: 汇总测试结果
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import glob, re, sys
+          total = fail = 0
+          for p in glob.glob('app/build/test-results/testDebugUnitTest/*.xml'):
+              head = re.search(r'<testsuite[^>]*>', open(p, encoding='utf-8', errors='ignore').read(4000))
+              if not head:
+                  continue
+              h = head.group(0)
+              g = lambda k: int(re.search(k + r'="(\d+)"', h).group(1))
+              total += g('tests')
+              fail += g('failures') + g('errors')
+          print(f'共 {total} 项，失败 {fail} 项')
+          sys.exit(1 if total == 0 or fail > 0 else 0)
+          PY
+
+      - name: 上传测试报告
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results
+          path: app/build/reports/tests/testDebugUnitTest/
+          retention-days: 7

@@ -1,0 +1,48 @@
+name: 提需求
+description: 新功能、改进建议
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        提之前先看一眼 README 的「已知限制」和「不要做的事」——
+        有些方向是**有实测依据地决定不做**的（Compose 重写、Hilt/Room、书源插件市场、
+        继续调上色参数），这些提了也会被关掉，但会告诉你为什么。
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: 你遇到的是什么问题
+      description: 先说场景，别直接说方案。「我想要 X 按钮」不如「我做 Y 的时候卡在 Z」
+      placeholder: 看长条漫的时候，一页有 3 个气泡，我想把中间那个删掉，现在只能整页重译。
+    validations:
+      required: true
+
+  - type: textarea
+    id: idea
+    attributes:
+      label: 你希望它怎么解决
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: 你试过的替代方案
+      description: 现在是怎么绕过去的？
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: 涉及模块
+      options:
+        - 阅读器
+        - 书架 / 导入
+        - 翻译 / OCR
+        - 上色 / 预增强
+        - 在线书源
+        - RSS 订阅
+        - 同步 / 备份
+        - 其它
+    validations:
+      required: true
