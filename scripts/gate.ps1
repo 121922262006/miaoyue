@@ -1,8 +1,10 @@
 # 提交前门禁（喵阅）
 #
-# 为什么要它：这个项目的单测已覆盖 1530 项（2026-11-10 实测：主单测 1527 + TLS 3；
-# 早期注释里的 237 是过时口径），规则引擎/合辑编解码/dHash/WebDAV/解码尺寸…都有覆盖。
+# 为什么要它：这个项目的单测已覆盖 1603 项（2026-11-16 实测：主单测 1600 + TLS 3；
+# 早期注释里的 237 / 1530 都是过时口径），规则引擎/合辑编解码/dHash/WebDAV/解码尺寸…都有覆盖。
 # 但它们只有在"有人记得跑"的时候才起作用。门禁把它变成提交的硬约束。
+#
+# 门禁做三件事：技术债标记格式 → 编译 → 全量单测。
 #
 # 用法：
 #   powershell -File scripts/gate.ps1            # 默认：编译 + 单测
@@ -40,6 +42,21 @@ if ($changed.Count -gt 0) {
         exit 0
     }
     Write-Host "[gate] 涉及代码文件 $($code.Count) 个，开始检查" -ForegroundColor Cyan
+}
+
+# --- 技术债标记：不许新增无主 TODO ---
+# 纯文本检查，几十毫秒，放在编译之前——没必要等 Gradle 跑 35s 才发现注释不合规。
+# 2026-11-16 核过：本仓库真实待办 0 处，基线是干净的，所以这条能一直绿。
+# 没装 python 就跳过（不能让门禁因为环境缺东西而拦住正常提交）。
+$py = Get-Command python -ErrorAction SilentlyContinue
+if ($py) {
+    & python (Join-Path $root 'scripts/check_debt.py')
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "[gate] x 技术债标记不合规，改法见 CONTRIBUTING.md「技术债」" -ForegroundColor Red
+        exit 1
+    }
+} else {
+    Write-Host "[gate] ! 没找到 python，跳过技术债标记检查" -ForegroundColor DarkGray
 }
 
 # ★ 2026-11-16：不再写死工具链绝对路径。写死的后果是「换台机器门禁直接跑不起来」，

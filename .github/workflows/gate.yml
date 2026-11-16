@@ -1,6 +1,6 @@
 name: gate
 
-# 和本地 pre-commit 同一个口径：编译 + 全量单测。
+# 和本地 pre-commit 同一个口径：技术债标记 → 编译 → 全量单测。
 # 不跑 assembleDebug —— native 构建要先 clone llama.cpp（约 100 MB），
 # 而且 APK 产物在 CI 里没有用处；真要做发布包，在本地用 `gate.ps1 -Full`。
 
@@ -17,6 +17,10 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+
+      # 纯文本检查，十秒内出结果。放第一步：注释不合规就没必要再装 JDK / 拉 SDK。
+      - name: 技术债标记检查
+        run: python3 scripts/check_debt.py
 
       - name: 装 JDK 17
         uses: actions/setup-java@v4
