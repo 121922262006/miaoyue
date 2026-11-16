@@ -256,6 +256,40 @@ object Pages {
             Prefs.setCrossPageContext(a, on)
             a.flash(if (on) "翻译带上一页末两句：更连贯，但更耗 prefill" else "跨页上下文已关")
         })
+        // ★ 2026-11-16 P2-6：翻译风格后缀（只追加一句要求，三条硬规则锁死）。
+        //   不开放完整 system prompt：那是反复踩坑调出来的（删"要求："→ 模型复述整段 → 整页降级）。
+        box.addView(UiKit.rowValue(a, R.drawable.ic_translate, "翻译风格（自定义）",
+            Prefs.llmStyleSuffix(a).ifEmpty { "默认" }) {
+            val cur = Prefs.llmStyleSuffix(a)
+            val et = EditText(a).apply {
+                hint = "例如：用敬语、更口语一些"
+                setText(cur)
+                setSingleLine()
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            }
+            val wrap = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(a, 20), dp(a, 8), dp(a, 20), 0) }
+            wrap.addView(et)
+            wrap.addView(TextView(a).apply {
+                text = "只追加一句风格要求到提示词末尾，不改变" +
+                    "「只输出译文 / 占位符保留 / 行数对齐」三条硬规则。\n" +
+                    "留空恢复默认。换行和结构标记会被忽略；最多 60 字。\n" +
+                    "⚠ 改措辞可能影响翻译质量，建议改完翻一页看看。"
+                textSize = 11f
+                setPadding(0, dp(a, 8), 0, 0)
+                setTextColor(androidx.core.content.ContextCompat.getColor(a, R.color.text_value))
+            })
+            android.app.AlertDialog.Builder(a)
+                .setTitle("翻译风格")
+                .setView(wrap)
+                .setPositiveButton("保存") { _, _ ->
+                    val cleaned = com.dsh.comic.llm.LlmPrompt.sanitizeStyleSuffix(et.text.toString())
+                    Prefs.setLlmStyleSuffix(a, cleaned)
+                    buildSettings(a, box)
+                    a.flash(if (cleaned.isEmpty()) "已恢复默认风格" else "风格已保存：$cleaned")
+                }
+                .setNegativeButton(android.R.string.cancel, null)
+                .show()
+        })
         box.addView(UiKit.rowValue(a, R.drawable.ic_view, "分辨率调节",
             RES_LABELS.getOrElse(Prefs.resolution(a)) { RES_LABELS[1] }) {
             val n = (Prefs.resolution(a).coerceIn(0, RES_LABELS.size - 1) + 1) % RES_LABELS.size

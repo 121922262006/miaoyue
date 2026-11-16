@@ -623,6 +623,22 @@ object Prefs {
     fun cloudLlmReady(c: Context): Boolean = cloudLlmOn(c) && cloudLlmUrl(c).isNotEmpty()
 
     /**
+     * P2-6：用户自定义翻译风格（追加到 system prompt 末尾的一句要求）。
+     *
+     * ★ 为什么不是"让用户输入完整 system prompt"：
+     *   `LlmPrompt` 的措辞是反复踩坑调出来的（删掉"要求："或改开放结尾 →
+     *   1.5B 模型复述整段 system prompt，18→86 token，整页降级）。
+     *   开放完整 prompt 等于把用户直接扔进这个雷区。这里只开放**风格后缀**：
+     *   三条硬规则和结构标记全部锁死，用户只能追加一句如"用敬语""更口语"。
+     *   换行会被清洗（见 LlmPrompt.sanitizeStyleSuffix），防止注入伪段落。
+     */
+    fun llmStyleSuffix(c: Context): String =
+        sp(c).getString(K_LLM_STYLE_SUFFIX, "").orEmpty().trim()
+
+    fun setLlmStyleSuffix(c: Context, v: String?) =
+        sp(c).edit().putString(K_LLM_STYLE_SUFFIX, v?.trim().orEmpty()).apply()
+
+    /**
      * 云端 **OCR** 服务地址（PC 上的 comic-text-detector + manga-ocr），空 = 只用本机 ML Kit。
      *
      * 为什么不从翻译端点推导：两者常常**不同端口**（本机实测：翻译 Ollama 11434、
@@ -1068,6 +1084,8 @@ object Prefs {
     private const val K_CLOUD_LLM_KEY = "cloud_llm_key"
     /** 模型名；空 = 用 [DEFAULT_CLOUD_LLM_MODEL]。 */
     private const val K_CLOUD_LLM_MODEL = "cloud_llm_model"
+    /** 自定义翻译风格后缀（P2-6），追加到 system prompt 末尾；空 = 用默认。 */
+    private const val K_LLM_STYLE_SUFFIX = "llm_style_suffix"
 
     /** 没填模型名时的默认值（Sakura 系端点的常用别名）。 */
     const val DEFAULT_CLOUD_LLM_MODEL = "sakura"

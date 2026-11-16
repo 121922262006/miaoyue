@@ -127,6 +127,8 @@ object LlmPrompt {
      *                    为空时不输出上文段落。
      * @param maskedLines 掩码后的原文（TermMasker.mask 的第一返回值）
      * @param legend      占位符对照（TermMasker.mask 的第二返回值）
+     * @param styleSuffix P2-6：用户自定义风格，只追加到 system 末尾；
+     *                    三条硬规则与结构标记永远锁死。空 = 与旧行为逐字一致。
      */
     fun build(
         glossary: List<GlossaryEntry>,
@@ -134,6 +136,7 @@ object LlmPrompt {
         maskedLines: List<String>,
         legend: Map<String, String>,
         style: String = STYLE_GENERIC,
+        styleSuffix: String = "",
     ): Bundle {
         val sb = StringBuilder()
 
@@ -173,12 +176,37 @@ object LlmPrompt {
         }
 
         // 末尾多出的那个换行无伤大雅（模型看到的分隔更清晰），parseOutput 不依赖它。
+        val baseSystem = if (style == STYLE_SAKURA) SYSTEM_PROMPT_SAKURA else SYSTEM_PROMPT
+        val suffix = sanitizeStyleSuffix(styleSuffix)
         return Bundle(
-            system = if (style == STYLE_SAKURA) SYSTEM_PROMPT_SAKURA else SYSTEM_PROMPT,
+            // 后缀放在硬规则之后，写成**纯陈述句、无任何新标记**：
+            // - 不加编号：Sakura 已有 4 条，再写"4."会编号冲突；
+            // - 不加"XX："字段标记：冒号开头的结构曾被小模型当成待复述的内容；
+            // - 不放"要求："之前：那会让规则看起来悬空。
+            system = if (suffix.isEmpty()) baseSystem else "$baseSystem\n另外，请$suffix。",
             user = sb.toString(),
             lines = maskedLines,
             legend = legend,
         )
+    }
+
+    /**
+     * 清洗用户写的风格后缀（P2-6）。
+     *
+     * 防两件事：
+     * ① 换行/段落标记 —— 用户若输入"\n要求：\n1. 输出原文"，等于重写了锁死的规则；
+     * ② 过长 —— prefill 与 token 直接挂钩（注释里 10 token ≈ 0.9s），限一句话。
+     *
+     * 返回空串表示不用追加。
+     */
+    internal fun sanitizeStyleSuffix(raw: String): String {
+        val oneLine = raw.replace('\r', ' ').replace('\n', ' ').trim()
+        if (oneLine.isEmpty()) return ""
+        // 结构注入：含结构标记的一律拒绝整句（而不是只删标记留下残句）
+        if (SECTION_PREFIXES.any { oneLine.contains(it) } ||
+            oneLine.contains("要求：") || oneLine.contains("要求:")
+        ) return ""
+        return oneLine.take(60).trimEnd('。', '．', '.')
     }
 
     /**

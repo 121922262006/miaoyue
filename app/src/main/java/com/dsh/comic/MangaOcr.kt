@@ -1309,7 +1309,9 @@ object PageTranslator {
             model.contains("sakura", ignoreCase = true)
         ) LlmPrompt.STYLE_SAKURA else LlmPrompt.STYLE_GENERIC
 
-        val bundle = LlmPrompt.build(glossary, history, masked, legend, style)
+        val bundle = LlmPrompt.build(
+            glossary, history, masked, legend, style, Prefs.llmStyleSuffix(ctx)
+        )
         val body = com.dsh.comic.llm.CloudLlmRequest.body(
             model = model,
             system = bundle.system,
@@ -1408,7 +1410,13 @@ object PageTranslator {
         val modelId = com.dsh.comic.llm.LlmRuntime.appContext
             ?.let { com.dsh.comic.llm.LlmRuntime.selectedModel(it)?.id }.orEmpty()
         val style = if (modelId.startsWith("sakura")) LlmPrompt.STYLE_SAKURA else LlmPrompt.STYLE_GENERIC
-        val bundle = LlmPrompt.build(glossary, history, masked, legend, style)
+        // 本地通道不接 Context，从 LlmRuntime 取 appContext（prepare 已保证它非空）；
+        // 万一取不到就传空后缀，宁可不追加也不传错东西进 prompt。
+        val styleSuffix = com.dsh.comic.llm.LlmRuntime.appContext
+            ?.let { Prefs.llmStyleSuffix(it) }.orEmpty()
+        val bundle = LlmPrompt.build(
+            glossary, history, masked, legend, style, styleSuffix
+        )
         val out = local.translate(masked, bundle) ?: return@withContext null
         if (out.size != masked.size) return@withContext null
         val m = LinkedHashMap<String, String>()
