@@ -22,6 +22,7 @@ import androidx.core.content.ContextCompat
 import com.dsh.comic.source.Book
 import com.dsh.comic.source.ComicSource
 import com.dsh.comic.source.Json
+import com.dsh.comic.color.BookQcReport
 import com.dsh.comic.color.PaletteStore
 import com.dsh.comic.llm.LlamaCppTranslator
 import com.dsh.comic.llm.LlmModelManager
@@ -521,6 +522,60 @@ object Pages {
             progressPollJob?.cancel()
             progressPollJob = null
         }
+        // P2-7（2026-11-16）：上色自检报告。门禁拦下的页**不产 jpg**，所以"已落盘 N 页"
+        // 里根本看不到它们；只在 logcat 留一行 = 跑完就没了。这里给用户一个入口，
+        // 看到"哪本书被挡了几页、第几页因为哪项超标"。
+        // 只列**当前后端+档位**：报告按后端分文件，其它后端的结果是另一回事。
+        val qcBackendId = EnhanceBackends.currentId(a)
+        val qcLevel = Prefs.superResLevel(a)
+        val qcBooks = runCatching {
+            ComicCache.comics(a).mapNotNull { c ->
+                val es = BookQcReport.read(a, c.key, qcLevel, qcBackendId)
+                if (es.isEmpty()) null else c.title to es
+            }
+        }.getOrDefault(emptyList())
+        val qcFlagged = qcBooks.sumOf { pair -> pair.second.count { it.rejected } }
+        box.addView(UiKit.rowChevron(
+            a, R.drawable.ic_warn, "上色自检记录",
+            if (qcBooks.isEmpty()) "暂无（上色跑完后才有）"
+            else "${qcBooks.size} 本 · $qcFlagged 页被挡 · 点开看",
+        ) {
+            if (qcBooks.isEmpty()) {
+                Feedback.ok(a, "还没有自检记录（上色跑完后才有）", 24)
+                return@rowChevron
+            }
+            val titles = qcBooks.map { (title, es) -> "$title · ${BookQcReport.summary(es)}" }
+                .toTypedArray<CharSequence>()
+            android.app.AlertDialog.Builder(a)
+                .setTitle("上色自检记录 · ${qcBooks.size} 本")
+                .setItems(titles) { _, which ->
+                    val (title, es) = qcBooks[which]
+                    val text = es.sortedBy { it.index }.joinToString("\n") { it.describe() }
+                    val tv = TextView(a).apply {
+                        this.text = text
+                        textSize = 11f
+                        setTextColor(UiKit.cValue(a))
+                        typeface = android.graphics.Typeface.MONOSPACE
+                        setTextIsSelectable(true)
+                        setPadding(UiKit.dp(a, 16), UiKit.dp(a, 10), UiKit.dp(a, 16), UiKit.dp(a, 6))
+                    }
+                    val sv = android.widget.ScrollView(a).apply { addView(tv) }
+                    android.app.AlertDialog.Builder(a)
+                        .setTitle("$title · ${BookQcReport.summary(es)}")
+                        .setView(sv)
+                        .setNeutralButton("复制全部") { _, _ ->
+                            val cm = a.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
+                                as android.content.ClipboardManager
+                            cm.setPrimaryClip(android.content.ClipData.newPlainText("上色自检记录", text))
+                            a.flash("已复制，粘给开发者即可")
+                        }
+                        .setNegativeButton("关闭", null)
+                        .show()
+                }
+                .setNegativeButton("关闭", null)
+                .show()
+        })
+
         // 增强方式（后端）：锐化/放大 vs AI 上色。
         // 选择与离线任务/阅读端共用同一份（Prefs → EnhanceBackends.currentId），
         // 切换后**已有结果按后端分目录**，互不覆盖，不用重算也不会串。

@@ -196,7 +196,15 @@ class OfflineEnhanceWorker(ctx: Context, params: WorkerParameters) : CoroutineWo
                             if (qc != null) {
                                 qcTotal++
                                 val v = qc.violations()
-                                if (v.isNotEmpty()) {
+                                val rejected = v.isNotEmpty()
+                                // ★ P2-7：门禁的决定要留证据，不能只活在一次 logcat 里。
+                                //   被拦的页尤其要记——它不产出 jpg，设置页的"已落盘 N 页"里
+                                //   看不到它，不写这里就彻底消失。写失败不影响主流程。
+                                com.dsh.comic.color.BookQcReport.append(
+                                    ctx, key, level, backendId,
+                                    com.dsh.comic.color.BookQcReport.entryOf(i, qc, rejected),
+                                )
+                                if (rejected) {
                                     qcFlagged++
                                     android.util.Log.i(
                                         "BookQc",
