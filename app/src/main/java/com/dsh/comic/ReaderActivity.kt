@@ -30,6 +30,7 @@ import androidx.viewpager2.widget.ViewPager2
 import com.dsh.comic.translate.Bubble
 import com.dsh.comic.translate.BubbleRenderer
 import com.dsh.comic.translate.GlossaryStore
+import com.dsh.comic.translate.ManifestIo
 import com.dsh.comic.translate.TermExtractor
 import com.dsh.comic.translate.TermMasker
 import com.dsh.comic.translate.TranslateStore
@@ -96,6 +97,97 @@ class ReaderActivity : AppCompatActivity() {
      */
     private val notifPermLauncher =
         registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { }
+
+    // P2-5：本章译文导出/导入。用 SAF，不需要存储权限。
+    // 导出记住目标章 key（用户挑文件时可能已经翻页），导入同理。
+    private var manifestIoKey: String? = null
+
+    /** 导出：把本章 manifest 原文抄到用户选的位置（manifest 本身就是交换格式）。 */
+    private val exportManifestLauncher = registerForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri == null) return@registerForActivityResult
+        val key = manifestIoKey ?: return@registerForActivityResult
+        lifecycleScope.launch {
+            val text = withContext(Dispatchers.IO) {
+                runCatching { TranslateStore.manifest(this@ReaderActivity, key).readText() }.getOrNull()
+            }
+            if (text == null) {
+                Feedback.err(this@ReaderActivity, "本章还没有译文可导出", 24)
+                return@launch
+            }
+            val ok = withContext(Dispatchers.IO) {
+                runCatching {
+                    contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { it.write(text) }
+                    true
+                }.getOrDefault(false)
+            }
+            Feedback.ok(this@ReaderActivity, if (ok) "已导出本章译文" else "导出失败：写入文件出错", 24)
+        }
+    }
+
+    /** 导入：PC 精修后的 manifest → 校验 → 合并 → 删旧图重渲。 */
+    private val importManifestLauncher = registerForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.GetContent()
+    ) { uri ->
+        if (uri == null) return@registerForActivityResult
+        val key = manifestIoKey ?: return@registerForActivityResult
+        lifecycleScope.launch {
+            val (result, reason) = withContext(Dispatchers.IO) {
+                val text = runCatching {
+                    contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                }.getOrNull()
+                if (text == null) return@withContext null to "读不到这个文件"
+                val parsed = ManifestIo.parse(text, expectedKey = key)
+                    ?: return@withContext null to "文件与本书不匹配，或格式不合法（只接受本书导出的 manifest）"
+                val merged = ManifestIo.merge(TranslateStore.load(this@ReaderActivity, key), parsed.pages)
+                // 整表回写走 saveAll：与 savePage 共用同一套格式与原子写，schemaVersion 只有一个来源
+                val ok = runCatching {
+                    TranslateStore.saveAll(this@ReaderActivity, key, merged)
+                    true
+                }.getOrDefault(false)
+                if (!ok) return@withContext null to "写入失败"
+
+                // ★ 关键：PC 可能改了气泡位置/字号，必须按新 manifest **重渲 jpg**。
+                //   阅读器只读 jpg 是否存在（translatedFileAt），不读 manifest 的 rendered 字段 ——
+                //   光写 manifest + 删旧图，用户看到的是原图（译文全没了），比不改还糟。
+                //   坐标口径：manifest 的气泡基于 getForOcr（2000 长边），重渲也必须用同一尺寸。
+                val loader = chapterLoaders[currentChapter] ?: loader
+                var renderedCount = 0
+                for (idx in parsed.pages.keys) {
+                    val page = merged[idx] ?: continue
+                    val src = runCatching { loader?.getForOcr(idx) }.getOrNull() ?: continue
+                    try {
+                        val bmp = BubbleRenderer.renderPage(src, page.bubbles, page.zh) ?: continue
+                        runCatching {
+                            TranslateStore.savePage(
+                                this@ReaderActivity, key, idx,
+                                page.bubbles, page.zh, bmp,
+                            )
+                        }
+                        renderedCount++
+                    } finally {
+                        src.recycle() // getForOcr 新建的位图，必须回收（每页 12~24MB）
+                    }
+                }
+                parsed.pages.size to (if (renderedCount < parsed.pages.size)
+                    "（$renderedCount 页重渲成功，其余取图失败，重开后会显示原图）" else "")
+            }
+            if (result == null) {
+                Feedback.err(this@ReaderActivity, "导入失败：$reason", 30)
+            } else {
+                val note = reason ?: ""
+                if (note.isEmpty()) Feedback.ok(this@ReaderActivity, "已导入 $result 页，已重渲新译文", 30)
+                else Feedback.info(this@ReaderActivity, "已导入 $result 页，$note", 40)
+                // 清掉当前页的内存覆盖图，让 adapter 重新 bind 时走 translatedFileAt 读新 jpg
+                if (::adapter.isInitialized) {
+                    adapter.setOverride(-1, null)
+                    adapter.notifyDataSetChanged()
+                }
+            }
+        }
+    }
+
     private lateinit var vscroll: RecyclerView
     private lateinit var topBar: LinearLayout
     private lateinit var bottomBar: LinearLayout
@@ -2917,6 +3009,22 @@ class ReaderActivity : AppCompatActivity() {
             //   问「整本翻译在哪点」）。这里补一个从第 1 页起的入口，
             //   放长按菜单里是因为工具栏已经排满 8 个按钮、加不下第九个。
             items += "翻译整本（第 1 页起）" to { confirmTranslateChapter(fromPage = 0) }
+            // ★ 2026-11-16 P2-5：本章译文导出/导入（PC 精修回传）。
+            //   粒度是**章**——TranslateStore 本来就按章级 key 存，导整本书要拼多个 manifest，
+            //   多一套拼装逻辑就多一处漂移。先做单章闭环，够 PC 精修一章回传一章。
+            run {
+                val ck = chapterKeyOf()
+                if (ck != null) {
+                    items += "导出本章译文（给 PC 精修）" to {
+                        manifestIoKey = ck
+                        exportManifestLauncher.launch("manifest-$ck.json")
+                    }
+                    items += "导入本章译文（PC 回传）" to {
+                        manifestIoKey = ck
+                        importManifestLauncher.launch("application/json")
+                    }
+                }
+            }
             // ★ 2026-11-11：**清除本书译文**。
             //
             //   加它的直接原因：同一页被反复重翻（实测第 17 页翻了 22 次），

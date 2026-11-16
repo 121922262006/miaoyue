@@ -227,6 +227,15 @@ object TranslateStore {
         return true
     }
 
+    /**
+     * 整表回写（P2-5 导入用）。与 [savePage] 共用同一套写盘格式和原子写策略。
+     *
+     * 特意暴露它而不是让调用方自己拼 JSON——manifest 的 schemaVersion 和字段口径
+     * 只能有一个来源，否则版本升级时导入路径会静默写 old 格式。
+     */
+    fun saveAll(ctx: Context, bookKey: String, pages: Map<Int, PageTranslation>) =
+        writeManifest(ctx, bookKey, pages)
+
     private fun writeManifest(ctx: Context, bookKey: String, pages: Map<Int, PageTranslation>) {
         val root = JSONObject().apply { put("schemaVersion", SCHEMA_VERSION); put("bookKey", bookKey) }
         val pageObj = JSONObject()
