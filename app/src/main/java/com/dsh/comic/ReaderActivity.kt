@@ -42,6 +42,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -154,24 +155,32 @@ class ReaderActivity : AppCompatActivity() {
                 //   坐标口径：manifest 的气泡基于 getForOcr（2000 长边），重渲也必须用同一尺寸。
                 val loader = chapterLoaders[currentChapter] ?: loader
                 var renderedCount = 0
+                var failed = 0
                 for (idx in parsed.pages.keys) {
+                    // 一章几十页、每页解码 12~24MB 位图，是长任务：用户退回书架/旋转屏幕时
+                    // 协程会被取消，这里要跟着退出，不能把剩下的页白渲一遍再把 jpg 写回去。
+                    ensureActive()
                     val page = merged[idx] ?: continue
-                    val src = runCatching { loader?.getForOcr(idx) }.getOrNull() ?: continue
+                    val src = runCatching { loader?.getForOcr(idx) }.getOrNull()
+                    if (src == null) { failed++; continue }
                     try {
-                        val bmp = BubbleRenderer.renderPage(src, page.bubbles, page.zh) ?: continue
-                        runCatching {
+                        val bmp = BubbleRenderer.renderPage(src, page.bubbles, page.zh)
+                        if (bmp == null) { failed++; continue }
+                        // ★ 审核修正（2026-11-17）：原来 `renderedCount++` 写在 runCatching 外面，
+                        //   落盘抛异常也会被算成"重渲成功"，最终那句提示的数字是假的。
+                        val saved = runCatching {
                             TranslateStore.savePage(
                                 this@ReaderActivity, key, idx,
                                 page.bubbles, page.zh, bmp,
                             )
-                        }
-                        renderedCount++
+                        }.isSuccess
+                        if (saved) renderedCount++ else failed++
                     } finally {
                         src.recycle() // getForOcr 新建的位图，必须回收（每页 12~24MB）
                     }
                 }
-                parsed.pages.size to (if (renderedCount < parsed.pages.size)
-                    "（$renderedCount 页重渲成功，其余取图失败，重开后会显示原图）" else "")
+                parsed.pages.size to (if (failed > 0)
+                    "（$renderedCount 页重渲成功，$failed 页失败，失败页重开后会显示原图）" else "")
             }
             if (result == null) {
                 Feedback.err(this@ReaderActivity, "导入失败：$reason", 30)
@@ -2972,12 +2981,14 @@ class ReaderActivity : AppCompatActivity() {
         val total = chapterPagesOf()
         if (total <= 0) return
         val key = chapterKeyOf() ?: return
-        val bookKey = bookKeyOf()
         // 本页是否已有译文要读 manifest（文件 IO），不能在主线程做；
         // 有译文才加「本页译文对照」——没翻过的页点进去只会看到空面板。
         lifecycleScope.launch {
+            // ★ 审核修正（2026-11-17）：这里原来用 `bookKeyOf()`（书级，`源id|书名`）读，
+            //   而译文一律按**章级** key 落盘（见 TranslateRunner.storeKey）。在线多章书上
+            //   两者指向不同的目录 → 永远读到 null → 「本页译文对照」入口根本不出现。
             val translated = withContext(Dispatchers.IO) {
-                runCatching { bookKey?.let { TranslateStore.load(this@ReaderActivity, it)[current] } }
+                runCatching { TranslateStore.load(this@ReaderActivity, key)[current] }
                     .getOrNull()
             }
             val isBookmarked = PageBookmarks.contains(this@ReaderActivity, key, current)
@@ -3033,6 +3044,11 @@ class ReaderActivity : AppCompatActivity() {
             //   必须有个「重来一次」的入口。
             //
             //   同时删掉 task.json 断点，否则「清除后重翻」会被断点直接跳过。
+            //
+            //   ★ 审核修正（2026-11-17）：原来只按**书级** key（`bookKeyOf()` = `源id|书名`）清，
+            //   而译文一律落在**章级** key 下（`TranslateRunner.storeKey`）。在线多章书上
+            //   删的是个根本不存在的目录 → 提示「已清除 0 页」，脏数据一点没清、断点也没删。
+            //   现在先把书级 key 反解成「这本书已落盘的各章 key」，再逐章清。
             run {
                 val bk = bookKeyOf()
                 if (bk != null) {
@@ -3044,19 +3060,34 @@ class ReaderActivity : AppCompatActivity() {
                                     "并重置整本翻译的断点。\n\n原始漫画文件不受影响。"
                             )
                             .setPositiveButton("清除") { _, _ ->
+                                // 窗口/当前章在主线程先取快照，进 IO 后不再触碰 Activity 状态
+                                val windowKeys = pageWindow?.segments()?.map { it.key }.orEmpty()
+                                val curKey = chapterKeyOf()
                                 lifecycleScope.launch {
-                                    val n = withContext(Dispatchers.IO) {
-                                        runCatching {
-                                            val before = TranslateStore.load(this@ReaderActivity, bk).size
-                                            TranslateStore.clear(this@ReaderActivity, bk)
+                                    val (pages, chapters) = withContext(Dispatchers.IO) {
+                                        val keys = LinkedHashSet<String>()
+                                        keys += TranslateStore.chapterKeysOfBook(this@ReaderActivity, bk)
+                                        keys += windowKeys
+                                        curKey?.let { keys += it }
+                                        var clearedPages = 0
+                                        for (k in keys) {
+                                            clearedPages += runCatching {
+                                                TranslateStore.load(this@ReaderActivity, k).size
+                                            }.getOrDefault(0)
+                                            runCatching { TranslateStore.clear(this@ReaderActivity, k) }
                                             runCatching {
-                                                TranslateRunner.taskFile(this@ReaderActivity, bk).delete()
+                                                TranslateRunner.taskFile(this@ReaderActivity, k).delete()
                                             }
-                                            before
-                                        }.getOrDefault(0)
+                                        }
+                                        clearedPages to keys.size
                                     }
                                     recreate()
-                                    Feedback.ok(this@ReaderActivity, "已清除 $n 页译文与断点", 40)
+                                    Feedback.ok(
+                                        this@ReaderActivity,
+                                        if (chapters <= 1) "已清除 $pages 页译文与断点"
+                                        else "已清除 $chapters 章 $pages 页译文与断点",
+                                        40,
+                                    )
                                 }
                             }
                             .setNegativeButton(android.R.string.cancel, null)
@@ -3103,7 +3134,9 @@ class ReaderActivity : AppCompatActivity() {
                     showTranslation(
                         translated.bubbles.map { it.text to (translated.zh[it.text] ?: "") },
                         translated.bubbles.map { it.text },
-                        bookKey,
+                        // 这里的第 3 个参数是**书级** key，给术语表用（术语表本来就是全书共用）；
+                        // 译文读写用的是 storeKey = 章级。两者别混。
+                        bookKeyOf(),
                         storeKey = chapterKeyOf(),
                         pageIndex = current,
                         bubbles = translated.bubbles,

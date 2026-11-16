@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Rect
 import com.dsh.comic.AtomicWrite
+import com.dsh.comic.ComicCache
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -51,6 +52,46 @@ object TranslateStore {
 
     private fun sanitize(key: String): String =
         key.replace(Regex("[^A-Za-z0-9._-]"), "_").take(80)
+
+    /**
+     * 把**书级** key 反解成「这本书已经落盘的各章 key」（2026-11-17 审核修正）。
+     *
+     * ## 为什么需要它
+     * 译文一律按**章级** key 存（`TranslateRunner.storeKey` 就是章的 key），
+     * 而 UI 上有几处只有书级 key（`源id|书名`）。两者之间**没有文本关系**：
+     * 在线章的 key 是缓存文件名（`<id><ext>`，见 [ComicCache.keyOfEntry]），
+     * 不是"书 key + 后缀"，所以前缀匹配行不通，只能反查缓存索引。
+     *
+     * 之前「清除本书译文」直接拿书级 key 去 `clear`，在线多章书上删的是一个
+     * 根本不存在的目录 → 提示「已清除 0 页」，脏数据与断点一点没清。
+     *
+     * ## 怎么认「同一本书」
+     * 两个条件同时成立：
+     * 1. `originUri` = `online:<源id>:<章url>`（`SourceEngine.originOf`）—— 同一个源；
+     * 2. `title` 等于书名、或以「书名 · 」开头（`SourceEngine.titleOf`）—— 排除同源的其它书。
+     *
+     * 只有**下载/打开过**的章才会有缓存条目，而没有条目的章本来也不可能存过译文，
+     * 所以对「清除本书译文」来说这个集合是够用的。
+     *
+     * 本地单文件书没有 `|`：书 key 就是章 key，原样返回。
+     */
+    fun chapterKeysOfBook(ctx: Context, bookKey: String): List<String> {
+        val bar = bookKey.indexOf('|')
+        if (bar <= 0 || bar == bookKey.length - 1) return listOf(bookKey)
+        val srcId = bookKey.substring(0, bar)
+        val bookTitle = bookKey.substring(bar + 1)
+        val prefix = "online:$srcId:"
+        val out = LinkedHashSet<String>()
+        runCatching {
+            ComicCache.list(ctx).forEach { e ->
+                if (!e.originUri.startsWith(prefix)) return@forEach
+                val t = e.title
+                if (t != bookTitle && !t.startsWith("$bookTitle · ")) return@forEach
+                out += ComicCache.keyOfEntry(e)
+            }
+        }
+        return out.toList()
+    }
 
     /** 读出全书已翻译页（只读 manifest，不碰图片）。 */
     fun load(ctx: Context, bookKey: String): Map<Int, PageTranslation> {

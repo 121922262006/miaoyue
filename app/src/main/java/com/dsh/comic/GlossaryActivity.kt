@@ -471,9 +471,13 @@ class GlossaryActivity : AppCompatActivity() {
     private fun autoExtractFromBook() {
         lifecycleScope.launch {
             val (pages, existing) = withContext(Dispatchers.IO) {
+                // ★ 审核修正（2026-11-17）：译文按**章级** key 存，这里原来按书级 key 读，
+                //   在线多章书上永远读到空表 → 自动抽术语一个候选都出不来。改成逐章取。
                 val corpus = runCatching {
-                    TranslateStore.load(this@GlossaryActivity, bookKey).values
-                        .sortedBy { it.index }
+                    TranslateStore.chapterKeysOfBook(this@GlossaryActivity, bookKey)
+                        .flatMap { k ->
+                            TranslateStore.load(this@GlossaryActivity, k).toSortedMap().values
+                        }
                         .flatMap { p -> p.bubbles.map { it.text } }
                 }.getOrDefault(emptyList())
                 val known = runCatching {
