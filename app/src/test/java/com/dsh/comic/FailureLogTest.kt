@@ -1,0 +1,89 @@
+package com.dsh.comic
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * 失败留痕的纯逻辑单测。
+ *
+ * 只测 [FailureLog] 里不碰 Android 的部分（编解码 / 压实 / 清洗）——
+ * 这几处一旦出错，症状是「设置页打不开」或「证据静默丢一半」，
+ * 而这恰恰是最难在真机上发现的两类故障。
+ */
+class FailureLogTest {
+
+    private fun e(ts: Long, area: String = "translate", page: Int = 3, msg: String = "OCR 失败") =
+        FailureLog.Entry(ts, area, page, msg)
+
+    // ---------- 编解码 ----------
+
+    @Test
+    fun encodeDecode_roundTrip() {
+        val src = e(1_700_000_000_000L, "render", 12, "第 13 页超时（120 秒）")
+        assertEquals(src, FailureLog.decode(FailureLog.encode(src)))
+    }
+
+    @Test
+    fun encodeDecode_survivesQuotesAndBackslash() {
+        // 消息里出现引号/反斜杠是常事：异常 message 里带 JSON、带 Windows 路径
+        val src = e(1L, "translate", 0, """他说"错了" C:\temp\a.json""")
+        assertEquals(src, FailureLog.decode(FailureLog.encode(src)))
+    }
+
+    @Test
+    fun decode_rejectsGarbage() {
+        assertNull(FailureLog.decode(""))
+        assertNull(FailureLog.decode("not json"))
+        assertNull(FailureLog.decode("""{"ts":"abc","area":"x","page":1,"msg":"y"}"""))
+        // 字段顺序变了也不认（写入端只有本类，格式固定 —— 宁可不认，也别错认）
+        assertNull(FailureLog.decode("""{"area":"x","ts":1,"page":1,"msg":"y"}"""))
+    }
+
+    @Test
+    fun decode_toleratesSurroundingWhitespace() {
+        val src = e(2L, "persist", -1, "断点档写入失败")
+        assertEquals(src, FailureLog.decode("  " + FailureLog.encode(src) + "\r\n"))
+    }
+
+    // ---------- 清洗 ----------
+
+    @Test
+    fun sanitize_flattensNewlines() {
+        // 换行会把 JSONL 一行拆成两行，整条记录就废了
+        assertEquals("a b c", FailureLog.sanitize("a\nb\r\nc"))
+    }
+
+    @Test
+    fun sanitize_capsLength() {
+        val long = "x".repeat(1000)
+        assertTrue(FailureLog.sanitize(long).length <= 200)
+    }
+
+    // ---------- 压实 ----------
+
+    @Test
+    fun trim_dropsExpired() {
+        val now = 10_000_000_000_000L
+        val day = 24 * 3600 * 1000L
+        val kept = FailureLog.trim(listOf(e(now - 8 * day), e(now - 1 * day)), now)
+        assertEquals(1, kept.size)
+        assertEquals(now - day, kept[0].ts)
+    }
+
+    @Test
+    fun trim_keepsNewestWhenOverLimit() {
+        val now = 10_000_000_000_000L
+        val all = (1..10).map { e(now - it * 1000L) }      // 乱序：从新到旧
+        val kept = FailureLog.trim(all, now, max = 3)
+        assertEquals(3, kept.size)
+        // 保留的是最近的 3 条，且按时间升序（旧→新）
+        assertEquals(listOf(now - 3000, now - 2000, now - 1000), kept.map { it.ts })
+    }
+
+    @Test
+    fun trim_handlesEmpty() {
+        assertTrue(FailureLog.trim(emptyList(), 1L).isEmpty())
+    }
+}

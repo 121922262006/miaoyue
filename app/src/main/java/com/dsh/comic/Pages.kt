@@ -1202,6 +1202,57 @@ object Pages {
 
         // ---------- 关于 ----------
         box.addView(UiKit.groupTitle(a, "关于"))
+        // 翻译失败记录（P2-1，2026-11-16）：崩溃是「App 没了」，失败是「这页没翻成」——
+        // 后者安静得多：一本 200 页挂 30 页，界面上只是"完成（失败 30）"，
+        // 翻回去才发现哪页还是日文，而且跑完就再也查不到原因。
+        // 有才显眼（>0 报条数），没有也保留这一行 —— 用户得知道证据在哪。
+        val failCount = runCatching { FailureLog.count(a) }.getOrDefault(0)
+        box.addView(UiKit.rowChevron(
+            a, R.drawable.ic_warn, "翻译失败记录",
+            if (failCount > 0) "近 24 小时 $failCount 处 · 点开看" else "近 24 小时无"
+        ) {
+            val entries = runCatching { FailureLog.recent(a) }.getOrDefault(emptyList())
+            if (entries.isEmpty()) {
+                Feedback.ok(a, "近 24 小时没有失败记录（这是好事）", 24)
+                return@rowChevron
+            }
+            val df = java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.getDefault())
+            val text = buildString {
+                val byArea = entries.groupingBy { it.area }.eachCount()
+                appendLine("共 ${entries.size} 处 · " + byArea.entries.joinToString(" · ") { "${it.key} ${it.value}" })
+                appendLine()
+                entries.forEach { e ->
+                    append(df.format(java.util.Date(e.ts))).append("  ")
+                    if (e.page >= 0) append("第 ${e.page + 1} 页  ")
+                    append(e.msg).append('\n')
+                }
+            }
+            val tv = TextView(a).apply {
+                this.text = text.trim()
+                textSize = 11f
+                setTextColor(UiKit.cValue(a))
+                typeface = android.graphics.Typeface.MONOSPACE
+                setTextIsSelectable(true)
+                setPadding(UiKit.dp(a, 16), UiKit.dp(a, 10), UiKit.dp(a, 16), UiKit.dp(a, 6))
+            }
+            val sv = android.widget.ScrollView(a).apply { addView(tv) }
+            android.app.AlertDialog.Builder(a)
+                .setTitle("翻译失败记录 · 近 24 小时")
+                .setView(sv)
+                .setNeutralButton("复制全部") { _, _ ->
+                    val cm = a.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
+                        as android.content.ClipboardManager
+                    cm.setPrimaryClip(android.content.ClipData.newPlainText("翻译失败记录", text))
+                    Feedback.ok(a, "已复制，粘给开发者即可", 24)
+                }
+                .setPositiveButton("清空") { _, _ ->
+                    FailureLog.clear(a)
+                    buildSettings(a, box)
+                    a.flash("失败记录已清空")
+                }
+                .setNegativeButton("关闭", null)
+                .show()
+        })
         // 崩溃日志（2026-10-30）：这个 App 之前完全没有崩溃捕获，排查全靠
         // 「手机连着电脑 + 崩溃时正好在抓 logcat」，实际几乎不可能。
         // 有才显眼（>0 时副标题报条数），干净时也保留这一行 —— 用户需要知道

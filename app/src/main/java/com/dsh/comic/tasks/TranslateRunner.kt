@@ -3,6 +3,7 @@ package com.dsh.comic.tasks
 import android.content.Context
 import android.graphics.Bitmap
 import com.dsh.comic.AtomicWrite
+import com.dsh.comic.FailureLog
 import com.dsh.comic.MangaOcr
 import com.dsh.comic.PageLoader
 import com.dsh.comic.PageTranslator
@@ -252,7 +253,7 @@ class TranslateRunner(
                         processPage(progress.state.cursor, progress, history)
                     }
                     if (budgetResult == null) {
-                        progress.onPageFailed("第 ${progress.state.cursor + 1} 页超时（${PAGE_BUDGET_MS / 1000} 秒）")
+                        fail(progress, progress.state.cursor, "第 ${progress.state.cursor + 1} 页超时（${PAGE_BUDGET_MS / 1000} 秒）")
                     } else {
                         history = budgetResult
                     }
@@ -308,7 +309,7 @@ class TranslateRunner(
             val bmp = loader.getForOcr(index).also { hiRes = it } ?: loader.get(index)
             if (bmp == null) {
                 // 章内页号从 0 计，报给用户按 1 计更自然
-                progress.onPageFailed("第 ${index + 1} 页读取失败")
+                fail(progress, index, "第 ${index + 1} 页读取失败")
             } else {
                 // 跨页上下文：把上一页末两句「原文→译文」带进本页 prompt（开关在 translateBubbles 里判）
                 //
@@ -369,7 +370,7 @@ class TranslateRunner(
                 }
                 when {
                     ocr == null ->
-                        progress.onPageFailed(MangaOcr.lastError() ?: "OCR 失败")
+                        fail(progress, index, MangaOcr.lastError() ?: "OCR 失败")
 
                     ocr.first.isEmpty() -> {
                         // 没日文是正常结果。落一条空记录：断点快进靠 store 判"已处理"，
@@ -396,7 +397,9 @@ class TranslateRunner(
         } catch (e: CancellationException) {
             throw e
         } catch (t: Throwable) {
-            progress.onPageFailed(t.message ?: t.javaClass.simpleName)
+            // 带上异常类型：`t.message` 经常是 null 或一句「null」，
+            // 只留 message 的话事后完全看不出是 OOM、解码失败还是网络异常。
+            fail(progress, index, "${t.javaClass.simpleName}: ${t.message ?: "无消息"}")
         } finally {
             // 只回收 getForOcr 自己新建的那张；缓存位图（get 路径）由 LruCache 管，碰不得
             hiRes?.recycle()
@@ -404,9 +407,24 @@ class TranslateRunner(
         return nextHistory
     }
 
+    /**
+     * 记一次页失败：状态机 + 失败留痕，**两件事必须一起做**。
+     *
+     * 只调 `onPageFailed` 的话，跑完一本只知道「挂了 30 页」，不知道哪 30 页、
+     * 各自为什么 —— 那是 P2-1「失败可见化」要解决的原始症状。
+     *
+     * @param index 章内页号（0 基）。必须在 `onPageFailed` **之前**取值：
+     *   它会推进游标，之后再读 `state.cursor` 拿到的是下一页。
+     */
+    private fun fail(progress: TranslateProgress, index: Int, msg: String) {
+        progress.onPageFailed(msg)
+        FailureLog.record(ctx, "translate", msg, index)
+    }
+
     /** 断点档原子落盘。写失败不炸任务：断点只是优化，最坏多翻一轮。 */
     private fun persist(t: TranslateTask) {
         runCatching { AtomicWrite.write(taskFile(ctx, storeKey), t.toJson()) }
+            .onFailure { FailureLog.record(ctx, "persist", "断点档写入失败：${it.javaClass.simpleName}", t.cursor) }
     }
 
     companion object {
