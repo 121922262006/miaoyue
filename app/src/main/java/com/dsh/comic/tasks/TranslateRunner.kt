@@ -8,6 +8,7 @@ import com.dsh.comic.MangaOcr
 import com.dsh.comic.PageLoader
 import com.dsh.comic.PageTranslator
 import com.dsh.comic.translate.BubbleRenderer
+import com.dsh.comic.translate.PageTranslation
 import com.dsh.comic.translate.TranslateStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withTimeoutOrNull
@@ -207,8 +208,14 @@ class TranslateRunner(
                 //   在下一轮被快进跳过，**永远不再重翻**。真机事故就是这么来的：
                 //   云端 OCR 断链期间跑过的页全是空记录，之后重跑一本都补不回来。
                 //   空记录本身留着（有诊断价值），但不再当作"已处理"。
+                //
+                // ★ 2026-11-16（P2-2）：光有气泡还不够，**必须真有一句译文**。
+                //   反例：OCR 认出了 5 个气泡，但本地/云端/彩云/gtx 四级通道全挂，
+                //   zh 是空 map。这种页 `bubbles.isNotEmpty()` 成立 → 被判「已处理」→
+                //   重跑也跳过，于是「重跑一遍还是生肉」永远修不好。
+                //   这正是 P2-1 让失败可见之后，第一次翻旧账就翻出来的那一类。
                 val stored = TranslateStore.load(ctx, storeKey)
-                    .filterValues { it.bubbles.isNotEmpty() }
+                    .filterValues { isTranslated(it) }
                     .keys
                 var c = progress.state.cursor
                 while (c <= progress.state.end && c in stored) c++
@@ -287,7 +294,7 @@ class TranslateRunner(
      * | 位图取不到 | loader.get == null | failed |
      * | OCR 失败 | translateBubbles == null | failed（message 取 MangaOcr.lastError） |
      * | 没认到日文 | bubbles.isEmpty | skipped |
-     * | 译文全空 | zh 全空 | skipped |
+     * | 有日文但一句没译出来 | bubbles 非空 且 zh 无有效值 | **failed**（P2-2 改，原为 skipped） |
      * | 渲染无产出 | renderPage == null | 仍 done，savePage(bitmap=null) 只落文本 |
      *
      * 任何单页异常都不拖垮整个任务：异常计入 failed，继续下一页。
@@ -385,8 +392,21 @@ class TranslateRunner(
                         // 之后想重渲可从 manifest 的 bubbles + zh 重来
                         val rendered = BubbleRenderer.renderPage(bmp, bubbles, zh)
                         TranslateStore.savePage(ctx, storeKey, index, bubbles, zh, rendered)
-                        if (zh.values.all { it.isBlank() }) progress.onPageSkipped()
-                        else progress.onPageDone()
+                        // ★ 2026-11-16（P2-2）：「一句都没翻出来」不是「跳过」。
+                        //
+                        //   原来这里判 `zh.values.all { it.isBlank() }` 就记 skipped。
+                        //   但 zh 是**空 map** 时 `all` 恒为 true —— 于是「OCR 认出 5 个
+                        //   气泡、四级通道全挂」的页被算成「这页没字」，用户看到跳过数
+                        //   在涨，实际是彻底失败。两个后果：① 失败率永远是 0，看不见问题；
+                        //   ② 配合 fastForward 的旧判据，这页下一轮直接跳过，重跑也补不回来。
+                        //   现在：有气泡但没译文 → failed（会被记录、会被重试）。
+                        if (zh.values.any { it.isNotBlank() }) progress.onPageDone()
+                        else fail(
+                            progress, index,
+                            "有 ${bubbles.size} 个气泡，但所有翻译通道都没产出译文" +
+                                PageTranslator.lastCloudError?.takeIf { it.isNotBlank() }
+                                    ?.let { "（云端：$it）" }.orEmpty(),
+                        )
                         // 只带最后 2 条，控制 prefill 增量（长窗口对旧机不划算）
                         nextHistory = bubbles.takeLast(2).mapNotNull { b ->
                             zh[b.text]?.takeIf { it.isNotBlank() }?.let { "${b.text} → $it" }
@@ -431,6 +451,20 @@ class TranslateRunner(
         /** 断点档路径：与 TranslateStore 同目录（复用同一套 key 清洗，不会分叉）。 */
         fun taskFile(ctx: Context, storeKey: String): File =
             File(TranslateStore.dir(ctx, storeKey), "task.json")
+
+        /**
+         * 这页算不算「已经翻译过」——决定重跑时能不能快进跳过。
+         *
+         * 两个条件缺一不可：
+         * 1. **有气泡**：0 气泡 = 这页没字，重跑也不会有（2026-11-11 的真机事故）；
+         * 2. **至少一句有译文**：有气泡但一句都没翻出来 = 四级通道全挂，
+         *    这种页必须重试，否则「重跑一遍还是生肉」永远修不好（2026-11-16）。
+         *
+         * 注意 `zh` 是空 map 时 `values.all { it.isBlank() }` **恒为 true** ——
+         * 用 `all` 判「有没有译文」是错的，必须用 `any { it.isNotBlank() }`。
+         */
+        internal fun isTranslated(p: PageTranslation): Boolean =
+            p.bubbles.isNotEmpty() && p.zh.values.any { it.isNotBlank() }
 
         /**
          * 启动时恢复断点档；不存在/损坏返回 null（上层建新任务即可）。
