@@ -18,7 +18,7 @@ import java.util.concurrent.atomic.AtomicInteger
  * 队列在后台按「同源串行、跨源并行」的规矩慢慢跑，随时能取消/重试。
  *
  * 防封策略复用 [KeyedLimiter]：目标站几乎都按 IP 限速，
- * **同一源同时只跑一个任务**（Mihon 也是这个工程决策）。
+ * **同一源同时只跑一个任务**。
  */
 object DownloadQueue {
 

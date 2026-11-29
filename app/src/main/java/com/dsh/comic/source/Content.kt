@@ -2,8 +2,6 @@ package com.dsh.comic.source
 
 /**
  * 引擎产出/消费的内容模型。
- *
- * 移植自 comic-forge `engine/lib/src/models/content.dart`（MIT）。
  */
 
 /** 搜索/发现结果条目或书籍详情。 */

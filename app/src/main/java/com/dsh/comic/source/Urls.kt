@@ -1,7 +1,7 @@
 package com.dsh.comic.source
 
 /**
- * URL 解析工具（RFC 3986 语义，对齐 Dart 的 `Uri.resolve`）。
+ * URL 解析工具（RFC 3986 语义）。
  *
  * ⚠ 为什么不用 `java.net.URI.resolve`：它按 **RFC 2396** 实现，引用里
  * **只有 query / fragment、路径为空**时会把 base 的最后一段当成文件名砍掉：
@@ -9,7 +9,7 @@ package com.dsh.comic.source
  * ```
  * base = https://m.example.com/comic/1/1
  * ref  = ?part=2
- * Dart  Uri.resolve  → https://m.example.com/comic/1/1?part=2   ✅
+ * 期望结果            → https://m.example.com/comic/1/1?part=2   ✅
  * Java  URI.resolve  → https://m.example.com/comic/1/?part=2    ❌（实测踩到）
  * ```
  *

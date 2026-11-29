@@ -1,9 +1,7 @@
 package com.dsh.comic.source
 
 /**
- * 从规则 URL 解析出的完整请求（H-Viewer `@` 约定）。
- *
- * 移植自 comic-forge `engine/lib/src/net/request.dart`（MIT）。
+ * 从规则 URL 解析出的完整请求（规则源 `@` 约定）。
  */
 class SourceRequest(
     val url: String,
@@ -15,7 +13,7 @@ class SourceRequest(
 
     companion object {
         /**
-         * 解析 H-Viewer 风格的规则 URL：
+         * 解析规则 URL 的 `@` 语法：
          * - `url`                                → GET
          * - `url@k=v&k2=v2`                      → POST form
          * - `url@{json}` 或 `url@{json}@PostJson` → POST JSON

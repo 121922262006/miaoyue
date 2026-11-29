@@ -9,7 +9,7 @@ import org.junit.Test
  * [CacheLimit] 的边界钉子：档位轮转与超限判定。
  *
  * 这两个纯计算是设置页「离线缓存上限」一行的全部决策逻辑，历史上
- * 同款「档位数组」bug（RES_LABELS 少项）出过真问题 —— 少一个测试就多一分侥幸。
+ * 同类「档位数组」bug（RES_LABELS 少项）出过真问题 —— 少一个测试就多一分侥幸。
  */
 class CacheLimitTest {
 

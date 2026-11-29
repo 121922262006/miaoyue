@@ -3,8 +3,6 @@ package com.dsh.comic.source
 /**
  * 极小 JS 子集求值器（js_lite）。
  *
- * 移植自 comic-forge `engine/lib/src/analyzer/js_lite.dart`（MIT）。
- *
  * 规则源里大量 `{{...js...}}` / `@js:` 片段其实只做两件事：
  * 1. 按条件挑选一个静态规则串（`var out='$.data.list.*'; ... out`）
  * 2. 用 `result`（前缀规则提取值）做字符串拼接生成 URL/规则

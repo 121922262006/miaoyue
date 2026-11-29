@@ -83,7 +83,7 @@ object DecodeSizing {
         var s = 1
         var hw = w
         var hh = h
-        // 第一步：不低于屏幕预算（照搬 Android 官方 calculateInSampleSize 的思路）
+        // 第一步：不低于屏幕预算（按 Android 官方 calculateInSampleSize 的思路）
         val tw = targetW.coerceAtLeast(1)
         val th = targetH.coerceAtLeast(1)
         while (hw / 2 >= tw && hh / 2 >= th) {

@@ -11,8 +11,6 @@ import java.util.concurrent.TimeUnit
 
 /**
  * 抓取抽象：引擎不绑定具体 HTTP 栈，应用层可注入带 UA/Cookie/代理的实现。
- *
- * 移植自 comic-forge `engine/lib/src/net/fetcher.dart`（MIT）。
  */
 interface Fetcher {
     /** 返回解码后的文本。 */
@@ -195,7 +193,7 @@ class HttpFetcher(
 
         fun defaultClient(): OkHttpClient = sharedClient
 
-        /** 相对 / 协议相对地址解析（与 Dart 的 `Uri.resolve` 等价，见 [Urls]）。 */
+        /** 相对 / 协议相对地址解析（按 RFC 3986，见 [Urls]）。 */
         fun resolveUrl(base: String, ref: String): String = Urls.resolve(base, ref)
 
         fun decode(bytes: ByteArray, charset: String?): String {

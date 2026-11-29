@@ -7,7 +7,7 @@ import kotlin.math.floor
  * 图像重采样（**纯逻辑**，可 JVM 单测）。
  *
  * ## 为什么不用 `Bitmap.createScaledBitmap`
- * Android 那个走的是**双线性**。实测（见 `docs/research/06-超分能力评估.md`）在漫画线稿上：
+ * Android 那个走的是**双线性**。实测在漫画线稿上：
  *
  * | 放大核 | PSNR | 边缘能量 | 平坦区噪声放大 |
  * |---|---|---|---|

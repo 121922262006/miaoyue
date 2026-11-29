@@ -417,7 +417,7 @@ object Prefs {
     /**
      * 连续滚动时「长条两侧留白」（P0-7③，2026-10-16）：dp 值。
      * 0 = 不留（默认，保持既有行为）；8/16/24 = 左右各留这么多。
-     * 依据：Mihon 同款项 —— 条漫撑满宽度时两侧贴边，长时间阅读/单手捏持都累，
+     * 依据：条漫撑满宽度时两侧贴边，长时间阅读/单手捏持都累，
      * 一点留白明显舒服。只对连续滚动生效（翻页模式一页一屏，没有"长条"）。
      */
     fun longStripPadDp(c: Context): Int = sp(c).getInt(K_LONGSTRIP_PAD, 0)
@@ -814,7 +814,7 @@ object Prefs {
     /**
      * 墨水屏单色：页面渲染成灰度。
      *
-     * 依据用户调研（r/ereader 的 overlay 帖 + Mihon #1747 单色主题）：
+     * 依据用户调研（阅读器社区对单色主题的反馈）：
      * 黑白电纸书上灰度能减少「彩色抖动成噪点」的观感，也让残影更不明显。
      */
     fun einkGray(c: Context): Boolean = getBoolSetting(c, K_EINK_GRAY, "gray", false)

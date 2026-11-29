@@ -141,6 +141,12 @@
             android:exported="false"
             android:configChanges="orientation|screenSize|keyboardHidden|uiMode" />
 
+        <!-- Mihon/Tachiyomi 扩展（实验）：只加载用户自己导入的 APK。 -->
+        <activity
+            android:name=".MihonActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|keyboardHidden|uiMode" />
+
         <!-- 文件关联 + 分享接收：浏览器/网盘里「用其他应用打开」或「分享到」都能进来。
              注意：不能加 noHistory —— 那样系统会在活动失去焦点时立刻销毁它，
              lifecycleScope 里的导入协程会被一起取消，文件就搬不进来。 -->

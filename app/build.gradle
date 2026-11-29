@@ -189,6 +189,14 @@ android {
         }
     }
 
+    // OkHttp 的 brotli 模块和 jspecify 都带 META-INF/versions/9/OSGI-INF/MANIFEST.MF，
+    // 打进 APK 时只保留一份即可（内容不参与运行）。
+    packaging {
+        resources {
+            excludes += "META-INF/versions/9/OSGI-INF/MANIFEST.MF"
+        }
+    }
+
     buildFeatures {
         viewBinding true
         // 打开 BuildConfig：设置页的「版本」直接读 BuildConfig.VERSION_NAME，
@@ -239,7 +247,9 @@ dependencies {
     implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1'
     // WebDAV 需要自定义 HTTP 方法（PROPFIND），Android 的 HttpURLConnection 不支持，
     // 会抛 "Expected one of [OPTIONS, GET, HEAD, POST, PUT, DELETE, TRACE, PATCH]"
-    implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+    implementation 'com.squareup.okhttp3:okhttp:5.2.0'
+    implementation 'com.squareup.okhttp3:okhttp-brotli:5.2.0'
+    implementation 'com.squareup.okhttp3:okhttp-zstd:5.2.0'
     // .cbr/.rar 漫画包支持（junrar 是纯 Java 实现，无原生依赖，minSdk 21 可用）
     // ★ 必须 8.x：7.5.5 只支持 RAR4，遇到 WinRAR 默认生成的 RAR5 会抛
     //   UnsupportedRarV5Exception（实测确认）；8.1.1 起支持 RAR5 并验证可解出图片。
@@ -254,6 +264,15 @@ dependencies {
     // 这类规则源里大量取图规则是 JS 形态，没引擎这些源就是废的。
     // Rhino：纯 Java、无原生依赖、Android 可用（**optimizationLevel 必须 -1**，见 RhinoJs.kt）。
     implementation 'org.mozilla:rhino:1.7.15'
+
+    // Mihon/Tachiyomi 扩展兼容层（extensions-lib 1.6 的 API 面）。
+    // 扩展 APK 是编译后的代码，宿主必须提供这些类；见 app/src/main/java/eu/kanade/tachiyomi/。
+    implementation 'io.reactivex:rxjava:1.3.8'
+    implementation 'androidx.preference:preference:1.2.1'
+    implementation 'org.jetbrains.kotlinx:kotlinx-serialization-json:1.11.0'
+    implementation 'org.jetbrains.kotlinx:kotlinx-serialization-json-okio:1.11.0'
+    implementation 'uy.kohesive.injekt:injekt-core:1.16.1'
+    implementation 'org.jspecify:jspecify:1.0.0'
 
     // ==================================================================
     //  AI 上色（2026-10-18 落地）

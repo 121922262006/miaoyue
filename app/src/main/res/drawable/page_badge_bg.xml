@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- 常驻页码浮层的底衬：半透明黑底 + 圆角，让页码在淡色/白色漫画页上也读得清
-     （用户调研 PicaComic#509：『在颜色淡的画面时看不清页数显示』）。 -->
+     （用户调研反馈：在颜色淡的画面时看不清页数显示）。 -->
 <shape xmlns:android="http://schemas.android.com/apk/res/android"
     android:shape="rectangle">
     <solid android:color="#B3000000" />

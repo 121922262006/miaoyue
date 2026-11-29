@@ -29,7 +29,7 @@ import java.util.concurrent.TimeUnit
  * - 指令计数看门狗：超过 [TIMEOUT_MS] 直接中断（防 `while(true)`）；
  * - 结果长度上限；任何异常一律吞掉返回 null（规则链路 fail-soft）。
  *
- * ## 提供的接口（对齐 legado 约定）
+ * ## 提供的接口（规则源通用约定）
  * - 变量：`html`（页面文本）、`result`（前缀规则提取值）、`baseUrl`、`key`、`page`
  * - `java.ajax(url)` / 全局 `ajax(url)`：同步 GET 取文本（个别源用它拉 JSZip 之类）
  * - `java.getHostObj(name)`：一律 null（我们没有宿主扩展对象）

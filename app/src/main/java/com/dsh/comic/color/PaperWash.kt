@@ -3,7 +3,7 @@ package com.dsh.comic.color
 import android.graphics.Bitmap
 
 /**
- * 纸白洗白 / 暗部中性化 / 高光洗白 —— PC 侧 PC 侧脚本::postproc_ycbcr` 的端侧移植。
+ * 纸白洗白 / 暗部中性化 / 高光洗白 —— PC 侧后处理的端侧实现。
  *
  * ## 为什么加这三个（2026-11-03）
  *
@@ -25,7 +25,7 @@ import android.graphics.Bitmap
  * 1. **肤色掩膜在低分辨率算**。PC 在全页分辨率上做 `MaxFilter(5)` + `GaussianBlur(3)`；
  *    端侧全页做一遍要两次 2.6 M 像素的形态学，而肤色是**大片连通区**，缩到 352×512
  *    再放回来形状不变。半径按缩放比折算：膨胀 2→1、模糊 3→1（见 [skinMask]）。
- * 2. **`keep_white_chroma` 不移植**。PC 里它只影响 `kill` 的前一项，而紧接着
+ * 2. **`keep_white_chroma` 不实现**。PC 里它只影响 `kill` 的前一项，而紧接着
  *    `kill = max(kill, paper_wash * w * ...)` 会把那一项盖掉 —— `paper_wash > 0` 时它是死代码。
  * 3. **洗白在 RGB 空间做**（PC 在 YCbCr 里把 Y 推到 255）。端侧洗白发生在
  *    `bookCalibrate` **之后**，位图已经是 RGB，再转一次 YCbCr 只为推白会引入往返误差；
@@ -67,7 +67,7 @@ object PaperWash {
     /** 暗部里"算得上有意为之"的色度门限：低于它一律退回中性。 */
     const val DN_CM = 55f
 
-    // ---- 网点分档（2026-11-08，PC `pipeline.halftone_mask` + 分档压饱和的端侧移植）----
+    // ---- 网点分档（2026-11-08，PC `pipeline.halftone_mask` + 分档压饱和的端侧实现）----
     // 准则：网点是阴影不是色块。旧实现里网点区没有专门处理，模型把灰底刷成的暖褐
     // 会整片留下来，页看着像蒙了滤镜。PC 的配方是「掩膜 + 分档」：
     //   掩膜 = 高频能量高 ∧ 5×5 局部极差高 ∧ 不在墨线膨胀带内 ∧ 灰度在 (70,232)；
@@ -136,7 +136,7 @@ object PaperWash {
      * 纸白候选权重 `w`（0..1）：亮度超过 `wt−6` 后 10 个灰阶内线性升到 1。
      *
      * PC 在 `white_off > 8` 时还有一项"再往下探 4 个灰阶"的兜底；端侧 [WHITE_OFF] 恒为 8，
-     * 那一支永不生效，故不移植。
+     * 那一支永不生效，故不实现。
      */
     fun paperWeight(g255: Float, wt: Float): Float =
         ((g255 - (wt - 6f)) / 10f).coerceIn(0f, 1f)

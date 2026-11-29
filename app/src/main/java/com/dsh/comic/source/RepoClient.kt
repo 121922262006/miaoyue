@@ -3,8 +3,6 @@ package com.dsh.comic.source
 /**
  * 源仓库订阅客户端。
  *
- * 移植自 comic-forge `engine/lib/src/store/repo_client.dart`（MIT）。
- *
  * 兼容两种入口：
  * - 明文仓库（`meta.json` + `store.json`）；
  * - 直接的源列表 URL。

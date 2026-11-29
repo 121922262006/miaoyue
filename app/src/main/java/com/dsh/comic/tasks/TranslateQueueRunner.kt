@@ -22,7 +22,7 @@ import kotlinx.coroutines.launch
  * 原来的整本翻译只能在阅读器里跑（`ReaderActivity.chapterJob`），一次一本、还得开着界面。
  * 用户想「睡前排 5 本、早上全好」是做不到的。
  *
- * 这里照抄 `OfflineEnhanceWorker` 的做法：**不开界面**，直接
+ * 这里沿用 `OfflineEnhanceWorker` 的做法：**不开界面**，直接
  * `ComicSession.open() → PageLoader → TranslateRunner`，逐本串行。
  *
  * ## 为什么串行

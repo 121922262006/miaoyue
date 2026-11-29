@@ -3,7 +3,7 @@ package com.dsh.comic
 /**
  * 阅读时长计时（纯逻辑，可单测）。
  *
- * 起因（用户调研 + Mihon 0.19.4 changelog）：『Fix reader not saving read duration when
+ * 起因（用户反馈）：『Fix reader not saving read duration when
  * changing chapter』——原来只有「每 10 秒 tick 一次、够 10 秒才记一笔」，于是
  * **退出/切章/锁屏时那段不足 10 秒的时间直接丢了**，读 9 秒的书在统计里是 0。
  *

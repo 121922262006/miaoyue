@@ -27,7 +27,7 @@ data class Seg(
 class Rule(val branches: List<List<List<Seg>>>) {
     val isEmpty: Boolean get() = branches.isEmpty()
 
-    /** 正则后处理（取首个分支末段 regex/replacement，H-Viewer 语义）。 */
+    /** 正则后处理（取首个分支末段 regex/replacement，规则源语义）。 */
     val lastRegex: String?
         get() {
             for (group in branches) {

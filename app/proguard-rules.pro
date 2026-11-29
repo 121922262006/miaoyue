@@ -97,3 +97,32 @@
 -keepclassmembers class * implements android.os.Parcelable {
     public static final android.os.Parcelable$Creator *;
 }
+
+
+# ---------------------------------------------------------------------------
+# 5. Mihon/Tachiyomi 扩展兼容层
+# ---------------------------------------------------------------------------
+# 扩展 APK 是运行期加载的第三方代码，按**类名/方法签名**链接宿主的这些包。
+# R8 一旦改名或裁掉任何一个，扩展就会在 NoClassDefFoundError / NoSuchMethodError
+# 处静默失败，且只在真机上才看得到。这里整体保留：
+-keep class eu.kanade.tachiyomi.** { *; }
+-keep interface eu.kanade.tachiyomi.** { *; }
+-keep class com.dsh.comic.mihon.** { *; }
+-keep class uy.kohesive.injekt.** { *; }
+-keep class rx.** { *; }
+-keep class okhttp3.** { *; }
+-keep class okio.** { *; }
+-keep class kotlin.** { *; }
+-keep class kotlinx.** { *; }
+-keep class com.squareup.zstd.** { *; }
+-keep class org.jsoup.** { *; }
+-keep class org.json.** { *; }
+-keep class androidx.preference.** { *; }
+-keep class org.brotli.** { *; }
+-keep class com.github.luben.zstd.** { *; }
+-dontwarn okhttp3.**
+-dontwarn okio.**
+-dontwarn org.brotli.**
+-dontwarn org.jspecify.**
+-dontwarn org.jsoup.**
+-dontwarn org.brotli.**

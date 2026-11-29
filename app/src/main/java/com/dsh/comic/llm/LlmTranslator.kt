@@ -43,7 +43,7 @@ interface LlmTranslator {
 }
 
 /**
- * LLM 后端注册表。照抄 EnhanceBackends 的 registry 风格：
+ * LLM 后端注册表。沿用 EnhanceBackends 的 registry 风格：
  * LinkedHashMap 保序、register 覆盖同名 id、查询纯函数。
  *
  * 现在只有 [NoopTranslator]（永远不可用）；native 后端落地时在 app 启动处

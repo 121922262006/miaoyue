@@ -7,7 +7,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 对齐 comic-forge `engine/test/request_test.dart`（6 + 5 项）。
+ * 覆盖规则 URL 的 `@` 语法解析。
  */
 class SourceRequestTest {
 

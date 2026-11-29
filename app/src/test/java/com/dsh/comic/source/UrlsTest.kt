@@ -3,14 +3,14 @@ package com.dsh.comic.source
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
-/** [Urls.resolve] 边界：重点覆盖 Dart `Uri.resolve` 与 Java `URI.resolve` 的分歧点。 */
+/** [Urls.resolve] 边界：重点覆盖 RFC 3986 语义与 Java `URI.resolve` 的分歧点。 */
 class UrlsTest {
 
     private val base = "https://m.example.com/comic/1/1"
 
     @Test
     fun queryOnlyRef_keepsFullPath() {
-        // 分歧点：Java 会砍掉末段 "1"，Dart 不会
+        // 分歧点：Java 会砍掉末段 "1"，RFC 3986 不会
         assertEquals("https://m.example.com/comic/1/1?part=2", Urls.resolve(base, "?part=2"))
     }
 

@@ -6,15 +6,13 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 对齐 comic-forge `engine/test/chapter_url_mapping_test.dart`。
- *
- * 关键语义：平铺双字段源里
+ * 覆盖平铺双字段源的章节链接映射语义：
  * - `ruleContentUrl` = **章节链接**规则 → `rules.chapterUrl`
  * - `ruleChapterUrl` = **展开目录**入口，仅在 chapterUrl 为空时回填
  * - `ruleBookContent` = 取图规则 → `rules.contentUrl`
  *
- * 未移植：依赖 `../app/assets/store.json` 腾讯快照的那条（我们不分发源快照）；
- * Dart 版用 `MockClient` 的那条改为用 [SourceRuntimeTest.FakeFetcher] 等价覆盖。
+ * 未覆盖：依赖 `../app/assets/store.json` 腾讯快照的那条（我们不分发源快照）；
+ * 旧版用 `MockClient` 的那条改为用 [SourceRuntimeTest.FakeFetcher] 等价覆盖。
  */
 class ChapterUrlMappingTest {
 

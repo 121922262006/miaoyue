@@ -4,7 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 /**
- * 对齐 comic-forge `engine/test/rule_analyzer_test.dart`（9 项）。
+ * 覆盖规则分析器的 CSS / JSONPath / 简写 / 后处理。
  */
 class RuleAnalyzerTest {
 

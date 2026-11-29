@@ -1249,6 +1249,10 @@ object Pages {
             "${SourceStore.list(a).size} 个") {
             a.startActivity(android.content.Intent(a, OnlineActivity::class.java))
         })
+        box.addView(UiKit.rowChevron(a, R.drawable.ic_discover, "Mihon 扩展（实验）",
+            "APK 扩展") {
+            a.startActivity(android.content.Intent(a, MihonActivity::class.java))
+        })
         box.addView(UiKit.rowSwitch(a, R.drawable.ic_download, "启动时检查源订阅更新",
             Prefs.repoAutoCheck(a)) { on ->
             Prefs.setRepoAutoCheck(a, on)

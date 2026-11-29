@@ -7,6 +7,16 @@ See the LICENSE file for the full terms.
 ------------------------------------------------------------------------------
 第三方组件（随 APK 分发，按许可证要求列出）
 
+Mihon / Tachiyomi extensions-lib — Apache License 2.0
+  https://github.com/mihonapp/extensions-lib
+  app/src/main/java/eu/kanade/tachiyomi/ 下的宿主接口基于其 1.6.0 API 面；
+  扩展 APK 为运行期由用户自行导入的第三方代码，不随本 APK 分发。
+
+comic-forge — MIT License
+  https://github.com/ahov520/comic-forge
+  规则引擎（app/src/main/java/com/dsh/comic/source/）的部分实现
+  移植/改写自其 engine/（Dart）。按 MIT 要求保留此版权声明。
+
 Anime4K — MIT License
   https://github.com/bloc97/Anime4K
   Copyright (c) 2019-2021 bloc97

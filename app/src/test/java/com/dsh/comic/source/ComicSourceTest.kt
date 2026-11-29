@@ -6,12 +6,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 对齐 comic-forge `engine/test/comic_source_test.dart` 的「ComicSource 模型」组。
+ * 覆盖 ComicSource 模型的主要行为。
  *
- * 未移植（依赖尚未移植的模块，属计划里的「后置」项）：
- * - 「内置快照多数源导入后 searchUrl 非空」需 `store-snapshot/store.json`（且按既定纪律
- *   **不把 493 条社区源快照打进喵阅**）；
- * - 「RepoRef 解析」组依赖 `store/repo_client.dart`（源订阅，后置）。
+ * 不覆盖：
+ * - 「内置快照多数源导入后 searchUrl 非空」需 `store-snapshot/store.json`（本仓库不分发源快照）；
+ * - 「RepoRef 解析」由 [RepoClientTest] 单独覆盖。
  */
 class ComicSourceTest {
 

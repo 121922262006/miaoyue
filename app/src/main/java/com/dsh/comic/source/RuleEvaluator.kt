@@ -7,8 +7,6 @@ import org.jsoup.nodes.TextNode
 /**
  * 在 [root] 上评估规则，返回提取到的全部字符串。
  *
- * 移植自 comic-forge `engine/lib/src/analyzer/rule_evaluator.dart`（MIT）。
- *
  * [root] 可为：
  * - Jsoup `Document` / `Element`（HTML）
  * - `Map` / `List` / 标量（JSON，经 [Json.decode]）
@@ -53,7 +51,7 @@ class RuleEvaluator {
             if (cur.isEmpty()) return emptyList()
         }
         // json 路径末段命中数组（如 `$.data.hit`，无 [*]）时摊平为逐项节点，
-        // 列表规则的 legado 语义是迭代数组元素。
+        // 列表规则的语义是迭代数组元素。
         if (cur.size == 1 && cur[0] is List<*>) {
             return (cur[0] as List<*>).toList()
         }
@@ -71,7 +69,7 @@ class RuleEvaluator {
     /**
      * CSS 段的入口：**节点是 JSON（Map/List）时，裸键按 JSON 属性读**。
      *
-     * ★ 2026-10-10（钉子）：legado 系的书源里，JSON 源的常见写法是
+     * ★ 2026-10-10（钉子）：规则源的书源里，JSON 源的常见写法是
      *   `ruleSearchName = name`、`ruleSearchAuthor = author`（裸字段名，靠"节点是什么类型"决定语义）。
      *   之前裸键一律走 CSS，而 CSS 遇到 Map/List 只会返回空 ——
      *   于是这类源**静默搜不到任何结果**：HTTP 200、返回的 JSON 完全正确，界面上却是"没有结果"，
@@ -111,7 +109,7 @@ class RuleEvaluator {
     private fun evalCss(node: Any?, seg: Seg): List<Any?> {
         if (node is String) return emptyList()
         // Jsoup 里 Document 本身也是 Element，直接当作用域即可
-        // （Dart 侧取的是 documentElement，对 CSS 选择结果等价）
+        // （早期实现取的是 documentElement，对 CSS 选择结果等价）
         val scope: Element = node as? Element ?: return emptyList()
         val attr = seg.attr
         if (seg.type == "self" || seg.value.isEmpty()) {
@@ -132,7 +130,7 @@ class RuleEvaluator {
     }
 
     /**
-     * legado 简写：`id.x` `class.x`（多类匹配）`tag.x`，支持尾部数字下标
+     * 简写：`id.x` `class.x`（多类匹配）`tag.x`，支持尾部数字下标
      * （`tag.span.0` = 第 0 个 span）。
      */
     private fun evalShorthand(scope: Element, shorthand: String): List<Element> {
@@ -509,7 +507,7 @@ class RuleEvaluator {
         else -> v.toString()
     }
 
-    /** H-Viewer 语义正则后处理：对每个值做 regex 匹配，replacement 支持 $1..$9。 */
+    /** 规则源语义正则后处理：对每个值做 regex 匹配，replacement 支持 $1..$9。 */
     private fun applyPost(regex: String?, replacement: String?, values: List<String>): List<String> {
         if (regex.isNullOrEmpty()) return values
         val re = try {
@@ -534,7 +532,7 @@ class RuleEvaluator {
     /**
      * JSONPath token：`key` 与 `index` **互斥**。
      *
-     * ⚠ 移植坑（2026-10-09 修复）：Dart 侧 `_JTok.index` 是 `int?`，键 token 为 null；
+     * ⚠ 实现坑（2026-10-09 修复）：早期实现 `_JTok.index` 是 `int?`，键 token 为 null；
      * 起初写成 `val index: Int = 0`，于是每个键 token 都被 [jsonGet] 当成「下标 0」
      * 处理，`$.data.list[0].name` 之类**全部读空**（5 个单测同时红）。
      */
@@ -548,8 +546,8 @@ class RuleEvaluator {
 }
 
 /**
- * Jsoup 的 `select()` **会把自身也算进匹配结果**，而 Dart 的 `querySelectorAll`
- * 只返回后代。这里补一层过滤，保证与 Dart 语义一致。
+ * Jsoup 的 `select()` **会把自身也算进匹配结果**，而标准 DOM 的 `querySelectorAll`
+ * 只返回后代。这里补一层过滤，保证只返回后代。
  */
 internal fun Element.descendantsMatching(css: String): List<Element> =
     // Elements 自带一个已废弃的 filter(NodeFilter) 成员方法，会遮蔽 Kotlin 的

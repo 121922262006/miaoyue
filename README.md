@@ -2,7 +2,7 @@
 
 本地优先的 Android 漫画阅读器。内容到手之后，把它变成读得舒服的样子——生肉变熟肉、散图变有序的库、黑白变彩色（最后这条目前只在 PC 上成立）。
 
-**它不做什么**：不提供书源插件市场，不跟 [Mihon](https://github.com/mihonapp/mihon) 抢内容获取。Mihon 有 1,600+ 扩展和十年积累，那场仗打不赢也不该打。喵阅管的是「内容已经有了，然后呢」。也不读取其他 App 的私有缓存/下载目录——导入只接受你自己选的文件或文件夹。
+**它不做什么**：不内置、不分发任何书源或扩展——在线书源与 Mihon 扩展都由你自己导入。喵阅管的是「内容已经有了，然后呢」。也不读取其他 App 的私有缓存/下载目录——导入只接受你自己选的文件或文件夹。
 
 ---
 
@@ -38,7 +38,8 @@
 
 ### 其它
 
-- 在线书源：自备规则（Lucene 式 DSL + Rhino 脚本），不预置任何源
+- 在线书源：自备规则（CSS / JSONPath / JS），不预置任何源；支持 legado 系平铺或嵌套 JSON，格式见 [`docs/书源格式.md`](docs/书源格式.md)
+- **Mihon 扩展（实验）**：导入 Mihon/Tachiyomi 扩展 APK，搜索/章节/取图走扩展自己的实现；详见 [`docs/Mihon扩展.md`](docs/Mihon扩展.md)
 - RSS 订阅
 - WebDAV 跨设备进度同步
 - 整库备份 / 恢复（JSON）
@@ -159,7 +160,7 @@ pwsh -File scripts/gate.ps1 -Full    # 额外构建 APK，发布前用
 真正能看的方案（ColorizeDiffusion，6.8 GB）在 16 GB 内存的 PC 上都勉强，手机无解。
 代码保留但默认关闭，标注为实验；要用就接 PC 服务端。
 
-**翻译是半自动，不是全自动。** 到不了人工收尾的水平——BallonsTranslator 的竖排 issue 至今还开着。
+**翻译是半自动，不是全自动。** 到不了人工收尾的水平——竖排排版的断行与标点至今仍是行业难题。
 目标形态是：手机出初稿 → 导出 manifest → PC 精修 → 回传重渲染。
 
 **PDF 支持有限。** 逐页渲染，不做文本层提取。
@@ -179,7 +180,10 @@ app/src/main/java/com/dsh/comic/
   ├── translate/            译文存储与渲染
   ├── color/                上色后端与出书自检（BookQc）
   ├── llm/                  llama.cpp JNI 与翻译器
-  └── source/               在线书源规则引擎
+  ├── source/               在线书源规则引擎
+  └── mihon/                Mihon 扩展加载器与宿主服务
+
+app/src/main/java/eu/kanade/tachiyomi/   Mihon/Tachiyomi 扩展宿主 API（extensions-lib 1.6 面）
 
 app/src/main/cpp/           llama_jni（vendored llama.cpp 不入库）
 scripts/                    门禁、模型拉取

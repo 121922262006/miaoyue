@@ -12,8 +12,6 @@ typealias JsHook = suspend (code: String, env: Map<String, String>) -> String?
 
 /**
  * 源运行时：把一个 [ComicSource] + [Fetcher] 变成可搜索、可阅读的接口。
- *
- * 移植自 comic-forge `engine/lib/src/source_runtime.dart`（MIT）。
  */
 class SourceRuntime(
     private val source: ComicSource,
@@ -337,7 +335,7 @@ class SourceRuntime(
         val url = req.url
         val doc = fetchDoc(req)
 
-        // `-` 前缀 = 倒序（legado 语义）
+        // `-` 前缀 = 倒序（规则源语义）
         var ruleStr = listRule
         var reverse = false
         if (ruleStr.startsWith("-")) {
@@ -387,7 +385,7 @@ class SourceRuntime(
             "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) " +
                 "Chrome/124.0.0.0 Mobile Safari/537.36"
 
-        /** 与 Dart `Uri.encodeComponent` 等价（空格编码为 %20，不是 `+`）。 */
+        /** URL 编码：空格编码为 %20，不是 `+`。 */
         fun encodeComponent(s: String): String =
             java.net.URLEncoder.encode(s, "UTF-8").replace("+", "%20")
     }

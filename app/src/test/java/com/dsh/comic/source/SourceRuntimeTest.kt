@@ -9,7 +9,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 对齐 comic-forge `engine/test/source_runtime_test.dart`（运行时全链路验收）。
+ * 覆盖搜索 / 详情 / 章节 / 取图的运行时全链路。
  *
  * 覆盖：搜索/详情/章节/取图全链路、相对链接绝对化、JSON API 型源、
  * 规则源 `@` 语法（POST form / PostJson + 算术页码）、`{$.id}` 字面模板、
@@ -17,7 +17,7 @@ import org.junit.Test
  */
 class SourceRuntimeTest {
 
-    /** 内存 Fake：URL → 文本（与 Dart FakeFetcher 等价）。 */
+    /** 内存 Fake：URL → 文本（与 FakeFetcher 等价）。 */
     private class FakeFetcher(private val routes: Map<String, String>) : Fetcher {
         val requested = mutableListOf<String>()
         val sentRequests = mutableListOf<SourceRequest>()

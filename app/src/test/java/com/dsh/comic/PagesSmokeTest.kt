@@ -18,7 +18,7 @@ import org.robolectric.shadows.ShadowLooper
  * 三个非书架页 + 书架页的**构建冒烟测试**。
  *
  * ## 为什么要有这一组
- * `docs/交接-20261025-UI细节修复.md` §11.4 的教训：截图审计覆盖不到交互，
+ * 早期实测的教训：截图审计覆盖不到交互，
  * 而 `Pages.buildCache` / `buildSettings` / `buildDiscover` 都是**主线程现搭视图**的，
  * 一行 null、一个越界的 `getOrElse`、一次 `findViewById` 拿空，都会在用户切页签那一刻崩。
  * 这类代码从来没有自动化覆盖 —— 只能靠人点。

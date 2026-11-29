@@ -7,7 +7,7 @@ import org.junit.Test
  * [RemoteSources.normalize] —— 添加网络来源时**唯一**的输入校验。
  *
  * ## 为什么值得测
- * `docs/交接-20261025-远程目录与阅读器工具栏.md` §7：`RemoteAddActivity` 没走过真机，
+ * 早期实测：`RemoteAddActivity` 没走过真机，
  * 而它是添加网络来源的**唯一入口**。这里没法在测试里连服务器，但可以把
  * 「用户可能填成什么样 → 存进去是什么」这一层钉死 —— 地址错了，后面所有列目录都白搭。
  *

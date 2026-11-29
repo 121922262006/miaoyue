@@ -15,6 +15,7 @@ import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.SwitchCompat
 import androidx.core.content.ContextCompat
@@ -68,6 +69,25 @@ class OnlineActivity : AppCompatActivity() {
     }
 
     private enum class Mode { SOURCES, RESULTS, DETAIL, EXPLORE }
+
+    /** 从文件导入书源 JSON（SAF）。只在会话内读一次，不申请持久化权限。 */
+    private val importFile = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@registerForActivityResult
+        val loader = Feedback.loading(this, "正在读取书源文件…")
+        lifecycleScope.launch {
+            val text = withContext(Dispatchers.IO) {
+                runCatching {
+                    contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                }.getOrNull()
+            }
+            loader.dismiss()
+            if (text.isNullOrBlank()) {
+                Feedback.err(this@OnlineActivity, "读取失败：文件为空或不可读", 20)
+            } else {
+                acceptImport(text)
+            }
+        }
+    }
 
     private sealed class Row {
         class Src(val s: ComicSource) : Row()
@@ -493,7 +513,7 @@ class OnlineActivity : AppCompatActivity() {
             emptyBox.addView(
                 UiKit.stateCard(
                     this, R.drawable.ic_discover, "还没有书源",
-                    "喵阅自己不带任何书源。把你自己在用的书源 JSON 粘贴进来，\n" +
+                    "喵阅自己不带任何书源。导入你自己的书源 JSON（粘贴、文件或网址），\n" +
                         "就能搜书、按章抓图，抓下来的章节会存进书架，断网也能看。",
                     "导入书源", R.drawable.ic_download
                 ) { importDialog() }
@@ -504,10 +524,33 @@ class OnlineActivity : AppCompatActivity() {
     private fun importDialog() {
         AlertDialog.Builder(this)
             .setTitle("导入书源")
-            .setItems(arrayOf("粘贴书源 JSON", "从网址导入")) { _, which ->
-                if (which == 0) pasteDialog() else urlDialog()
+            .setItems(arrayOf("粘贴书源 JSON", "从文件导入（.json / .txt）", "从网址导入")) { _, which ->
+                when (which) {
+                    0 -> pasteDialog()
+                    1 -> importFile.launch(arrayOf("application/json", "text/plain", "*/*"))
+                    else -> urlDialog()
+                }
             }
+            .setNeutralButton("格式说明") { _, _ -> formatHelpDialog() }
             .setNegativeButton("取消", null)
+            .show()
+    }
+
+    /** 导入格式说明：把「支持什么 / 不支持什么」写在用户看得到的地方。 */
+    private fun formatHelpDialog() {
+        AlertDialog.Builder(this)
+            .setTitle("书源格式")
+            .setMessage(
+                "支持：\n" +
+                    "· 单个源、源数组，或 {\"sources\":[…]}\n" +
+                    "· 规则字段平铺（ruleSearchUrl…）或嵌套在 rules 下\n" +
+                    "· CSS / JSONPath / JS 规则，兼容 legado 系书源 JSON\n\n" +
+                    "不支持：\n" +
+                    "· Mihon / Tachiyomi 的 APK 扩展——那是编译后的代码，不是 JSON，\n" +
+                    "  不能直接导入运行\n\n" +
+                    "喵阅不预置、不分发任何书源；导入的只是你自己的文件。"
+            )
+            .setPositiveButton("知道了", null)
             .show()
     }
 
@@ -1118,7 +1161,7 @@ class OnlineActivity : AppCompatActivity() {
      *
      * **并发策略：同一个源串行、不同源并行**（[KeyedLimiter]，上限 3）。
      * 目标站基本都按 IP 限速/封禁，同源并发抓章是最容易被封的行为；
-     * Mihon 也是「单源禁止并发 + 最多 5 个源并行」。章内取图本身已是串行（见 `SourceEngine.fetchChapter`）。
+     * 单源禁止并发、最多 5 个源并行。章内取图本身已是串行（见 `SourceEngine.fetchChapter`）。
      *
      * 每章独立成败，失败不中断整批；期间可点「停止」。
      */

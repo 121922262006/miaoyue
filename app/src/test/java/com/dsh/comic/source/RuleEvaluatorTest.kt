@@ -5,7 +5,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 /**
- * 对齐 comic-forge `engine/test/rule_evaluator_test.dart`（11 项）。
+ * 覆盖规则求值器的分支、提取与后处理。
  */
 class RuleEvaluatorTest {
 

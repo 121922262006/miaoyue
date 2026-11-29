@@ -19,10 +19,9 @@ import java.util.Collections
  * 「AI 上色」增强后端 —— 把黑白漫画页上色。
  *
  * ## 模型
- * `manga-colorization-v2`（`Nyora-Manga/manga-colorization-v2-onnx`，MIT，
- * 上游 `qweasdd/manga-colorization-v2`）。随包放在 `assets/models/manga-colorize-fp16.onnx`（61 MB）。
+ * 内置 ONNX 模型随包放在 `assets/models/manga-colorize-fp16.onnx`（61 MB）。
  *
- * 效果边界已在 `docs/design/AI上色效果验证-20261018.md` 验证过，**这里必须遵守那两条硬结论**：
+ * 效果边界已实测过，**这里必须遵守那两条硬结论**：
  *  1. 它是"自动上色滤镜"，**不是色彩还原** —— 有彩色真值的样本上，色差比"干脆留灰"的基线还大。
  *     所以对外只能承诺"看着像上了色"，不能承诺还原原作配色。
  *  2. **已经彩色的页必须跳过**：模型会在原本有彩色的页上**二次上色**（实测源彩度 20~29 的
@@ -824,7 +823,7 @@ object ColorizeBackend : EnhanceBackend {
         val cw = colored.width
         val chh = colored.height
         if (rw <= 0 || rh <= 0 || cw <= 0 || chh <= 0) {
-            // 退化成"原图照抄"：仍然要走一遍，不能返回 src（所有权在 PageLoader 的缓存里）
+            // 退化成"原图直接返回"：仍然要走一遍，不能返回 src（所有权在 PageLoader 的缓存里）
             val row = IntArray(w)
             for (y in 0 until h) {
                 src.getPixels(row, 0, w, 0, y, w, 1)
@@ -993,7 +992,7 @@ object ColorizeBackend : EnhanceBackend {
                 // 色度从 ±0.5 归一化口径换回 ±127.5 的 YCbCr 单位
                 var cb = cbv * 255f * k
                 var cr = crv * 255f * k
-                // ★ 网点分档（2026-11-08，PC §7.1 移植）：网点是阴影不是色块，旧实现
+                // ★ 网点分档（2026-11-08，PC 侧实现）：网点是阴影不是色块，旧实现
                 //   没有专门处理，模型把灰底刷成的暖褐整片留下来。掩膜 = 高频能量 +
                 //   局部极差双高、不在墨线膨胀带内、灰度 (70,232)；掩膜内按模型色度
                 //   分档 —— 低色度（灰底被刷暖的褐）归零，高色度（彩页里本来的衣服

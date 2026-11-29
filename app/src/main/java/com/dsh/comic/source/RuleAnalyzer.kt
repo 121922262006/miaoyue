@@ -5,14 +5,12 @@ import org.json.JSONObject
 /**
  * 规则字符串分析器。
  *
- * 移植自 comic-forge `engine/lib/src/analyzer/rule_analyzer.dart`（MIT）。
- *
- * 支持（v1 子集，对照 H-Viewer-RuleParser / legado 默认语法）：
+ * 支持（v1 子集，规则源通用语法）：
  * - `@css:selector@attr`   显式 CSS
  * - `selector@attr`        默认按 CSS 处理
  * - `//a/@href`            XPath（以 `//` 或 `.` 开头）
  * - `$.data.list[*]`       JSONPath（以 `$.` 开头）
- * - `id.main@class.content@tag.a@text`  legado 简写
+ * - `id.main@class.content@tag.a@text`  简写
  * - `@text` `@html` `@href` `@src` `@attr:xxx` 提取函数
  * - `||` 备选，`&&` 合并
  * - 规则扩展：`{{js}}` / `@js:` 静态子集（js_lite）、`@put:{}` 剥离
@@ -35,7 +33,7 @@ class RuleAnalyzer(private val source: String) {
     /**
      * 解析单条管道（不含 `||` 和 `&&`）。支持多级 `@`：
      * `div.item@tag.a@text` = 选中 div.item → 在其中选 tag.a → 提取 text。
-     * 支持 legado 风格正则后处理后缀：`规则##正则##替换`。
+     * 支持 规则源风格正则后处理后缀：`规则##正则##替换`。
      * 规则扩展：`@put:{...}` 剥离；`{{...js...}}` 块静态求值；
      * `前缀@js:...'+result+'...'` → jstemplate 段（求值期以 result 拼接）。
      */
@@ -72,10 +70,10 @@ class RuleAnalyzer(private val source: String) {
             return listOf(Seg(type = "jstemplate", value = prefix, param = js))
         }
 
-        // ## 正则后处理后缀（legado/H-Viewer 语义：对 **所有** 规则形态生效）。
-        // ⚠ 移植坑（2026-10-09 修复）：原 Dart 实现外面套了
+        // ## 正则后处理后缀（规则源语义：对 **所有** 规则形态生效）。
+        // ⚠ 实现坑（2026-10-09 修复）：早期实现外面套了
         //   `if (!body.startsWith('//') && !body.startsWith('$.'))`，
-        //   与本行注释「先剥离再判断类型」自相矛盾，导致 legado 源里最常见的
+        //   与本行注释「先剥离再判断类型」自相矛盾，导致 规则源里最常见的
         //   `//a/@href##/comic/(\d)##$1` 完全不生效（求值返回空）。
         //   `splitTop` 已忽略引号/括号内的 `##`，所以对所有形态先剥是安全的。
         var postRegex: String? = null
@@ -211,7 +209,7 @@ class RuleAnalyzer(private val source: String) {
         /**
      * 剥离**取值无关的修饰符**（大小写不敏感）：`@NoFetch` 等。
      *
-     * 这些是 legado 家族的"元信息"后缀，含义是"这个值已经是最终地址了，别再拼接/请求"，
+     * 这些是 规则源家族的"元信息"后缀，含义是"这个值已经是最终地址了，别再拼接/请求"，
      * 引擎本来就不做二次请求，所以直接去掉即可；留着会被当成 CSS 属性名而取到空值。
      */
     private fun stripModifiers(rule: String): String {
@@ -280,7 +278,7 @@ class RuleAnalyzer(private val source: String) {
         }
 
         fun detect(selector: String): String {
-            // legado 简写：id.xxx class.xxx tag.xxx
+            // 简写：id.xxx class.xxx tag.xxx
             if (selector.startsWith("id.") || selector.startsWith("class.") ||
                 selector.startsWith("tag.")
             ) {

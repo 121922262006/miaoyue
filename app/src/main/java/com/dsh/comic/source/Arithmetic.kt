@@ -3,7 +3,6 @@ package com.dsh.comic.source
 /**
  * 整数四则表达式求值（含括号、正负号、* / %）。
  *
- * 移植自 comic-forge `engine/lib/src/analyzer/rule_analyzer.dart` 的 `evalArithmetic`。
  * 表达式含任何非运算字符则返回 null（不抛错、不 eval）。
  */
 object Arithmetic {

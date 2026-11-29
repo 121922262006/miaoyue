@@ -30,7 +30,7 @@ import org.robolectric.shadows.ShadowLooper
  * ## 为什么用 Robolectric 而不是上真机点
  * 真机上要复现得先有那个 1 GB 的 GGUF、再真的把它加载进内存 —— 而这里要验的是
  * **通知 → 改一行字**这条纯 UI 链路，与 native 加载无关。把「手点」换成测试，
- * 以后每次提交都会跑（见 `docs/交接-20261030-全量优化与下一步.md` §三）。
+ * 以后每次提交都会跑（见早期交接记录）。
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = App::class)

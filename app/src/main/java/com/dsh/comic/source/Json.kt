@@ -5,7 +5,7 @@ import org.json.JSONObject
 
 /**
  * JSON 工具：把 JSON 文本解码成 Kotlin 原生容器（Map/List/String/Number/Boolean/null），
- * 语义对齐 Dart 的 `jsonDecode`，供 JSONPath 求值直接遍历。
+ * JSON 解码结果供 JSONPath 求值直接遍历。
  */
 object Json {
 
@@ -89,7 +89,7 @@ object Json {
         }
     }
 
-    /** 整数型 Number 输出不带小数点（对齐 Dart 的 int.toString）。 */
+    /** 整数型 Number 输出不带小数点。 */
     fun numToString(v: Number): String = when (v) {
         is Int, is Long, is Short, is Byte -> v.toString()
         is Double -> if (v == Math.floor(v) && !v.isInfinite() && Math.abs(v) < 1e15) {

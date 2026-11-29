@@ -70,6 +70,8 @@ class App : Application(), androidx.work.Configuration.Provider {
         //   装晚了就抓不到。它只追加一个文件，代价可忽略。
         runCatching { CrashLog.install(this) }
         RhinoJs.install()
+        // Mihon 扩展宿主：NetworkHelper / JS 引擎需要 Application context。
+        runCatching { com.dsh.comic.mihon.MihonHost.init(this) }
         // ★ 2026-10-31：追更重排 / 自动备份重排 / 离线预增强排期 / 在线更新重排
         //   / **本地 LLM 预热**全部搬到后台延迟执行（见 StartupTasks 的 KDoc）。
         //   原来前四件同步跑在 onCreate 里，其中「离线预增强」要列全库 + 每本一次

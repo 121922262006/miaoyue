@@ -2,8 +2,6 @@ package com.dsh.comic.source
 
 /**
  * 漫画源的一组规则（嵌套视图）。
- *
- * 移植自 comic-forge `engine/lib/src/models/comic_source.dart`（MIT）。
  * 平铺格式的 JSON 里规则是平铺键（如 `ruleSearchList`），载入时由
  * [ComicSource.fromFlatJson] 归一到本模型；引擎只认嵌套视图。
  */
@@ -103,7 +101,7 @@ class RuleSet {
         else -> ""
     }
 
-    /** 设字段值；未知键忽略，空值忽略（与 Dart 版 apply 语义一致）。 */
+    /** 设字段值；未知键忽略，空值忽略（与 旧版 apply 语义一致）。 */
     fun apply(fields: Map<String, String>) {
         for ((k, v) in fields) {
             if (v.isEmpty()) continue
@@ -158,7 +156,7 @@ class RuleSet {
         }
     }
 
-    /** 非空字段导出（与 Dart 版 toJson 一致，只写非空）。 */
+    /** 非空字段导出（与 旧版 toJson 一致，只写非空）。 */
     fun toJson(): MutableMap<String, Any> {
         val m = mutableMapOf<String, Any>()
         for (key in ALL_KEYS) {

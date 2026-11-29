@@ -14,7 +14,7 @@ import android.graphics.Bitmap
  * 这一层负责"读 asset、解析缓存、按显存预算选档"。
  *
  * ## 为什么用动漫专用的小 CNN 而不是通用大模型
- * 实测（见 `docs/research/07-AI超分手机落地方案.md`）同一张漫画线稿 2× 放大：
+ * 实测同一张漫画线稿 2× 放大：
  * 18 KB 的 Anime4K CNN **26.57 dB**，反超 8 MB 的 Swin2SR transformer（24.96 dB）**1.6 dB**，
  * 且 GPU 实时。**专用性 > 参数量**。
  *

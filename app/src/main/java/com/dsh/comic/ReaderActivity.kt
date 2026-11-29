@@ -634,7 +634,7 @@ class ReaderActivity : AppCompatActivity() {
             val resumeOffset = Prefs.pageOffset(this@ReaderActivity, s.comic.key)
             goTo(resume, resumeOffset)
             onPositionChanged()
-            // P0-7②：进入时短暂显示当前阅读模式/方向（Mihon 同款）。
+            // P0-7②：进入时短暂显示当前阅读模式/方向。
             // Feedback 条 2.2s 自消、且同一时刻只有一条（不会跟后面的"识别为条漫"提示叠成一堆）。
             // 用户已经碰过屏幕就别显摆 —— 他在自己滑，别打扰。
             if (!userTouched) {
@@ -1325,7 +1325,7 @@ class ReaderActivity : AppCompatActivity() {
      *
      * 口径：**只有 Activity 处于前台（onResume~onPause）才计时**（切后台/锁屏不计）。
      * 结算走 [flushReading]：**按真实经过时间**记整秒，不足 1 秒的零头留到下段——
-     * 于是"读 9 秒就退出"也能记上、切章/暂停都不再丢那半段（Mihon 0.19.4 修的就是这个）。
+     * 于是"读 9 秒就退出"也能记上、切章/暂停都不再丢那半段。
      * 数据全在本地 SharedPreferences，不向任何人上传。
      */
     private fun startStatsTicker() {
@@ -2090,7 +2090,7 @@ class ReaderActivity : AppCompatActivity() {
     /**
      * 末尾过渡卡：读到本章最后一页时浮出一张卡，「上一章/下一章」一键切换。
      *
-     * 只在上游带了目录（[EXTRA_CH_JSON] + 索引）时建这张卡；从书架直接打开的书没有"章节"概念。
+     * 只在调用方带了目录（[EXTRA_CH_JSON] + 索引）时建这张卡；从书架直接打开的书没有"章节"概念。
      * 卡片挂在 content 根上、不占布局位置——两种阅读模式（翻页/连续）共用同一张卡，
      * 不用去动 ViewPager2 的 item 数（那是进度/书签/页码统计共用的口径，不能塞合成页）。
      */
@@ -2784,7 +2784,7 @@ class ReaderActivity : AppCompatActivity() {
         val lm = if (dualPage) {
             GridLayoutManager(this, 2).apply {
                 // 「封面单页」：第 0 页独占一行，后面的页才两两成对。
-                // 不做这个对齐，双页模式下整本书的跨页都会错位（用户调研里 PicaComic#304 /
+                // 不做这个对齐，双页模式下整本书的跨页都会错位（用户调研里反馈的
                 // venera#647 都在报「双页错位/跨页对不上」）。
                 if (Prefs.dualCoverAlone(this@ReaderActivity)) {
                     spanSizeLookup = object : GridLayoutManager.SpanSizeLookup() {
@@ -2861,7 +2861,7 @@ class ReaderActivity : AppCompatActivity() {
      * 任一不满足就把 `pageWindow` 置 null，`PageAdapter` 退回"槽位 = 页号"的旧行为 ——
      * 这是保证翻页模式与单章书零影响的关键。
      *
-     * 本阶段只装**当前章**：跨章追加/前插是下一步（见 `docs/design/P0-9-S3施工单.md`）。
+     * 本阶段只装**当前章**：跨章追加/前插是下一步（实测）。
      */
     private fun syncWindow() {
         val s = session ?: return
@@ -2903,7 +2903,7 @@ class ReaderActivity : AppCompatActivity() {
     /**
      * 单击翻页区的分派。
      *
-     * 预设对齐 Mihon 的 tap zones（用户调研里被反复提到的「点击区」）：
+     * 预设点击区（用户调研里被反复提到的「点击区」）：
      * - 默认：左右各 1/3 翻页，中间 1/3 出工具栏；
      * - L 形：底部一整条翻页（左下=下一话方向、右下=上一话方向），上半屏出工具栏——单手拇指够得着；
      * - Kindle 式：只有最外侧 15% 是翻页区，其余全部出工具栏（防误触）；
@@ -3668,7 +3668,7 @@ class ReaderActivity : AppCompatActivity() {
 
     override fun onPause() {
         super.onPause()
-        // 离开前台先把本段阅读时长结算掉（不足 10 秒的碎段不再丢，Mihon 0.19.4 同款修复）
+        // 离开前台先把本段阅读时长结算掉（不足 10 秒的碎段不再丢）
         flushReading()
         readSinceAt = 0L
         stopAutoScroll(null)

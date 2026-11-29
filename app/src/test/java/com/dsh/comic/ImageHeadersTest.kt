@@ -37,7 +37,7 @@ class ImageHeadersTest {
 
     @Test
     fun ruleCanExplicitlyDropAHeaderWithNone() {
-        // 规则里写 none = 明确不带这个头（legado 习惯）
+        // 规则里写 none = 明确不带这个头（规则源习惯）
         val h = ImageHeaders.merge(
             mapOf("User-Agent" to "UA", "Referer" to "http://a"),
             mapOf("Referer" to "none"),

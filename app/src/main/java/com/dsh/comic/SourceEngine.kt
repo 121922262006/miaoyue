@@ -66,7 +66,7 @@ object SourceEngine {
             throw IllegalStateException("这一章没抓到图片（源规则可能已失效）")
         }
 
-        // 防盗链：规则里 `@Header:{...}` 优先；没写 Referer 时按 legado 习惯带页面地址
+        // 防盗链：规则里 `@Header:{...}` 优先；没写 Referer 时按 规则源习惯带页面地址
         // （规则里显式写 "none" 的会在 imageRequestHeaders 里被剔除，这里不会补回来）。
         // ★ 取图请求必须带上**源自己的**头（UA 等）。之前只用规则里的 @Header:{...} + Referer，
         //   而 OkHttp 默认 UA 是 `okhttp/4.x` —— 站点对图片单独校验 UA 时会 403：
@@ -118,7 +118,7 @@ object SourceEngine {
     /**
      * 源的发现页入口：`名称 to url` 列表。
      *
-     * 规则形态（legado 约定，见 `RuleSet.findUrl` / `exploreUrl`）：
+     * 规则形态（规则源通用约定，见 `RuleSet.findUrl` / `exploreUrl`）：
      * ```
      * 连载::https://m.example.com/list/1?page={{page}}
      * 完结::https://m.example.com/list/2?page={{page}}
@@ -167,7 +167,7 @@ object SourceEngine {
      * 为什么分档：社区里现有的「书源检测」工具**只判 HTTP 200**，用户实测
      * 「3500 个源只有 20 个能搜到」「同一文件同一网络测出三种结果」——因为
      * 「能连上」和「能搜到、能翻目录、能取到图」是三件不同的事。
-     * 这里逐档探测并把失败**定位到具体环节**，这也是 Mihon / legado 生态里没有的东西。
+     * 这里逐档探测并把失败**定位到具体环节**，这也是 现有阅读器生态里少见的能力。
      *
      * 深度探针的最后一档会**真实取回第一张图**（防盗链、需要 Referer/Cookie 的源
      * 只有到这一步才会露馅），因此比快速体检多一次图片下载。

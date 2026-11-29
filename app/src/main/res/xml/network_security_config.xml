@@ -26,7 +26,7 @@
 
     所以：**系统层放开明文，应用层主动把公网升级为 https**。
     代价是：绕过 `upgradePublicHttp` 的新代码路径确实会允许公网明文，
-    新加网络请求时请照抄那里的写法。
+    新加网络请求时请沿用那里的写法。
 
     `CleartextPolicyTest` 里对应用例同步改成了「base-config 允许明文」，
     并保留 `xmlAllowlistAgreesWithPolicy` 防止下面这份名单与代码分类器漂移。

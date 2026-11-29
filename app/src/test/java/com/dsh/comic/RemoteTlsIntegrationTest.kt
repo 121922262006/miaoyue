@@ -17,7 +17,7 @@ import javax.net.ssl.TrustManagerFactory
 
 /**
  * **F 项（证书错误分类）的端到端验证** —— 在 JVM 里拉起一个真的 TLS 服务，
- * 用**应用同款的 OkHttpClient 配置**去打它，断言最终落到用户眼前的文案。
+ * 用**应用同类的 OkHttpClient 配置**去打它，断言最终落到用户眼前的文案。
  *
  * ## 为什么要有这个测试
  *

@@ -3,8 +3,7 @@ package com.dsh.comic
 /**
  * 自动裁边（裁掉扫描件四周的白边/黑边）。
  *
- * 思路参考 [tachiyomiorg/tachimage](https://github.com/tachiyomiorg/tachimage)（Apache-2.0，
- * Mihon 的 crop borders 就移植自它），**实现自研**：按「行/列是否几乎全为背景色」逐边收缩。
+ * **实现自研**：按「行/列是否几乎全为背景色」逐边收缩。
  *
  * 设计要点（都是踩过的坑）：
  * - **纯 IntArray 运算**，不碰 `android.graphics.Bitmap` → 可以在 JVM 单测里验证算法本身；

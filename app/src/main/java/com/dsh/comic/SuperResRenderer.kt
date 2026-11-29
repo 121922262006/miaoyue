@@ -10,7 +10,7 @@ import java.util.concurrent.Executors
  * ## 处理顺序：先放大、再锐化
  * 0.12.0 的第一版是在**解码后的低清位图**上锐化，再交给 Canvas 放大 ——
  * 锐化出来的高频又被放大过程抹掉一截。改成「先重采样到显示分辨率、再锐化」后实测
- * （见 `docs/research/06-超分能力评估.md`）：
+ * （实测）：
  *
  * | 指标 | 旧（先锐化→放大） | 新（放大→锐化） |
  * |---|---|---|
@@ -26,7 +26,7 @@ import java.util.concurrent.Executors
  *  - `GLSurfaceView`：要把 [ZoomImageView] 的缩放/拖动/切段整套手势逻辑重写成 GL 渲染循环，
  *    风险远大于收益；
  *  - 引入 native `.so`（ncnn / Anime4K 的 Vulkan 后端）：APK 膨胀、挑机型，
- *    且 `docs/research/04` 早就记过"引入 ncnn 成本过高 → 不做"。
+ *    且早期实测早就记过"引入 ncnn 成本过高 → 不做"。
  */
 object SuperResRenderer {
 

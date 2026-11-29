@@ -7,8 +7,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 对齐 comic-forge `engine/test/comic_source_test.dart` 的「RepoRef 解析」组
- * 与 `engine/test/fetch_meta_test.dart`（4 项），以及明文 store 解析回归。
+ * 覆盖 RepoRef 解析、meta 读取与明文 store 解析。
  */
 class RepoClientTest {
 

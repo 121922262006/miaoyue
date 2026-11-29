@@ -44,7 +44,7 @@ class RuleJsonEvalTest {
 
     @Test
     fun bareFieldNameWorksOnJsonNodes() {
-        // ★ 这就是那个 bug：legado 系 JSON 源的写法是 `ruleSearchName = name`（裸字段名）。
+        // ★ 这就是那个 bug：规则源 JSON 源的写法是 `ruleSearchName = name`（裸字段名）。
         //   裸键走 CSS 时对 Map 只能返回空 → 这类源会**静默搜不到任何结果**。
         val nodes = nodesOf("$.data")
         assertEquals(listOf("第一本"), textsOf(nodes[0], "name"))
@@ -62,7 +62,7 @@ class RuleJsonEvalTest {
     fun cssStillWorksOnHtmlNodes() {
         // 回归保护：HTML 节点上的 CSS 行为不能被这次改动影响
         val doc = org.jsoup.Jsoup.parse("<html><body><div class='item'><span class='name'>甲</span></div></body></html>")
-        // 写法用 legado 里最常见的裸 CSS（`css:` 前缀不是本引擎的语法）
+        // 写法用 规则源里最常见的裸 CSS（`css:` 前缀不是本引擎的语法）
         for (listRule in listOf(".item", "class.item")) {
             val nodes = RuleEvaluator().evalNodes(doc, RuleAnalyzer(listRule).parse())
             assertEquals("列表规则 `$listRule` 应当匹配到 1 个节点", 1, nodes.size)

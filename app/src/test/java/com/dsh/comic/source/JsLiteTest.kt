@@ -6,7 +6,7 @@ import org.junit.Before
 import org.junit.Test
 
 /**
- * 对齐 comic-forge `engine/test/js_lite_test.dart`（7 + 2 项）。
+ * 覆盖 js_lite 静态子集语义。
  *
  * ⚠ 这些用例验的是**静态子集**语义，所以必须先卸掉真 JS 引擎
  * （`JsRuntime.evaluator` 是进程级单例，别的测试类装上 Rhino 后会改变这里的预期）。

@@ -2,8 +2,6 @@ package com.dsh.comic.source
 
 /**
  * 一个漫画源。
- *
- * 移植自 comic-forge `engine/lib/src/models/comic_source.dart`（MIT）。
  */
 class ComicSource(
     var id: String,

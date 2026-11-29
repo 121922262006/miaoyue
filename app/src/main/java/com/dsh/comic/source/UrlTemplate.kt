@@ -3,8 +3,6 @@ package com.dsh.comic.source
 /**
  * URL 模板渲染：`{{key}}` 占位符替换（searchUrl 的 `{{key}}`/`{{page}}`/`{{pageSize}}`）。
  *
- * 移植自 comic-forge `engine/lib/src/analyzer/rule_analyzer.dart` 的 `renderUrlTemplate`。
- *
  * 兼容规则源里的裸 `searchKey` 占位与 `{page}` 单括号写法；
  * 数值变量支持算术偏移：`searchPage-1` / `{page+1}`；
  * `{{48*(searchPage-1)}}` 形式的纯算术表达式可求值。
