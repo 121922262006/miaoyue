@@ -7,7 +7,7 @@ import com.dsh.comic.source.Json
  * 源仓库**订阅表**：`仓库标识 → 已应用的 ruleVersion`，存 Prefs。
  *
  * 用途是「增量更新」：`检查更新` 时只拉 `meta` 比版本（几 KB），
- * 只有远端版本更大时才去拉全量 store —— 与 ppcat / comic-forge 的 `ruleAuto` 语义一致。
+ * 只有远端版本更大时才去拉全量 store —— 与 comic-forge 的 `ruleAuto` 语义一致。
  */
 object SourceSubs {
 

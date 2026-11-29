@@ -555,7 +555,7 @@ object CoverLoader {
         // （RemoteClient.Entry 只有 name/url/isDir/size/modified），所以第一页
         // 已经是能拿到的最好结果 —— 除非用户按 findSidecar() 的约定在旁边放了
         // 一张独立封面图（那条路在导入时就写进缓存了，命中会走上面的 1)。
-        // 皮皮猫那类自带 Cover 的来源则在导入时 putDisk() 直接写好，同样走 1)。
+        // 自带 Cover 的来源则在导入时 putDisk() 直接写好，同样走 1)。
         val bmp = try {
             ComicSession.open(context, comic).use {
                 if (it.pageCount == 0) null
@@ -604,7 +604,7 @@ object CoverLoader {
         return BitmapFactory.decodeFile(f.absolutePath, opts)
     }
 
-    /** 导入侧写盘用的尺寸档（sidecar / 皮皮猫自带 Cover 走这一档）。 */
+    /** 导入侧写盘用的尺寸档（sidecar / 导入自带 Cover 走这一档）。 */
     const val DEFAULT_PUT_SIZE = 480
 
     /** 书架网格封面档（`LibraryAdapter`）。 */

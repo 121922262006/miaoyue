@@ -15,7 +15,7 @@ import org.json.JSONObject
  * - `id.main@class.content@tag.a@text`  legado 简写
  * - `@text` `@html` `@href` `@src` `@attr:xxx` 提取函数
  * - `||` 备选，`&&` 合并
- * - ppcat：`{{js}}` / `@js:` 静态子集（js_lite）、`@put:{}` 剥离
+ * - 规则扩展：`{{js}}` / `@js:` 静态子集（js_lite）、`@put:{}` 剥离
  */
 class RuleAnalyzer(private val source: String) {
 
@@ -36,7 +36,7 @@ class RuleAnalyzer(private val source: String) {
      * 解析单条管道（不含 `||` 和 `&&`）。支持多级 `@`：
      * `div.item@tag.a@text` = 选中 div.item → 在其中选 tag.a → 提取 text。
      * 支持 legado 风格正则后处理后缀：`规则##正则##替换`。
-     * ppcat 扩展：`@put:{...}` 剥离；`{{...js...}}` 块静态求值；
+     * 规则扩展：`@put:{...}` 剥离；`{{...js...}}` 块静态求值；
      * `前缀@js:...'+result+'...'` → jstemplate 段（求值期以 result 拼接）。
      */
     private fun parsePipeline(rule0: String): List<Seg> {

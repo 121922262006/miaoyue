@@ -111,14 +111,14 @@ class ServerColorizeBackendTest {
     @Test
     fun colorizeUrlCarriesQualityAndEncodesBook() {
         val q = ServerColorizeBackend.Quality.MAX
-        val url = ServerColorizeBackend.colorizeUrl("http://192.168.31.83:8765", "a/b &c", q)
+        val url = ServerColorizeBackend.colorizeUrl("http://10.0.0.2:8765", "a/b &c", q)
         assertTrue("必须带 res=$q.res：$url", url.contains("res=${q.res}"))
         assertTrue("必须带 ensemble=${q.ensemble}：$url", url.contains("ensemble=${q.ensemble}"))
         assertTrue("路径 / 必须被编码（否则服务端解析不到 book）：$url", !url.contains("book=a/b"))
         assertTrue("book 参数要在：$url", url.contains("book="))
         assertEquals(
             "服务端 base 不带尾斜杠的约定不该被破坏",
-            true, url.startsWith("http://192.168.31.83:8765/colorize?"),
+            true, url.startsWith("http://10.0.0.2:8765/colorize?"),
         )
     }
 

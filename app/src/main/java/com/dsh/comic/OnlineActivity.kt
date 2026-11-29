@@ -996,7 +996,6 @@ class OnlineActivity : AppCompatActivity() {
             }
             val track = when (bundle.track) {
                 "A" -> "明文"
-                "B-partial" -> "加密仓库·部分提取"
                 else -> bundle.track ?: "?"
             }
             SourceSubs.set(this@OnlineActivity, input, bundle.meta.ruleVersion)
@@ -1425,7 +1424,7 @@ class OnlineActivity : AppCompatActivity() {
                     // 只有配了 findUrl/exploreUrl 的源才有「发现页」可浏览
                     h.browse.visibility = if (SourceEngine.hasExplore(r.s)) View.VISIBLE else View.GONE
                     h.browse.setOnClickListener { openExplore(r.s) }
-                    // 长按：导出 / 分享 / 锁定（皮皮猫有「来源锁定 + 导出分享」，我们补上）
+                    // 长按：导出 / 分享 / 锁定
                     h.itemView.setOnLongClickListener { showSourceMenu(r.s); true }
                     h.sw.setOnCheckedChangeListener(null)
                     h.sw.isChecked = r.s.enabled

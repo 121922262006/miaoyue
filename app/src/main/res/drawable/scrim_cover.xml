@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <shape xmlns:android="http://schemas.android.com/apk/res/android"
     android:shape="rectangle">
-    <!-- 上透明、下压暗：保证叠在封面上的文字看得清（皮皮猫同款做法） -->
+    <!-- 上透明、下压暗：保证叠在封面上的文字看得清 -->
     <gradient
         android:angle="270"
         android:startColor="#00000000"

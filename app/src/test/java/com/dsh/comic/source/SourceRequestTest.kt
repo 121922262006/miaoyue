@@ -11,7 +11,7 @@ import org.junit.Test
  */
 class SourceRequestTest {
 
-    // ---------- parseRuleUrl（ppcat @ 语法）----------
+    // ---------- parseRuleUrl（规则源 @ 语法）----------
 
     @Test
     fun plainUrl_isGet() {

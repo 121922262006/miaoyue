@@ -13,7 +13,7 @@
         app:elevation="0dp">
 
     <!--
-      顶部「继续阅读」：照皮皮猫的做法 —— 整幅封面铺满 + 底部渐变压暗，
+      顶部「继续阅读」：整幅封面铺满 + 底部渐变压暗，
       左下叠书名/读到哪/进度，右下叠阅读日期。点整块即续读。
     -->
     <com.google.android.material.appbar.CollapsingToolbarLayout
@@ -190,7 +190,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="8dp"
-                android:text="选一个漫画文件夹，或从皮皮猫导入"
+                android:text="选一个漫画文件夹，或导入漫画"
                 android:textColor="@color/text_on_header_sub"
                 android:textSize="12.5sp" />
         </LinearLayout>

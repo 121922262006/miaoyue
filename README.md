@@ -2,7 +2,7 @@
 
 本地优先的 Android 漫画阅读器。内容到手之后，把它变成读得舒服的样子——生肉变熟肉、散图变有序的库、黑白变彩色（最后这条目前只在 PC 上成立）。
 
-**它不做什么**：不提供书源插件市场，不跟 [Mihon](https://github.com/mihonapp/mihon) 抢内容获取。Mihon 有 1,600+ 扩展和十年积累，那场仗打不赢也不该打。喵阅管的是「内容已经有了，然后呢」。
+**它不做什么**：不提供书源插件市场，不跟 [Mihon](https://github.com/mihonapp/mihon) 抢内容获取。Mihon 有 1,600+ 扩展和十年积累，那场仗打不赢也不该打。喵阅管的是「内容已经有了，然后呢」。也不读取其他 App 的私有缓存/下载目录——导入只接受你自己选的文件或文件夹。
 
 ---
 
@@ -33,7 +33,7 @@
 ### 上色
 
 - **端侧 ONNX**：实验状态，**默认关闭**，详见「已知限制」
-- **PC 服务端**：局域网内 PC 跑扩散模型，质量最好（需自备，见 `tools/`）
+- **PC 服务端**：局域网内 PC 跑扩散模型，质量最好（服务端需自备，App 侧接口见 `ServerColorizeBackend`）
 - **出书自检（BookQc）**：纸白 / 暗部 / 页边三项任一项超标 → 该页不落盘，阅读时退回原图
 
 ### 其它
@@ -129,16 +129,15 @@ pwsh -File scripts/gate.ps1 -Full    # 额外构建 APK，发布前用
 
 这个权限用于两件事：
 
-1. 读其他应用写在 `/sdcard/Android/data/<pkg>/` 里的漫画（Android 11+ 只有这个权限能读）
+1. 按路径扫描迅雷 / 夸克 / 浏览器等下载目录与外插 SD 卡（Android 11+ 直接按路径读需要它）
 2. 让「分享 / 打开」过来的 `file://` 文件也能收进来
 
-**为什么不能降级成 SAF**：SAF 的 DocumentProvider 在 Android 11+ 明确拒绝授权
-`Android/data/<pkg>` 子树，而「从皮皮猫导入」读的正是 `/sdcard/Android/data/com.gentle.ppcat`。
-降级 SAF 等于砍掉这条功能，不是换个写法。
+**为什么不能降级成 SAF**：SAF 只能让用户逐个手动授权目录，没法做「一键扫描下载目录 / 外插卡」。
+降级 SAF 等于砍掉这条扫描路径，不是换个写法。
 
 **代价要认**：这个权限在 Google Play 需要单独申请豁免且大概率被拒。
 所以**本项目不上架 Google Play**，只通过 GitHub Release 分发。介意的话，可以在系统设置里
-不给这个权限——除了上面两条导入路径，其它功能不受影响。
+不给这个权限——除了上面两条路径，其它功能不受影响。
 
 ---
 
@@ -183,9 +182,9 @@ app/src/main/java/com/dsh/comic/
   └── source/               在线书源规则引擎
 
 app/src/main/cpp/           llama_jni（vendored llama.cpp 不入库）
-scripts/                    门禁、模型拉取、PC 端工具
-docs/                       设计与交接文档
-tools/                      PC 侧脚本（质检、评测、服务端）
+scripts/                    门禁、模型拉取
+docs/                       使用指南
+tools/                      PC 侧联调脚本（假漫画站 / 最小 WebDAV / OCR 服务）
 ```
 
 ---

@@ -4,7 +4,7 @@ package com.dsh.comic
  * 网络来源：用户**自己的**服务器（群晖 WebDAV、Alist、nginx 目录…）。
  *
  * 这里不做任何"抓取规则"——只是按标准协议列目录、取文件。
- * 与皮皮猫那种指向盗版站的「书源」在性质和风险上都不同。
+ * 与指向具体站点的抓取规则「书源」在性质和风险上都不同。
  */
 data class RemoteSource(
     val id: String,

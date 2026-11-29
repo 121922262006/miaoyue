@@ -70,7 +70,7 @@ object DeviceScanner {
      *   `【汉化】…万华镜1…`(5 张)   —— ONS 模拟器游戏目录，不是漫画
      *   `597535-999962`(4 张)      —— 游戏/杂项
      * 而真漫画样本 `E1-漫画B` 也有 12 张 —— 所以阈值卡在 8 张能
-     * 「滤掉零散图片、保留真漫画」。（皮皮喵那种一话几页的结构走 ChapterDir 另一条路，
+     * 「滤掉零散图片、保留真漫画」。（章节目录那种一话几页的结构走 ChapterDir 另一条路，
      *   不受这里影响。）
      *
      * ⚠ 2026-10-11：阈值已收进 [FolderBookRule.MIN_IMAGES]（**两条扫描路径共用**）。
@@ -118,12 +118,11 @@ object DeviceScanner {
             .filter { it.canRead() }
     }
 
-    /** 所有候选根目录（下载目录 + SD 卡 + 应用自己的目录） */
+    /** 所有候选根目录（下载目录 + SD 卡） */
     fun roots(): List<File> {
         val out = LinkedHashSet<File>()
         out.addAll(downloadRoots())
         out.addAll(sdRoots())
-        File("/sdcard/皮皮喵/DownData").takeIf { it.isDirectory }?.let { out.add(it) }
         return out.toList()
     }
 
@@ -188,7 +187,7 @@ object DeviceScanner {
                 subDirs.add(f)
                 continue
             }
-            // 皮皮喵那种「章节目录 + 无扩展名页」的结构单独处理，避免误判
+            // 「章节目录 + 无扩展名页」的结构单独处理，避免误判
             when (LibraryScanner.kindOf(name)) {
                 Comic.Kind.ZIP -> {
                     // ★ 2026-10-09（钉子）：**必须验内容**，不能只看扩展名。

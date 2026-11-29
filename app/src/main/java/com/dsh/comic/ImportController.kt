@@ -16,7 +16,7 @@ import kotlinx.coroutines.withContext
  * 书架「导入」子系统（2026-10-11 从 LibraryActivity 拆出）。
  *
  * 拆出来之前 `LibraryActivity` 有 1920 行、7+ 项互不相关的职责，其中**导入**
- * 这块（扫本机 / 扫 SAF 文件夹 / 从皮皮喵导入 / 一键离线缓存订阅正文）
+ * 这块（扫本机 / 扫 SAF 文件夹 / 一键离线缓存订阅正文）
  * 占了 ~330 行，且是全类里**外部调用面最窄、最自洽**的一块：
  * 只被设置页的 4 个按钮调用（`Pages.kt`），不参与书架的渲染与状态机。
  *
@@ -24,8 +24,8 @@ import kotlinx.coroutines.withContext
  * 需要回读书架（合并、重新过滤、提示条）的部分走 [Host] 回调，
  * 避免反向依赖整个 Activity。
  *
- * 三条导入路径的差异只有"怎么拿到候选书"，拿到之后的「逐本缓存 + 统计 + 反馈」
- * 完全一致 —— 所以统一收敛到 [importAll]，避免三份几乎相同的循环各自漂移。
+ * 两条导入路径的差异只有"怎么拿到候选书"，拿到之后的「逐本缓存 + 统计 + 反馈」
+ * 完全一致 —— 所以统一收敛到 [importAll]，避免两份几乎相同的循环各自漂移。
  */
 class ImportController(
     private val ctx: Activity,
@@ -179,151 +179,6 @@ class ImportController(
         }
     }
 
-    // ================= 入口：皮皮喵 =================
-
-    /**
-     * 皮皮喵默认把漫画存在私有目录，其他 App 读不到；
-     * 但它「缓存管理 → 迁移数据到外部储存」会把内容搬到公共目录，那就可读了。
-     */
-    fun importFromPpcat() {
-        if (!ensureAllFilesAccess(
-                "皮皮喵把漫画搬到了公共目录，但 Android 11 起，\n" +
-                    "读取那个目录需要你手动授予「所有文件访问」。\n\n" +
-                    "这是本机文件读取权限，用来把漫画收进喵阅；\n" +
-                    "喵阅 不会联网、也不会去任何网站抓内容。"
-            )
-        ) return
-
-        if (!PpcatImporter.available()) {
-            AlertDialog.Builder(ctx)
-                .setTitle("没找到皮皮喵的缓存目录")
-                .setMessage(
-                    "喵阅 找的是：\n${PpcatImporter.rootPath()}\n\n" +
-                        "请先在皮皮喵里操作一次：\n" +
-                        "设置 → 缓存管理 → 打开「外部储存位置」+ 点「迁移数据到外部储存」\n\n" +
-                        "搬完之后再回来点这里。"
-                )
-                .setPositiveButton("知道了", null)
-                .show()
-            return
-        }
-
-        // ★ 2026-11-15【流式】这里只列目录名/书名（一次 readdir/本），
-        //   不再把全库每本的每个页文件都 stat 一遍才让用户选。
-        val loader = Feedback.loading(ctx, "正在列出皮皮喵缓存目录…")
-        scope.launch {
-            val summaries = withContext(Dispatchers.IO) { PpcatImporter.summaries() }
-            loader.dismiss()
-            if (summaries.isEmpty()) {
-                AlertDialog.Builder(ctx)
-                    .setTitle("目录里还没有可导入的漫画")
-                    .setMessage(
-                        "找到了目录，但里面还没有章节。\n\n" +
-                            "可能迁移还在进行中——皮皮喵搬完一本的时间取决于体积，\n" +
-                            "等一会儿再点一次试试。"
-                    )
-                    .setPositiveButton("知道了", null)
-                    .show()
-                return@launch
-            }
-            showPpcatPicker(summaries)
-        }
-    }
-
-    /**
-     * 列出可导入的书，让用户挑。列表基于轻量摘要（没有页数/体积），
-     * 真正的章节读取推迟到导入循环里逐本进行。
-     */
-    private fun showPpcatPicker(summaries: List<PpcatImporter.BookSummary>) {
-        val freshCounts = summaries.map { PpcatImporter.newChapterCount(ctx, it) }
-        val labels = summaries.mapIndexed { i, s ->
-            buildString {
-                append(s.title)
-                append("   ")
-                append("本批 ${s.chapterNames.size} 章")
-                if (freshCounts[i] == 0) append("   [本批已导入]")
-                else append("   [待导 ${freshCounts[i]} 章]")
-            }
-        }.toTypedArray()
-        // 只按「这一批有没有新章节」勾选，一键补齐所有批次。
-        val checked = BooleanArray(summaries.size) { freshCounts[it] > 0 }
-
-        AlertDialog.Builder(ctx)
-            .setTitle("从皮皮猫导入（${summaries.size} 本 · 逐本读取导入）")
-            .setMultiChoiceItems(labels, checked) { _, which, isChecked -> checked[which] = isChecked }
-            .setPositiveButton("导入") { _, _ ->
-                val picked = summaries.filterIndexed { i, _ -> checked[i] }
-                if (picked.isEmpty()) {
-                    host.info("没有选中任何一本")
-                    return@setPositiveButton
-                }
-                importPpcat(picked)
-            }
-            .setNegativeButton("取消", null)
-            .show()
-    }
-
-    private fun importPpcat(picked: List<PpcatImporter.BookSummary>) {
-        val clean = Prefs.ppcatClean(ctx)
-        // ★ 2026-11-14：清理方式二选一。开了"移入回收区"就只做 rename（瞬间完成），
-        //   真正的删除交给用户/系统在文件管理器里一次性做 —— 鸿蒙上逐页删
-        //   要过一次容器桥，实测 3 分钟一章，这条路根本走不通。
-        val trashMode = clean && Prefs.ppcatTrash(ctx)
-        importAll(
-            picked,
-            loadingText = "准备逐本导入 ${picked.size} 本…",
-            itemLabel = { it.title },
-            importer = { s, msg ->
-                // ★ 2026-11-15【流式】这里才真正读这一本的章节页：读一本 → 立刻导入
-                //   → 立刻清理源，然后才轮到下一本。不再先扫完全库再开导。
-                msg("正在读取  ${s.title}")
-                val b = PpcatImporter.scanBook(s.dir)
-                if (b == null) {
-                    msg("${s.title}  章节页面还没迁移完，跳过")
-                    null
-                } else {
-                    // 开了「清理源缓存」= 用户同意删源，追加路径直接 rename 零拷贝搬页；
-                    // 没开则复制，源必须原样保留，用户要留着回滚。
-                    val r = PpcatImporter.import(ctx, b, msg, move = clean)
-                    // 搬走的章节源文件已经不在，传 movedChapters 让 cleanSources 跳过。
-                    if (r.entry != null && clean) {
-                        r.freed = PpcatImporter.cleanSources(
-                            ctx, b, msg, r.movedChapters, trash = trashMode,
-                        )
-                    }
-                    r
-                }
-            },
-            // 皮皮喵这条路的反馈更细：区分"已是最新"、累计新增页数、清理源缓存的体积
-            onResult = { r, st ->
-                when {
-                    r == null -> st.failed.add(st.currentTitle)
-                    r.entry == null -> st.failed.add(st.currentTitle)
-                    r.upToDate -> { st.upToDate++; st.ok++ }
-                    else -> { st.ok++; st.addedPages += r.addedPages }
-                }
-                st.freed += r?.freed ?: 0L
-            },
-            summaryOf = { st ->
-                buildString {
-                    append("导入完成：${st.ok} 本")
-                    if (st.addedPages > 0) append("，新增 ${st.addedPages} 页")
-                    if (st.upToDate > 0) append("，${st.upToDate} 本已是最新")
-                    if (st.freed > 0) {
-                        // 移入回收区时空间还没释放，文案不能写"释放"，否则用户以为
-                        // 磁盘已经空了，实际还占着 —— 得去删 _喵阅已导入 才算数。
-                        if (trashMode) {
-                            append("，${Pages.fmt(st.freed)} 已移入回收区（删 DownData/_喵阅已导入 才真正释放）")
-                        } else {
-                            append("，清理源缓存释放 ${Pages.fmt(st.freed)}")
-                        }
-                    }
-                }
-            },
-            emptyErr = "导入失败，页面可能还没迁移完",
-        )
-    }
-
     // ================= 入口：一键离线缓存订阅正文 =================
 
     /** 一键把全部已启用订阅源的文章正文存到本地 */
@@ -363,13 +218,9 @@ class ImportController(
 
     // ================= 统一的「逐本导入 + 统计 + 反馈」 =================
 
-    /** 一次批量导入的滚动统计（三条路径共用） */
+    /** 一次批量导入的滚动统计（两条路径共用） */
     private class Stats(val total: Int) {
         var ok = 0
-        var upToDate = 0
-        var addedPages = 0
-        /** 导入过程中顺带清理源缓存释放的字节（皮皮喵路径用） */
-        var freed = 0L
         var currentTitle = ""
         val failed = ArrayList<String>()
     }
@@ -377,15 +228,15 @@ class ImportController(
     /**
      * 逐本导入 + 进度提示 + 汇总反馈。
      *
-     * 三条导入路径（本机 / SAF / 皮皮喵）的差异只有三处：
+     * 两条导入路径（本机 / SAF）的差异只有三处：
      *   1. 怎么拿到候选（调用方已扫好，传 [items]）；
      *   2. 单本怎么导（[importer]）；
      *   3. 反馈措辞（[summaryOf] / [emptyErr]）。
      * 其余（循环、进度文案 `(i/n) msg`、失败清单弹窗、收尾刷新）完全一致，
-     * 抽到这里避免三份实现各自漂移 —— 之前「换源」「删副本」就吃过这种亏。
+     * 抽到这里避免两份实现各自漂移 —— 之前「换源」「删副本」就吃过这种亏。
      *
      * [importer] 的第二个参数是 `进度回调`：上层直接把它转给底层。
-     * [R] 是单本导入的返回类型（本机/SAF 是 `Entry?`，皮皮喵是 `Result?`），
+     * [R] 是单本导入的返回类型（本机/SAF 都是 `Entry?`），
      * 用 [onResult] 把它翻成对 [Stats] 的累加 —— 这样通用层不必知道具体类型。
      */
     private fun <T, R> importAll(

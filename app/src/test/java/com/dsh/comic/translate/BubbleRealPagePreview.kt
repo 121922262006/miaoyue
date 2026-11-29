@@ -14,8 +14,8 @@ import java.io.FileOutputStream
 /**
  * 用**真机真实页面**离线跑一遍 [BubbleRenderer]，导出 PNG 目视验收。
  *
- * 样本放在外部目录（截图 + OCR/译文 JSON），没有样本就直接跳过 ——
- * 这样 CI 上不会因为缺文件而红。
+ * 样本放在外部目录（截图 + OCR/译文 JSON，路径由 `MIAO_PREVIEW_DIR` 指定，
+ * 默认 `preview_samples/`），没有样本就直接跳过 —— 这样 CI 上不会因为缺文件而红。
  *
  * 样本生成方式：
  * 1. 手机截屏 → 裁出漫画页 → `page_real.png`
@@ -27,7 +27,7 @@ import java.io.FileOutputStream
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class BubbleRealPagePreview {
 
-    private val dir = File("C:/Users/17003/WorkBuddy AI/2026-11-13-18-51-13/shots")
+    private val dir = File(System.getenv("MIAO_PREVIEW_DIR") ?: "preview_samples")
 
     @Test
     fun renderRealPage() {

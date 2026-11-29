@@ -5,7 +5,7 @@ package com.dsh.comic.source
  *
  * 移植自 comic-forge `engine/lib/src/analyzer/js_lite.dart`（MIT）。
  *
- * ppcat 源里大量 `{{...js...}}` / `@js:` 片段其实只做两件事：
+ * 规则源里大量 `{{...js...}}` / `@js:` 片段其实只做两件事：
  * 1. 按条件挑选一个静态规则串（`var out='$.data.list.*'; ... out`）
  * 2. 用 `result`（前缀规则提取值）做字符串拼接生成 URL/规则
  *    （`'https://x/api@{"id":'+result+'}@PostJson'`）
@@ -180,7 +180,7 @@ object JsLite {
         s.replace(Regex("""var\s+([A-Za-z_$][\w$]*)\s*=\s*[^;]+;"""), "")
 
     /**
-     * 把 ppcat 风格 jsonpath 规范化为引擎 jsonpath：
+     * 把规则源风格 jsonpath 规范化为引擎 jsonpath：
      * `$.a.b.*|$.c` → `$.a.b[*]||$.c[*]`（`.*`→`[*]`，单 `|`→`||`）。
      */
     fun normalizeJsonPathLiteral(literal: String): String {

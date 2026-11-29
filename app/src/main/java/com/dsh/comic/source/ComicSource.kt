@@ -118,7 +118,7 @@ class ComicSource(
             // 也允许规则直接平铺在源 JSON 顶层（嵌套 rules 缺省时）
             j.forEach { (k, v) ->
                 if (v is String) {
-                    RuleSet.ppcatFlatKeys[k]?.let { s.setRule(it, v) }
+                    RuleSet.flatRuleKeys[k]?.let { s.setRule(it, v) }
                 }
             }
             s.applyChapterUrlFallback(j)
@@ -126,9 +126,9 @@ class ComicSource(
         }
 
         /**
-         * 从 ppcat 平铺键 JSON 构建（兼容导入，含 bookSource* 头部字段）。
+         * 从平铺键 JSON 构建（兼容导入，含 bookSource* 头部字段）。
          */
-        fun fromPpcatFlat(j: Map<String, Any?>): ComicSource {
+        fun fromFlatJson(j: Map<String, Any?>): ComicSource {
             val head = mutableMapOf<String, Any?>(
                 "id" to (j["ruleId"] ?: j["bookSourceUrl"] ?: j["sourceUrl"] ?: ""),
                 "name" to (j["sourceName"] ?: j["bookSourceName"] ?: j["name"] ?: ""),
@@ -148,7 +148,7 @@ class ComicSource(
                 if (key.isNotEmpty() && value.isNotEmpty()) s.headers[key] = value
             }
             val fields = mutableMapOf<String, String>()
-            RuleSet.ppcatFlatKeys.forEach { (flat, nested) ->
+            RuleSet.flatRuleKeys.forEach { (flat, nested) ->
                 val v = j[flat]
                 if (v is String && v.isNotEmpty()) fields[nested] = v
             }

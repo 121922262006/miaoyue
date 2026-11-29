@@ -113,12 +113,12 @@ object SourceEngine {
     suspend fun detail(src: ComicSource, book: Book): Pair<Book, List<Chapter>> =
         runtime(src).detail(book.bookUrl)
 
-    // ---------- 发现页（对应皮皮猫「发现」里的分类浏览）----------
+    // ---------- 发现页（分类浏览）----------
 
     /**
      * 源的发现页入口：`名称 to url` 列表。
      *
-     * 规则形态（ppcat/legado 约定，见 `RuleSet.findUrl` / `exploreUrl`）：
+     * 规则形态（legado 约定，见 `RuleSet.findUrl` / `exploreUrl`）：
      * ```
      * 连载::https://m.example.com/list/1?page={{page}}
      * 完结::https://m.example.com/list/2?page={{page}}

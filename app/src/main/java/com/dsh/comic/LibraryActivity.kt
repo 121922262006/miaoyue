@@ -151,7 +151,7 @@ class LibraryActivity : AppCompatActivity() {
     lateinit var batch: ShelfBatch
         private set
 
-    // ---- 导入子系统（扫本机 / 扫文件夹 / 皮皮喵 / 一键离线缓存正文）----
+    // ---- 导入子系统（扫本机 / 扫文件夹 / 一键离线缓存正文）----
     private lateinit var imports: ImportController
 
     // ---- 元数据刮削子系统（批量自动匹配 / 单选手动挑 / 换关键词重搜）----
@@ -577,7 +577,7 @@ class LibraryActivity : AppCompatActivity() {
             Feedback.pressEffect(it); showSortDialog()
         }
         // 原来的 btn_view（切「每行几本」）已并入排序弹窗：两个入口做同一件事，还占掉 42dp。
-        // 书源入口：从设置→更多里提出来，放在书架工具栏（对应皮皮猫「发现」页聚合书源入口的思路）
+        // 书源入口：从设置→更多里提出来，放在书架工具栏（把书源入口聚合到主界面的思路）
         findViewById<ImageButton>(R.id.btn_discover).setOnClickListener {
             Feedback.pressEffect(it)
             startActivity(android.content.Intent(this, OnlineActivity::class.java))
@@ -706,7 +706,7 @@ class LibraryActivity : AppCompatActivity() {
     /**
      * 源订阅启动检查：只拉 meta 比版本，发现更新就**提示用户去手动更新**。
      *
-     * 刻意不自动应用：改源规则 = 改变抓取行为，得用户自己拍板（同 ppcat/ruleAuto 语义）。
+     * 刻意不自动应用：改源规则 = 改变抓取行为，得用户自己拍板（同 ruleAuto 语义）。
      */
     private fun maybeCheckSourceRepos() {
         if (!Prefs.repoAutoCheck(this)) return
@@ -727,8 +727,7 @@ class LibraryActivity : AppCompatActivity() {
     }
 
     /**
-     * 诊断：确认拿到「所有文件访问」后，到底能不能读到别的 App 的目录。
-     * 结论会决定「从皮皮猫导入」这条功能做不做。
+     * 诊断：确认拿到「所有文件访问」后，实际能读到哪些公共目录。
      *
      * ★ 2026-10-30：整段包 `runCatching`。原来这里是一串裸调用 ——
      *   `Environment.isExternalStorageManager()` 在某些 ROM / 影子环境下会抛
@@ -745,8 +744,6 @@ class LibraryActivity : AppCompatActivity() {
                 H.log("allFilesAccess=$allowed")
 
                 listOf(
-                    "/sdcard/Android/data/com.gentle.ppcat",
-                    "/sdcard/皮皮喵/DownData",
                     "/sdcard/Download"
                 ).forEach { path ->
                     val f = java.io.File(path)
@@ -1256,9 +1253,6 @@ class LibraryActivity : AppCompatActivity() {
 
     /** 扫描本机下载目录 / SD 卡（设置页入口） */
     fun scanDeviceForComics() = imports.scanDevice()
-
-    /** 从皮皮喵导入（设置页入口） */
-    fun importFromPpcat() = imports.importFromPpcat()
 
     /** 一键把全部已启用订阅源的文章正文存到本地（设置页入口） */
     fun cacheAllOffline() = imports.cacheAllOffline()
@@ -2612,7 +2606,7 @@ class LibraryActivity : AppCompatActivity() {
             continueRow.visibility = View.GONE
             placeholder.visibility = View.VISIBLE
             findViewById<TextView>(R.id.header_hint).text =
-                if (all.isEmpty()) "选一个漫画文件夹，或从皮皮猫导入"
+                if (all.isEmpty()) "选一个漫画文件夹，或导入漫画"
                 else "点一本书开始读，这里会显示上次看到哪"
             // ★ 2026-10-31：没有"继续阅读"时把头图**收短**。
             //   头图本来是给整幅封面用的（250dp），但没有阅读记录时它只是
@@ -2638,7 +2632,7 @@ class LibraryActivity : AppCompatActivity() {
             append(" 页")
         }
 
-        // 进度胶囊 + 阅读日期（皮皮猫横幅右下那块）
+        // 进度胶囊 + 阅读日期（横幅右下角）
         val pct = if (c.pageCount > 0) (lastPage * 100 / c.pageCount).coerceIn(0, 100) else 0
         findViewById<TextView>(R.id.continue_pct).text = "进度 $pct%"
         val at = Prefs.openedAt(this, c.key)

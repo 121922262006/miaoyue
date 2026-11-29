@@ -415,7 +415,7 @@ object LlmModelManager {
             name = "Sakura 1.5B (Q4) · ACGN 专调",
             // 官方仓（SakuraLLM/Sakura-1.5B-Qwen2.5-v1.0-GGUF）只发 fp16（3.56GB），
             // 没有官方 Q4 —— 这个量化是本地用 llama-quantize 自制的（母版与产物在
-            // tools/llm_models/，制作流程见交接文档）。没有可下载直链，url 留空：
+            // 本地模型目录/，制作流程见交接文档）。没有可下载直链，url 留空：
             // App 内不提供下载，adb 推入 files/llm/sakura-1.5b-q4.gguf 后在设置页启用。
             // prompt 风格自动切 Sakura 人设（LlmPrompt.STYLE_SAKURA）。
             url = "",

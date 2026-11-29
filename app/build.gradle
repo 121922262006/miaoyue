@@ -75,7 +75,7 @@ android {
         vectorDrawables { useSupportLibrary true }
         // ★ AI 上色带的 native 推理库（ORT）每个 ABI 都要 ~10 MB，
         //   四个 ABI 一起打会让 APK 涨到几百 MB。**只留 64 位**：
-        //   arm64-v8a = 现在所有真机（含用户那台 Huawei JLN-AL00），
+        //   arm64-v8a = 现在常见真机（含 Huawei JLN-AL00），
         //   x86_64   = mumu / 模拟器上能验证（32 位 x86 的老模拟器放弃）。
         // ★ 不再写 ndk.abiFilters —— 它和下面的 splits.abi 冲突（Gradle 直接报
         //   "Conflicting configuration"）。ABI 集合由 splits.include 统一声明。
@@ -246,12 +246,12 @@ dependencies {
     implementation 'com.github.junrar:junrar:8.1.1'
 
     // 规则引擎（source/ 子包）的 HTML/CSS 选择器支持。
-    // legado / ppcat 的 `ruleSearchList` 之类绝大多数是 CSS 选择器，
+    // legado 系规则里的 `ruleSearchList` 之类绝大多数是 CSS 选择器，
     // 自研解析不现实；Jsoup 是纯 Java、无原生依赖，minSdk 21 可用。
     implementation 'org.jsoup:jsoup:1.17.2'
 
     // 规则里的 JS（`$function getImgList(html){…}` / `@js:` / `{{js}}`）。
-    // 实测皮皮喵快照 493 条源里 261 条的取图规则是 JS 形态，没引擎这些源就是废的。
+    // 这类规则源里大量取图规则是 JS 形态，没引擎这些源就是废的。
     // Rhino：纯 Java、无原生依赖、Android 可用（**optimizationLevel 必须 -1**，见 RhinoJs.kt）。
     implementation 'org.mozilla:rhino:1.7.15'
 

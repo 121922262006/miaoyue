@@ -11,7 +11,6 @@
             line="631"
             column="18"/>
     </issue>
-
     <issue
         id="MissingSuperCall"
         message="Overriding method should call `super.onBackPressed`"
@@ -22,7 +21,6 @@
             line="186"
             column="18"/>
     </issue>
-
     <issue
         id="MissingSuperCall"
         message="Overriding method should call `super.onBackPressed`"
@@ -33,7 +31,6 @@
             line="132"
             column="18"/>
     </issue>
-
     <issue
         id="DefaultLocale"
         message="Implicitly using the default locale is a common source of bugs: Use `String.format(Locale, ...)` instead"
@@ -44,7 +41,6 @@
             line="166"
             column="35"/>
     </issue>
-
     <issue
         id="DefaultLocale"
         message="Implicitly using the default locale is a common source of bugs: Use `String.format(Locale, ...)` instead"
@@ -55,7 +51,6 @@
             line="138"
             column="41"/>
     </issue>
-
     <issue
         id="DefaultLocale"
         message="Implicitly using the default locale is a common source of bugs: Use `String.format(Locale, ...)` instead"
@@ -66,7 +61,6 @@
             line="139"
             column="33"/>
     </issue>
-
     <issue
         id="DefaultLocale"
         message="Implicitly using the default locale is a common source of bugs: Use `String.format(Locale, ...)` instead"
@@ -77,7 +71,6 @@
             line="140"
             column="26"/>
     </issue>
-
     <issue
         id="DefaultLocale"
         message="Implicitly using the default locale is a common source of bugs: Use `String.format(Locale, ...)` instead"
@@ -88,51 +81,6 @@
             line="28"
             column="33"/>
     </issue>
-
-    <issue
-        id="DefaultLocale"
-        message="Implicitly using the default locale is a common source of bugs: Use `String.format(Locale, ...)` instead"
-        errorLine1="                val dst = File(tmp, String.format(&quot;%05d.jpg&quot;, n))"
-        errorLine2="                                    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
-        <location
-            file="src/main/java/com/dsh/comic/PpcatImporter.kt"
-            line="415"
-            column="37"/>
-    </issue>
-
-    <issue
-        id="DefaultLocale"
-        message="Implicitly using the default locale is a common source of bugs: Use `String.format(Locale, ...)` instead"
-        errorLine1="                    val src = File(backup, String.format(&quot;%05d.jpg&quot;, start + k))"
-        errorLine2="                                           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
-        <location
-            file="src/main/java/com/dsh/comic/PpcatImporter.kt"
-            line="418"
-            column="44"/>
-    </issue>
-
-    <issue
-        id="DefaultLocale"
-        message="Implicitly using the default locale is a common source of bugs: Use `String.format(Locale, ...)` instead"
-        errorLine1="                    seq.add(Triple(ch.name, page, File(target, String.format(&quot;%05d.jpg&quot;, seqN))))"
-        errorLine2="                                                               ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
-        <location
-            file="src/main/java/com/dsh/comic/PpcatImporter.kt"
-            line="529"
-            column="64"/>
-    </issue>
-
-    <issue
-        id="DefaultLocale"
-        message="Implicitly using the default locale is a common source of bugs: Use `String.format(Locale, ...)` instead"
-        errorLine1="                val dst = File(target, String.format(&quot;%05d.jpg&quot;, n))"
-        errorLine2="                                       ~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
-        <location
-            file="src/main/java/com/dsh/comic/PpcatImporter.kt"
-            line="555"
-            column="40"/>
-    </issue>
-
     <issue
         id="DefaultLocale"
         message="Implicitly using the default locale is a common source of bugs: Use `String.format(Locale, ...)` instead"
@@ -143,7 +91,6 @@
             line="91"
             column="27"/>
     </issue>
-
     <issue
         id="InlinedApi"
         message="Field requires API level 33 (current min is 24): `android.Manifest.permission#POST_NOTIFICATIONS`"
@@ -154,7 +101,6 @@
             line="324"
             column="43"/>
     </issue>
-
     <issue
         id="NewApi"
         message="Call requires API level 26, or core library desugaring (current min is 24): `java.nio.file.Files#move`"
@@ -165,7 +111,6 @@
             line="111"
             column="41"/>
     </issue>
-
     <issue
         id="NewApi"
         message="Call requires API level 26, or core library desugaring (current min is 24): `java.io.File#toPath`"
@@ -176,7 +121,6 @@
             line="112"
             column="29"/>
     </issue>
-
     <issue
         id="NewApi"
         message="Call requires API level 26, or core library desugaring (current min is 24): `java.io.File#toPath`"
@@ -187,7 +131,6 @@
             line="112"
             column="46"/>
     </issue>
-
     <issue
         id="NewApi"
         message="Field requires API level 26, or core library desugaring (current min is 24): `java.nio.file.StandardCopyOption#ATOMIC_MOVE`"
@@ -198,7 +141,6 @@
             line="113"
             column="25"/>
     </issue>
-
     <issue
         id="NewApi"
         message="Implicit cast from `StandardCopyOption` to `CopyOption` requires API level 26, or core library desugaring (current min is 24)"
@@ -209,7 +151,6 @@
             line="113"
             column="25"/>
     </issue>
-
     <issue
         id="NewApi"
         message="Field requires API level 26, or core library desugaring (current min is 24): `java.nio.file.StandardCopyOption#REPLACE_EXISTING`"
@@ -220,7 +161,6 @@
             line="114"
             column="25"/>
     </issue>
-
     <issue
         id="NewApi"
         message="Implicit cast from `StandardCopyOption` to `CopyOption` requires API level 26, or core library desugaring (current min is 24)"
@@ -231,7 +171,6 @@
             line="114"
             column="25"/>
     </issue>
-
     <issue
         id="NewApi"
         message="Call requires API level 30 (current min is 24): `android.view.WindowInsets#getInsets`"
@@ -242,7 +181,6 @@
             line="2683"
             column="28"/>
     </issue>
-
     <issue
         id="NewApi"
         message="Field requires API level 29 (current min is 24): `android.graphics.Insets#bottom`"
@@ -253,7 +191,6 @@
             line="2683"
             column="21"/>
     </issue>
-
     <issue
         id="NewApi"
         message="Call requires API level 28 (current min is 24): `android.graphics.drawable.AnimatedImageDrawable#stop`"
@@ -264,7 +201,6 @@
             line="47"
             column="20"/>
     </issue>
-
     <issue
         id="NewApi"
         message="Call requires API level 28 (current min is 24): `android.graphics.drawable.AnimatedImageDrawable#start`"
@@ -275,7 +211,6 @@
             line="55"
             column="17"/>
     </issue>
-
     <issue
         id="NewApi"
         message="Call requires API level 28 (current min is 24): `android.graphics.drawable.AnimatedImageDrawable#stop`"
@@ -286,7 +221,6 @@
             line="721"
             column="19"/>
     </issue>
-
     <issue
         id="NewApi"
         message="Call requires API level 28 (current min is 24): `android.graphics.drawable.AnimatedImageDrawable#start`"
@@ -297,7 +231,6 @@
             line="728"
             column="19"/>
     </issue>
-
     <issue
         id="NewApi"
         message="`android:windowLayoutInDisplayCutoutMode` requires API level 27 (current min is 24)"
@@ -308,7 +241,6 @@
             line="78"
             column="15"/>
     </issue>
-
     <issue
         id="SdCardPath"
         message="Do not hardcode &quot;/sdcard/&quot;; use `Environment.getExternalStorageDirectory().getPath()` instead"
@@ -319,40 +251,6 @@
             line="96"
             column="70"/>
     </issue>
-
-    <issue
-        id="SdCardPath"
-        message="Do not hardcode &quot;/sdcard/&quot;; use `Environment.getExternalStorageDirectory().getPath()` instead"
-        errorLine1="        File(&quot;/sdcard/皮皮喵/DownData&quot;).takeIf { it.isDirectory }?.let { out.add(it) }"
-        errorLine2="              ~~~~~~~~~~~~~~~~~~~~">
-        <location
-            file="src/main/java/com/dsh/comic/DeviceScanner.kt"
-            line="126"
-            column="15"/>
-    </issue>
-
-    <issue
-        id="SdCardPath"
-        message="Do not hardcode &quot;/sdcard/&quot;; use `Environment.getExternalStorageDirectory().getPath()` instead"
-        errorLine1="                    &quot;/sdcard/Android/data/com.gentle.ppcat&quot;,"
-        errorLine2="                     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
-        <location
-            file="src/main/java/com/dsh/comic/LibraryActivity.kt"
-            line="748"
-            column="22"/>
-    </issue>
-
-    <issue
-        id="SdCardPath"
-        message="Do not hardcode &quot;/sdcard/&quot;; use `Environment.getExternalStorageDirectory().getPath()` instead"
-        errorLine1="                    &quot;/sdcard/皮皮喵/DownData&quot;,"
-        errorLine2="                     ~~~~~~~~~~~~~~~~~~~~">
-        <location
-            file="src/main/java/com/dsh/comic/LibraryActivity.kt"
-            line="749"
-            column="22"/>
-    </issue>
-
     <issue
         id="SdCardPath"
         message="Do not hardcode &quot;/sdcard/&quot;; use `Environment.getExternalStorageDirectory().getPath()` instead"
@@ -363,18 +261,6 @@
             line="750"
             column="22"/>
     </issue>
-
-    <issue
-        id="SdCardPath"
-        message="Do not hardcode &quot;/sdcard/&quot;; use `Environment.getExternalStorageDirectory().getPath()` instead"
-        errorLine1="    val ROOT = File(&quot;/sdcard/皮皮喵/DownData&quot;)"
-        errorLine2="                     ~~~~~~~~~~~~~~~~~~~~">
-        <location
-            file="src/main/java/com/dsh/comic/PpcatImporter.kt"
-            line="85"
-            column="22"/>
-    </issue>
-
     <issue
         id="AppLinkUrlError"
         message="Missing URL"
@@ -385,7 +271,6 @@
             line="159"
             column="13"/>
     </issue>
-
     <issue
         id="UseAppTint"
         message="Must use `app:tint` instead of `android:tint`"
@@ -396,7 +281,6 @@
             line="21"
             column="13"/>
     </issue>
-
     <issue
         id="UseAppTint"
         message="Must use `app:tint` instead of `android:tint`"
@@ -407,7 +291,6 @@
             line="44"
             column="13"/>
     </issue>
-
     <issue
         id="UseAppTint"
         message="Must use `app:tint` instead of `android:tint`"
@@ -418,7 +301,6 @@
             line="28"
             column="13"/>
     </issue>
-
     <issue
         id="UseAppTint"
         message="Must use `app:tint` instead of `android:tint`"
@@ -429,7 +311,6 @@
             line="49"
             column="13"/>
     </issue>
-
     <issue
         id="UseAppTint"
         message="Must use `app:tint` instead of `android:tint`"
@@ -440,7 +321,6 @@
             line="58"
             column="13"/>
     </issue>
-
     <issue
         id="UseAppTint"
         message="Must use `app:tint` instead of `android:tint`"
@@ -451,7 +331,6 @@
             line="93"
             column="13"/>
     </issue>
-
     <issue
         id="UseAppTint"
         message="Must use `app:tint` instead of `android:tint`"
@@ -462,7 +341,6 @@
             line="321"
             column="47"/>
     </issue>
-
     <issue
         id="UseAppTint"
         message="Must use `app:tint` instead of `android:tint`"
@@ -473,7 +351,6 @@
             line="330"
             column="45"/>
     </issue>
-
     <issue
         id="UseAppTint"
         message="Must use `app:tint` instead of `android:tint`"
@@ -484,7 +361,6 @@
             line="347"
             column="49"/>
     </issue>
-
     <issue
         id="UseAppTint"
         message="Must use `app:tint` instead of `android:tint`"
@@ -495,7 +371,6 @@
             line="382"
             column="17"/>
     </issue>
-
     <issue
         id="UseAppTint"
         message="Must use `app:tint` instead of `android:tint`"
@@ -506,7 +381,6 @@
             line="408"
             column="17"/>
     </issue>
-
     <issue
         id="UseAppTint"
         message="Must use `app:tint` instead of `android:tint`"
@@ -517,7 +391,6 @@
             line="57"
             column="13"/>
     </issue>
-
     <issue
         id="UseAppTint"
         message="Must use `app:tint` instead of `android:tint`"
@@ -528,7 +401,6 @@
             line="102"
             column="13"/>
     </issue>
-
     <issue
         id="UseAppTint"
         message="Must use `app:tint` instead of `android:tint`"
@@ -539,7 +411,6 @@
             line="114"
             column="13"/>
     </issue>
-
     <issue
         id="UseAppTint"
         message="Must use `app:tint` instead of `android:tint`"
@@ -550,7 +421,6 @@
             line="251"
             column="21"/>
     </issue>
-
     <issue
         id="UseAppTint"
         message="Must use `app:tint` instead of `android:tint`"
@@ -561,7 +431,6 @@
             line="278"
             column="21"/>
     </issue>
-
     <issue
         id="UseAppTint"
         message="Must use `app:tint` instead of `android:tint`"
@@ -572,7 +441,6 @@
             line="305"
             column="21"/>
     </issue>
-
     <issue
         id="UseAppTint"
         message="Must use `app:tint` instead of `android:tint`"
@@ -583,7 +451,6 @@
             line="21"
             column="13"/>
     </issue>
-
     <issue
         id="UseAppTint"
         message="Must use `app:tint` instead of `android:tint`"
@@ -594,7 +461,6 @@
             line="66"
             column="13"/>
     </issue>
-
     <issue
         id="UseAppTint"
         message="Must use `app:tint` instead of `android:tint`"
@@ -605,7 +471,6 @@
             line="77"
             column="13"/>
     </issue>
-
     <issue
         id="UseAppTint"
         message="Must use `app:tint` instead of `android:tint`"
@@ -616,7 +481,6 @@
             line="88"
             column="13"/>
     </issue>
-
     <issue
         id="UseAppTint"
         message="Must use `app:tint` instead of `android:tint`"
@@ -627,7 +491,6 @@
             line="27"
             column="13"/>
     </issue>
-
     <issue
         id="UseAppTint"
         message="Must use `app:tint` instead of `android:tint`"
@@ -638,7 +501,6 @@
             line="323"
             column="25"/>
     </issue>
-
     <issue
         id="UseAppTint"
         message="Must use `app:tint` instead of `android:tint`"
@@ -649,7 +511,6 @@
             line="51"
             column="21"/>
     </issue>
-
     <issue
         id="UseAppTint"
         message="Must use `app:tint` instead of `android:tint`"
@@ -660,7 +521,6 @@
             line="65"
             column="17"/>
     </issue>
-
     <issue
         id="UseCompatTextViewDrawableXml"
         message="Use `app:drawableEndCompat` instead of `android:drawableEnd`"
@@ -671,7 +531,6 @@
             line="188"
             column="17"/>
     </issue>
-
     <issue
         id="UseCompatTextViewDrawableXml"
         message="Use `app:drawableTint` instead of `android:drawableTint`"
@@ -682,7 +541,6 @@
             line="190"
             column="17"/>
     </issue>
-
     <issue
         id="UseCompatTextViewDrawableXml"
         message="Use `app:drawableEndCompat` instead of `android:drawableEnd`"
@@ -693,7 +551,6 @@
             line="206"
             column="17"/>
     </issue>
-
     <issue
         id="UseCompatTextViewDrawableXml"
         message="Use `app:drawableTint` instead of `android:drawableTint`"
@@ -704,7 +561,6 @@
             line="208"
             column="17"/>
     </issue>
-
     <issue
         id="UseCompatTextViewDrawableXml"
         message="Use `app:drawableEndCompat` instead of `android:drawableEnd`"
@@ -715,7 +571,6 @@
             line="224"
             column="17"/>
     </issue>
-
     <issue
         id="UseCompatTextViewDrawableXml"
         message="Use `app:drawableTint` instead of `android:drawableTint`"
@@ -726,7 +581,6 @@
             line="226"
             column="17"/>
     </issue>
-
     <issue
         id="UseCompatTextViewDrawableXml"
         message="Use `app:drawableEndCompat` instead of `android:drawableEnd`"
@@ -737,7 +591,6 @@
             line="153"
             column="13"/>
     </issue>
-
     <issue
         id="UseCompatTextViewDrawableXml"
         message="Use `app:drawableTint` instead of `android:drawableTint`"
@@ -748,7 +601,6 @@
             line="155"
             column="13"/>
     </issue>
-
     <issue
         id="InsecureBaseConfiguration"
         message="Insecure Base Configuration"
@@ -759,7 +611,6 @@
             line="36"
             column="45"/>
     </issue>
-
     <issue
         id="NotifyDataSetChanged"
         message="It will always be more efficient to use more specific change events if you can. Rely on `notifyDataSetChanged` as a last resort."
@@ -770,7 +621,6 @@
             line="212"
             column="9"/>
     </issue>
-
     <issue
         id="NotifyDataSetChanged"
         message="It will always be more efficient to use more specific change events if you can. Rely on `notifyDataSetChanged` as a last resort."
@@ -781,7 +631,6 @@
             line="1320"
             column="38"/>
     </issue>
-
     <issue
         id="NotifyDataSetChanged"
         message="It will always be more efficient to use more specific change events if you can. Rely on `notifyDataSetChanged` as a last resort."
@@ -792,7 +641,6 @@
             line="43"
             column="9"/>
     </issue>
-
     <issue
         id="NotifyDataSetChanged"
         message="It will always be more efficient to use more specific change events if you can. Rely on `notifyDataSetChanged` as a last resort."
@@ -803,7 +651,6 @@
             line="219"
             column="9"/>
     </issue>
-
     <issue
         id="NotifyDataSetChanged"
         message="It will always be more efficient to use more specific change events if you can. Rely on `notifyDataSetChanged` as a last resort."
@@ -814,7 +661,6 @@
             line="272"
             column="21"/>
     </issue>
-
     <issue
         id="NotifyDataSetChanged"
         message="It will always be more efficient to use more specific change events if you can. Rely on `notifyDataSetChanged` as a last resort."
@@ -825,7 +671,6 @@
             line="317"
             column="9"/>
     </issue>
-
     <issue
         id="NotifyDataSetChanged"
         message="It will always be more efficient to use more specific change events if you can. Rely on `notifyDataSetChanged` as a last resort."
@@ -836,7 +681,6 @@
             line="337"
             column="9"/>
     </issue>
-
     <issue
         id="NotifyDataSetChanged"
         message="It will always be more efficient to use more specific change events if you can. Rely on `notifyDataSetChanged` as a last resort."
@@ -847,7 +691,6 @@
             line="354"
             column="9"/>
     </issue>
-
     <issue
         id="NotifyDataSetChanged"
         message="It will always be more efficient to use more specific change events if you can. Rely on `notifyDataSetChanged` as a last resort."
@@ -858,7 +701,6 @@
             line="480"
             column="9"/>
     </issue>
-
     <issue
         id="NotifyDataSetChanged"
         message="It will always be more efficient to use more specific change events if you can. Rely on `notifyDataSetChanged` as a last resort."
@@ -869,7 +711,6 @@
             line="767"
             column="9"/>
     </issue>
-
     <issue
         id="NotifyDataSetChanged"
         message="It will always be more efficient to use more specific change events if you can. Rely on `notifyDataSetChanged` as a last resort."
@@ -880,7 +721,6 @@
             line="1084"
             column="9"/>
     </issue>
-
     <issue
         id="NotifyDataSetChanged"
         message="It will always be more efficient to use more specific change events if you can. Rely on `notifyDataSetChanged` as a last resort."
@@ -891,7 +731,6 @@
             line="1518"
             column="25"/>
     </issue>
-
     <issue
         id="NotifyDataSetChanged"
         message="It will always be more efficient to use more specific change events if you can. Rely on `notifyDataSetChanged` as a last resort."
@@ -902,7 +741,6 @@
             line="1522"
             column="25"/>
     </issue>
-
     <issue
         id="NotifyDataSetChanged"
         message="It will always be more efficient to use more specific change events if you can. Rely on `notifyDataSetChanged` as a last resort."
@@ -913,7 +751,6 @@
             line="1529"
             column="25"/>
     </issue>
-
     <issue
         id="NotifyDataSetChanged"
         message="It will always be more efficient to use more specific change events if you can. Rely on `notifyDataSetChanged` as a last resort."
@@ -924,7 +761,6 @@
             line="1550"
             column="30"/>
     </issue>
-
     <issue
         id="NotifyDataSetChanged"
         message="It will always be more efficient to use more specific change events if you can. Rely on `notifyDataSetChanged` as a last resort."
@@ -935,7 +771,6 @@
             line="115"
             column="29"/>
     </issue>
-
     <issue
         id="NotifyDataSetChanged"
         message="It will always be more efficient to use more specific change events if you can. Rely on `notifyDataSetChanged` as a last resort."
@@ -946,7 +781,6 @@
             line="236"
             column="9"/>
     </issue>
-
     <issue
         id="NotifyDataSetChanged"
         message="It will always be more efficient to use more specific change events if you can. Rely on `notifyDataSetChanged` as a last resort."
@@ -957,7 +791,6 @@
             line="194"
             column="21"/>
     </issue>
-
     <issue
         id="NotifyDataSetChanged"
         message="It will always be more efficient to use more specific change events if you can. Rely on `notifyDataSetChanged` as a last resort."
@@ -968,7 +801,6 @@
             line="533"
             column="17"/>
     </issue>
-
     <issue
         id="NotifyDataSetChanged"
         message="It will always be more efficient to use more specific change events if you can. Rely on `notifyDataSetChanged` as a last resort."
@@ -979,7 +811,6 @@
             line="686"
             column="17"/>
     </issue>
-
     <issue
         id="NotifyDataSetChanged"
         message="It will always be more efficient to use more specific change events if you can. Rely on `notifyDataSetChanged` as a last resort."
@@ -990,7 +821,6 @@
             line="697"
             column="38"/>
     </issue>
-
     <issue
         id="NotifyDataSetChanged"
         message="It will always be more efficient to use more specific change events if you can. Rely on `notifyDataSetChanged` as a last resort."
@@ -1001,7 +831,6 @@
             line="2544"
             column="13"/>
     </issue>
-
     <issue
         id="NotifyDataSetChanged"
         message="It will always be more efficient to use more specific change events if you can. Rely on `notifyDataSetChanged` as a last resort."
@@ -1012,7 +841,6 @@
             line="2799"
             column="9"/>
     </issue>
-
     <issue
         id="NotifyDataSetChanged"
         message="It will always be more efficient to use more specific change events if you can. Rely on `notifyDataSetChanged` as a last resort."
@@ -1023,7 +851,6 @@
             line="2826"
             column="17"/>
     </issue>
-
     <issue
         id="NotifyDataSetChanged"
         message="It will always be more efficient to use more specific change events if you can. Rely on `notifyDataSetChanged` as a last resort."
@@ -1034,7 +861,6 @@
             line="2854"
             column="9"/>
     </issue>
-
     <issue
         id="NotifyDataSetChanged"
         message="It will always be more efficient to use more specific change events if you can. Rely on `notifyDataSetChanged` as a last resort."
@@ -1045,7 +871,6 @@
             line="511"
             column="17"/>
     </issue>
-
     <issue
         id="NotifyDataSetChanged"
         message="It will always be more efficient to use more specific change events if you can. Rely on `notifyDataSetChanged` as a last resort."
@@ -1056,7 +881,6 @@
             line="666"
             column="13"/>
     </issue>
-
     <issue
         id="NotifyDataSetChanged"
         message="It will always be more efficient to use more specific change events if you can. Rely on `notifyDataSetChanged` as a last resort."
@@ -1067,7 +891,6 @@
             line="673"
             column="41"/>
     </issue>
-
     <issue
         id="ObsoleteSdkInt"
         message="Unnecessary; SDK_INT is always >= 24"
@@ -1078,7 +901,6 @@
             line="36"
             column="36"/>
     </issue>
-
     <issue
         id="StaticFieldLeak"
         message="Do not place Android context classes in static fields (static reference to `DownloadQueue` which has field `appCtx` pointing to `Context`); this is a memory leak"
@@ -1089,7 +911,6 @@
             line="13"
             column="1"/>
     </issue>
-
     <issue
         id="StaticFieldLeak"
         message="Do not place Android context classes in static fields; this is a memory leak"
@@ -1100,7 +921,6 @@
             line="55"
             column="5"/>
     </issue>
-
     <issue
         id="VectorPath"
         message="Very long vector path (918 characters), which is bad for performance. Considering reducing precision, removing minor details or rasterizing vector."
@@ -1111,7 +931,6 @@
             line="6"
             column="27"/>
     </issue>
-
     <issue
         id="DisableBaselineAlignment"
         message="Set `android:baselineAligned=&quot;false&quot;` on this element for better performance"
@@ -1122,7 +941,6 @@
             line="630"
             column="6"/>
     </issue>
-
     <issue
         id="Overdraw"
         message="Possible overdraw: Root element paints background `@color/bg_page` with a theme that also paints a background (inferred theme is `@style/Theme.Comic`)"
@@ -1133,7 +951,6 @@
             line="5"
             column="5"/>
     </issue>
-
     <issue
         id="Overdraw"
         message="Possible overdraw: Root element paints background `@color/bg_page` with a theme that also paints a background (inferred theme is `@style/Theme.Comic`)"
@@ -1144,7 +961,6 @@
             line="5"
             column="5"/>
     </issue>
-
     <issue
         id="Overdraw"
         message="Possible overdraw: Root element paints background `@color/bg_page` with a theme that also paints a background (inferred theme is `@style/Theme.Comic`)"
@@ -1155,7 +971,6 @@
             line="6"
             column="5"/>
     </issue>
-
     <issue
         id="Overdraw"
         message="Possible overdraw: Root element paints background `@color/bg_header` with a theme that also paints a background (inferred theme is `@style/Theme_Comic_Reader`)"
@@ -1166,7 +981,6 @@
             line="5"
             column="5"/>
     </issue>
-
     <issue
         id="Overdraw"
         message="Possible overdraw: Root element paints background `@color/bg_page` with a theme that also paints a background (inferred theme is `@style/Theme.Comic`)"
@@ -1177,7 +991,6 @@
             line="5"
             column="5"/>
     </issue>
-
     <issue
         id="Overdraw"
         message="Possible overdraw: Root element paints background `@color/bg_page` with a theme that also paints a background (inferred theme is `@style/Theme.Comic`)"
@@ -1188,7 +1001,6 @@
             line="12"
             column="5"/>
     </issue>
-
     <issue
         id="Overdraw"
         message="Possible overdraw: Root element paints background `@color/bg_row` with a theme that also paints a background (inferred theme is `@style/Theme.Comic`)"
@@ -1199,7 +1011,6 @@
             line="5"
             column="5"/>
     </issue>
-
     <issue
         id="Overdraw"
         message="Possible overdraw: Root element paints background `#FF121212` with a theme that also paints a background (inferred theme is `@style/Theme.Comic`)"
@@ -1210,7 +1021,6 @@
             line="14"
             column="5"/>
     </issue>
-
     <issue
         id="Overdraw"
         message="Possible overdraw: Root element paints background `#FF000000` with a theme that also paints a background (inferred theme is `@style/Theme.Comic`)"
@@ -1221,7 +1031,6 @@
             line="5"
             column="5"/>
     </issue>
-
     <issue
         id="Overdraw"
         message="Possible overdraw: Root element paints background `@color/bg_row` with a theme that also paints a background (inferred theme is `@style/Theme.Comic`)"
@@ -1232,7 +1041,6 @@
             line="5"
             column="5"/>
     </issue>
-
     <issue
         id="UnusedResources"
         message="The resource `R.drawable.ic_launcher` appears to be unused"
@@ -1243,7 +1051,6 @@
             line="2"
             column="1"/>
     </issue>
-
     <issue
         id="UnusedResources"
         message="The resource `R.string.pick_folder` appears to be unused"
@@ -1254,7 +1061,6 @@
             line="4"
             column="13"/>
     </issue>
-
     <issue
         id="UnusedResources"
         message="The resource `R.string.empty_hint` appears to be unused"
@@ -1265,7 +1071,6 @@
             line="5"
             column="13"/>
     </issue>
-
     <issue
         id="UnusedResources"
         message="The resource `R.string.continue_reading` appears to be unused"
@@ -1276,7 +1081,6 @@
             line="7"
             column="13"/>
     </issue>
-
     <issue
         id="UnusedResources"
         message="The resource `R.style.Widget_Comic_Button_Outlined` appears to be unused"
@@ -1287,7 +1091,6 @@
             line="99"
             column="12"/>
     </issue>
-
     <issue
         id="UsableSpace"
         message="Consider also using `StorageManager#getAllocatableBytes` and `allocateBytes` which will consider clearable cached data"
@@ -1298,7 +1101,6 @@
             line="1531"
             column="24"/>
     </issue>
-
     <issue
         id="SmallSp"
         message="Avoid using sizes smaller than `11sp`: `10sp`"
@@ -1309,7 +1111,6 @@
             line="260"
             column="21"/>
     </issue>
-
     <issue
         id="SmallSp"
         message="Avoid using sizes smaller than `11sp`: `10sp`"
@@ -1320,7 +1121,6 @@
             line="287"
             column="21"/>
     </issue>
-
     <issue
         id="SmallSp"
         message="Avoid using sizes smaller than `11sp`: `10sp`"
@@ -1331,7 +1131,6 @@
             line="314"
             column="21"/>
     </issue>
-
     <issue
         id="SmallSp"
         message="Avoid using sizes smaller than `11sp`: `10sp`"
@@ -1342,7 +1141,6 @@
             line="88"
             column="17"/>
     </issue>
-
     <issue
         id="Autofill"
         message="Missing `autofillHints` attribute"
@@ -1353,7 +1151,6 @@
             line="78"
             column="6"/>
     </issue>
-
     <issue
         id="Autofill"
         message="Missing `autofillHints` attribute"
@@ -1364,7 +1161,6 @@
             line="384"
             column="14"/>
     </issue>
-
     <issue
         id="Autofill"
         message="Missing `autofillHints` attribute"
@@ -1375,7 +1171,6 @@
             line="139"
             column="22"/>
     </issue>
-
     <issue
         id="Autofill"
         message="Missing `autofillHints` attribute"
@@ -1386,7 +1181,6 @@
             line="196"
             column="22"/>
     </issue>
-
     <issue
         id="Autofill"
         message="Missing `autofillHints` attribute"
@@ -1397,7 +1191,6 @@
             line="253"
             column="22"/>
     </issue>
-
     <issue
         id="Autofill"
         message="Missing `autofillHints` attribute"
@@ -1408,7 +1201,6 @@
             line="297"
             column="26"/>
     </issue>
-
     <issue
         id="ClickableViewAccessibility"
         message="`onTouch` lambda should call `View#performClick` when a click is detected"
@@ -1419,7 +1211,6 @@
             line="199"
             column="30"/>
     </issue>
-
     <issue
         id="ClickableViewAccessibility"
         message="Custom view ``RecyclerView`` has `setOnTouchListener` called on it but does not override `performClick`"
@@ -1430,7 +1221,6 @@
             line="514"
             column="9"/>
     </issue>
-
     <issue
         id="ClickableViewAccessibility"
         message="`onTouch` lambda should call `View#performClick` when a click is detected"
@@ -1441,7 +1231,6 @@
             line="514"
             column="36"/>
     </issue>
-
     <issue
         id="ClickableViewAccessibility"
         message="Custom view ``ViewPager2`` has `setOnTouchListener` called on it but does not override `performClick`"
@@ -1452,7 +1241,6 @@
             line="520"
             column="9"/>
     </issue>
-
     <issue
         id="ClickableViewAccessibility"
         message="`onTouch` lambda should call `View#performClick` when a click is detected"
@@ -1463,7 +1251,6 @@
             line="520"
             column="34"/>
     </issue>
-
     <issue
         id="ClickableViewAccessibility"
         message="Custom view `ZoomImageView` overrides `onTouchEvent` but not `performClick`"
@@ -1474,7 +1261,6 @@
             line="658"
             column="18"/>
     </issue>
-
     <issue
         id="SetTextI18n"
         message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
@@ -1485,7 +1271,6 @@
             line="259"
             column="31"/>
     </issue>
-
     <issue
         id="SetTextI18n"
         message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
@@ -1496,7 +1281,6 @@
             line="176"
             column="20"/>
     </issue>
-
     <issue
         id="SetTextI18n"
         message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
@@ -1507,7 +1291,6 @@
             line="368"
             column="29"/>
     </issue>
-
     <issue
         id="SetTextI18n"
         message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
@@ -1518,7 +1301,6 @@
             line="368"
             column="29"/>
     </issue>
-
     <issue
         id="SetTextI18n"
         message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
@@ -1529,7 +1311,6 @@
             line="368"
             column="29"/>
     </issue>
-
     <issue
         id="SetTextI18n"
         message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
@@ -1540,7 +1321,6 @@
             line="1996"
             column="28"/>
     </issue>
-
     <issue
         id="SetTextI18n"
         message="String literal in `setText` can not be translated. Use Android resources instead."
@@ -1551,7 +1331,6 @@
             line="2351"
             column="21"/>
     </issue>
-
     <issue
         id="SetTextI18n"
         message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
@@ -1562,7 +1341,6 @@
             line="2415"
             column="29"/>
     </issue>
-
     <issue
         id="SetTextI18n"
         message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
@@ -1573,7 +1351,6 @@
             line="2421"
             column="25"/>
     </issue>
-
     <issue
         id="SetTextI18n"
         message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
@@ -1584,7 +1361,6 @@
             line="2550"
             column="29"/>
     </issue>
-
     <issue
         id="SetTextI18n"
         message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
@@ -1595,7 +1371,6 @@
             line="2551"
             column="49"/>
     </issue>
-
     <issue
         id="SetTextI18n"
         message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
@@ -1606,7 +1381,6 @@
             line="2643"
             column="58"/>
     </issue>
-
     <issue
         id="SetTextI18n"
         message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
@@ -1617,7 +1391,6 @@
             line="211"
             column="26"/>
     </issue>
-
     <issue
         id="SetTextI18n"
         message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
@@ -1628,7 +1401,6 @@
             line="220"
             column="23"/>
     </issue>
-
     <issue
         id="SetTextI18n"
         message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
@@ -1639,7 +1411,6 @@
             line="273"
             column="35"/>
     </issue>
-
     <issue
         id="SetTextI18n"
         message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
@@ -1650,7 +1421,6 @@
             line="318"
             column="23"/>
     </issue>
-
     <issue
         id="SetTextI18n"
         message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
@@ -1661,7 +1431,6 @@
             line="318"
             column="23"/>
     </issue>
-
     <issue
         id="SetTextI18n"
         message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
@@ -1672,7 +1441,6 @@
             line="338"
             column="23"/>
     </issue>
-
     <issue
         id="SetTextI18n"
         message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
@@ -1683,7 +1451,6 @@
             line="355"
             column="23"/>
     </issue>
-
     <issue
         id="SetTextI18n"
         message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
@@ -1694,7 +1461,6 @@
             line="718"
             column="43"/>
     </issue>
-
     <issue
         id="SetTextI18n"
         message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
@@ -1705,7 +1471,6 @@
             line="718"
             column="43"/>
     </issue>
-
     <issue
         id="SetTextI18n"
         message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
@@ -1716,7 +1481,6 @@
             line="718"
             column="43"/>
     </issue>
-
     <issue
         id="SetTextI18n"
         message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
@@ -1727,7 +1491,6 @@
             line="719"
             column="33"/>
     </issue>
-
     <issue
         id="SetTextI18n"
         message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
@@ -1738,7 +1501,6 @@
             line="769"
             column="23"/>
     </issue>
-
     <issue
         id="SetTextI18n"
         message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
@@ -1749,7 +1511,6 @@
             line="788"
             column="27"/>
     </issue>
-
     <issue
         id="SetTextI18n"
         message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
@@ -1760,7 +1521,6 @@
             line="791"
             column="23"/>
     </issue>
-
     <issue
         id="SetTextI18n"
         message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
@@ -1771,7 +1531,6 @@
             line="1022"
             column="31"/>
     </issue>
-
     <issue
         id="SetTextI18n"
         message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
@@ -1782,7 +1541,6 @@
             line="1085"
             column="23"/>
     </issue>
-
     <issue
         id="SetTextI18n"
         message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
@@ -1793,7 +1551,6 @@
             line="1154"
             column="23"/>
     </issue>
-
     <issue
         id="SetTextI18n"
         message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
@@ -1804,7 +1561,6 @@
             line="1154"
             column="23"/>
     </issue>
-
     <issue
         id="SetTextI18n"
         message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
@@ -1815,7 +1571,6 @@
             line="1416"
             column="36"/>
     </issue>
-
     <issue
         id="SetTextI18n"
         message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
@@ -1826,7 +1581,6 @@
             line="1423"
             column="34"/>
     </issue>
-
     <issue
         id="SetTextI18n"
         message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
@@ -1837,7 +1591,6 @@
             line="1423"
             column="34"/>
     </issue>
-
     <issue
         id="SetTextI18n"
         message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
@@ -1848,7 +1601,6 @@
             line="1423"
             column="34"/>
     </issue>
-
     <issue
         id="SetTextI18n"
         message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
@@ -1859,7 +1611,6 @@
             line="1434"
             column="39"/>
     </issue>
-
     <issue
         id="SetTextI18n"
         message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
@@ -1870,7 +1621,6 @@
             line="1492"
             column="34"/>
     </issue>
-
     <issue
         id="SetTextI18n"
         message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
@@ -1881,7 +1631,6 @@
             line="1493"
             column="38"/>
     </issue>
-
     <issue
         id="SetTextI18n"
         message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
@@ -1892,7 +1641,6 @@
             line="1505"
             column="41"/>
     </issue>
-
     <issue
         id="SetTextI18n"
         message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
@@ -1903,7 +1651,6 @@
             line="1505"
             column="48"/>
     </issue>
-
     <issue
         id="SetTextI18n"
         message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
@@ -1914,7 +1661,6 @@
             line="99"
             column="32"/>
     </issue>
-
     <issue
         id="SetTextI18n"
         message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
@@ -1925,7 +1671,6 @@
             line="99"
             column="35"/>
     </issue>
-
     <issue
         id="SetTextI18n"
         message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
@@ -1936,7 +1681,6 @@
             line="130"
             column="34"/>
     </issue>
-
     <issue
         id="SetTextI18n"
         message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
@@ -1947,7 +1691,6 @@
             line="131"
             column="61"/>
     </issue>
-
     <issue
         id="SetTextI18n"
         message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
@@ -1958,7 +1701,6 @@
             line="274"
             column="24"/>
     </issue>
-
     <issue
         id="SetTextI18n"
         message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
@@ -1969,7 +1711,6 @@
             line="274"
             column="24"/>
     </issue>
-
     <issue
         id="SetTextI18n"
         message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
@@ -1980,7 +1721,6 @@
             line="274"
             column="24"/>
     </issue>
-
     <issue
         id="SetTextI18n"
         message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
@@ -1991,7 +1731,6 @@
             line="275"
             column="21"/>
     </issue>
-
     <issue
         id="SetTextI18n"
         message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
@@ -2002,7 +1741,6 @@
             line="276"
             column="21"/>
     </issue>
-
     <issue
         id="SetTextI18n"
         message="String literal in `setText` can not be translated. Use Android resources instead."
@@ -2013,7 +1751,6 @@
             line="276"
             column="22"/>
     </issue>
-
     <issue
         id="SetTextI18n"
         message="String literal in `setText` can not be translated. Use Android resources instead."
@@ -2024,7 +1761,6 @@
             line="745"
             column="30"/>
     </issue>
-
     <issue
         id="SetTextI18n"
         message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
@@ -2035,7 +1771,6 @@
             line="765"
             column="24"/>
     </issue>
-
     <issue
         id="SetTextI18n"
         message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
@@ -2046,7 +1781,6 @@
             line="765"
             column="24"/>
     </issue>
-
     <issue
         id="SetTextI18n"
         message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
@@ -2057,7 +1791,6 @@
             line="765"
             column="24"/>
     </issue>
-
     <issue
         id="SetTextI18n"
         message="String literal in `setText` can not be translated. Use Android resources instead."
@@ -2068,7 +1801,6 @@
             line="765"
             column="25"/>
     </issue>
-
     <issue
         id="SetTextI18n"
         message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
@@ -2079,7 +1811,6 @@
             line="766"
             column="21"/>
     </issue>
-
     <issue
         id="SetTextI18n"
         message="String literal in `setText` can not be translated. Use Android resources instead."
@@ -2090,7 +1821,6 @@
             line="766"
             column="22"/>
     </issue>
-
     <issue
         id="SetTextI18n"
         message="String literal in `setText` can not be translated. Use Android resources instead."
@@ -2101,7 +1831,6 @@
             line="767"
             column="22"/>
     </issue>
-
     <issue
         id="SetTextI18n"
         message="String literal in `setText` can not be translated. Use Android resources instead."
@@ -2112,7 +1841,6 @@
             line="794"
             column="25"/>
     </issue>
-
     <issue
         id="SetTextI18n"
         message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
@@ -2123,7 +1851,6 @@
             line="860"
             column="24"/>
     </issue>
-
     <issue
         id="SetTextI18n"
         message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
@@ -2134,7 +1861,6 @@
             line="860"
             column="24"/>
     </issue>
-
     <issue
         id="SetTextI18n"
         message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
@@ -2145,7 +1871,6 @@
             line="860"
             column="24"/>
     </issue>
-
     <issue
         id="SetTextI18n"
         message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
@@ -2156,7 +1881,6 @@
             line="860"
             column="24"/>
     </issue>
-
     <issue
         id="SetTextI18n"
         message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
@@ -2167,7 +1891,6 @@
             line="860"
             column="24"/>
     </issue>
-
     <issue
         id="SetTextI18n"
         message="String literal in `setText` can not be translated. Use Android resources instead."
@@ -2178,7 +1901,6 @@
             line="860"
             column="25"/>
     </issue>
-
     <issue
         id="SetTextI18n"
         message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
@@ -2189,7 +1911,6 @@
             line="861"
             column="21"/>
     </issue>
-
     <issue
         id="SetTextI18n"
         message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
@@ -2200,7 +1921,6 @@
             line="862"
             column="21"/>
     </issue>
-
     <issue
         id="SetTextI18n"
         message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
@@ -2211,7 +1931,6 @@
             line="863"
             column="21"/>
     </issue>
-
     <issue
         id="SetTextI18n"
         message="String literal in `setText` can not be translated. Use Android resources instead."
@@ -2222,7 +1941,6 @@
             line="863"
             column="22"/>
     </issue>
-
     <issue
         id="SetTextI18n"
         message="String literal in `setText` can not be translated. Use Android resources instead."
@@ -2233,7 +1951,6 @@
             line="864"
             column="22"/>
     </issue>
-
     <issue
         id="SetTextI18n"
         message="String literal in `setText` can not be translated. Use Android resources instead."
@@ -2244,7 +1961,6 @@
             line="865"
             column="22"/>
     </issue>
-
     <issue
         id="SetTextI18n"
         message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
@@ -2255,7 +1971,6 @@
             line="933"
             column="34"/>
     </issue>
-
     <issue
         id="SetTextI18n"
         message="String literal in `setText` can not be translated. Use Android resources instead."
@@ -2266,7 +1981,6 @@
             line="1049"
             column="25"/>
     </issue>
-
     <issue
         id="SetTextI18n"
         message="String literal in `setText` can not be translated. Use Android resources instead."
@@ -2277,7 +1991,6 @@
             line="1065"
             column="25"/>
     </issue>
-
     <issue
         id="SetTextI18n"
         message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
@@ -2288,7 +2001,6 @@
             line="1073"
             column="24"/>
     </issue>
-
     <issue
         id="SetTextI18n"
         message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
@@ -2299,7 +2011,6 @@
             line="1073"
             column="24"/>
     </issue>
-
     <issue
         id="SetTextI18n"
         message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
@@ -2310,7 +2021,6 @@
             line="1073"
             column="24"/>
     </issue>
-
     <issue
         id="SetTextI18n"
         message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
@@ -2321,7 +2031,6 @@
             line="1073"
             column="24"/>
     </issue>
-
     <issue
         id="SetTextI18n"
         message="String literal in `setText` can not be translated. Use Android resources instead."
@@ -2332,7 +2041,6 @@
             line="1073"
             column="25"/>
     </issue>
-
     <issue
         id="SetTextI18n"
         message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
@@ -2343,7 +2051,6 @@
             line="1075"
             column="21"/>
     </issue>
-
     <issue
         id="SetTextI18n"
         message="String literal in `setText` can not be translated. Use Android resources instead."
@@ -2354,7 +2061,6 @@
             line="1075"
             column="22"/>
     </issue>
-
     <issue
         id="SetTextI18n"
         message="String literal in `setText` can not be translated. Use Android resources instead."
@@ -2365,7 +2071,6 @@
             line="1076"
             column="22"/>
     </issue>
-
     <issue
         id="SetTextI18n"
         message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
@@ -2376,7 +2081,6 @@
             line="1642"
             column="20"/>
     </issue>
-
     <issue
         id="SetTextI18n"
         message="String literal in `setText` can not be translated. Use Android resources instead."
@@ -2387,7 +2091,6 @@
             line="1916"
             column="21"/>
     </issue>
-
     <issue
         id="SetTextI18n"
         message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
@@ -2398,7 +2101,6 @@
             line="3327"
             column="20"/>
     </issue>
-
     <issue
         id="SetTextI18n"
         message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
@@ -2409,7 +2111,6 @@
             line="1759"
             column="24"/>
     </issue>
-
     <issue
         id="SetTextI18n"
         message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
@@ -2420,7 +2121,6 @@
             line="1759"
             column="24"/>
     </issue>
-
     <issue
         id="SetTextI18n"
         message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
@@ -2431,7 +2131,6 @@
             line="1769"
             column="24"/>
     </issue>
-
     <issue
         id="SetTextI18n"
         message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
@@ -2442,7 +2141,6 @@
             line="3474"
             column="22"/>
     </issue>
-
     <issue
         id="SetTextI18n"
         message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
@@ -2453,7 +2151,6 @@
             line="125"
             column="26"/>
     </issue>
-
     <issue
         id="HardcodedText"
         message="Hardcoded string &quot;返回&quot;, should use `@string` resource"
@@ -2464,7 +2161,6 @@
             line="19"
             column="13"/>
     </issue>
-
     <issue
         id="HardcodedText"
         message="Hardcoded string &quot;在浏览器打开&quot;, should use `@string` resource"
@@ -2475,7 +2171,6 @@
             line="42"
             column="13"/>
     </issue>
-
     <issue
         id="HardcodedText"
         message="Hardcoded string &quot;返回&quot;, should use `@string` resource"
@@ -2486,7 +2181,6 @@
             line="26"
             column="13"/>
     </issue>
-
     <issue
         id="HardcodedText"
         message="Hardcoded string &quot;刷新&quot;, should use `@string` resource"
@@ -2497,7 +2191,6 @@
             line="47"
             column="13"/>
     </issue>
-
     <issue
         id="HardcodedText"
         message="Hardcoded string &quot;更多操作&quot;, should use `@string` resource"
@@ -2508,7 +2201,6 @@
             line="56"
             column="13"/>
     </issue>
-
     <issue
         id="HardcodedText"
         message="Hardcoded string &quot;搜索标题或摘要…&quot;, should use `@string` resource"
@@ -2519,18 +2211,6 @@
             line="83"
             column="9"/>
     </issue>
-
-    <issue
-        id="HardcodedText"
-        message="Hardcoded string &quot;选一个漫画文件夹，或从皮皮猫导入&quot;, should use `@string` resource"
-        errorLine1="                android:text=&quot;选一个漫画文件夹，或从皮皮猫导入&quot;"
-        errorLine2="                ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
-        <location
-            file="src/main/res/layout/activity_library.xml"
-            line="193"
-            column="17"/>
-    </issue>
-
     <issue
         id="HardcodedText"
         message="Hardcoded string &quot;全部&quot;, should use `@string` resource"
@@ -2541,7 +2221,6 @@
             line="223"
             column="17"/>
     </issue>
-
     <issue
         id="HardcodedText"
         message="Hardcoded string &quot;最近&quot;, should use `@string` resource"
@@ -2552,7 +2231,6 @@
             line="247"
             column="17"/>
     </issue>
-
     <issue
         id="HardcodedText"
         message="Hardcoded string &quot;未读&quot;, should use `@string` resource"
@@ -2563,7 +2241,6 @@
             line="272"
             column="17"/>
     </issue>
-
     <issue
         id="HardcodedText"
         message="Hardcoded string &quot;私密&quot;, should use `@string` resource"
@@ -2574,7 +2251,6 @@
             line="297"
             column="17"/>
     </issue>
-
     <issue
         id="HardcodedText"
         message="Hardcoded string &quot;搜索&quot;, should use `@string` resource"
@@ -2585,7 +2261,6 @@
             line="320"
             column="13"/>
     </issue>
-
     <issue
         id="HardcodedText"
         message="Hardcoded string &quot;排序&quot;, should use `@string` resource"
@@ -2596,7 +2271,6 @@
             line="329"
             column="13"/>
     </issue>
-
     <issue
         id="HardcodedText"
         message="Hardcoded string &quot;书源&quot;, should use `@string` resource"
@@ -2607,7 +2281,6 @@
             line="346"
             column="13"/>
     </issue>
-
     <issue
         id="HardcodedText"
         message="Hardcoded string &quot;长按：保存/管理搜索&quot;, should use `@string` resource"
@@ -2618,7 +2291,6 @@
             line="380"
             column="17"/>
     </issue>
-
     <issue
         id="HardcodedText"
         message="Hardcoded string &quot;搜索书名 / 标签（&quot;精确&quot;  -排除）&quot;, should use `@string` resource"
@@ -2629,7 +2301,6 @@
             line="390"
             column="17"/>
     </issue>
-
     <issue
         id="HardcodedText"
         message="Hardcoded string &quot;清空&quot;, should use `@string` resource"
@@ -2640,7 +2311,6 @@
             line="405"
             column="17"/>
     </issue>
-
     <issue
         id="HardcodedText"
         message="Hardcoded string &quot;已选 0&quot;, should use `@string` resource"
@@ -2651,7 +2321,6 @@
             line="531"
             column="13"/>
     </issue>
-
     <issue
         id="HardcodedText"
         message="Hardcoded string &quot;全选&quot;, should use `@string` resource"
@@ -2662,7 +2331,6 @@
             line="543"
             column="13"/>
     </issue>
-
     <issue
         id="HardcodedText"
         message="Hardcoded string &quot;启用&quot;, should use `@string` resource"
@@ -2673,7 +2341,6 @@
             line="554"
             column="13"/>
     </issue>
-
     <issue
         id="HardcodedText"
         message="Hardcoded string &quot;禁用&quot;, should use `@string` resource"
@@ -2684,7 +2351,6 @@
             line="565"
             column="13"/>
     </issue>
-
     <issue
         id="HardcodedText"
         message="Hardcoded string &quot;锁定&quot;, should use `@string` resource"
@@ -2695,7 +2361,6 @@
             line="576"
             column="13"/>
     </issue>
-
     <issue
         id="HardcodedText"
         message="Hardcoded string &quot;删除&quot;, should use `@string` resource"
@@ -2706,7 +2371,6 @@
             line="587"
             column="13"/>
     </issue>
-
     <issue
         id="HardcodedText"
         message="Hardcoded string &quot;刮削&quot;, should use `@string` resource"
@@ -2717,7 +2381,6 @@
             line="598"
             column="13"/>
     </issue>
-
     <issue
         id="HardcodedText"
         message="Hardcoded string &quot;取消多选&quot;, should use `@string` resource"
@@ -2728,7 +2391,6 @@
             line="615"
             column="13"/>
     </issue>
-
     <issue
         id="HardcodedText"
         message="Hardcoded string &quot;书架&quot;, should use `@string` resource"
@@ -2739,7 +2401,6 @@
             line="659"
             column="17"/>
     </issue>
-
     <issue
         id="HardcodedText"
         message="Hardcoded string &quot;发现&quot;, should use `@string` resource"
@@ -2750,7 +2411,6 @@
             line="685"
             column="17"/>
     </issue>
-
     <issue
         id="HardcodedText"
         message="Hardcoded string &quot;缓存&quot;, should use `@string` resource"
@@ -2761,7 +2421,6 @@
             line="711"
             column="17"/>
     </issue>
-
     <issue
         id="HardcodedText"
         message="Hardcoded string &quot;设置&quot;, should use `@string` resource"
@@ -2772,7 +2431,6 @@
             line="737"
             column="17"/>
     </issue>
-
     <issue
         id="HardcodedText"
         message="Hardcoded string &quot;收到一个漫画文件&quot;, should use `@string` resource"
@@ -2783,7 +2441,6 @@
             line="30"
             column="13"/>
     </issue>
-
     <issue
         id="HardcodedText"
         message="Hardcoded string &quot;正在处理…&quot;, should use `@string` resource"
@@ -2794,7 +2451,6 @@
             line="42"
             column="13"/>
     </issue>
-
     <issue
         id="HardcodedText"
         message="Hardcoded string &quot;取消&quot;, should use `@string` resource"
@@ -2805,7 +2461,6 @@
             line="66"
             column="17"/>
     </issue>
-
     <issue
         id="HardcodedText"
         message="Hardcoded string &quot;收进书架&quot;, should use `@string` resource"
@@ -2816,7 +2471,6 @@
             line="74"
             column="17"/>
     </issue>
-
     <issue
         id="HardcodedText"
         message="Hardcoded string &quot;返回&quot;, should use `@string` resource"
@@ -2827,7 +2481,6 @@
             line="55"
             column="13"/>
     </issue>
-
     <issue
         id="HardcodedText"
         message="Hardcoded string &quot;翻译本页&quot;, should use `@string` resource"
@@ -2838,7 +2491,6 @@
             line="100"
             column="13"/>
     </issue>
-
     <issue
         id="HardcodedText"
         message="Hardcoded string &quot;设置&quot;, should use `@string` resource"
@@ -2849,7 +2501,6 @@
             line="112"
             column="13"/>
     </issue>
-
     <issue
         id="HardcodedText"
         message="Hardcoded string &quot;1 / 1&quot;, should use `@string` resource"
@@ -2860,7 +2511,6 @@
             line="168"
             column="17"/>
     </issue>
-
     <issue
         id="HardcodedText"
         message="Hardcoded string &quot;右→左&quot;, should use `@string` resource"
@@ -2871,7 +2521,6 @@
             line="195"
             column="17"/>
     </issue>
-
     <issue
         id="HardcodedText"
         message="Hardcoded string &quot;整页&quot;, should use `@string` resource"
@@ -2882,7 +2531,6 @@
             line="213"
             column="17"/>
     </issue>
-
     <issue
         id="HardcodedText"
         message="Hardcoded string &quot;翻页&quot;, should use `@string` resource"
@@ -2893,7 +2541,6 @@
             line="231"
             column="17"/>
     </issue>
-
     <issue
         id="HardcodedText"
         message="Hardcoded string &quot;目录&quot;, should use `@string` resource"
@@ -2904,7 +2551,6 @@
             line="249"
             column="21"/>
     </issue>
-
     <issue
         id="HardcodedText"
         message="Hardcoded string &quot;目录&quot;, should use `@string` resource"
@@ -2915,7 +2561,6 @@
             line="258"
             column="21"/>
     </issue>
-
     <issue
         id="HardcodedText"
         message="Hardcoded string &quot;自动&quot;, should use `@string` resource"
@@ -2926,7 +2571,6 @@
             line="276"
             column="21"/>
     </issue>
-
     <issue
         id="HardcodedText"
         message="Hardcoded string &quot;自动&quot;, should use `@string` resource"
@@ -2937,7 +2581,6 @@
             line="285"
             column="21"/>
     </issue>
-
     <issue
         id="HardcodedText"
         message="Hardcoded string &quot;书签&quot;, should use `@string` resource"
@@ -2948,7 +2591,6 @@
             line="303"
             column="21"/>
     </issue>
-
     <issue
         id="HardcodedText"
         message="Hardcoded string &quot;书签&quot;, should use `@string` resource"
@@ -2959,7 +2601,6 @@
             line="312"
             column="21"/>
     </issue>
-
     <issue
         id="HardcodedText"
         message="Hardcoded string &quot;返回&quot;, should use `@string` resource"
@@ -2970,7 +2611,6 @@
             line="19"
             column="13"/>
     </issue>
-
     <issue
         id="HardcodedText"
         message="Hardcoded string &quot;网络来源&quot;, should use `@string` resource"
@@ -2981,7 +2621,6 @@
             line="42"
             column="17"/>
     </issue>
-
     <issue
         id="HardcodedText"
         message="Hardcoded string &quot;添加服务器&quot;, should use `@string` resource"
@@ -2992,7 +2631,6 @@
             line="64"
             column="13"/>
     </issue>
-
     <issue
         id="HardcodedText"
         message="Hardcoded string &quot;刷新&quot;, should use `@string` resource"
@@ -3003,7 +2641,6 @@
             line="75"
             column="13"/>
     </issue>
-
     <issue
         id="HardcodedText"
         message="Hardcoded string &quot;上一级&quot;, should use `@string` resource"
@@ -3014,7 +2651,6 @@
             line="86"
             column="13"/>
     </issue>
-
     <issue
         id="HardcodedText"
         message="Hardcoded string &quot;名称&quot;, should use `@string` resource"
@@ -3025,7 +2661,6 @@
             line="163"
             column="13"/>
     </issue>
-
     <issue
         id="HardcodedText"
         message="Hardcoded string &quot;关闭&quot;, should use `@string` resource"
@@ -3036,7 +2671,6 @@
             line="25"
             column="13"/>
     </issue>
-
     <issue
         id="HardcodedText"
         message="Hardcoded string &quot;添加来源&quot;, should use `@string` resource"
@@ -3047,7 +2681,6 @@
             line="34"
             column="13"/>
     </issue>
-
     <issue
         id="HardcodedText"
         message="Hardcoded string &quot;WebDAV&quot;, should use `@string` resource"
@@ -3058,7 +2691,6 @@
             line="70"
             column="21"/>
     </issue>
-
     <issue
         id="HardcodedText"
         message="Hardcoded string &quot;HTTP 目录&quot;, should use `@string` resource"
@@ -3069,7 +2701,6 @@
             line="79"
             column="21"/>
     </issue>
-
     <issue
         id="HardcodedText"
         message="Hardcoded string &quot;名称&quot;, should use `@string` resource"
@@ -3080,7 +2711,6 @@
             line="122"
             column="29"/>
     </issue>
-
     <issue
         id="HardcodedText"
         message="Hardcoded string &quot;选填&quot;, should use `@string` resource"
@@ -3091,7 +2721,6 @@
             line="134"
             column="29"/>
     </issue>
-
     <issue
         id="HardcodedText"
         message="Hardcoded string &quot;例如：家里的群晖&quot;, should use `@string` resource"
@@ -3102,7 +2731,6 @@
             line="145"
             column="25"/>
     </issue>
-
     <issue
         id="HardcodedText"
         message="Hardcoded string &quot;地址&quot;, should use `@string` resource"
@@ -3113,7 +2741,6 @@
             line="179"
             column="29"/>
     </issue>
-
     <issue
         id="HardcodedText"
         message="Hardcoded string &quot;必填&quot;, should use `@string` resource"
@@ -3124,7 +2751,6 @@
             line="191"
             column="29"/>
     </issue>
-
     <issue
         id="HardcodedText"
         message="Hardcoded string &quot;https://nas.local:5006&quot;, should use `@string` resource"
@@ -3135,7 +2761,6 @@
             line="202"
             column="25"/>
     </issue>
-
     <issue
         id="HardcodedText"
         message="Hardcoded string &quot;用户名&quot;, should use `@string` resource"
@@ -3146,7 +2771,6 @@
             line="236"
             column="29"/>
     </issue>
-
     <issue
         id="HardcodedText"
         message="Hardcoded string &quot;公开目录可留空&quot;, should use `@string` resource"
@@ -3157,7 +2781,6 @@
             line="248"
             column="29"/>
     </issue>
-
     <issue
         id="HardcodedText"
         message="Hardcoded string &quot;admin&quot;, should use `@string` resource"
@@ -3168,7 +2791,6 @@
             line="259"
             column="25"/>
     </issue>
-
     <issue
         id="HardcodedText"
         message="Hardcoded string &quot;密码&quot;, should use `@string` resource"
@@ -3179,7 +2801,6 @@
             line="293"
             column="29"/>
     </issue>
-
     <issue
         id="HardcodedText"
         message="Hardcoded string &quot;坚果云要填应用密码&quot;, should use `@string` resource"
@@ -3190,7 +2811,6 @@
             line="303"
             column="29"/>
     </issue>
-
     <issue
         id="HardcodedText"
         message="Hardcoded string &quot;显示密码&quot;, should use `@string` resource"
@@ -3201,7 +2821,6 @@
             line="319"
             column="25"/>
     </issue>
-
     <issue
         id="HardcodedText"
         message="Hardcoded string &quot;地址末尾不用写 /dav，喵阅会自己补。填错了也不要紧，下面可以重新测试。&quot;, should use `@string` resource"
@@ -3212,7 +2831,6 @@
             line="336"
             column="17"/>
     </issue>
-
     <issue
         id="HardcodedText"
         message="Hardcoded string &quot;连接成功&quot;, should use `@string` resource"
@@ -3223,7 +2841,6 @@
             line="361"
             column="25"/>
     </issue>
-
     <issue
         id="HardcodedText"
         message="Hardcoded string &quot;重新测试&quot;, should use `@string` resource"
@@ -3234,7 +2851,6 @@
             line="378"
             column="25"/>
     </issue>
-
     <issue
         id="HardcodedText"
         message="Hardcoded string &quot;连不上时先看这三条&quot;, should use `@string` resource"
@@ -3245,7 +2861,6 @@
             line="405"
             column="21"/>
     </issue>
-
     <issue
         id="HardcodedText"
         message="Hardcoded string &quot;① 地址要带 https://，群晖 WebDAV 默认端口 5006（HTTP 是 5005）\n② Alist 的 WebDAV 挂在 /dav 下面，填根地址也行\n③ 坚果云要用「应用密码」，不是登录密码&quot;, should use `@string` resource"
@@ -3256,7 +2871,6 @@
             line="415"
             column="21"/>
     </issue>
-
     <issue
         id="HardcodedText"
         message="Hardcoded string &quot;保存并浏览&quot;, should use `@string` resource"
@@ -3267,7 +2881,6 @@
             line="438"
             column="13"/>
     </issue>
-
     <issue
         id="HardcodedText"
         message="Hardcoded string &quot;只存在这台设备上，不会上传任何东西&quot;, should use `@string` resource"
@@ -3278,7 +2891,6 @@
             line="448"
             column="13"/>
     </issue>
-
     <issue
         id="HardcodedText"
         message="Hardcoded string &quot;三步就能看漫画&quot;, should use `@string` resource"
@@ -3289,7 +2901,6 @@
             line="18"
             column="13"/>
     </issue>
-
     <issue
         id="HardcodedText"
         message="Hardcoded string &quot;全部内容都在你自己的设备上，不联网也能看&quot;, should use `@string` resource"
@@ -3300,7 +2911,6 @@
             line="27"
             column="13"/>
     </issue>
-
     <issue
         id="HardcodedText"
         message="Hardcoded string &quot;1&quot;, should use `@string` resource"
@@ -3311,7 +2921,6 @@
             line="44"
             column="17"/>
     </issue>
-
     <issue
         id="HardcodedText"
         message="Hardcoded string &quot;选一个漫画文件夹&quot;, should use `@string` resource"
@@ -3322,7 +2931,6 @@
             line="59"
             column="21"/>
     </issue>
-
     <issue
         id="HardcodedText"
         message="Hardcoded string &quot;支持 .cbz / .zip / .pdf，或者一堆图片的文件夹&quot;, should use `@string` resource"
@@ -3333,7 +2941,6 @@
             line="67"
             column="21"/>
     </issue>
-
     <issue
         id="HardcodedText"
         message="Hardcoded string &quot;2&quot;, should use `@string` resource"
@@ -3344,7 +2951,6 @@
             line="86"
             column="17"/>
     </issue>
-
     <issue
         id="HardcodedText"
         message="Hardcoded string &quot;长按可以缓存到本地&quot;, should use `@string` resource"
@@ -3355,7 +2961,6 @@
             line="101"
             column="21"/>
     </issue>
-
     <issue
         id="HardcodedText"
         message="Hardcoded string &quot;副本存进应用私有目录，之后原文件夹在网盘、或授权被回收，也照样能读&quot;, should use `@string` resource"
@@ -3366,7 +2971,6 @@
             line="109"
             column="21"/>
     </issue>
-
     <issue
         id="HardcodedText"
         message="Hardcoded string &quot;3&quot;, should use `@string` resource"
@@ -3377,7 +2981,6 @@
             line="128"
             column="17"/>
     </issue>
-
     <issue
         id="HardcodedText"
         message="Hardcoded string &quot;想看点文章？去「发现」加订阅源&quot;, should use `@string` resource"
@@ -3388,7 +2991,6 @@
             line="143"
             column="21"/>
     </issue>
-
     <issue
         id="HardcodedText"
         message="Hardcoded string &quot;填任意站点的 RSS/Atom 地址，或一次导入 OPML 清单&quot;, should use `@string` resource"
@@ -3399,7 +3001,6 @@
             line="151"
             column="21"/>
     </issue>
-
     <issue
         id="HardcodedText"
         message="Hardcoded string &quot;小贴士：书架页顶部那张大黑图就是「继续阅读」，点一下直接回到上次看到的地方。&quot;, should use `@string` resource"
@@ -3410,7 +3011,6 @@
             line="164"
             column="13"/>
     </issue>
-
     <issue
         id="HardcodedText"
         message="Hardcoded string &quot;私密&quot;, should use `@string` resource"
@@ -3421,7 +3021,6 @@
             line="62"
             column="17"/>
     </issue>
-
     <issue
         id="HardcodedText"
         message="Hardcoded string &quot;这一页加载失败\n点按重试&quot;, should use `@string` resource"

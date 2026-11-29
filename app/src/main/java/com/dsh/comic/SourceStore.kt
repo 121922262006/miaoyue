@@ -206,7 +206,7 @@ object SourceStore {
     /**
      * 解析导入文本，接受这些形态：
      * - 单个嵌套源 `{"id":..,"rules":{...}}`
-     * - ppcat 平铺源 `{"bookSourceName":..,"ruleSearchUrl":..}`
+     * - 平铺源 `{"bookSourceName":..,"ruleSearchUrl":..}`
      * - 数组 `[ {...}, {...} ]`
      * - 仓库快照 `{"sources":[ ... ]}`
      */
@@ -218,7 +218,7 @@ object SourceStore {
             val j = m.toStrMap()
             val nested = j["rules"] is Map<*, *>
             val flat = j.keys.any { it.startsWith("rule") || it.startsWith("bookSource") }
-            val s = if (nested || !flat) ComicSource.fromJson(j) else ComicSource.fromPpcatFlat(j)
+            val s = if (nested || !flat) ComicSource.fromJson(j) else ComicSource.fromFlatJson(j)
             if (s.id.isEmpty()) return
             val usable = s.rules.searchUrl.isNotEmpty() || s.rules.findUrl.isNotEmpty() ||
                 s.rules.searchList.isNotEmpty() || s.rules.findList.isNotEmpty()

@@ -1,7 +1,7 @@
 package com.dsh.comic.source
 
 /**
- * 从规则 URL 解析出的完整请求（ppcat / H-Viewer `@` 约定）。
+ * 从规则 URL 解析出的完整请求（H-Viewer `@` 约定）。
  *
  * 移植自 comic-forge `engine/lib/src/net/request.dart`（MIT）。
  */
@@ -15,7 +15,7 @@ class SourceRequest(
 
     companion object {
         /**
-         * 解析 ppcat / H-Viewer 风格的规则 URL：
+         * 解析 H-Viewer 风格的规则 URL：
          * - `url`                                → GET
          * - `url@k=v&k2=v2`                      → POST form
          * - `url@{json}` 或 `url@{json}@PostJson` → POST JSON
@@ -50,7 +50,7 @@ class SourceRequest(
                     part.contains('=') -> formBody = part
 
                     part.lowercase() == "nofetch" -> {
-                        // ppcat: 占位入口，不发起请求（保留 URL，交由调用方决定）
+                        // 占位入口，不发起请求（保留 URL，交由调用方决定）
                     }
                 }
             }

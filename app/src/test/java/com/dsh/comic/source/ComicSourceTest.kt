@@ -16,8 +16,8 @@ import org.junit.Test
 class ComicSourceTest {
 
     @Test
-    fun ppcatFlatKeys_toNestedRules() {
-        val s = ComicSource.fromPpcatFlat(
+    fun flatRuleKeys_toNestedRules() {
+        val s = ComicSource.fromFlatJson(
             mapOf(
                 "ruleId" to "src-1",
                 "sourceName" to "测试源",
@@ -47,7 +47,7 @@ class ComicSourceTest {
 
     @Test
     fun ruleSearchUrl_normalizedToRulesSearchUrl() {
-        val s = ComicSource.fromPpcatFlat(
+        val s = ComicSource.fromFlatJson(
             mapOf(
                 "bookSourceName" to "腾讯漫画（正版）",
                 "bookSourceUrl" to "https://m.ac.qq.com",
@@ -62,7 +62,7 @@ class ComicSourceTest {
 
     @Test
     fun searchUrlVsRuleSearchUrl_precedence() {
-        val viaNestedName = ComicSource.fromPpcatFlat(
+        val viaNestedName = ComicSource.fromFlatJson(
             mapOf(
                 "bookSourceName" to "甲",
                 "bookSourceUrl" to "https://m.example.com",
@@ -71,7 +71,7 @@ class ComicSourceTest {
         )
         assertTrue(viaNestedName.rules.searchUrl.contains("{{key}}"))
 
-        val both = ComicSource.fromPpcatFlat(
+        val both = ComicSource.fromFlatJson(
             mapOf(
                 "bookSourceName" to "乙",
                 "bookSourceUrl" to "https://m.example.com",
@@ -149,8 +149,8 @@ class ComicSourceTest {
     }
 
     @Test
-    fun fromPpcatFlat_healthFieldsAreZero() {
-        val s = ComicSource.fromPpcatFlat(
+    fun fromFlatJson_healthFieldsAreZero() {
+        val s = ComicSource.fromFlatJson(
             mapOf(
                 "bookSourceName" to "新源",
                 "bookSourceUrl" to "https://m.example.com",

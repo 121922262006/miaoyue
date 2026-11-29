@@ -14,7 +14,7 @@ import androidx.appcompat.widget.SwitchCompat
 import androidx.core.content.ContextCompat
 
 /**
- * 皮皮猫风格的列表构件：白底行 + 左侧图标 + 标题 + 右侧（值 / 开关 / 箭头），
+ * 卡片式列表构件：白底行 + 左侧图标 + 标题 + 右侧（值 / 开关 / 箭头），
  * 组与组之间用浅灰间隔条分开。
  *
  * ⚠️ 颜色一律从资源取（`values/colors.xml` + `values-night/colors.xml`），

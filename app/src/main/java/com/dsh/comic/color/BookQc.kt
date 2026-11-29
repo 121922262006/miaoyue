@@ -4,7 +4,7 @@ import android.graphics.Bitmap
 import kotlin.math.hypot
 
 /**
- * 出书自检（B5，2026-11-08）：PC `tools/book_qc.py` 三个**物理项**指标的端侧移植。
+ * 出书自检（B5，2026-11-08）：PC PC 侧脚本 三个**物理项**指标的端侧移植。
  *
  * ## 为什么只移植三项
  *

@@ -3,11 +3,11 @@ package com.dsh.comic.color
 import android.graphics.Bitmap
 
 /**
- * 纸白洗白 / 暗部中性化 / 高光洗白 —— PC 侧 `tools/pipeline.py::postproc_ycbcr` 的端侧移植。
+ * 纸白洗白 / 暗部中性化 / 高光洗白 —— PC 侧 PC 侧脚本::postproc_ycbcr` 的端侧移植。
  *
  * ## 为什么加这三个（2026-11-03）
  *
- * PC 侧 11-03 那轮把后处理整链重写，逐本实测（`tools/book_qc.py` 的纸白/暗部指标）解决的是
+ * PC 侧 11-03 那轮把后处理整链重写，逐本实测（PC 侧脚本 的纸白/暗部指标）解决的是
  * 三类**观感脏**的问题，与"发色对不对"无关：
  *
  * | 现象 | 根因 | 机制 |

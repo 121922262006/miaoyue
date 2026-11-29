@@ -12,7 +12,7 @@ import org.junit.Test
  * 对齐 comic-forge `engine/test/source_runtime_test.dart`（运行时全链路验收）。
  *
  * 覆盖：搜索/详情/章节/取图全链路、相对链接绝对化、JSON API 型源、
- * ppcat `@` 语法（POST form / PostJson + 算术页码）、`{$.id}` 字面模板、
+ * 规则源 `@` 语法（POST form / PostJson + 算术页码）、`{$.id}` 字面模板、
  * `{{js}}` 列表块、JS 取图钩子回退、章节列表翻页去重。
  */
 class SourceRuntimeTest {
@@ -239,7 +239,7 @@ class SourceRuntimeTest {
         assertEquals("https://img.example.com/1.jpg", page.items.first().coverUrl)
     }
 
-    // ---------- ppcat @ 语法 ----------
+    // ---------- 规则源 @ 语法 ----------
 
     @Test
     fun postForm_sendsMethodBodyAndHeaders() = runBlocking {

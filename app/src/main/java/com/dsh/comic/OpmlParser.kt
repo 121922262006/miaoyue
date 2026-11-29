@@ -8,7 +8,7 @@ import java.util.Locale
 /**
  * OPML 解析 / 生成。
  * OPML 是各家 RSS 阅读器通用的订阅清单格式（一个文件 = 一批订阅源），
- * 对应皮皮猫「发现」页里的「订阅仓库」那一层。
+ * 对应「发现」页里的「订阅仓库」那一层。
  */
 object OpmlParser {
 

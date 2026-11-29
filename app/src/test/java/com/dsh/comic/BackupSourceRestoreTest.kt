@@ -45,7 +45,7 @@ class BackupSourceRestoreTest {
     }
 
     @Test
-    fun flatPpcatShapeAlsoRestores() {
+    fun flatShapeAlsoRestores() {
         val flat = JSONObject(
             """
             {"ruleId":"src-1","sourceName":"平铺源","sourceUrl":"https://b.example.com",

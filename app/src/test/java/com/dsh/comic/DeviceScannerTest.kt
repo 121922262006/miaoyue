@@ -229,7 +229,7 @@ class DeviceScannerTest {
 
     @Test
     fun missingRootIsHarmless() {
-        // 不存在的根目录（很多机型上 /sdcard/皮皮喵 并不存在）不该抛
+        // 不存在的根目录（很多机型上 /sdcard/Comics 并不存在）不该抛
         assertTrue(DeviceScanner.scanRoots(listOf(File(tmp.root, "nope"))).isEmpty())
         assertTrue(DeviceScanner.safeList(File(tmp.root, "nope")).isEmpty())
     }

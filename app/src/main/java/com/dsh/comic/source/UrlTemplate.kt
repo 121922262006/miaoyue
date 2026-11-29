@@ -5,8 +5,8 @@ package com.dsh.comic.source
  *
  * 移植自 comic-forge `engine/lib/src/analyzer/rule_analyzer.dart` 的 `renderUrlTemplate`。
  *
- * 兼容 ppcat 的裸 `searchKey` 占位与 `{page}` 单括号写法；
- * 数值变量支持 ppcat 算术偏移：`searchPage-1` / `{page+1}`；
+ * 兼容规则源里的裸 `searchKey` 占位与 `{page}` 单括号写法；
+ * 数值变量支持算术偏移：`searchPage-1` / `{page+1}`；
  * `{{48*(searchPage-1)}}` 形式的纯算术表达式可求值。
  */
 object UrlTemplate {

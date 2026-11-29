@@ -24,7 +24,7 @@ package com.dsh.comic.color
  * 低分辨率算不影响精度；而 `I` 是全分辨率的，边缘吸附一点不损失。
  * 内存从 ~150 MB 降到 **~4 MB**（都是 512 级别的数组），且与页尺寸无关。
  *
- * ★ 实测（`tools/fast_guided_check.py`，3 张带真值的页）：
+ * ★ 实测（PC 侧脚本，3 张带真值的页）：
  *   它不只是省内存，**比全分辨率版本更好** ——
  *
  *   | 接法 | edgeAlign | meanC | corr |
@@ -40,7 +40,7 @@ package com.dsh.comic.color
  * ## `edgeAlign` 可以作弊，所以还钉了 meanC / corr
  *
  * 把色度做成 `a·亮度 + b`（`a` 取全局常数）能让 edgeAlign 冲到 1.0，
- * 但颜色全错。半径越大越容易滑向这个退化。所以 `tools/fast_guided_check.py`
+ * 但颜色全错。半径越大越容易滑向这个退化。所以 PC 侧脚本
  * 同时量「整页平均彩度」（洗掉色就会掉）与「与未滤波色度的相关系数」（重画成另一套就掉）。
  * r 从 3 扫到 20：corr 单调 0.960 → 0.865，meanC 在 r≥12 开始掉。
  * **r=5 是 meanC 一点不掉、corr 仍有 0.94 的最大半径**。
@@ -185,7 +185,7 @@ internal object ChromaFilter {
      *     会让 Y≈20 的线变成暗红）。见 `ColorizeBackend.GUARD_LO`。
      *  2. **纸白保护** `1 - smoothstep(0.95, 1.0, y)`：纸/对话框不染色。
      *
-     * ## 纸白保护为什么是 0.95（`tools/paper_threshold_pick2.py` 实测）
+     * ## 纸白保护为什么是 0.95（PC 侧脚本 实测）
      *
      * 假设是「亮度接近纯白的地方，真人也画成白的」。这个假设可以直接验证 ——
      * 拿 3 张带真值的全彩页，量**施加保护后残余彩度**与真值彩度的差 `gap`：
@@ -225,7 +225,7 @@ internal object ChromaFilter {
      * 6 是按"漫画的线宽"定的：分格线/轮廓线通常 1~4 px，`(2·6+1)=13` 的窗口
      * 能把线整根包住、又不会被两侧的填充区淹没。
      *
-     * ★ 实测**垂直半径几乎不影响指标**（`tools/blotch_eval.py` 那轮扫过
+     * ★ 实测**垂直半径几乎不影响指标**（PC 侧脚本 那轮扫过
      * ±0 / ±1 / ±2 / ±3 / ±6：bleed 0.0101 / 0.0101 / 0.0100 / 0.0100 / 0.0099）。
      * 但 ±0（只做横向）**抓不到水平线**，所以仍取 ±6 求稳 —— 内存代价只有
      * `13 × 内容区宽 × 4 B`（832 宽的页约 43 KB），与页高无关。
@@ -257,8 +257,8 @@ internal object ChromaFilter {
      *
      * ## 实测 A：18 种程序生成的结构页，**逐像素线掩码**当标准答案
      *
-     * `tools/gen_stress_pages.py` 造图时顺手输出精确线掩码，
-     * `tools/line_dechroma_stress.py` 直接算"线上彩度去掉多少（decolor）"和
+     * PC 侧脚本 造图时顺手输出精确线掩码，
+     * PC 侧脚本 直接算"线上彩度去掉多少（decolor）"和
      * "非线像素彩度保留多少（keep）"：
      *
      * | 阈值 | decolor（线上，越高越好） | keep（非线，越高越好） | 最低 keep |
@@ -326,7 +326,7 @@ internal object ChromaFilter {
      *    复制还让"滑窗加减"在边界处依然精确 —— 否则窗口形状会跳变。
      * 3. **横向同理，且除数是固定的 `2r+1`**（复制边界像素，不是"窗口收缩"）。
      *    两种写法只在最外侧 r 列不同，但必须和 [boxFilter] / PC 原型
-     *    （`tools/colorize_quality_eval.py` 的 `box_filter`，`np.pad(mode="edge")`）一致。
+     *    （PC 侧脚本 的 `box_filter`，`np.pad(mode="edge")`）一致。
      *
      * @param width 内容区宽度（列数）
      * @param radius 窗口半径；`radius=0` 时退化为"只看本行"
@@ -357,7 +357,7 @@ internal object ChromaFilter {
          *
          * ★ 边界是**复制**（clamp-to-edge，除数恒为 `2r+1`），不是"窗口收缩、除数变小"。
          *   两者只在最外侧 r 列不同，但必须和 [boxFilter] / PC 原型
-         *   （`tools/colorize_quality_eval.py` 的 `box_filter`，`np.pad(mode="edge")`）一致 ——
+         *   （PC 侧脚本 的 `box_filter`，`np.pad(mode="edge")`）一致 ——
          *   否则内容区左右各 6 列的 `detail` 会偏，那里的竖线去不干净。
          */
         private fun fill(row: Int, read: RowLum) {

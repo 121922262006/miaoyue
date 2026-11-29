@@ -261,7 +261,7 @@ class ComicCacheRobolectricTest {
 
     /**
      * ★ 现场：真机索引里「江口家的純情魅魔」`bytes = 0`，磁盘占 155.2 MB。
-     *   根因是皮皮猫导入的「已是最新」早退分支把 0 写死。
+     *   根因是导入的「已是最新」早退分支把 0 写死。
      *   后果不止显示难看——缓存页总数、缓存上限、LRU 清理**全按 Entry.bytes 算**，
      *   这本书在存储账上等于不存在。
      */
@@ -297,7 +297,7 @@ class ComicCacheRobolectricTest {
         val d = java.io.File(ComicCache.dir(ctx), id).apply { mkdirs() }
         java.io.File(d, "00000.jpg").writeBytes(ByteArray(256))
 
-        val e = ComicCache.registerDir(ctx, id, "书", 1, 0, "ppcat://x")
+        val e = ComicCache.registerDir(ctx, id, "书", 1, 0, "import://x")
 
         assertEquals("传 0 时应按磁盘兜底", 256L, e?.bytes)
         assertEquals(256L, ComicCache.list(ctx).single().bytes)

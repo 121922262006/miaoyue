@@ -34,7 +34,7 @@ import java.util.Collections
  * 后端 id 会**编进离线结果的落盘路径**（见 [OfflineEnhance.levelDir]），
  * 改它等于让设备上已落盘的上色结果失效；只用小写字母/数字。
  *
- * ## 预处理口径（与 `tools/colorize_eval.py` 严格对齐，别擅自改）
+ * ## 预处理口径（与 PC 侧脚本 严格对齐，别擅自改）
  * 输入 `[1,5,H,W]` float32：ch0 = 灰度 0..1；ch1-3 = 色彩提示 `((c-0.5)/0.5)`；ch4 = 提示掩码。
  * 无提示时 ch1-4 全 0。H/W 必须是 **32 的倍数**。
  * 输出 `[1,3,H,W]` float32 RGB 0..1 → HWC → clip → 拉回原尺寸。
@@ -713,7 +713,7 @@ object ColorizeBackend : EnhanceBackend {
      *
      * 重组公式里 `R = Y + 1.402·Cr`，**Y 很小时色度照样加**。模型在 512 上算出来的
      * 色度经过双线性放大，会从旁边的色块渗到黑线上 —— 黑线（Y≈20）配上 Cr=+40
-     * 就成了暗红。PC 上量了 8 张真黑白页（`tools/colorize_compose_eval.py`，
+     * 就成了暗红。PC 上量了 8 张真黑白页（PC 侧脚本，
      * cap=512，指标是"Y<70 的像素上的平均彩度"，越小越干净）：
      *
      * | 页 | A 整张缩放（旧） | B 只保亮度 | C 保亮度 + 暗部抑制 |
@@ -731,7 +731,7 @@ object ColorizeBackend : EnhanceBackend {
      * 代价：整体彩度比 A 低 ~20%（21.0→16.9 / 26.8→22.9）。A 的彩度是**虚高**的
      * （颜色糊满了整页、连黑线都染），C 的颜色只在它该在的地方。这个降幅是接受的，
      * 没有再加"饱和增益"补偿：模型本身的色度已经够，增益会带来过饱和风险。
-     * 想试就在 `tools/colorize_guard_eval.py` 里改 `gain`（实测 gain=1.2 能把彩度
+     * 想试就在 PC 侧脚本 里改 `gain`（实测 gain=1.2 能把彩度
      * 拉回 A 的水平且看着仍自然，但那是审美判断，没有证据支持，不进包）。
      *
      * ## 已知副作用（不是这里引入的债）
@@ -780,7 +780,7 @@ object ColorizeBackend : EnhanceBackend {
      *    中间调 `detail ≈ 0` → **网点区照常上色**（这一点专门看过图）；
      *  - 整体偏暗的区域（纯黑西装）内部 `detail ≈ 0`，不会被误判成线。
      *
-     * PC 实测分两条轨（`tools/line_dechroma_stress.py`）：
+     * PC 实测分两条轨（PC 侧脚本）：
      *
      * **A 轨：18 种程序生成结构页 + 逐像素线掩码当标准答案**
      * → 线上彩度去掉 **61.1%**，非线像素彩度保住 **99.1%**（最差的一格是文字页 89.2%）。
@@ -1102,7 +1102,7 @@ object ColorizeBackend : EnhanceBackend {
 
     // ------------------------------------------------------------------
     //  排障：touch filesDir/colorize_debug 后会把「输入灰度 / 输入张量首通道 /
-    //  推理结果」写成 PNG + 通道统计日志，与 tools/colorize_eval.py 逐像素对照。
+    //  推理结果」写成 PNG + 通道统计日志，与 PC 侧脚本 逐像素对照。
     //  默认关（文件不存在），常驻路径不影响正常使用。
     // ------------------------------------------------------------------
     private fun debugOn(ctx: Context) = File(ctx.filesDir, "colorize_debug").exists()

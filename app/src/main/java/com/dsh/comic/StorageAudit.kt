@@ -24,7 +24,7 @@ import kotlinx.coroutines.withContext
  *
  * ★ 2026-11-15【崩溃修复】：[ComicCache.verifyBytes] 是 `@Synchronized`，每本都要
  *   `walkTopDown` 逐页 stat。486 本 / 60 G 的库在鸿蒙 ANCO 容器 + bindfs 桥上
- *   （皮皮喵同时在迁移 225 G）会把对象锁占住几分钟：主线程任何 `ComicCache`
+ *   （大量文件同时搬运时）会把对象锁占住几分钟：主线程任何 `ComicCache`
  *   同步方法全部排队 → ANR → 进程被系统杀掉，表现为「一点缓存/设置就崩」。
  *   重装后进程重启、节流归零，首次进页必触发，所以是必现的。
  *   对账只是「让数字更准」的锦上添花，绝不能拿整个 App 的响应性去换。

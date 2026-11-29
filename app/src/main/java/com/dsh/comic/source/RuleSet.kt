@@ -4,8 +4,8 @@ package com.dsh.comic.source
  * 漫画源的一组规则（嵌套视图）。
  *
  * 移植自 comic-forge `engine/lib/src/models/comic_source.dart`（MIT）。
- * ppcat 的 JSON 里规则是平铺键（如 `ruleSearchList`），载入时由
- * [ComicSource.fromPpcatFlat] 归一到本模型；引擎只认嵌套视图。
+ * 平铺格式的 JSON 里规则是平铺键（如 `ruleSearchList`），载入时由
+ * [ComicSource.fromFlatJson] 归一到本模型；引擎只认嵌套视图。
  */
 class RuleSet {
     var searchUrl = ""
@@ -191,8 +191,8 @@ class RuleSet {
          * 章节链接规则；ruleChapterUrl 仅在 chapterUrl 仍为空时兼容回填。
          */
         @JvmField
-        val ppcatFlatKeys: Map<String, String> = mapOf(
-            // Snapshot / ppcat 平铺源用 ruleSearchUrl；嵌套 / Track A 用 searchUrl。
+        val flatRuleKeys: Map<String, String> = mapOf(
+            // 平铺源用 ruleSearchUrl；嵌套源用 searchUrl。
             // 两者都映射到嵌套 searchUrl，缺一则聚合搜索会滤掉整源。
             "ruleSearchUrl" to "searchUrl",
             "searchUrl" to "searchUrl",

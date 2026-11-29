@@ -34,7 +34,7 @@
 
     <venv>/python.exe tools/manga_ocr_server.py --port 8770
 
-`transformers` 装在独立目录（默认 `C:\\Users\\17003\\mocr-py`），脚本会自己
+`transformers` 可以装在独立目录（环境变量 `MOCR_PY`），脚本会自己
 把它塞进 `sys.path`，**不动 venv 本身的依赖**（免得把 colorize 搞坏）。
 """
 from __future__ import annotations
@@ -49,7 +49,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 # transformers / fugashi 装在独立目录里，先挂进 sys.path 再 import
-_EXTRA = os.environ.get("MOCR_PY") or r"C:\Users\17003\mocr-py"
+_EXTRA = os.environ.get("MOCR_PY", "")
 if os.path.isdir(_EXTRA) and _EXTRA not in sys.path:
     # 2026-11-15：必须前置，不能 append。venv 里若被装了更高版本的
     # tokenizers（实测 0.23.3），append 会让它先于 _EXTRA 的 0.22.2 被导入，
@@ -254,7 +254,7 @@ def main():
     ap.add_argument("--port", type=int, default=8770)
     ap.add_argument("--host", default="0.0.0.0")
     ap.add_argument("--det-model", default=str(DET_MODEL))
-    ap.add_argument("--rec-model", default=r"C:\Users\17003\mocr-models\manga-ocr-base")
+    ap.add_argument("--rec-model", default=os.environ.get("MOCR_REC_MODEL", "mocr-models/manga-ocr-base"))
     ap.add_argument("--device", default=None, help="cuda / cpu，默认自动")
     ap.add_argument("--max-side", type=int, default=1280)
     a = ap.parse_args()

@@ -14,16 +14,12 @@
         android:maxSdkVersion="32" />
     <!--
         「所有文件访问」：用于
-          1) 读取其他应用写在 /sdcard/Android/data/<pkg>/ 里的漫画（Android 11+ 只有这个权限能读）
+          1) 按路径扫描下载目录 / 外插 SD 卡（Android 11+ 只有这个权限能直接读）
           2) 让「分享/打开」过来的 file:// 文件也能收进来
         纯本机文件访问，不涉及任何网络抓取。需要用户在系统设置里手动授予。
 
-        ★ 2026-11-16 复核「能不能降级成 SAF」：**不能**。
-          SAF 的 DocumentProvider 在 Android 11+ 明确拒绝授权 `Android/data/<pkg>` 子树，
-          而「从皮皮猫导入」读的正是 `/sdcard/Android/data/com.gentle.ppcat`。
-          降级 SAF 等于直接砍掉这条功能，不是"换个写法"。
-          代价要说清楚：这个权限在 Google Play 需要单独申请豁免且大概率被拒，
-          所以本项目**不上架 Play**，走 GitHub Release 分发 —— README 必须写明。
+        代价要说清楚：这个权限在 Google Play 需要单独申请豁免且大概率被拒，
+        所以本项目**不上架 Play**，走 GitHub Release 分发 —— README 必须写明。
     -->
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
         tools:ignore="ScopedStorage" />
@@ -145,7 +141,7 @@
             android:exported="false"
             android:configChanges="orientation|screenSize|keyboardHidden|uiMode" />
 
-        <!-- 文件关联 + 分享接收：皮皮猫/浏览器/网盘里「用其他应用打开」或「分享到」都能进来。
+        <!-- 文件关联 + 分享接收：浏览器/网盘里「用其他应用打开」或「分享到」都能进来。
              注意：不能加 noHistory —— 那样系统会在活动失去焦点时立刻销毁它，
              lifecycleScope 里的导入协程会被一起取消，文件就搬不进来。 -->
         <activity

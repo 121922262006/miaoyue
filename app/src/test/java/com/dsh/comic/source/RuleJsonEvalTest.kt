@@ -62,7 +62,7 @@ class RuleJsonEvalTest {
     fun cssStillWorksOnHtmlNodes() {
         // 回归保护：HTML 节点上的 CSS 行为不能被这次改动影响
         val doc = org.jsoup.Jsoup.parse("<html><body><div class='item'><span class='name'>甲</span></div></body></html>")
-        // 写法用 legado/ppcat 里最常见的裸 CSS（`css:` 前缀不是本引擎的语法）
+        // 写法用 legado 里最常见的裸 CSS（`css:` 前缀不是本引擎的语法）
         for (listRule in listOf(".item", "class.item")) {
             val nodes = RuleEvaluator().evalNodes(doc, RuleAnalyzer(listRule).parse())
             assertEquals("列表规则 `$listRule` 应当匹配到 1 个节点", 1, nodes.size)

@@ -277,7 +277,7 @@ object Backup {
         val m = Json.decodeMap(o.toString()) ?: return null
         val flat = m.containsKey("ruleSearchList") || m.containsKey("ruleFindList") ||
             m.containsKey("ruleId") || m.containsKey("bookSourceName")
-        return if (flat) ComicSource.fromPpcatFlat(m) else ComicSource.fromJson(m)
+        return if (flat) ComicSource.fromFlatJson(m) else ComicSource.fromJson(m)
     }
 }
 

@@ -21,7 +21,7 @@ import androidx.core.content.ContextCompat
  * 生效模型：页面里每项改动立即落 Prefs（跨进程重启也生效），同时由页面置
  * 「有变更」标记；阅读器 onResume 消费标记后统一重新应用（见 ReaderPrefsActivity）。
  *
- * 单独/全局：皮皮猫那套是「单独（只影响这一本）/ 全局（所有书）」两个 tab。
+ * 单独/全局：常见做法是「单独（只影响这一本）/ 全局（所有书）」两个 tab。
  * 喵阅的书架是共享偏好为主，实现上「全局」写 Prefs、「单独」写本书记忆表
  * （见 PerBookPrefs）。主页的「作用范围」开关决定写入哪一层。
  */

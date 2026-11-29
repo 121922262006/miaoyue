@@ -8,7 +8,7 @@ import org.junit.Test
 /**
  * 对齐 comic-forge `engine/test/chapter_url_mapping_test.dart`。
  *
- * 关键语义：ppcat 双字段源里
+ * 关键语义：平铺双字段源里
  * - `ruleContentUrl` = **章节链接**规则 → `rules.chapterUrl`
  * - `ruleChapterUrl` = **展开目录**入口，仅在 chapterUrl 为空时回填
  * - `ruleBookContent` = 取图规则 → `rules.contentUrl`
@@ -39,7 +39,7 @@ class ChapterUrlMappingTest {
         )
         for (entries in listOf(fields, fields.reversed())) {
             val j = linkedMapOf<String, Any?>().apply { entries.forEach { (k, v) -> put(k, v) } }
-            for (source in listOf(ComicSource.fromPpcatFlat(j), ComicSource.fromJson(j))) {
+            for (source in listOf(ComicSource.fromFlatJson(j), ComicSource.fromJson(j))) {
                 assertEquals("tag.a@href", source.rules.chapterUrl)
                 assertEquals("img.pic@src", source.rules.contentUrl)
             }
@@ -58,7 +58,7 @@ class ChapterUrlMappingTest {
             val j = linkedMapOf<String, Any?>()
             j.putAll(extra)
             j["ruleChapterUrl"] = "tag.a@href"
-            for (source in listOf(ComicSource.fromPpcatFlat(j), ComicSource.fromJson(j))) {
+            for (source in listOf(ComicSource.fromFlatJson(j), ComicSource.fromJson(j))) {
                 assertEquals("$extra", "tag.a@href", source.rules.chapterUrl)
             }
         }
@@ -75,7 +75,7 @@ class ChapterUrlMappingTest {
         for (fields in variants) {
             val j = linkedMapOf<String, Any?>()
             j.putAll(fields)
-            assertTrue("$fields", ComicSource.fromPpcatFlat(j).rules.chapterUrl.isEmpty())
+            assertTrue("$fields", ComicSource.fromFlatJson(j).rules.chapterUrl.isEmpty())
             assertTrue("$fields", ComicSource.fromJson(j).rules.chapterUrl.isEmpty())
         }
     }
@@ -114,7 +114,7 @@ class ChapterUrlMappingTest {
                 "https://comic.example/chapter/1" to """<img class="pic" src="/images/1.jpg">""",
             )
         )
-        val source = ComicSource.fromPpcatFlat(
+        val source = ComicSource.fromFlatJson(
             mapOf(
                 "bookSourceName" to "双字段测试源",
                 "bookSourceUrl" to "https://comic.example",

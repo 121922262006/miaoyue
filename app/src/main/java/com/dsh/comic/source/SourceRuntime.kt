@@ -97,7 +97,7 @@ class SourceRuntime(
         return out
     }
 
-    /** 发现页一页（ppcat 约定：无独立 find* 规则时复用 search* 规则）。 */
+    /** 发现页一页（规则源约定：无独立 find* 规则时复用 search* 规则）。 */
     suspend fun explore(entryUrl: String, page: Int = 1, nextUrl: String? = null): Paged<Book> {
         val req = if (nextUrl != null) {
             request(nextUrl)
@@ -230,7 +230,7 @@ class SourceRuntime(
 
     /**
      * 执行 JS 取图规则：剥掉 `$`/`@js:` 前缀与 `@Header:{...}` 尾缀后交给钩子；
-     * ppcat 契约：全局变量 `html`/`result` 为页面文本，若定义了 getImgList
+     * 规则源契约：全局变量 `html`/`result` 为页面文本，若定义了 getImgList
      * 但代码未显式调用，则补 `getImgList(html)` 调用；结果按换行/JSON 数组解析。
      */
     private suspend fun evalJsImages(rule: String, pageText: String, baseUrl: String): List<String> {
@@ -349,7 +349,7 @@ class SourceRuntime(
 
         fun pick(item: Any?, r: String?, abs: Boolean = false): String {
             if (r.isNullOrEmpty() || item is String) return if (item is String) item else ""
-            // 字面模板内嵌 jsonpath（ppcat `{$.id}` → https://host/topic/3095/）
+            // 字面模板内嵌 jsonpath（`{$.id}` → https://host/topic/3095/）
             var v = if (r.contains("{\$")) {
                 evalTemplateRule(r, item)
             } else {

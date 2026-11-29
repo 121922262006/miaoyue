@@ -3,7 +3,7 @@ package com.dsh.comic.source
 /**
  * JS 运行时桥：**引擎内核不绑定任何 JS 实现**，由应用层注入。
  *
- * 为什么需要它：ppcat 源里大量取图/列表规则是 JS 形态
+ * 为什么需要它：规则源里大量取图/列表规则是 JS 形态
  * （`$function getImgList(html){…}`、`@js:` 前缀、`{{js}}` 块）。
  * 实测 493 条快照里 **261 条**的取图规则含 JS，其中 89 条直接调 `getImgList`、
  * 85 条用 `html.match`、57 条用 `JSON.parse` —— 没有真正的 JS 引擎这些源就是废的。

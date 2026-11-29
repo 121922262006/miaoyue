@@ -53,7 +53,7 @@ class RuleEvaluator {
             if (cur.isEmpty()) return emptyList()
         }
         // json 路径末段命中数组（如 `$.data.hit`，无 [*]）时摊平为逐项节点，
-        // 列表规则的 ppcat/legado 语义是迭代数组元素。
+        // 列表规则的 legado 语义是迭代数组元素。
         if (cur.size == 1 && cur[0] is List<*>) {
             return (cur[0] as List<*>).toList()
         }

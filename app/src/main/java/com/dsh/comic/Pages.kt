@@ -38,7 +38,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 
-/** 发现 / 缓存 / 设置三个页面的内容构建（皮皮猫式列表） */
+/** 发现 / 缓存 / 设置三个页面的内容构建（卡片式列表） */
 object Pages {
 
     /**
@@ -113,7 +113,7 @@ object Pages {
         android.app.AlertDialog.Builder(a)
             .setTitle("PC 地址")
             .setMessage(
-                "填运行 tools/colorize_server.py 的那台电脑的局域网地址（含端口）。\n" +
+                "填运行上色服务端的那台电脑的局域网地址（含端口）。\n" +
                     "手机和 PC 要在同一个 Wi-Fi 下。"
             )
             .setView(et)
@@ -1258,68 +1258,6 @@ object Pages {
             "整批收进书架") { a.importFolderPick() })
         box.addView(UiKit.rowAction(a, R.drawable.ic_scan, "扫描手机上的漫画",
             "下载目录 / 存储卡") { a.scanDeviceForComics() })
-        box.addView(UiKit.rowChevron(a, R.drawable.ic_shelf, "从皮皮猫导入",
-            if (PpcatImporter.available()) "已就绪" else "未设置") { a.importFromPpcat() })
-        box.addView(UiKit.rowSwitch(a, R.drawable.ic_cache, "导入后清理源缓存",
-            Prefs.ppcatClean(a)) { on ->
-            Prefs.setPpcatClean(a, on)
-            a.toastOk(if (on) "导入成功后会清掉皮皮猫那边的源文件，省一半空间" else "不再自动清理皮皮猫缓存")
-        })
-        // ★ 2026-11-14：清理方式二选一。
-        //   鸿蒙上源目录在 bindfs 共享存储、书架在 /data，跨文件系统 rename 必然失败，
-        //   逐页删要过一次容器桥 —— 实测 3 分钟一章，220GB 要 19 天。
-        //   改成"移入回收区"后，整本书一次 rename 就完事，而且回收区里
-        //   **只会有已经导入过的内容**，用户手删也不会误伤没导的书。
-        box.addView(UiKit.rowSwitch(a, R.drawable.ic_folder, "清理方式：移入回收区（快）",
-            Prefs.ppcatTrash(a)) { on ->
-            Prefs.setPpcatTrash(a, on)
-            a.toastOk(
-                if (on) "只改名、不释放空间；要用下面「清空回收区」才真正腾出来"
-                else "改回直接删除源文件（整章交给原生 rm，已不再是逐页删）"
-            )
-        })
-        // ★ 2026-11-14：回收区**必须**有出口。
-        //   「移入回收区」只做 rename，空间一点没少；而回收区在容器沙箱里，
-        //   鸿蒙的文件管理器和 hdc 都看不见（实测全 Permission denied，
-        //   `hdc smode` 也被拒：undebuggable version）—— 用户在外面根本删不掉。
-        //   所以这里必须由 App 自己提供「清空」入口，否则回收区就是一堆死数据。
-        box.addView(UiKit.rowChevron(a, R.drawable.ic_delete, "清空回收区",
-            "删除 DownData/_喵阅已导入，释放空间") {
-            a.lifecycleScope.launch {
-                val size = withContext(Dispatchers.IO) {
-                    runCatching { PpcatImporter.trashSize() }.getOrDefault(0L)
-                }
-                if (size <= 0L) {
-                    a.toastOk("回收区是空的")
-                    return@launch
-                }
-                android.app.AlertDialog.Builder(a)
-                    .setTitle("清空回收区")
-                    .setMessage(
-                        "将删除 ${Pages.fmt(size)} 的源缓存副本。\n\n" +
-                            "书架里的漫画**不受影响**，这里删的只是导入完成后剩下的源文件。\n" +
-                            "整章交给原生 rm 删除，比逐页删快得多，但大库仍需几分钟。"
-                    )
-                    .setPositiveButton("删除") { _, _ ->
-                        a.lifecycleScope.launch {
-                            val dlg = Feedback.loading(a, "正在清空回收区…")
-                            val freed = withContext(Dispatchers.IO) {
-                                runCatching {
-                                    PpcatImporter.emptyTrash { msg ->
-                                        a.runOnUiThread { dlg.setText(msg) }
-                                    }
-                                }.getOrDefault(0L)
-                            }
-                            dlg.dismiss()
-                            a.toastOk(if (freed > 0L) "已释放 ${Pages.fmt(freed)}" else "回收区是空的")
-                            buildSettings(a, box)
-                        }
-                    }
-                    .setNegativeButton("取消", null)
-                    .show()
-            }
-        })
-
         box.addView(UiKit.gap(a))
 
         // ---------- 关于 ----------
@@ -2440,7 +2378,7 @@ object Pages {
             setPadding(0, UiKit.dp(a, 4), 0, 0)
         })
 
-        // 底部两个小入口，对应皮皮猫卡片上的「筛选 / 搜索」
+        // 底部两个小入口：筛选 / 搜索
         if (!a.selectMode) {
             val actions = LinearLayout(a).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -2615,150 +2553,6 @@ object Pages {
                 a.flash("已清空漫画离线副本，释放 ${fmt(freed)}")
             }
         })
-        // ★ 2026-11-15：把「**重复占用**」摆出来。
-        //   导入的本质是"复制一份进 filesDir"，源文件还在原地；而「移入回收区」
-        //   只是改名、不删除。于是同一本书在 /data 上**实实在在占了两份**，
-        //   第二份用户在系统文件管理器里还看不见（容器沙箱）。
-        //   这一行就是那份"看不见的重复"，点一下可以清掉。
-        if (runCatching { PpcatImporter.trashDir().isDirectory }.getOrDefault(false)) {
-            val (dupRow, dupVal) = UiKit.rowActionPair(
-                a, R.drawable.ic_archive, "源缓存副本（与书架重复）", "计算中…"
-            ) {
-                a.lifecycleScope.launch {
-                    // ★ 2026-11-15：顺手把**回收区里有哪些书**列出来。
-                    //   只报一个总字节数，用户没法确认"这 60G 到底是不是我的书"，
-                    //   而回收区在容器沙箱里、外面根本看不见（实测 hdc 和文件管理器
-                    //   都进不去），所以这里必须能点名。
-                    val (size, books) = withContext(Dispatchers.IO) {
-                        runCatching { PpcatImporter.trashSize() to PpcatImporter.trashBooks() }
-                            .getOrDefault(0L to emptyList())
-                    }
-                    if (size <= 0L) {
-                        a.toastOk("没有重复占用")
-                        return@launch
-                    }
-                    val listText = if (books.isEmpty()) "" else buildString {
-                        append("\n\n回收区里的书（共 ")
-                        append(books.size).append(" 本")
-                        append("）：\n")
-                        books.take(10).forEach { (n, b) -> append("· ").append(n).append("  ").append(fmt(b)).append('\n') }
-                        if (books.size > 10) append("…")
-                    }
-                    android.app.AlertDialog.Builder(a)
-                        .setTitle("清理重复的源缓存")
-                        .setMessage(
-                            "将删除 ${fmt(size)} 的源缓存副本。\n\n" +
-                                "位置：皮皮喵/DownData/_喵阅已导入\n" +
-                                "书架里的漫画**不受影响** —— 这里删的只是导入完成后剩下的源文件，\n" +
-                                "删掉之后同一本书就不再占两份空间。" + listText
-                        )
-                        .setPositiveButton("删除") { _, _ ->
-                            a.lifecycleScope.launch {
-                                val dlg = Feedback.loading(a, "正在清理重复副本…")
-                                val freed = withContext(Dispatchers.IO) {
-                                    runCatching {
-                                        PpcatImporter.emptyTrash { m ->
-                                            a.runOnUiThread { dlg.setText(m) }
-                                        }
-                                    }.getOrDefault(0L)
-                                }
-                                dlg.dismiss()
-                                a.toastOk(if (freed > 0L) "已释放 ${fmt(freed)}" else "没有可清理的")
-                                buildCache(a, box)
-                            }
-                        }
-                        .setNegativeButton("取消", null)
-                        .show()
-                }
-            }
-            box.addView(dupRow)
-            // `du -sk` 在 100GB 的树上要几秒 —— 绝不能压主线程（设置页会卡住不响应）
-            a.lifecycleScope.launch {
-                val size = withContext(Dispatchers.IO) {
-                    runCatching { PpcatImporter.trashSize() }.getOrDefault(0L)
-                }
-                dupVal.text = if (size > 0L) "${fmt(size)} · 重复占用" else "无"
-            }
-        }
-        // ★ 2026-11-15：独立的「清理源缓存」入口。
-        //   原来这件事只能在导入流程里发生 —— 用户导完 60 G、`/data` 只剩 4 G 时，
-        //   想腾空间就得把几百本书重扫一遍再导入一次，实际上没有可用的按钮。
-        //   这里只做一件事：把**已经完整导入**的源章删掉（判据与导入流程完全一致，
-        //   页数对不上的一律不动）。
-        if (runCatching { PpcatImporter.available() }.getOrDefault(false)) {
-            box.addView(UiKit.rowAction(a, R.drawable.ic_delete, "清理皮皮猫源缓存（容器内删除，很慢）",
-                "建议改用下方「归集可删源缓存」") {
-                android.app.AlertDialog.Builder(a)
-                    .setTitle("清理源缓存")
-                    .setMessage(
-                        "把「已经完整导入到书架」的源文件删掉，释放磁盘空间。\n\n" +
-                            "· 没导入过的书：不动\n" +
-                            "· 只导了一部分的书：只删已导入的那几章，其余原样保留\n" +
-                            "· 书架里的漫画：**完全不受影响**\n\n" +
-                            "⚠️ 实测：源目录在安卓容器的 bindfs 上，逐页删除约 0.09 MB/s，\n" +
-                                "几十 G 需要上百小时。除非只有少量文件，否则请用下方\n" +
-                                "「归集可删源缓存」，从系统文件管理器删，几分钟即可。"
-                    )
-                    .setPositiveButton("开始清理") { _, _ ->
-                        a.lifecycleScope.launch {
-                            val dlg = Feedback.loading(a, "正在扫描…")
-                            val freed = withContext(Dispatchers.IO) {
-                                runCatching {
-                                    PpcatImporter.cleanAllImported(a) { m ->
-                                        a.runOnUiThread { dlg.setText(m) }
-                                    }
-                                }.getOrDefault(0L)
-                            }
-                            dlg.dismiss()
-                            a.toastOk(if (freed > 0L) "已释放 ${fmt(freed)}" else "没有可清理的源缓存")
-                        }
-                    }
-                    .setNegativeButton("取消", null)
-                    .show()
-            })
-        }
-        // ★ 2026-11-15：归集入口（不删文件，只把可删的章节搬到一个文件夹）。
-        //   容器内逐页 unlink 实测 0.09 MB/s（bindfs/FUSE 桥），清 60 G 要上百小时；
-        //   而鸿蒙系统文件管理器删目录不走这层桥。按**章节**归集已导入的源，
-        //   用户就能在系统侧一次删掉；分批导出的后续批次仍有父目录可落。
-        if (runCatching { PpcatImporter.available() }.getOrDefault(false)) {
-            box.addView(UiKit.rowAction(a, R.drawable.ic_archive, "归集可删源缓存（按章节，只搬不删）",
-                "未导入章节原样保留 · 搬完去系统文件管理器删") {
-                android.app.AlertDialog.Builder(a)
-                    .setTitle("归集可删的源缓存")
-                    .setMessage(
-                        "把「已确认导入的章节」搬到\n" +
-                            "皮皮喵 / DownData / 喵阅可删除 /\n\n" +
-                            "皮皮喵导出到外部数据是一批批的，所以这里按章节归集：\n" +
-                            "· 书架里有、且页数对得上的章节：搬走\n" +
-                            "· 没导入的 / 只导了一半的章节：原样留在源目录\n" +
-                            "· 书的父目录：保留，后续批次可以继续导入\n" +
-                            "· 这一步不删除任何文件，完全可逆\n\n" +
-                            "搬完后请到系统「文件管理」里，删掉「喵阅可删除」这个文件夹。\n" +
-                            "从系统侧删不走容器桥，几十 G 几分钟就能清完。"
-                    )
-                    .setPositiveButton("开始归集") { _, _ ->
-                        a.lifecycleScope.launch {
-                            val dlg = Feedback.loading(a, "正在归集…")
-                            val r = withContext(Dispatchers.IO) {
-                                runCatching {
-                                    PpcatImporter.collectImported(a) { m ->
-                                        a.runOnUiThread { dlg.setText(m) }
-                                    }
-                                }.getOrDefault(Triple(0, 0, 0))
-                            }
-                            dlg.dismiss()
-                            a.toastOk(
-                                "已归集 ${r.first} 本（按章节，读到一本搬一本）→「喵阅可删除」\n" +
-                                    "无章节可搬 ${r.second} 本（孤本/未导完）\n" +
-                                    "有章节搬移失败 ${r.third} 本"
-                            )
-                        }
-                    }
-                    .setNegativeButton("取消", null)
-                    .show()
-            })
-        }
         // ---------- 书架体检：文件丢失的副本（点开会失败的静默坏）----------
         // ★ 2026-11-15【崩溃修复】原来在页面构建时同步跑 `missingFiles`：486 本 =
         //   486 次 `exists()`，鸿蒙 bindfs 上每次都是一次跨桥 stat；点进去的点击回调
@@ -3087,7 +2881,7 @@ object Pages {
                         a, "压缩离线副本？",
                         "将把 ${s.compressiblePages} 页重编码为 WebP（质量 ${ComicCompress.QUALITY}），" +
                             "预计省 ${fmt(s.estimatedSaving)}。\n\n" +
-                            "· 只动**喵阅自己的离线副本**，皮皮喵的原始下载、原漫画文件都不受影响；\n" +
+                            "· 只动**喵阅自己的离线副本**，原漫画文件都不受影响；\n" +
                             "· 动图（GIF）与已压过的页会跳过；转完更大的页保留原样；\n" +
                             "· 用的是原子替换，中途没电/退出也不会留下坏页；\n" +
                             "· 压完可以继续用 App，随时能停，下次接着压。",

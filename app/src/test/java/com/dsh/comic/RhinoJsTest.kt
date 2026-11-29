@@ -18,7 +18,7 @@ import org.junit.Test
 /**
  * 规则 JS 引擎（Rhino）验收。
  *
- * 背景：皮皮喵源快照 493 条里 **261 条**的取图规则是 JS 形态
+ * 背景：规则源里大量取图规则是 JS 形态
  * （`getImgList` 89 / `html.match` 85 / `JSON.parse` 57 / `@js:` 131 / `$` 100），
  * 没引擎这些源一张图都抓不到。
  */
@@ -56,7 +56,7 @@ class RhinoJsTest {
 
     @Test
     fun stringConcatAndRegexReplace() {
-        // ppcat 里最常见的两种 @js: 写法
+        // 规则源里最常见的两种 @js: 写法
         assertEquals(
             "https://x.com/1",
             RhinoJs.eval("""'https://x.com/'+result""", mapOf("result" to "1"))
@@ -68,7 +68,7 @@ class RhinoJsTest {
                 mapOf("result" to "http://x.com/a.jpg")
             )
         )
-        // 去掉反斜杠（ppcat 源里 `http:\/\/…` 转义写法）
+        // 去掉反斜杠（规则源里 `http:\/\/…` 转义写法）
         assertEquals(
             "https://x.com/a.jpg",
             RhinoJs.eval("""result.replace(/\\/g,"")""", mapOf("result" to "https:\\/\\/x.com/a.jpg"))
@@ -107,7 +107,7 @@ class RhinoJsTest {
         assertNull(RhinoJs.eval("", emptyMap()))
     }
 
-    // ---------- ppcat 契约：getImgList ----------
+    // ---------- 规则源契约：getImgList ----------
 
     @Test
     fun getImgListDefinitionAndSelfCall() {
