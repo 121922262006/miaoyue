@@ -248,7 +248,7 @@ object Pages {
 
         // ---------- 性能 ----------
         box.addView(UiKit.groupTitle(a, "性能"))
-        box.addView(UiKit.rowValue(a, R.drawable.ic_view, "搜索并发",
+        box.addView(UiKit.rowValue(a, R.drawable.ic_concurrent, "搜索并发",
             "${Prefs.searchConcurrency(a)} 个源同时搜") {
             val opts = intArrayOf(3, 6, 9)
             val cur = opts.indexOfFirst { it == Prefs.searchConcurrency(a) }.coerceAtLeast(0)
@@ -257,7 +257,7 @@ object Pages {
             buildSettings(a, box)
             a.flash("搜索并发：$n（越大越快，也越容易被源站限流）")
         })
-        box.addView(UiKit.rowSwitch(a, R.drawable.ic_view, "跨页上下文（翻译）", Prefs.crossPageContext(a)) { on ->
+        box.addView(UiKit.rowSwitch(a, R.drawable.ic_cross_page, "跨页上下文（翻译）", Prefs.crossPageContext(a)) { on ->
             Prefs.setCrossPageContext(a, on)
             a.flash(if (on) "翻译带上一页末两句：更连贯，但更耗 prefill" else "跨页上下文已关")
         })
@@ -306,7 +306,7 @@ object Pages {
                 .setNegativeButton(android.R.string.cancel, null)
                 .show()
         })
-        box.addView(UiKit.rowValue(a, R.drawable.ic_view, "分辨率调节",
+        box.addView(UiKit.rowValue(a, R.drawable.ic_resolution, "分辨率调节",
             RES_LABELS.getOrElse(Prefs.resolution(a)) { RES_LABELS[1] }) {
             val n = (Prefs.resolution(a).coerceIn(0, RES_LABELS.size - 1) + 1) % RES_LABELS.size
             Prefs.setResolution(a, n); buildSettings(a, box); a.flash("分辨率：" + RES_LABELS[n])
@@ -320,20 +320,23 @@ object Pages {
         box.addView(UiKit.gap(a))
 
         // ---------- 详情页展示 ----------
+        // ★ 2026-12-05 P1-a：这五行原来全是 ic_info —— 真机截图里连排三个 ⓘ，
+        //   等于没有图标。改成各自语义图标（ic_person / ic_tag / ic_chapter /
+        //   ic_schedule / ic_source 均为本次新增）。
         box.addView(UiKit.groupTitle(a, "详情页展示"))
-        box.addView(UiKit.rowSwitch(a, R.drawable.ic_info, "作者", Prefs.detailFieldVisible(a, Prefs.DETAIL_AUTHOR)) { on ->
+        box.addView(UiKit.rowSwitch(a, R.drawable.ic_person, "作者", Prefs.detailFieldVisible(a, Prefs.DETAIL_AUTHOR)) { on ->
             Prefs.setDetailFieldVisible(a, Prefs.DETAIL_AUTHOR, on)
         })
-        box.addView(UiKit.rowSwitch(a, R.drawable.ic_info, "类型", Prefs.detailFieldVisible(a, Prefs.DETAIL_KIND)) { on ->
+        box.addView(UiKit.rowSwitch(a, R.drawable.ic_tag, "类型", Prefs.detailFieldVisible(a, Prefs.DETAIL_KIND)) { on ->
             Prefs.setDetailFieldVisible(a, Prefs.DETAIL_KIND, on)
         })
-        box.addView(UiKit.rowSwitch(a, R.drawable.ic_info, "最新章", Prefs.detailFieldVisible(a, Prefs.DETAIL_LAST)) { on ->
+        box.addView(UiKit.rowSwitch(a, R.drawable.ic_chapter, "最新章", Prefs.detailFieldVisible(a, Prefs.DETAIL_LAST)) { on ->
             Prefs.setDetailFieldVisible(a, Prefs.DETAIL_LAST, on)
         })
-        box.addView(UiKit.rowSwitch(a, R.drawable.ic_info, "更新时间", Prefs.detailFieldVisible(a, Prefs.DETAIL_UPDATE)) { on ->
+        box.addView(UiKit.rowSwitch(a, R.drawable.ic_schedule, "更新时间", Prefs.detailFieldVisible(a, Prefs.DETAIL_UPDATE)) { on ->
             Prefs.setDetailFieldVisible(a, Prefs.DETAIL_UPDATE, on)
         })
-        box.addView(UiKit.rowSwitch(a, R.drawable.ic_info, "书源名", Prefs.detailFieldVisible(a, Prefs.DETAIL_SOURCE)) { on ->
+        box.addView(UiKit.rowSwitch(a, R.drawable.ic_source, "书源名", Prefs.detailFieldVisible(a, Prefs.DETAIL_SOURCE)) { on ->
             Prefs.setDetailFieldVisible(a, Prefs.DETAIL_SOURCE, on)
         })
 
@@ -344,7 +347,7 @@ object Pages {
         box.addView(UiKit.rowChevron(a, R.drawable.ic_shelf, "管理书架合集", "重命名 / 解散") {
             a.manageCollections()
         })
-        box.addView(UiKit.rowChevron(a, R.drawable.ic_info, "查找重复书", "按首图指纹比对") {
+        box.addView(UiKit.rowChevron(a, R.drawable.ic_duplicate, "查找重复书", "按首图指纹比对") {
             a.findDuplicates()
         })
         box.addView(UiKit.rowChevron(a, R.drawable.ic_download, "跨设备进度同步",
@@ -372,7 +375,7 @@ object Pages {
         box.addView(UiKit.rowChevron(a, R.drawable.ic_chart, "阅读统计", statsBrief(a)) {
             showStatsDialog(a)
         })
-        box.addView(UiKit.rowChevron(a, R.drawable.ic_info, "私密库（PIN）",
+        box.addView(UiKit.rowChevron(a, R.drawable.ic_lock, "私密库（PIN）",
             when {
                 !PrivateShelfLock.isConfigured(a) -> "未设置"
                 PrivateShelfLock.isUnlocked() -> "已解锁"
@@ -1122,7 +1125,7 @@ object Pages {
         // 术语表入口：设置页没有「当前书」概念，弹列表让用户挑。
         // 不能只列「已存在的术语表文件」——那样第一条永远建不出来（目录是空的就进不去，
         // 进不去就建不了，死循环）。所以改为以**书库里的书**为主，已有的打个勾。
-        box.addView(UiKit.rowChevron(a, R.drawable.ic_info, "术语表",
+        box.addView(UiKit.rowChevron(a, R.drawable.ic_translate, "术语表",
             "管理全书译法的固定用词") {
             val existing = runCatching {
                 java.io.File(a.filesDir, "glossary")
@@ -1361,6 +1364,8 @@ object Pages {
                 .setNegativeButton("关闭", null)
                 .show()
         })
+        // ★ 2026-12-05 P1-a：「版本」是 ic_info 唯一正当的用途（它就是"关于"信息）。
+        //   本次把其余 8 处滥用全换成了语义图标，这里**故意保留**，别再换掉。
         box.addView(UiKit.rowAction(a, R.drawable.ic_info, "版本", BuildConfig.VERSION_NAME) {})
         box.addView(UiKit.rowAction(a, R.drawable.ic_book, "内容来源",
             "本地文件 + 公开 RSS + 自备书源") {})
