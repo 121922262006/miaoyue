@@ -790,11 +790,11 @@ object Pages {
         //   换端点要重填 URL/Key/模型三项，漏一项就静默降级到彩云。
         //   现在：点这一行 → 列出所有配置 → 点一下切换；要加新的才进编辑框。
         val openCloudEditor: () -> Unit = {
-            val on = androidx.appcompat.widget.SwitchCompat(a).apply {
+            val on = UiKit.tintSwitch(a, androidx.appcompat.widget.SwitchCompat(a).apply {
                 text = "启用云端 LLM 通道"
                 isChecked = Prefs.cloudLlmOn(a)
                 setPadding(0, dp(a, 4), 0, dp(a, 4))
-            }
+            })
             val etName = EditText(a).apply {
                 hint = "配置名（如 家里 Sakura / DeepSeek）"
                 maxLines = 1
@@ -1045,12 +1045,12 @@ object Pages {
                 maxLines = 1
                 inputType = android.text.InputType.TYPE_TEXT_VARIATION_URI
             }
-            val fallback = androidx.appcompat.widget.SwitchCompat(a).apply {
+            val fallback = UiKit.tintSwitch(a, androidx.appcompat.widget.SwitchCompat(a).apply {
                 text = "两个都连不上时用本机 ML Kit（不中止批量任务）"
                 textSize = 12f
                 isChecked = Prefs.cloudOcrFallbackLocal(a)
                 setPadding(0, dp(a, 8), 0, 0)
-            }
+            })
             val pad = android.widget.LinearLayout(a).apply {
                 orientation = android.widget.LinearLayout.VERTICAL
                 setPadding(dp(a, 20), dp(a, 8), dp(a, 20), 0)
@@ -2349,14 +2349,14 @@ object Pages {
                     onChange()
                 }
             })
-            head.addView(androidx.appcompat.widget.SwitchCompat(a).apply {
+            head.addView(UiKit.tintSwitch(a, androidx.appcompat.widget.SwitchCompat(a).apply {
                 isChecked = s.enabled
                 setOnCheckedChangeListener { _, v ->
                     Prefs.toggleSource(a, s.url)
                     a.flash(if (v) "已启用「${s.name}」" else "已禁用「${s.name}」")
                     onChange()
                 }
-            })
+            }))
             head.addView(ImageView(a).apply {
                 setImageResource(R.drawable.ic_delete)
                 setColorFilter(ContextCompat.getColor(a, R.color.text_value))

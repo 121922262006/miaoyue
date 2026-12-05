@@ -1379,7 +1379,7 @@ class OnlineActivity : AppCompatActivity() {
                     card.addView(col)
                     val browse = textButton("浏览") {}
                     card.addView(browse)
-                    val sw = SwitchCompat(this@OnlineActivity)
+                    val sw = UiKit.tintSwitch(this@OnlineActivity, SwitchCompat(this@OnlineActivity))
                     card.addView(sw)
                     val del = iconButton(R.drawable.ic_delete, R.color.icon_tint) {}
                     card.addView(del)

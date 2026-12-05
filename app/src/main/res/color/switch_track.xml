@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  开关轨道（track）配色 —— 2026-12-05 真机 P1-i。理由见 switch_thumb.xml。
+
+  ## 为什么关态用 hairline 而不是 divider
+  第一版关态轨道用了 divider，夜间 #2E2925 压在行底 #221E1A 上**几乎看不见**，
+  真机放大后开关像是"一个漂着的圆点"，丢了轨道轮廓就丢了"这是个开关"的语义。
+
+  改用 hairline（夜间 #342E29 / 日间 #E2DAD3），比 divider 各深一档，
+  关态轨道轮廓能跟行底分开，但仍然比开态的 accent 低调得多。
+
+  开态用 accent（珊瑚橘）实色，一眼看出"开着"。
+-->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_checked="true" android:color="@color/accent" />
+    <item android:color="@color/hairline" />
+</selector>

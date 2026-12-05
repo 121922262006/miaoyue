@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  开关滑块（thumb）配色 —— 2026-12-05 真机 P1-i。
+
+  ## 为什么需要
+  `SwitchCompat` 不设 tint 时用的是 Material 默认派生色，跟本项目这套暖色板对不上。
+  夜间实测**关态滑块是纯白圆点**（#FFFFFF），压在暖炭黑底（#171512）上比珊瑚橘
+  强调色还刺眼 —— 它是整屏最亮的东西。
+
+  ## 配色口径
+  遵循 Material：轨道承载状态色，滑块两态都"退后"。
+    - 开态：accent 轨道 + on_accent 滑块（深棕，跟按钮/强调块的既有口径一致，
+      见 colors.xml 里 on_accent 的注释——白字压 #FF7A59 只有约 2.7:1）
+    - 关态：divider 轨道 + icon_tint 滑块（暖灰，不再是纯白）
+
+  颜色一律引用 @color/*，日间 values/ 与夜间 values-night/ 各有一套，这里不写死色值。
+-->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_checked="true" android:color="@color/on_accent" />
+    <item android:color="@color/icon_tint" />
+</selector>

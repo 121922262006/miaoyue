@@ -479,10 +479,10 @@ object ReaderSettings {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         })
-        val sw = androidx.appcompat.widget.SwitchCompat(ctx).apply {
+        val sw = UiKit.tintSwitch(ctx, androidx.appcompat.widget.SwitchCompat(ctx).apply {
             isChecked = checked
             setOnCheckedChangeListener { _, v -> onChange(v) }
-        }
+        })
         row.addView(sw)
         row.setOnClickListener { sw.isChecked = !sw.isChecked }
         return row

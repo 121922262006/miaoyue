@@ -173,15 +173,38 @@ object UiKit {
         layoutParams = LinearLayout.LayoutParams(dp(ctx, 18), dp(ctx, 18)).apply { marginStart = dp(ctx, 6) }
     }
 
+    /**
+     * 把开关染成项目色板（2026-12-05，真机 P1-i）。
+     *
+     * ## 为什么需要
+     * `SwitchCompat` 不设 tint 时用的是 Material 默认派生色，跟这套暖色板对不上。
+     * 夜间实测**关态滑块是纯白圆点**，压在暖炭黑底上比珊瑚橘强调色还刺眼。
+     *
+     * ## 为什么用 selector 而不是固定色
+     * 开关状态是**动态**的：整行点击会 `sw.isChecked = !sw.isChecked`，
+     * 写死一个色值会让开/关两态同色。`res/color/switch_thumb.xml` +
+     * `switch_track.xml` 各自是 ColorStateList，日夜两套色板都在资源里，
+     * 这里不硬编码（见本文件头「颜色一律从资源取」的约束）。
+     *
+     * ## 调用点（全项目 7 处裸 SwitchCompat，别漏）
+     * `UiKit.rowSwitch` / `rowSwitchSub`、`Pages.kt` 三处内联开关、
+     * `ReaderSettings.kt` 阅读器设置、`OnlineActivity.kt` 书源列表行。
+     * 新增开关请一律走这里，否则新开关又会变回白圆点。
+     */
+    fun tintSwitch(ctx: Context, sw: SwitchCompat): SwitchCompat = sw.apply {
+        thumbTintList = ContextCompat.getColorStateList(ctx, R.color.switch_thumb)
+        trackTintList = ContextCompat.getColorStateList(ctx, R.color.switch_track)
+    }
+
     /** 带开关的行；点击整行或开关都能切换 */
     fun rowSwitch(ctx: Context, iconRes: Int, text: String, checked: Boolean, onChange: (Boolean) -> Unit): View {
         val row = baseRow(ctx)
         row.addView(icon(ctx, iconRes))
         row.addView(title(ctx, text))
-        val sw = SwitchCompat(ctx).apply {
+        val sw = tintSwitch(ctx, SwitchCompat(ctx).apply {
             isChecked = checked
             setOnCheckedChangeListener { _, v -> onChange(v) }
-        }
+        })
         row.addView(sw)
         row.setOnClickListener { sw.isChecked = !sw.isChecked }
         return row
@@ -223,10 +246,10 @@ object UiKit {
         }
         col.addView(subTv)
         row.addView(col)
-        val sw = SwitchCompat(ctx).apply {
+        val sw = tintSwitch(ctx, SwitchCompat(ctx).apply {
             isChecked = checked
             setOnCheckedChangeListener { _, v -> onChange(v) }
-        }
+        })
         row.addView(sw)
         row.setOnClickListener { sw.isChecked = !sw.isChecked }
         return row to subTv
