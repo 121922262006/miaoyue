@@ -459,29 +459,30 @@
                 android:padding="10dp" />
 
             <!-- 空状态：内容在代码里按情况生成（没选文件夹 / 没找到漫画 / 扫描失败）
-                 ★ 2026-12-05 C-a：原来 empty 直接是 match_parent + gravity=center 的
-                 LinearLayout，**不可滚动**。stateCard 内容约 300dp，横屏（1280×720）下
-                 可用高度不够，内容上下一起溢出，「还没有漫画」只露上半截、被底栏裁掉。
-                 旁边的 page_scroll 有 paddingBottom=88dp 兜底（2026-10-20 修过一次），
-                 书架这条路径漏了。
-                 修法：外面包一层 ScrollView + fillViewport。
-                   fillViewport=true → 内容不足时把 empty 撑满，gravity=center 照常居中；
-                   内容超出时 ScrollView 接管，可滚动。
-                 paddingBottom=88dp 与 page_scroll 对齐，避开 56dp 底栏 + elevation 阴影。
-                 ⚠ empty 的 id 和 LinearLayout 类型都没变，三个 Activity 的字段声明不用动。 -->
-            <ScrollView
+                 ★ 2026-12-06 C-a：加 paddingBottom=88dp（56dp 底栏 + 24dp 留白 + 8dp 阴影），
+                 与 page_scroll 的兜底值对齐 —— 原来书架这条路径没有底栏避让。
+
+                 ⚠⚠ 试过包 ScrollView + fillViewport，**已回退**，别再试：
+                 MuMu 横屏（2560x1080 / density 360）实测 fillViewport 在内容超出时
+                 仍会给 empty 下 EXACTLY 约束，76dp 的圆形图标被压到 **7px**，
+                 整张卡片被挤扁 —— 比原来的"被底栏裁掉"更糟。
+                 竖屏内容不超出时 fillViewport 表现正常（图标 228px = 76dp 完整），
+                 但横屏一超出就压扁，行为不可控。
+
+                 ⚠ C-a **未彻底解决**，根因不在这里：
+                 page_shelf 的 layout_marginBottom="56dp" 在 CoordinatorLayout +
+                 appbar_scrolling_view_behavior 下**不生效** —— 实测 page_shelf 的 bounds
+                 一直到屏幕底（横屏 y=720..1080），被 56dp 底栏盖住下半截。
+                 横屏可用高度只剩 321px，而 stateCard 内容约 465px，必然溢出。
+                 要彻底解决得改内容区 FrameLayout 的高度计算，会影响整个书架网格
+                 （RecyclerView 的 clipToPadding 也依赖它），风险较大，留给后续。 -->
+            <LinearLayout
+                android:id="@+id/empty"
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
-                android:fillViewport="true">
-
-                <LinearLayout
-                    android:id="@+id/empty"
-                    android:layout_width="match_parent"
-                    android:layout_height="match_parent"
-                    android:gravity="center"
-                    android:orientation="vertical"
-                    android:paddingBottom="88dp" />
-            </ScrollView>
+                android:gravity="center"
+                android:orientation="vertical"
+                android:paddingBottom="88dp" />
         </FrameLayout>
 
         <!-- 发现 / 缓存 / 设置：内容在代码里生成 -->
