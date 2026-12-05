@@ -100,6 +100,50 @@ object UiKit {
     }
 
     /**
+     * 页面标题（2026-12-05，真机 P1-b）。
+     *
+     * ## 为什么需要
+     * 设置页和缓存页原来一进来第一行就是 12sp 灰字的 [groupTitle]（「阅读偏好」）
+     * **紧贴状态栏** —— 页面没有视觉起点，分组标题和页面名混在同一层级，
+     * 用户看不出"这是设置页的顶"。
+     *
+     * ## 与 groupTitle 的分工（两层，别混用）
+     * - `pageHeader` = 「你在哪个页面」，20sp 加粗 + title 色，整页只放一个
+     * - `groupTitle`  = 「下面这几行属于哪一组」，12sp + value 色，可重复
+     *
+     * ## 为什么底色用 bg_page 而不是 bg_row
+     * 它不是一行可点的设置，底色跟页面一致才不会看着像「一行没有图标和箭头的怪设置」。
+     *
+     * ## 调用点
+     * `Pages.buildSettings` / `buildCache` 开头。别的页面若也要页头请统一走这里，
+     * 别自己拼 TextView —— 字号/间距不一致比没有页头更难看。
+     */
+    fun pageHeader(ctx: Context, text: String, sub: String? = null): View =
+        LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(cPage(ctx))
+            // 顶部 18dp：离状态栏留出呼吸；底部 8dp 紧接第一个分组标题
+            setPadding(dp(ctx, 18), dp(ctx, 18), dp(ctx, 18), dp(ctx, 8))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+            addView(TextView(ctx).apply {
+                this.text = text
+                setTextColor(cTitle(ctx))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
+                setTypeface(typeface, Typeface.BOLD)
+            })
+            if (!sub.isNullOrEmpty()) {
+                addView(TextView(ctx).apply {
+                    this.text = sub
+                    setTextColor(cValue(ctx))
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                    setPadding(0, dp(ctx, 3), 0, 0)
+                })
+            }
+        }
+
+    /**
      * 一行设置的底。
      *
      * 原来是写死 `dp(56)` 高。右侧 value 一长（「默认测试 Token（建议换成自己的）」

@@ -145,6 +145,10 @@ object Pages {
     fun buildSettings(a: LibraryActivity, box: LinearLayout) {
         box.removeAllViews()
 
+        // 页头（2026-12-05 P1-b）：原来第一行直接是 12sp 灰字「阅读偏好」贴状态栏，
+        // 页面没有视觉起点，分组标题和页面名混在同一层级。
+        box.addView(UiKit.pageHeader(a, "设置"))
+
         // ---------- 阅读偏好 ----------
         box.addView(UiKit.groupTitle(a, "阅读偏好"))
         box.addView(UiKit.rowValue(a, R.drawable.ic_swap, "翻页方向",
@@ -2516,6 +2520,9 @@ object Pages {
     // ==================================================================
     fun buildCache(a: LibraryActivity, box: LinearLayout) {
         box.removeAllViews()
+
+        // 页头（2026-12-05 P1-b）：理由同 buildSettings。
+        box.addView(UiKit.pageHeader(a, "缓存"))
 
         // ---------- 漫画离线缓存 ----------
         box.addView(UiKit.groupTitle(a, "漫画离线缓存"))
