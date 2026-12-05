@@ -7,7 +7,8 @@
     <com.dsh.comic.ZoomImageView
         android:id="@+id/page"
         android:layout_width="match_parent"
-        android:layout_height="match_parent" />
+        android:layout_height="match_parent"
+        android:importantForAccessibility="no" />
 
     <!-- 加载失败占位（2026-10-17 用户体验轮）：解码/取图失败时原来是一片纯黑，
          用户分不清"在加载"还是"坏了"。这里给一句可点的提示；点它就地重试。

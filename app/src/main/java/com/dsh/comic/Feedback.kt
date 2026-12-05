@@ -81,6 +81,8 @@ object Feedback {
             setImageResource(iconOf(kind))
             setColorFilter(Color.WHITE)
             layoutParams = LinearLayout.LayoutParams(dp(a, 20), dp(a, 20)).apply { marginEnd = dp(a, 10) }
+            // 装饰图标：消息文本就在旁边，别给 TalkBack 多念一个"未加标签的图片"
+            importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO
         })
         bar.addView(TextView(a).apply {
             text = msg

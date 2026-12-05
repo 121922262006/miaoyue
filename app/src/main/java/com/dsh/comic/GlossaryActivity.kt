@@ -341,6 +341,8 @@ class GlossaryActivity : AppCompatActivity() {
             setColorFilter(UiKit.cIcon(this@GlossaryActivity))
             setPadding(dp(10), dp(10), dp(6), dp(10))
             layoutParams = LinearLayout.LayoutParams(dp(34), dp(34))
+            // 图标按钮没有文字，TalkBack 必须念得出它是干什么的
+            contentDescription = "删除这一行术语"
             setOnClickListener {
                 listContainer.removeView(row)
                 rows.removeAll { it.first === etJa }

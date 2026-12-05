@@ -171,13 +171,23 @@ object UiKit {
         isClickable = true
         val tv = TypedValue()
         ctx.theme.resolveAttribute(android.R.attr.selectableItemBackground, tv, true)
-        background = ContextCompat.getDrawable(ctx, tv.resourceId) ?: ColorDrawable(cRow(ctx))
+        // ★ 2026-12-06 P2-a：原来这里直接挂 selectableItemBackground（涟漪），
+        //   行本体是**透明的**，铺在 bg_page 上 —— 日间 #FAF7F3 上根本看不出行边界
+        //   （夜间碰巧能看出，是因为 bg_row 与 bg_page 差了一档）。
+        //   本文件头注释写的「白底行 + 浅灰间隔条」在实现里从没存在过。
+        //   现在改用三层卡片底：实底 bg_row + 行底 1dp divider + 涟漪在最上（见 bg_row_card.xml）。
+        //   组与组之间仍由 [gap]（bg_page 色的间隔条）负责，天然分开。
+        background = runCatching { ContextCompat.getDrawable(ctx, R.drawable.bg_row_card) }
+            .getOrNull() ?: ColorDrawable(cRow(ctx))
     }
 
     private fun icon(ctx: Context, res: Int): ImageView = ImageView(ctx).apply {
         setImageResource(res)
         setColorFilter(cIcon(ctx))
         layoutParams = LinearLayout.LayoutParams(dp(ctx, 22), dp(ctx, 22))
+        // ★ 2026-12-06 无障碍：行前导图标是装饰 —— 行的可读内容在 title/value 里，
+        //   TalkBack 聚焦图标只会念出"未加标签的图片"，纯噪音。
+        importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO
     }
 
     /**
@@ -431,6 +441,8 @@ object UiKit {
             setColorFilter(ContextCompat.getColor(ctx, R.color.accent))
             layoutParams = FrameLayout.LayoutParams(dp(ctx, 34), dp(ctx, 34))
                 .apply { gravity = Gravity.CENTER }
+            // 装饰图标：标题/说明紧跟在后，别让 TalkBack 多念一个"未加标签的图片"
+            importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO
         })
         wrap.addView(circle)
 

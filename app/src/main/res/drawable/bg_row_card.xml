@@ -1,0 +1,29 @@
+<!--
+  2026-12-06 P2-a：设置行卡片底 —— 日间行和页面终于分得开了。
+
+  根因：baseRow 的 background 只挂了 selectableItemBackground（涟漪），
+  行本体是**透明的**，铺在 bg_page 上 —— 日间 bg_page #FAF7F3 上什么都看不见，
+  UiKit 头注释写的「白底行 + 浅灰间隔条」在实现里从没存在过。
+  夜间碰巧能看出是因为 bg_row #221E1A 与 bg_page #171512 差了一档。
+
+  三层（从下到上）：
+  1. 实底 bg_row（日间纯白 / 夜间 #221E1A）—— 行有自己的面
+  2. 1dp 的 divider 压在行底边 —— 组内行与行之间的一条细线，
+     组间距由 UiKit.gap（bg_page）负责，组与组因此天然分开
+  3. selectableItemBackground 涟漪在最上 —— 按压反馈不丢
+
+  ⚠ minSdk 24 > 23，layer-list 的 android:gravity/height 写法可用。
+-->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="@color/bg_row" />
+        </shape>
+    </item>
+    <item android:gravity="bottom" android:height="1dp">
+        <shape android:shape="rectangle">
+            <solid android:color="@color/divider" />
+        </shape>
+    </item>
+    <item android:drawable="?android:attr/selectableItemBackground" />
+</layer-list>

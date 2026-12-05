@@ -1791,6 +1791,8 @@ object Pages {
         val cover = ImageView(a).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
             setBackgroundColor(ContextCompat.getColor(a, R.color.bg_row))
+            // 装饰封面：行内容（标题/来源）在旁边，TalkBack 不需要念它
+            importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
         card.addView(cover, LinearLayout.LayoutParams(UiKit.dp(a, 54), UiKit.dp(a, 74)))
 
@@ -2222,6 +2224,8 @@ object Pages {
         ))
         val cover = ImageView(a).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
+            // 装饰封面：卡片标题/来源在旁边，TalkBack 不需要念它
+            importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
         coverBox.addView(cover, FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
@@ -2357,9 +2361,12 @@ object Pages {
                 alpha = if (s.locked) 1f else 0.55f
                 layoutParams = LinearLayout.LayoutParams(UiKit.dp(a, 20), UiKit.dp(a, 20))
                     .apply { marginEnd = UiKit.dp(a, 10) }
+                // 图标按钮没有文字：状态还会变，描述也要跟着变
+                contentDescription = if (s.locked) "解锁「${s.name}」" else "锁定「${s.name}」"
                 setOnClickListener {
                     val now = Prefs.toggleLock(a, s.url)
                     a.flash(if (now) "已锁定「${s.name}」" else "已解锁「${s.name}」")
+                    contentDescription = if (now) "解锁「${s.name}」" else "锁定「${s.name}」"
                     Feedback.bump(it)
                     onChange()
                 }
@@ -2378,6 +2385,7 @@ object Pages {
                 alpha = if (s.locked) 0.3f else 1f
                 layoutParams = LinearLayout.LayoutParams(UiKit.dp(a, 20), UiKit.dp(a, 20))
                     .apply { marginStart = UiKit.dp(a, 12) }
+                contentDescription = "删除订阅源「${s.name}」"
                 setOnClickListener { confirmDelete(a, s, onChange) }
             })
         }
@@ -2714,6 +2722,8 @@ object Pages {
                 })
                 val thumb = ImageView(a).apply {
                     scaleType = ImageView.ScaleType.CENTER_CROP
+                    // 装饰缩略图：行标题/章节数在旁边，别给 TalkBack 多念一个"未加标签的图片"
+                    importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO
                 }
                 thumbBox.addView(thumb, FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
@@ -2865,6 +2875,7 @@ object Pages {
                     layoutParams = LinearLayout.LayoutParams(UiKit.dp(a, 20), UiKit.dp(a, 20)).apply {
                         marginStart = UiKit.dp(a, 10)
                     }
+                    contentDescription = "删除这本的缓存"
                     setOnClickListener { doDelete() }
                 })
                 box.addView(row)

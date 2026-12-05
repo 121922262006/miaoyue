@@ -465,12 +465,14 @@ class OnlineActivity : AppCompatActivity() {
             setOnClickListener { Feedback.pressEffect(this); onClick() }
         }
 
-    private fun iconButton(res: Int, tint: Int, onClick: () -> Unit): ImageButton =
+    private fun iconButton(res: Int, tint: Int, desc: String = "", onClick: () -> Unit): ImageButton =
         ImageButton(this).apply {
             setImageResource(res)
             background = null
             setColorFilter(ContextCompat.getColor(this@OnlineActivity, tint))
             setPadding(dp(8), dp(8), dp(8), dp(8))
+            // 图标按钮没有文字：描述缺失时 TalkBack 只会念"未加标签的按钮"
+            if (desc.isNotEmpty()) contentDescription = desc
             setOnClickListener { Feedback.pressEffect(this); onClick() }
         }
 
@@ -1381,7 +1383,7 @@ class OnlineActivity : AppCompatActivity() {
                     card.addView(browse)
                     val sw = UiKit.tintSwitch(this@OnlineActivity, SwitchCompat(this@OnlineActivity))
                     card.addView(sw)
-                    val del = iconButton(R.drawable.ic_delete, R.color.icon_tint) {}
+                    val del = iconButton(R.drawable.ic_delete, R.color.icon_tint, "删除") {}
                     card.addView(del)
                     SrcVH(card, title, sub, sw, del, browse, avatar)
                 }
@@ -1389,7 +1391,7 @@ class OnlineActivity : AppCompatActivity() {
                     val cover = coverView()
                     card.addView(cover)
                     card.addView(col)
-                    card.addView(iconButton(R.drawable.ic_chevron, R.color.icon_tint) {})
+                    card.addView(iconButton(R.drawable.ic_chevron, R.color.icon_tint, "展开详情") {})
                     BkVH(card, cover, title, sub)
                 }
                 2 -> {
@@ -1421,7 +1423,7 @@ class OnlineActivity : AppCompatActivity() {
                 5 -> {
                     // 发现页的分类入口：名称 + url + 箭头
                     card.addView(col)
-                    card.addView(iconButton(R.drawable.ic_chevron, R.color.icon_tint) {})
+                    card.addView(iconButton(R.drawable.ic_chevron, R.color.icon_tint, "进入") {})
                     EntryVH(card, title, sub)
                 }
                 6 -> {

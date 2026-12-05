@@ -1906,6 +1906,8 @@ class ReaderActivity : AppCompatActivity() {
             scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
             setBackgroundColor(android.graphics.Color.BLACK)
             setImageBitmap(rendered)
+            // 预览位图是装饰：内容随缩放/翻页变化，TalkBack 念不出有意义的信息
+            importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
         val hint = TextView(this).apply {
             setTextColor(0xCCFFFFFF.toInt())
@@ -2364,6 +2366,7 @@ class ReaderActivity : AppCompatActivity() {
                 }
                 setPadding(dp(8), dp(8), dp(8), dp(8))
                 layoutParams = LinearLayout.LayoutParams(dp(32), dp(32))
+                contentDescription = "关闭"
                 setOnClickListener { dlgRef?.dismiss() }
             })
         })
@@ -3312,6 +3315,8 @@ class ReaderActivity : AppCompatActivity() {
             setImageBitmap(bmp)
             scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
             setBackgroundColor(0xFF000000.toInt())   // 黑底，才看得出页的边界
+            // 装饰缩略图：页码信息由面板里紧挨着它的文字承担
+            importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
         val wrap = android.widget.FrameLayout(this).apply {
             setPadding(
