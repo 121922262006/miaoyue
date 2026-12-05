@@ -7,12 +7,14 @@ import android.view.View
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
 import com.dsh.comic.source.Book
 import com.dsh.comic.source.ComicSource
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
+import com.google.android.material.appbar.AppBarLayout
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.StaggeredGridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -55,6 +57,18 @@ class LibraryActivity : AppCompatActivity() {
 
     private lateinit var grid: RecyclerView
     private lateinit var empty: LinearLayout
+    private lateinit var appBar: AppBarLayout
+
+    /**
+     * 空状态的外层滚动容器（C-a）。
+     *
+     * 空状态本身是 `wrap_content` 的垂直 LinearLayout + `gravity=center`：
+     * 内容装得下时要垂直居中，装不下时（横屏矮屏）要能滚 —— 两件事只能靠
+     * 「给它的 minimumHeight 跟着视口高度走」来同时满足（见 [syncEmptyMinHeight]）。
+     * 显示/隐藏也切这个容器，不能只切 [empty] —— 只剩一个空的 ScrollView 在
+     * 那里会照样吃掉屏幕下半部的滑动手势。
+     */
+    private lateinit var emptyScroll: ScrollView
     private lateinit var subtitle: TextView
     private lateinit var tabRow: View
     private lateinit var pageShelf: View
@@ -517,6 +531,9 @@ class LibraryActivity : AppCompatActivity() {
         }
         grid = findViewById(R.id.grid)
         empty = findViewById(R.id.empty)
+        emptyScroll = findViewById(R.id.empty_scroll)
+        appBar = findViewById(R.id.appbar)
+        syncEmptyMinHeight()
         subtitle = findViewById(R.id.subtitle)
         tabRow = findViewById(R.id.tab_row)
         pageShelf = findViewById(R.id.page_shelf)
@@ -629,6 +646,8 @@ class LibraryActivity : AppCompatActivity() {
             findViewById(R.id.nav_cache_ind), findViewById(R.id.nav_settings_ind)
         )
         navItems.forEachIndexed { i, v -> v.setOnClickListener { switchTab(i) } }
+        // 空状态「顶栏该不该收」的监听要等 navItems 就绪才挂（判定里要读底栏坐标）
+        watchEmptyFit()
 
         // ---- 批量操作条 ----
         batchBar = findViewById(R.id.batch_bar)
@@ -1379,11 +1398,87 @@ class LibraryActivity : AppCompatActivity() {
      * 比一句干巴巴的「暂无内容」有用得多。
      */
     private fun showEmpty(isEmpty: Boolean) {
-        empty.visibility = if (isEmpty) View.VISIBLE else View.GONE
+        emptyScroll.visibility = if (isEmpty) View.VISIBLE else View.GONE
         grid.visibility = if (isEmpty) View.GONE else View.VISIBLE
     }
 
+    /**
+     * 空状态的最小高度跟着滚动容器走（C-a）。
+     *
+     * 为什么不用 fillViewport：见 activity_library.xml 里 `empty_scroll` 的注释 ——
+     * fillViewport 会在「内容比视口矮」时把子视图重新量成 EXACTLY 视口高，而一旦
+     * 子视图是 EXACTLY，`gravity=center` 遇上「内容比视口高」就会把卡片顶出可见区
+     * （横屏实测图标只剩 7px 高，两版都翻车）。minimumHeight 只是「至少这么高」：
+     * 内容更矮时它把子视图撑到视口高（center 生效，和以前完全一样），
+     * 内容更高时它被忽略（子视图取自然高，变可滚动）。全程没有 EXACTLY 约束。
+     *
+     * 为什么用 onLayout 而不是在 [showEmpty] 里算一次：横竖屏切换、底栏避让之后的
+     * 视口高度都会变，而那时 showEmpty 很可能一次都不会再被调用。
+     * 高度相等就 return —— 否则 setMinimumHeight 自己会触发 requestLayout，反复空转。
+     */
+    private fun syncEmptyMinHeight() {
+        emptyScroll.addOnLayoutChangeListener { _, _, top, _, bottom, _, _, _, _ ->
+            val h = bottom - top
+            if (h > 0 && empty.minimumHeight != h) empty.minimumHeight = h
+        }
+    }
+
     private enum class EmptyKind { NO_FOLDER, NOT_FOUND, FAILED, FILTERED }
+
+    /**
+     * C-a（横屏）：空状态卡片放不进「顶栏展开时露出的那段可见区」就把顶栏收起来。
+     *
+     * 为什么必须做这件事：内容区的实际高度不是屏幕高，而是
+     * 「折叠后整屏 - 顶栏最小高」—— `HeaderScrollingViewBehavior` 按
+     * 「250dp 头图可以滚上去」的设计算的，顶栏展开时只露出其中
+     * 屏幕高 - 顶栏高 那一段。横屏 2560x1080 实测：内容区 842px，展开时只露 464px，
+     * 底栏再吃掉 126px，**净剩 338px**；而空状态卡片（76dp 圆 + 标题 + 两行说明 +
+     * 46dp 按钮 + 44dp 上下留白）约 300dp，必然有一截压在底栏下面 —— 实测
+     * 「选择漫画文件夹」按钮整个看不见。真机（1080x2388 @480dpi）转横屏更极端：
+     * 250dp 头图在 1080px 高的窗口里几乎吃满，内容区只剩 20 多 px。
+     *
+     * 而且这条路径不会自愈：空状态内容比视口矮，ScrollView 没有可滚的距离，
+     * 拖拽产生的 nested scroll 没有 delta 可派发，顶栏也就永远不会自己收起来。
+     *
+     * 所以：卡片高度 > 可见高度，就 setExpanded(false) 把顶栏收掉（收起后内容区
+     * 拿到整段高度，卡片完整可见且居中）。放得下就什么都不做 ——
+     * 竖屏首次启动仍然保留那颗大封面头图，不会被这段逻辑顺手收掉。
+     *
+     * ★ 为什么监听 [empty] 的 layout 变化、而不是渲染完量一次：
+     *   ① 卡片是后 addView 进去的，加进去那一刻 `empty` 的高度才变；
+     *   ② 横竖屏切换不重建 Activity（manifest 声明了 configChanges），视口高度变了
+     *      但 renderEmpty 不会重跑 —— 只在渲染时量一次的话，转屏后又会被底栏盖住；
+     *   ③ `empty` 被 syncEmptyMinHeight 跟着视口改 minimumHeight，转屏时它自己
+     *      一定会重新布局，正好是这个监听的触发点。
+     *   用 OnPreDraw 只量一次踩过坑（转屏后量到的还是旧坐标，判定失效），所以改成常驻监听。
+     */
+    private fun watchEmptyFit() {
+        // 空状态可能在 navItems 挂好之前就渲染出来（onCreate 里先铺快照、后绑导航），
+        // 那两个 lateinit 还没初始化时先不挂 —— 挂上也会在 navItems 就绪前被回调。
+        if (!::emptyScroll.isInitialized || !::navItems.isInitialized) return
+        empty.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            // ★ 不能在布局回调里直接量：底栏在 XML 里排在内容区**后面**，
+            //   这一帧排到 empty 时底栏还是上一帧的坐标 —— 转屏那一帧直接量，
+            //   算出来的「可见高度」是竖屏的旧值，判定必然错（实测：转横屏后卡片
+            //   依旧被底栏盖着，一点都不收）。post 出去等整趟 layout 跑完再量。
+            empty.post { checkEmptyFit() }
+        }
+    }
+
+    private fun checkEmptyFit() {
+        if (emptyScroll.visibility != View.VISIBLE) return
+        // ⚠ 量的是**卡片**的自然高度，不是 empty 的高度：
+        //   empty 被 syncEmptyMinHeight 撑到了视口高，拿它跟可见高度比永远约等于
+        //   相等 —— 竖屏首次启动会被判成「放不下」，把顶栏白白收掉（真机踩过）。
+        val cardHeight = empty.getChildAt(0)?.height ?: 0
+        if (cardHeight <= 0) return
+        val here = IntArray(2)
+        val navTop = IntArray(2)
+        emptyScroll.getLocationOnScreen(here)
+        navItems[0].getLocationOnScreen(navTop)
+        val visible = navTop[1] - here[1]
+        if (visible > 0 && cardHeight > visible) appBar.setExpanded(false, true)
+    }
 
     private fun renderEmpty(kind: EmptyKind, detail: String = "") {
         if (empty.childCount > 0 && empty.getTag(R.id.empty) == kind) return

@@ -437,11 +437,22 @@
 
     </com.google.android.material.appbar.AppBarLayout>
 
-    <!-- ===== 内容区：四个页面切换 ===== -->
+    <!-- ===== 内容区：四个页面切换 =====
+         ★ 2026-12-06 C-a：给底部导航留位，**必须用 padding，不能用 marginBottom**。
+         这一层挂着 appbar_scrolling_view_behavior，它的父类
+         HeaderScrollingViewBehavior 在 layoutChild 里把子视图铺到
+         「父高 - padding」= 屏幕底，**完全忽略这个子视图自己的 bottomMargin**
+         —— 原来写的 layout_marginBottom="56dp" 是死代码，实测 page_shelf 的
+         bounds 一路到 y=1080（横屏 2560x1080），下半截被 126px 的底栏盖住。
+         换成 paddingBottom 之后，FrameLayout 自己的尺寸不变（照样铺到屏幕底，
+         滚动行为不动），但 onLayout 给子视图让出的区域是「padding 以内」，
+         所以 page_shelf / page_scroll 都停到底栏上沿。
+         ⚠ 别改回 margin —— 也别在这里再叠加 margin，两者同时生效会把内容
+         再往上抬 56dp，留下一条谁也说不清来源的空白。 -->
     <FrameLayout
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:layout_marginBottom="56dp"
+        android:paddingBottom="56dp"
         app:layout_behavior="@string/appbar_scrolling_view_behavior">
 
         <!-- 书架 -->
@@ -459,30 +470,34 @@
                 android:padding="10dp" />
 
             <!-- 空状态：内容在代码里按情况生成（没选文件夹 / 没找到漫画 / 扫描失败）
-                 ★ 2026-12-06 C-a：加 paddingBottom=88dp（56dp 底栏 + 24dp 留白 + 8dp 阴影），
-                 与 page_scroll 的兜底值对齐 —— 原来书架这条路径没有底栏避让。
+                 ★ 2026-12-06 C-a：外面套一层 ScrollView，让空状态在矮屏（横屏）能滚。
 
-                 ⚠⚠ 试过包 ScrollView + fillViewport，**已回退**，别再试：
-                 MuMu 横屏（2560x1080 / density 360）实测 fillViewport 在内容超出时
-                 仍会给 empty 下 EXACTLY 约束，76dp 的圆形图标被压到 **7px**，
-                 整张卡片被挤扁 —— 比原来的"被底栏裁掉"更糟。
-                 竖屏内容不超出时 fillViewport 表现正常（图标 228px = 76dp 完整），
-                 但横屏一超出就压扁，行为不可控。
+                 为什么用 ScrollView + fillViewport="false"：
+                 fillViewport=true 会在"内容比视口矮"时把子视图重新量成 EXACTLY 视口高，
+                 而 empty 一旦是 EXACTLY，gravity=center 遇上"内容比视口高"就会
+                 把卡片顶到可见区外面（横屏实测图标只剩 7px 高）—— 两版都翻车，已回退过。
+                 这里改用 minimumHeight（代码里跟着 ScrollView 高度走）：
+                 内容矮 → 子视图被撑到视口高，center 生效，和以前一模一样；
+                 内容高 → minimumHeight 不起作用，子视图按内容自然高，变成可滚动。
+                 全程没有 EXACTLY 约束，不存在压扁的可能。
 
-                 ⚠ C-a **未彻底解决**，根因不在这里：
-                 page_shelf 的 layout_marginBottom="56dp" 在 CoordinatorLayout +
-                 appbar_scrolling_view_behavior 下**不生效** —— 实测 page_shelf 的 bounds
-                 一直到屏幕底（横屏 y=720..1080），被 56dp 底栏盖住下半截。
-                 横屏可用高度只剩 321px，而 stateCard 内容约 465px，必然溢出。
-                 要彻底解决得改内容区 FrameLayout 的高度计算，会影响整个书架网格
-                 （RecyclerView 的 clipToPadding 也依赖它），风险较大，留给后续。 -->
-            <LinearLayout
-                android:id="@+id/empty"
+                 ⚠ 别把 empty 的 layout_height 改回 match_parent —— 那等于回到
+                 「EXACTLY 视口高 + 内容溢出」，卡片又会被裁。 -->
+            <ScrollView
+                android:id="@+id/empty_scroll"
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
-                android:gravity="center"
-                android:orientation="vertical"
-                android:paddingBottom="88dp" />
+                android:fillViewport="false"
+                android:scrollbars="none"
+                android:visibility="gone">
+
+                <LinearLayout
+                    android:id="@+id/empty"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center"
+                    android:orientation="vertical" />
+            </ScrollView>
         </FrameLayout>
 
         <!-- 发现 / 缓存 / 设置：内容在代码里生成 -->
@@ -493,17 +508,20 @@
             android:background="@color/bg_page"
             android:visibility="gone">
 
-            <!-- paddingBottom 必须 ≥ 底部导航栏高度 + 留白。
-                 导航栏是 56dp（见下方 nav 容器），原来这里只给了 24dp，
-                 结果设置页最后两个分组（「关于」的版本/内容来源）永远压在导航栏底下
-                 且滚不上来 —— 2026-10-20 真机反馈「设置里翻译被遮挡」就是这个。
-                 取 88dp = 56（导航栏）+ 24（原留白）+ 8（导航栏 elevation 阴影）。 -->
+            <!-- paddingBottom 只需处理"最后一行离屏幕底太近"这件事，**不再承担底栏避让**：
+                 内容区 FrameLayout 已经用 paddingBottom=56dp 把整个滚动区抬到底栏上沿
+                 （见上方 C-a 说明），底栏根本没盖住这一层。
+                 ★ 2026-12-06 之前这里是 88dp = 56（底栏）+ 24（留白）+ 8（阴影），
+                 那是在补"marginBottom 不生效"的窟窿；窟窿补上之后 88dp 会在每页
+                 末尾留出 70dp 的死白，所以收回 24dp。
+                 运行时还会再叠一次 navigationBars inset（见 LibraryActivity 里
+                 UiKit.padBottom），横屏带系统虚拟键的机型照样够。 -->
             <LinearLayout
                 android:id="@+id/page_box"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="vertical"
-                android:paddingBottom="88dp" />
+                android:paddingBottom="24dp" />
         </ScrollView>
     </FrameLayout>
 
