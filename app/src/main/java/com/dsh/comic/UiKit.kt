@@ -89,10 +89,19 @@ object UiKit {
     }
 
     /** 组标题（小灰字） */
+    /**
+     * 组标题（小灰字）。
+     *
+     * ★ 2026-12-05 P1-d：原来 12sp 常规体，日间 #9C9490 / 夜间 #9A908A，
+     *   日夜都要凑近看才认得出这是分组。提到 13sp + 加粗 + 字距 0.04，
+     *   跟正文行标题（16sp 常规）拉开层级、跟 [pageHeader]（20sp 加粗）也不混淆。
+     */
     fun groupTitle(ctx: Context, text: String): View = TextView(ctx).apply {
         this.text = text
         setTextColor(cValue(ctx))
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+        setTypeface(typeface, Typeface.BOLD)
+        letterSpacing = 0.04f
         setPadding(dp(ctx, 18), dp(ctx, 14), dp(ctx, 18), dp(ctx, 6))
         layoutParams = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT

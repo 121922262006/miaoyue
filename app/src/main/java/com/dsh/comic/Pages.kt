@@ -1367,8 +1367,14 @@ object Pages {
         // ★ 2026-12-05 P1-a：「版本」是 ic_info 唯一正当的用途（它就是"关于"信息）。
         //   本次把其余 8 处滥用全换成了语义图标，这里**故意保留**，别再换掉。
         box.addView(UiKit.rowAction(a, R.drawable.ic_info, "版本", BuildConfig.VERSION_NAME) {})
+        // ★ 2026-12-05 P1-h：原文案「本地文件 + 公开 RSS + 自备书源」实测宽约 610px，
+        //   超过 UiKit.value() 的半屏上限（540px），折成两行且把「自备书源」从中间
+        //   劈成「自备」+「书源」，行高也被撑到 106px（其它行 65px），整页行距节奏断掉。
+        //   注：交接文档说这一行「左对齐」不成立 —— 像素实测两行右边缘都在 1030~1034，
+        //   gravity=END 是生效的，缺陷只是折行本身。
+        //   去掉「公开」这个修饰（RSS 本来就是公开订阅源，不是自备的）后约 508px，一行放得下。
         box.addView(UiKit.rowAction(a, R.drawable.ic_book, "内容来源",
-            "本地文件 + 公开 RSS + 自备书源") {})
+            "本地文件 + RSS + 自备书源") {})
     }
 
     private fun showReaderSettings(a: LibraryActivity) {
@@ -3003,8 +3009,11 @@ object Pages {
         )
 
         // ---------- 下载队列 ----------
+        // ★ 2026-12-05 P1-g：原来这里还有一行 groupTitle「下载队列」，紧跟着的行标题
+        //   也是「下载队列」—— 同一个词上下贴两遍，纯冗余。这一组只有一行，
+        //   分组标题起不到分组作用，去掉后它归回上面的「漫画离线缓存」组
+        //   （下载队列本来就是离线副本的来源），层级反而更顺。
         box.addView(UiKit.gap(a))
-        box.addView(UiKit.groupTitle(a, "下载队列"))
         box.addView(UiKit.rowChevron(a, R.drawable.ic_download, "下载队列",
             queueBrief()) { a.showDownloadQueue() })
 

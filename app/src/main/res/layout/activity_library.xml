@@ -167,7 +167,10 @@
             </LinearLayout>
         </LinearLayout>
 
-        <!-- 还没有阅读记录时：回到原来那张纯色头图 -->
+        <!-- ★ 2026-12-05 P1-f：原来这里还有一行 30sp 的 app_name。
+             左上角 app_title 已经常驻写着「喵阅」了，同屏出现两次等于品牌字砸脸；
+             而且下面 12.5sp 的 header_hint 跟空状态卡片说的是同一句话。
+             现在 placeholder 只留 hint 一行（且书架为空时整体隐藏，见 updateContinueHint）。 -->
         <LinearLayout
             android:id="@+id/header_placeholder"
             android:layout_width="wrap_content"
@@ -177,20 +180,9 @@
             android:orientation="vertical">
 
             <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:letterSpacing="0.06"
-                android:text="@string/app_name"
-                android:textColor="@color/text_header"
-                android:textSize="30sp"
-                android:textStyle="bold" />
-
-            <TextView
                 android:id="@+id/header_hint"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:text="选一个漫画文件夹，或导入漫画"
                 android:textColor="@color/text_on_header_sub"
                 android:textSize="12.5sp" />
         </LinearLayout>
@@ -466,13 +458,30 @@
                 android:layoutAnimation="@anim/layout_grid_in"
                 android:padding="10dp" />
 
-            <!-- 空状态：内容在代码里按情况生成（没选文件夹 / 没找到漫画 / 扫描失败） -->
-            <LinearLayout
-                android:id="@+id/empty"
+            <!-- 空状态：内容在代码里按情况生成（没选文件夹 / 没找到漫画 / 扫描失败）
+                 ★ 2026-12-05 C-a：原来 empty 直接是 match_parent + gravity=center 的
+                 LinearLayout，**不可滚动**。stateCard 内容约 300dp，横屏（1280×720）下
+                 可用高度不够，内容上下一起溢出，「还没有漫画」只露上半截、被底栏裁掉。
+                 旁边的 page_scroll 有 paddingBottom=88dp 兜底（2026-10-20 修过一次），
+                 书架这条路径漏了。
+                 修法：外面包一层 ScrollView + fillViewport。
+                   fillViewport=true → 内容不足时把 empty 撑满，gravity=center 照常居中；
+                   内容超出时 ScrollView 接管，可滚动。
+                 paddingBottom=88dp 与 page_scroll 对齐，避开 56dp 底栏 + elevation 阴影。
+                 ⚠ empty 的 id 和 LinearLayout 类型都没变，三个 Activity 的字段声明不用动。 -->
+            <ScrollView
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
-                android:gravity="center"
-                android:orientation="vertical" />
+                android:fillViewport="true">
+
+                <LinearLayout
+                    android:id="@+id/empty"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:gravity="center"
+                    android:orientation="vertical"
+                    android:paddingBottom="88dp" />
+            </ScrollView>
         </FrameLayout>
 
         <!-- 发现 / 缓存 / 设置：内容在代码里生成 -->
@@ -626,7 +635,15 @@
          2. 选中项的文字出现/消失会让该图标**横向跳动**，切页时四个图标一起挪，
             看着像卡了一下。
          四项 × 90dp（360dp 屏）装「24dp 图标 + 6dp + 2 字标签」绰绰有余，
-         所以改成常显，选中态只靠颜色（见 switchTab）。 -->
+         所以改成常显，选中态只靠颜色（见 switchTab）。
+
+         ★ 2026-12-05 P1-e：改成 Material 标准的「图标在上、文字在下」竖排，
+         并给选中项加一条 2dp 指示条。原来是横排（24dp 图标 + 6dp + 13sp 文字），
+         四项的文字起点各不相同（书架 2 字、发现 2 字…但图标左右不等距），
+         扫视时对不齐；而且只靠颜色区分选中态，色弱用户分不出。
+         ⚠ **文字必须保持常显** —— 上面 2026-10-31 那条修复就是"只有选中项显示文字"
+         会让图标横向跳动。竖排后即使显隐也只会纵向跳动，但常显更好，
+         所以 switchTab 里不做任何显隐切换。 -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="56dp"
@@ -642,7 +659,7 @@
             android:layout_weight="1"
             android:background="?attr/selectableItemBackground"
             android:gravity="center"
-            android:orientation="horizontal">
+            android:orientation="vertical">
 
             <ImageView
                 android:id="@+id/nav_shelf_icon"
@@ -655,10 +672,17 @@
                 android:id="@+id/nav_shelf_text"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="6dp"
+                android:layout_marginTop="2dp"
                 android:text="书架"
                 android:textColor="@color/text_title"
-                android:textSize="13sp" />
+                android:textSize="12sp" />
+
+            <View
+                android:id="@+id/nav_shelf_ind"
+                android:layout_width="20dp"
+                android:layout_height="2dp"
+                android:layout_marginTop="3dp"
+                android:background="@color/accent" />
         </LinearLayout>
 
         <LinearLayout
@@ -668,7 +692,7 @@
             android:layout_weight="1"
             android:background="?attr/selectableItemBackground"
             android:gravity="center"
-            android:orientation="horizontal">
+            android:orientation="vertical">
 
             <ImageView
                 android:id="@+id/nav_discover_icon"
@@ -681,10 +705,18 @@
                 android:id="@+id/nav_discover_text"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="6dp"
+                android:layout_marginTop="2dp"
                 android:text="发现"
                 android:textColor="@color/text_title"
-                android:textSize="13sp" />
+                android:textSize="12sp" />
+
+            <View
+                android:id="@+id/nav_discover_ind"
+                android:layout_width="20dp"
+                android:layout_height="2dp"
+                android:layout_marginTop="3dp"
+                android:background="@color/accent"
+                android:visibility="invisible" />
         </LinearLayout>
 
         <LinearLayout
@@ -694,7 +726,7 @@
             android:layout_weight="1"
             android:background="?attr/selectableItemBackground"
             android:gravity="center"
-            android:orientation="horizontal">
+            android:orientation="vertical">
 
             <ImageView
                 android:id="@+id/nav_cache_icon"
@@ -707,10 +739,18 @@
                 android:id="@+id/nav_cache_text"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="6dp"
+                android:layout_marginTop="2dp"
                 android:text="缓存"
                 android:textColor="@color/text_title"
-                android:textSize="13sp" />
+                android:textSize="12sp" />
+
+            <View
+                android:id="@+id/nav_cache_ind"
+                android:layout_width="20dp"
+                android:layout_height="2dp"
+                android:layout_marginTop="3dp"
+                android:background="@color/accent"
+                android:visibility="invisible" />
         </LinearLayout>
 
         <LinearLayout
@@ -720,7 +760,7 @@
             android:layout_weight="1"
             android:background="?attr/selectableItemBackground"
             android:gravity="center"
-            android:orientation="horizontal">
+            android:orientation="vertical">
 
             <ImageView
                 android:id="@+id/nav_settings_icon"
@@ -733,10 +773,18 @@
                 android:id="@+id/nav_settings_text"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="6dp"
+                android:layout_marginTop="2dp"
                 android:text="设置"
                 android:textColor="@color/text_title"
-                android:textSize="13sp" />
+                android:textSize="12sp" />
+
+            <View
+                android:id="@+id/nav_settings_ind"
+                android:layout_width="20dp"
+                android:layout_height="2dp"
+                android:layout_marginTop="3dp"
+                android:background="@color/accent"
+                android:visibility="invisible" />
         </LinearLayout>
     </LinearLayout>
 

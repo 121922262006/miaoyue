@@ -115,6 +115,7 @@ class LibraryActivity : AppCompatActivity() {
     private lateinit var navItems: List<LinearLayout>
     private lateinit var navTexts: List<TextView>
     private lateinit var navIcons: List<android.widget.ImageView>
+    private lateinit var navInds: List<View>
     private lateinit var continueRow: View
 
     private val all = ArrayList<Comic>()
@@ -521,6 +522,12 @@ class LibraryActivity : AppCompatActivity() {
         pageShelf = findViewById(R.id.page_shelf)
         pageScroll = findViewById(R.id.page_scroll)
         pageBox = findViewById(R.id.page_box)
+        // ★ 2026-12-05 C-b：page_box 在 XML 里写死 paddingBottom=88dp，
+        //   那是「56dp 底栏 + 24dp 留白 + 8dp 阴影」，只覆盖了 App 自己的底栏。
+        //   横屏时系统导航栏（虚拟按键/手势条）也在底部额外占一段，88dp 就不够了 ——
+        //   实测「在线书更新」右侧的长文案上半截被遮住。
+        //   这里在 88dp 之上再叠加运行时读到的 navigationBars inset，横竖屏都对。
+        UiKit.padBottom(pageBox, this)
         continueRow = findViewById(R.id.continue_row)
 
         adapter = LibraryAdapter(
@@ -614,6 +621,12 @@ class LibraryActivity : AppCompatActivity() {
         navIcons = listOf(
             findViewById(R.id.nav_shelf_icon), findViewById(R.id.nav_discover_icon),
             findViewById(R.id.nav_cache_icon), findViewById(R.id.nav_settings_icon)
+        )
+        // ★ 2026-12-05 P1-e：选中指示条。竖排后颜色 + 指示条双通道区分选中态，
+        //   不再只靠颜色（色弱用户分不出）。
+        navInds = listOf(
+            findViewById(R.id.nav_shelf_ind), findViewById(R.id.nav_discover_ind),
+            findViewById(R.id.nav_cache_ind), findViewById(R.id.nav_settings_ind)
         )
         navItems.forEachIndexed { i, v -> v.setOnClickListener { switchTab(i) } }
 
@@ -884,6 +897,9 @@ class LibraryActivity : AppCompatActivity() {
                     this, if (on) R.color.accent else R.color.text_value
                 )
             )
+            // ★ 2026-12-05 P1-e：指示条用 INVISIBLE 而不是 GONE ——
+            //   GONE 会让未选中项少 5dp 高度，四项的图标基线就不齐了。
+            navInds[i].visibility = if (on) View.VISIBLE else View.INVISIBLE
         }
 
         // 记下离开时的滚动位置（只有非书架页有 pageScroll）
@@ -1937,12 +1953,17 @@ class LibraryActivity : AppCompatActivity() {
         // 「＋ 新建合集」常驻：空合集（手动建的）与派生合集共用这行，行永远可见
         scroll.visibility = View.VISIBLE
         row.removeAllViews()
-        val names = listOf("") + cols
-        for (name in names) {
+        // ★ 2026-12-05 P1-c：原来 names = listOf("") + cols，第一个是「全部」chip。
+        //   但上面 tab 行已经有一个「全部」（书架分类 = 不限），这里又一个「全部」
+        //   （合集筛选 = 不限）—— 同名同色紧挨着，用户只会当成重复渲染。
+        //   去掉后**退回「不限」的方式改为：再点一次已选中的合集 = 取消筛选**（见 onClick）。
+        //   ⚠ 「＋」按钮必须留着：它是新建合集的唯一入口，tab 行 360dp 屏宽已经装不下
+        //   第四个图标按钮（2026-10-25 注释），所以这行不能整体删掉。
+        for (name in cols) {
             val chip = com.google.android.material.button.MaterialButton(
                 this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle
             ).apply {
-                text = name.ifEmpty { "全部" }
+                text = name
                 textSize = 12f
                 minWidth = 0
                 minimumWidth = 0
@@ -1957,7 +1978,8 @@ class LibraryActivity : AppCompatActivity() {
                     setTextColor(androidx.core.content.ContextCompat.getColor(this@LibraryActivity, R.color.text_title))
                 }
                 setOnClickListener {
-                    shelfCollection = name
+                    // 再点一次已选中的合集 = 取消筛选（原来靠「全部」chip 退回，它已删）
+                    shelfCollection = if (shelfCollection == name) "" else name
                     rebuildCollectionRow()
                     applyFilter()
                 }
@@ -2604,10 +2626,12 @@ class LibraryActivity : AppCompatActivity() {
         val c = if (Prefs.showHeaderCover(this)) c0 else null
         if (c == null || tab != TAB_SHELF) {
             continueRow.visibility = View.GONE
-            placeholder.visibility = View.VISIBLE
-            findViewById<TextView>(R.id.header_hint).text =
-                if (all.isEmpty()) "选一个漫画文件夹，或导入漫画"
-                else "点一本书开始读，这里会显示上次看到哪"
+            // ★ 2026-12-05 P1-f：书架为空时整块隐藏头图占位。
+            //   原来这里会写「选一个漫画文件夹，或导入漫画」，而下面空状态卡片
+            //   已经写着「选一个装着漫画的文件夹就能开始了」—— 同一句话说两遍。
+            //   头图里那个 30sp 的 app_name 也一并删了（见 activity_library.xml）。
+            placeholder.visibility = if (all.isEmpty()) View.GONE else View.VISIBLE
+            findViewById<TextView>(R.id.header_hint).text = "点一本书开始读，这里会显示上次看到哪"
             // ★ 2026-10-31：没有"继续阅读"时把头图**收短**。
             //   头图本来是给整幅封面用的（250dp），但没有阅读记录时它只是
             //   一块写着 App 名的色块 —— 在 640dp 高的机器上，它 + 标签行 + 搜索框
