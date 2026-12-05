@@ -2725,14 +2725,21 @@ class LibraryActivity : AppCompatActivity() {
             //   原来这里会写「选一个漫画文件夹，或导入漫画」，而下面空状态卡片
             //   已经写着「选一个装着漫画的文件夹就能开始了」—— 同一句话说两遍。
             //   头图里那个 30sp 的 app_name 也一并删了（见 activity_library.xml）。
-            placeholder.visibility = if (all.isEmpty()) View.GONE else View.VISIBLE
+            val noBooks = all.isEmpty()
+            placeholder.visibility = if (noBooks) View.GONE else View.VISIBLE
             findViewById<TextView>(R.id.header_hint).text = "点一本书开始读，这里会显示上次看到哪"
             // ★ 2026-10-31：没有"继续阅读"时把头图**收短**。
             //   头图本来是给整幅封面用的（250dp），但没有阅读记录时它只是
             //   一块写着 App 名的色块 —— 在 640dp 高的机器上，它 + 标签行 + 搜索框
             //   加起来占掉首屏七成，用户打开只看到不到一行书。
             //   收短后首屏能多露出一行多封面；有阅读记录时仍用原来的 250dp。
-            setHeaderHeight(168)
+            //
+            // ★ 2026-12-06：按内容再收一档 —— 头图高度跟着"里面到底放没放东西"走：
+            //   完全空书架（hint 整块隐藏、只剩左上品牌字）→ 124dp，别留一大片空色块；
+            //   有书但没有阅读记录（hint 贴底显示）→ 168dp，和以前一样。
+            //   真机 1080x2388 空书架实测：168dp 时深色带里只有「喵阅」四个字，
+            //   下面 100 多像素纯空；收短后首屏能多露半行空状态卡片。
+            setHeaderHeight(if (noBooks) 124 else 168)
             return
         }
         continueRow.visibility = View.VISIBLE

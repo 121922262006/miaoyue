@@ -170,19 +170,33 @@
         <!-- ★ 2026-12-05 P1-f：原来这里还有一行 30sp 的 app_name。
              左上角 app_title 已经常驻写着「喵阅」了，同屏出现两次等于品牌字砸脸；
              而且下面 12.5sp 的 header_hint 跟空状态卡片说的是同一句话。
-             现在 placeholder 只留 hint 一行（且书架为空时整体隐藏，见 updateContinueHint）。 -->
+             现在 placeholder 只留 hint 一行（且书架为空时整体隐藏，见 updateContinueHint）。
+
+             ★ 2026-12-06 补 P1-f 的副作用：删掉大字之后，这句 hint 还按
+             `layout_gravity="center"` 挂在 168dp 色块正中间 —— 上下各空出一大片，
+             整块头图看起来像加载失败的空盒子（MuMu 竖屏 1080x1920 实测最明显）。
+             改成和 continue_row 完全相同的定位（bottom|start + 16dp 起始边距 + 12dp 底边距），
+             这样两种状态共用同一套视觉锚点：没有阅读记录时是"封面位下方一行说明"，
+             有记录时是"封面位下方继续阅读横幅"，切换不会上下跳。 -->
         <LinearLayout
             android:id="@+id/header_placeholder"
-            android:layout_width="wrap_content"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_gravity="center"
-            android:gravity="center"
+            android:layout_gravity="bottom|start"
+            android:layout_marginStart="16dp"
+            android:layout_marginEnd="16dp"
+            android:layout_marginBottom="12dp"
+            android:gravity="start"
             android:orientation="vertical">
 
             <TextView
                 android:id="@+id/header_hint"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
+                android:shadowColor="#CC000000"
+                android:shadowDx="0"
+                android:shadowDy="1"
+                android:shadowRadius="6"
                 android:textColor="@color/text_on_header_sub"
                 android:textSize="12.5sp" />
         </LinearLayout>

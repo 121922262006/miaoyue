@@ -234,11 +234,11 @@ object Pages {
             //   显式 recreate() 让整棵树按新配置重建，背景和文字才会一致。
             a.recreate()
         })
-        box.addView(UiKit.rowSwitch(a, R.drawable.ic_view, "瀑布流显示", Prefs.waterfall(a)) { on ->
+        box.addView(UiKit.rowSwitch(a, R.drawable.ic_waterfall, "瀑布流显示", Prefs.waterfall(a)) { on ->
             Prefs.setWaterfall(a, on)
             a.applySpan()
         })
-        box.addView(UiKit.rowSwitch(a, R.drawable.ic_view, "总是显示顶栏封面",
+        box.addView(UiKit.rowSwitch(a, R.drawable.ic_cover_band, "总是显示顶栏封面",
             Prefs.showHeaderCover(a)) { on ->
             Prefs.setShowHeaderCover(a, on)
             a.refreshHeader()
@@ -1238,7 +1238,7 @@ object Pages {
 
         // ---------- 子页入口 ----------
         box.addView(UiKit.groupTitle(a, "更多"))
-        box.addView(UiKit.rowChevron(a, R.drawable.ic_view, "阅读器设置") {
+        box.addView(UiKit.rowChevron(a, R.drawable.ic_settings, "阅读器设置") {
             showReaderSettings(a)
         })
         box.addView(UiKit.rowChevron(a, R.drawable.ic_discover, "订阅管理",
@@ -2404,7 +2404,7 @@ object Pages {
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(0, UiKit.dp(a, 10), 0, 0)
             }
-            actions.addView(smallBtn(a, "筛选", R.drawable.ic_view) { showFilterDialog(a, s) })
+            actions.addView(smallBtn(a, "筛选", R.drawable.ic_filter) { showFilterDialog(a, s) })
             actions.addView(smallBtn(a, "搜索", R.drawable.ic_discover) {
                 a.openFeed(s, FeedActivity.FILTER_ALL, focusSearch = true)
             })

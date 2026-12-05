@@ -1,0 +1,11 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="24" android:viewportHeight="24"
+    android:tint="#1A1A1A">
+    <!-- 2026-12-06：「瀑布流显示」。原来共用 ic_view（四宫格），
+         跟「总是显示顶栏封面」「阅读器设置」「筛选」同一个图标挂了四行 ——
+         同样是"等于没有图标"。
+         造型：两列高度错落的砖块（错落排布 = 瀑布流的核心特征）。 -->
+    <path android:fillColor="@android:color/white"
+        android:pathData="M3,3h8v10H3zM3,15h8v6H3zM13,3h8v6h-8zM13,11h8v10h-8z" />
+</vector>
