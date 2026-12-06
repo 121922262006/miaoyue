@@ -20,6 +20,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # CI 在海外：settings.gradle 里的阿里云镜像在国内本地是加速，
+      # 在 runner 上反而解析失败（Could not download ... Skipped due to earlier error）。
+      # 与 wrapper 换官方源同理，删掉镜像行，直连 google()/mavenCentral()。
+      - name: 切回官方 Maven 源
+        run: sed -i '/maven.aliyun.com/d' settings.gradle
+
       - name: 装 JDK 17
         uses: actions/setup-java@v4
         with:
