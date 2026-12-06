@@ -1,12 +1,13 @@
 name: gate
 
 # 和本地 pre-commit 同一个口径：技术债标记 → 编译 → 全量单测。
-# 不跑 assembleDebug —— native 构建要先 clone llama.cpp（约 100 MB），
-# 而且 APK 产物在 CI 里没有用处；真要做发布包，在本地用 `gate.ps1 -Full`。
+# 不跑 assembleDebug —— native 构建要先 clone llama.cpp（约 100 MB）；
+# 发布包由 release.yml 在推 v* tag 时构建（云端签名，本地用 `gate.ps1 -Full` 兜底）。
 
 on:
   push:
-    branches: [master]
+    branches: [public]
+    tags: ['v*']
   pull_request:
   workflow_dispatch:
 

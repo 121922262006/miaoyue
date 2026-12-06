@@ -1,5 +1,11 @@
 # 喵阅
 
+[![CI](https://github.com/121922262006/miaoyue/actions/workflows/gate.yml/badge.svg?branch=public)](https://github.com/121922262006/miaoyue/actions/workflows/gate.yml)
+[![Release](https://img.shields.io/github/v/release/121922262006/miaoyue)](https://github.com/121922262006/miaoyue/releases)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
+![MinSdk](https://img.shields.io/badge/minSdk-24-green)
+[![快速上手](https://img.shields.io/badge/5分钟-快速上手-orange)](docs/使用指南.md)
+
 本地优先的 Android 漫画阅读器。内容到手之后，把它变成读得舒服的样子——生肉变熟肉、散图变有序的库、黑白变彩色（最后这条目前只在 PC 上成立）。
 
 **它不做什么**：不内置、不分发任何书源或扩展——在线书源与 Mihon 扩展都由你自己导入。喵阅管的是「内容已经有了，然后呢」。也不读取其他 App 的私有缓存/下载目录——导入只接受你自己选的文件或文件夹。
@@ -18,6 +24,8 @@
 - `app-x86_64-release.apk` 给 PC 上的安卓模拟器用
 - 系统要求 **Android 7.0+**（minSdk 24），无需 Google 服务
 - 不上色、不本地翻译的话，装完即用，**不需要下载任何额外模型**——翻译模型和上色模型都是 App 内按需获取的（见下方「模型」）
+
+装完怎么用：[`docs/使用指南.md`](docs/使用指南.md)（5 分钟最短路径）。
 
 ---
 
