@@ -19,6 +19,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Gradle 缓存：依赖 + wrapper + Robolectric 原生库。没有它，NATIVE 图形模式
+      # 的测试每次要从 Maven 现拉 natives，偶发校验失败会直接红一整个 job。
+      - name: 缓存 Gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ hashFiles('**/*.gradle', '**/gradle-wrapper.properties', 'settings.gradle') }}
+          restore-keys: gradle-
+
       # 纯文本检查，十秒内出结果。放第一步：注释不合规就没必要再装 JDK / 拉 SDK。
       - name: 技术债标记检查
         run: python3 scripts/check_debt.py

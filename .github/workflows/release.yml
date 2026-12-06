@@ -20,6 +20,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # 缓存依赖与 wrapper（llama.cpp 每次重拉，不缓存——要钉 commit）
+      - name: 缓存 Gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-release-${{ hashFiles('**/*.gradle', '**/gradle-wrapper.properties', 'settings.gradle') }}
+          restore-keys: gradle-release-
+
       # CI 在海外：settings.gradle 里的阿里云镜像在国内本地是加速，
       # 在 runner 上反而解析失败（Could not download ... Skipped due to earlier error）。
       # 与 wrapper 换官方源同理，删掉镜像行，直连 google()/mavenCentral()。
