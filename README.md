@@ -4,6 +4,21 @@
 
 **它不做什么**：不内置、不分发任何书源或扩展——在线书源与 Mihon 扩展都由你自己导入。喵阅管的是「内容已经有了，然后呢」。也不读取其他 App 的私有缓存/下载目录——导入只接受你自己选的文件或文件夹。
 
+| 书架 | 阅读 | 阅读工具栏 | 设置 |
+|---|---|---|---|
+| ![书架](docs/screenshots/shelf.jpg) | ![阅读](docs/screenshots/reader.jpg) | ![阅读工具栏](docs/screenshots/reader_toolbar.jpg) | ![设置](docs/screenshots/settings.jpg) |
+
+---
+
+## 下载安装
+
+**最省事的方式**：到 [Releases](https://github.com/121922262006/miaoyue/releases) 下载 APK 直接安装。
+
+- 下载 **`app-arm64-v8a-release.apk`**（2019 年之后的绝大多数手机都是 arm64）
+- `app-x86_64-release.apk` 给 PC 上的安卓模拟器用
+- 系统要求 **Android 7.0+**（minSdk 24），无需 Google 服务
+- 不上色、不本地翻译的话，装完即用，**不需要下载任何额外模型**——翻译模型和上色模型都是 App 内按需获取的（见下方「模型」）
+
 ---
 
 ## 功能
