@@ -2,5 +2,5 @@
 <!-- 卡面左上「私密」圆底：半透明黑，压在任意封面上都能看清白色锁 -->
 <shape xmlns:android="http://schemas.android.com/apk/res/android"
     android:shape="oval">
-    <solid android:color="#75000000" />
+    <solid android:color="@color/lock_scrim" />
 </shape>

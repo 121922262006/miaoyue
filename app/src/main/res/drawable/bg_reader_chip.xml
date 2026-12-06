@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
     阅读器底栏的「胶囊」：半透明白底 + 大圆角，压在黑色工具栏上。
-    用 #1FFFFFFF 而不是纯色：底下的漫画页偶尔会透过工具栏边缘，纯色块会显得脏。
+    用 @color/reader_chip_bg 而不是纯色：底下的漫画页偶尔会透过工具栏边缘，纯色块会显得脏。
 -->
 <shape xmlns:android="http://schemas.android.com/apk/res/android"
     android:shape="rectangle">
-    <solid android:color="#1FFFFFFF" />
+    <solid android:color="@color/reader_chip_bg" />
     <corners android:radius="100dp" />
 </shape>

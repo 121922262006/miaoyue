@@ -2,7 +2,7 @@
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#FF000000">
+    android:background="@color/item_page_bg">
 
     <com.dsh.comic.ZoomImageView
         android:id="@+id/page"
@@ -24,7 +24,7 @@
         android:paddingEnd="16dp"
         android:paddingBottom="8dp"
         android:text="这一页加载失败\n点按重试"
-        android:textColor="#FFE8E8E8"
+        android:textColor="@color/reader_page_num"
         android:textSize="13sp"
         android:gravity="center"
         android:visibility="gone" />

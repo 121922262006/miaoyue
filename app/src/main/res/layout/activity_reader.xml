@@ -31,7 +31,7 @@
         android:paddingTop="3dp"
         android:paddingEnd="12dp"
         android:paddingBottom="3dp"
-        android:textColor="#FFE8E8E8"
+        android:textColor="@color/reader_page_num"
         android:textSize="12sp"
         android:textStyle="bold"
         android:visibility="gone" />
@@ -41,7 +41,7 @@
         android:id="@+id/top_bar"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:background="#E6000000"
+        android:background="@color/reader_bar_bg"
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:padding="8dp"
@@ -54,7 +54,7 @@
             android:background="?attr/selectableItemBackgroundBorderless"
             android:contentDescription="返回"
             android:src="@android:drawable/ic_menu_close_clear_cancel"
-            android:tint="#FFEDEDED" />
+            android:tint="@color/reader_bar_text" />
 
         <!--
             标题两行（17 号板）：书名/章名 + 「第 12 话 · 共 40 页」。
@@ -74,7 +74,7 @@
                 android:layout_height="wrap_content"
                 android:ellipsize="end"
                 android:maxLines="1"
-                android:textColor="#FFEDEDED"
+                android:textColor="@color/reader_bar_text"
                 android:textSize="15sp" />
 
             <TextView
@@ -99,7 +99,7 @@
             android:background="?attr/selectableItemBackgroundBorderless"
             android:contentDescription="翻译本页"
             android:src="@drawable/ic_translate"
-            android:tint="#FFEDEDED" />
+            android:tint="@color/reader_bar_text" />
 
         <!-- 设置入口收进顶栏：竖屏窄屏下底栏 8 个按钮放不下，
              「设置」被挤出屏幕外点不到（实测 1080 宽只剩 18px）。顶栏由
@@ -111,7 +111,7 @@
             android:background="?attr/selectableItemBackgroundBorderless"
             android:contentDescription="设置"
             android:src="@drawable/ic_settings"
-            android:tint="#FFEDEDED" />
+            android:tint="@color/reader_bar_text" />
     </LinearLayout>
 
     <!--
@@ -131,7 +131,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_gravity="bottom"
-        android:background="#E6000000"
+        android:background="@color/reader_bar_bg"
         android:orientation="vertical"
         android:paddingStart="10dp"
         android:paddingTop="2dp"
@@ -154,9 +154,9 @@
                 android:minHeight="16dp"
                 android:paddingStart="0dp"
                 android:paddingEnd="0dp"
-                android:progressBackgroundTint="#40FFFFFF"
+                android:progressBackgroundTint="@color/reader_progress_track"
                 android:progressTint="@color/accent"
-                android:thumbTint="#FFF6F0EB" />
+                android:thumbTint="@color/reader_thumb" />
 
             <TextView
                 android:id="@+id/page_info"
@@ -166,7 +166,7 @@
                 android:gravity="end"
                 android:minWidth="52dp"
                 android:text="1 / 1"
-                android:textColor="#FFF0EAE5"
+                android:textColor="@color/reader_slider_text"
                 android:textSize="12.5sp" />
         </LinearLayout>
 

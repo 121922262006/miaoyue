@@ -18,7 +18,7 @@
             android:background="?attr/selectableItemBackgroundBorderless"
             android:contentDescription="返回"
             android:src="@android:drawable/ic_menu_revert"
-            android:tint="#FFFFFFFF" />
+            android:tint="@color/on_media" />
 
         <!--
             标题改成两行：书名 + 「WebDAV · nas.local:5006」。
@@ -40,7 +40,7 @@
                 android:ellipsize="end"
                 android:maxLines="1"
                 android:text="网络来源"
-                android:textColor="#FFFFFFFF"
+                android:textColor="@color/on_media"
                 android:textSize="16sp" />
 
             <TextView
@@ -63,7 +63,7 @@
             android:background="?attr/selectableItemBackgroundBorderless"
             android:contentDescription="添加服务器"
             android:src="@drawable/ic_add_folder"
-            android:tint="#FFFFFFFF" />
+            android:tint="@color/on_media" />
 
         <ImageButton
             android:id="@+id/btn_refresh"
@@ -74,7 +74,7 @@
             android:background="?attr/selectableItemBackgroundBorderless"
             android:contentDescription="刷新"
             android:src="@drawable/ic_scan"
-            android:tint="#FFFFFFFF" />
+            android:tint="@color/on_media" />
 
         <ImageButton
             android:id="@+id/btn_up"
@@ -85,7 +85,7 @@
             android:background="?attr/selectableItemBackgroundBorderless"
             android:contentDescription="上一级"
             android:src="@android:drawable/ic_media_previous"
-            android:tint="#FFFFFFFF"
+            android:tint="@color/on_media"
             android:visibility="gone" />
     </FrameLayout>
 

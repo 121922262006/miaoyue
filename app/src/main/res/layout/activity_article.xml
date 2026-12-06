@@ -18,7 +18,7 @@
             android:background="?attr/selectableItemBackgroundBorderless"
             android:contentDescription="返回"
             android:src="@android:drawable/ic_menu_revert"
-            android:tint="#FFFFFFFF" />
+            android:tint="@color/on_media" />
 
         <TextView
             android:id="@+id/title"
@@ -29,7 +29,7 @@
             android:layout_marginEnd="120dp"
             android:ellipsize="end"
             android:maxLines="1"
-            android:textColor="#FFFFFFFF"
+            android:textColor="@color/on_media"
             android:textSize="16sp" />
 
         <ImageButton
@@ -41,7 +41,7 @@
             android:background="?attr/selectableItemBackgroundBorderless"
             android:contentDescription="在浏览器打开"
             android:src="@drawable/ic_open_in_browser"
-            android:tint="#FFFFFFFF" />
+            android:tint="@color/on_media" />
     </FrameLayout>
 
     <ProgressBar

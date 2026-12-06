@@ -65,4 +65,32 @@
     <color name="reader_icon">#FFCFC7C2</color>
     <color name="reader_chip_text">#FFE9E2DD</color>
     <color name="reader_arrow">#FFB3AAA4</color>
+
+    <!-- ===== 恒定 chrome（压在图片/黑底上，日夜同一套 —— 见各处注释） ===== -->
+    <color name="on_media">#FFFFFFFF</color>              <!-- 头图/封面上的白字白图标 -->
+    <color name="on_media_sub">#FFE8E2DE</color>          <!-- 头图副行（继续阅读的章节名） -->
+    <color name="on_media_dim">#FFD8D2CE</color>          <!-- 头图进度提示 -->
+    <color name="media_shadow">#CC000000</color>          <!-- 头图文字阴影（强） -->
+    <color name="media_shadow_soft">#99000000</color>     <!-- 头图文字阴影（弱） -->
+    <color name="cover_scrim_start">#00000000</color>     <!-- 封面底部渐变 scrim -->
+    <color name="cover_scrim_center">#66000000</color>
+    <color name="cover_scrim_end">#E6000000</color>
+    <color name="chrome_bar_bg">#FF1A1A1A</color>         <!-- 批量操作条：恒黑（压在网格上） -->
+    <color name="chrome_bar_danger">#FFFF6B6B</color>     <!-- 操作条「删除」 -->
+    <color name="chrome_bar_warn">#FFFFC46B</color>       <!-- 操作条「刮削」 -->
+    <color name="chrome_bar_icon">#FF9A9A9A</color>       <!-- 操作条 ✕ -->
+    <color name="reader_bar_bg">#E6000000</color>         <!-- 阅读器顶/底栏底 -->
+    <color name="reader_bar_text">#FFEDEDED</color>       <!-- 阅读器顶/底栏字与图标 -->
+    <color name="reader_page_num">#FFE8E8E8</color>       <!-- 阅读页页码 -->
+    <color name="reader_thumb">#FFF6F0EB</color>          <!-- 亮度滑块 thumb -->
+    <color name="reader_slider_text">#FFF0EAE5</color>    <!-- 滑块旁小字 -->
+    <color name="reader_progress_track">#40FFFFFF</color> <!-- 进度条槽 -->
+    <color name="reader_chip_bg">#1FFFFFFF</color>        <!-- 芯片底（与 reader_chip_text 配套） -->
+    <color name="sheet_dark_bg">#FF121212</color>         <!-- 章节面板头部：恒黑 -->
+    <color name="sheet_dark_text">#FF9E9E9E</color>
+    <color name="page_badge_bg">#B3000000</color>         <!-- 阅读页角标底 -->
+    <color name="lock_scrim">#75000000</color>            <!-- 私密库锁圆底 -->
+    <color name="open_file_scrim">#CC000000</color>       <!-- 打开文件遮罩底 -->
+    <color name="ghost_border">#CBB5A8</color>            <!-- 幽灵框描边（空态装饰） -->
+    <color name="item_page_bg">#FF000000</color>          <!-- 阅读页黑底 -->
 </resources>

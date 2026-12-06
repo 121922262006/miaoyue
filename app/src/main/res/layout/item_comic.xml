@@ -48,7 +48,7 @@
                     android:layout_gravity="center"
                     android:contentDescription="@null"
                     android:src="@drawable/ic_book"
-                    android:tint="#B0A49D" />
+                    android:tint="@color/icon_tint" />
             </FrameLayout>
 
             <!-- 私密：左上小圆 + 锁，位置固定，不和读进度抢右下角 -->

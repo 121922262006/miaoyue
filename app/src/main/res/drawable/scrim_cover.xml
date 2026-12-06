@@ -4,8 +4,8 @@
     <!-- 上透明、下压暗：保证叠在封面上的文字看得清 -->
     <gradient
         android:angle="270"
-        android:startColor="#00000000"
-        android:centerColor="#66000000"
-        android:endColor="#E6000000"
+        android:startColor="@color/cover_scrim_start"
+        android:centerColor="@color/cover_scrim_center"
+        android:endColor="@color/cover_scrim_end"
         android:type="linear" />
 </shape>

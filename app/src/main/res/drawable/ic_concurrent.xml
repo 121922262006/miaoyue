@@ -1,7 +1,7 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp" android:height="24dp"
     android:viewportWidth="24" android:viewportHeight="24"
-    android:tint="#1A1A1A">
+    android:tint="@color/icon_tint">
     <!-- ：「搜索并发」。原用 ic_view（四宫格）。
          造型是三条并行的箭头 —— 并发 = 同时发出去。 -->
     <path android:fillColor="@android:color/white"

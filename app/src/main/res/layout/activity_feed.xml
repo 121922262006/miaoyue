@@ -25,7 +25,7 @@
             android:background="?attr/selectableItemBackgroundBorderless"
             android:contentDescription="返回"
             android:src="@android:drawable/ic_menu_revert"
-            android:tint="#FFFFFFFF" />
+            android:tint="@color/on_media" />
 
         <TextView
             android:id="@+id/title"
@@ -36,7 +36,7 @@
             android:layout_weight="1"
             android:ellipsize="end"
             android:maxLines="1"
-            android:textColor="#FFFFFFFF"
+            android:textColor="@color/on_media"
             android:textSize="16sp" />
 
         <ImageButton
@@ -46,7 +46,7 @@
             android:background="?attr/selectableItemBackgroundBorderless"
             android:contentDescription="刷新"
             android:src="@drawable/ic_scan"
-            android:tint="#FFFFFFFF" />
+            android:tint="@color/on_media" />
 
         <ImageButton
             android:id="@+id/btn_more"
@@ -55,7 +55,7 @@
             android:background="?attr/selectableItemBackgroundBorderless"
             android:contentDescription="更多操作"
             android:src="@drawable/ic_more"
-            android:tint="#FFFFFFFF" />
+            android:tint="@color/on_media" />
     </LinearLayout>
 
     <!-- 状态行：条数 · 未读 · 已存正文 · 更新时间，最长会到 30 多字。

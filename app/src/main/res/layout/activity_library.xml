@@ -56,7 +56,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:letterSpacing="0.08"
-                android:shadowColor="#99000000"
+                android:shadowColor="@color/media_shadow_soft"
                 android:shadowDx="0"
                 android:shadowDy="1"
                 android:shadowRadius="5"
@@ -72,7 +72,7 @@
                 android:layout_marginTop="3dp"
                 android:ellipsize="middle"
                 android:maxLines="1"
-                android:shadowColor="#99000000"
+                android:shadowColor="@color/media_shadow_soft"
                 android:shadowDx="0"
                 android:shadowDy="1"
                 android:shadowRadius="5"
@@ -90,7 +90,7 @@
             android:background="?attr/selectableItemBackgroundBorderless"
             android:contentDescription="@string/rescan"
             android:src="@drawable/ic_scan"
-            android:tint="#FFFFFFFF" />
+            android:tint="@color/on_media" />
 
         <!-- 左下：继续阅读信息 -->
         <LinearLayout
@@ -110,11 +110,11 @@
                 android:layout_height="wrap_content"
                 android:ellipsize="end"
                 android:maxLines="1"
-                android:shadowColor="#CC000000"
+                android:shadowColor="@color/media_shadow"
                 android:shadowDx="0"
                 android:shadowDy="1"
                 android:shadowRadius="6"
-                android:textColor="#FFFFFFFF"
+                android:textColor="@color/on_media"
                 android:textSize="19sp"
                 android:textStyle="bold" />
 
@@ -125,11 +125,11 @@
                 android:layout_marginTop="5dp"
                 android:ellipsize="end"
                 android:maxLines="1"
-                android:shadowColor="#CC000000"
+                android:shadowColor="@color/media_shadow"
                 android:shadowDx="0"
                 android:shadowDy="1"
                 android:shadowRadius="6"
-                android:textColor="#FFE8E2DE"
+                android:textColor="@color/on_media_sub"
                 android:textSize="12.5sp" />
 
             <LinearLayout
@@ -146,7 +146,7 @@
                     android:background="@drawable/bg_pill_accent"
                     android:paddingHorizontal="9dp"
                     android:paddingVertical="3dp"
-                    android:textColor="#FFFFFFFF"
+                    android:textColor="@color/on_media"
                     android:textSize="11.5sp" />
 
                 <View
@@ -158,11 +158,11 @@
                     android:id="@+id/continue_date"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:shadowColor="#CC000000"
+                    android:shadowColor="@color/media_shadow"
                     android:shadowDx="0"
                     android:shadowDy="1"
                     android:shadowRadius="6"
-                    android:textColor="#FFD8D2CE"
+                    android:textColor="@color/on_media_dim"
                     android:textSize="11.5sp" />
             </LinearLayout>
         </LinearLayout>
@@ -193,7 +193,7 @@
                 android:id="@+id/header_hint"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:shadowColor="#CC000000"
+                android:shadowColor="@color/media_shadow"
                 android:shadowDx="0"
                 android:shadowDy="1"
                 android:shadowRadius="6"
@@ -546,7 +546,7 @@
         android:layout_height="52dp"
         android:layout_gravity="bottom"
         android:layout_marginBottom="56dp"
-        android:background="#FF1A1A1A"
+        android:background="@color/chrome_bar_bg"
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:paddingStart="14dp"
@@ -571,7 +571,7 @@
             android:ellipsize="end"
             android:maxLines="1"
             android:text="已选 0"
-            android:textColor="#FFFFFFFF"
+            android:textColor="@color/on_media"
             android:textSize="14sp" />
 
         <com.google.android.material.button.MaterialButton
@@ -583,7 +583,7 @@
             android:paddingStart="6dp"
             android:paddingEnd="6dp"
             android:text="全选"
-            android:textColor="#FFFFFFFF" />
+            android:textColor="@color/on_media" />
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/batch_a"
@@ -594,7 +594,7 @@
             android:paddingStart="6dp"
             android:paddingEnd="6dp"
             android:text="启用"
-            android:textColor="#FFFFFFFF" />
+            android:textColor="@color/on_media" />
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/batch_b"
@@ -605,7 +605,7 @@
             android:paddingStart="6dp"
             android:paddingEnd="6dp"
             android:text="禁用"
-            android:textColor="#FFFFFFFF" />
+            android:textColor="@color/on_media" />
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/batch_c"
@@ -616,7 +616,7 @@
             android:paddingStart="6dp"
             android:paddingEnd="6dp"
             android:text="锁定"
-            android:textColor="#FFFFFFFF" />
+            android:textColor="@color/on_media" />
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/batch_d"
@@ -627,7 +627,7 @@
             android:paddingStart="6dp"
             android:paddingEnd="6dp"
             android:text="删除"
-            android:textColor="#FFFF6B6B" />
+            android:textColor="@color/chrome_bar_danger" />
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/batch_e"
@@ -638,7 +638,7 @@
             android:paddingStart="6dp"
             android:paddingEnd="6dp"
             android:text="刮削"
-            android:textColor="#FFFFC46B" />
+            android:textColor="@color/chrome_bar_warn" />
 
         <!--
           取消：原来是文字按钮「取消」。真机实测操作条溢出了 —— 漫画模式下
@@ -657,7 +657,7 @@
             android:contentDescription="取消多选"
             android:scaleType="centerInside"
             android:src="@drawable/ic_close"
-            app:tint="#FF9A9A9A" />
+            app:tint="@color/chrome_bar_icon" />
     </LinearLayout>
 
     <!-- ===== 底部导航：四项 =====

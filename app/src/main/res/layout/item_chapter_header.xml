@@ -11,7 +11,7 @@
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:orientation="vertical"
-    android:background="#FF121212"
+    android:background="@color/sheet_dark_bg"
     android:paddingStart="20dp"
     android:paddingTop="14dp"
     android:paddingEnd="20dp"
@@ -24,7 +24,7 @@
         android:gravity="center"
         android:maxLines="2"
         android:ellipsize="end"
-        android:textColor="#FF9E9E9E"
+        android:textColor="@color/sheet_dark_text"
         android:textSize="13sp"
         android:letterSpacing="0.02" />
 

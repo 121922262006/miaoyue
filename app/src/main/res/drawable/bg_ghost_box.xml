@@ -5,7 +5,7 @@
     <solid android:color="#00000000" />
     <stroke
         android:width="1.2dp"
-        android:color="#CBB5A8"
+        android:color="@color/ghost_border"
         android:dashWidth="3dp"
         android:dashGap="2.5dp" />
     <corners android:radius="6dp" />

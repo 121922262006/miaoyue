@@ -1,7 +1,7 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp" android:height="24dp"
     android:viewportWidth="24" android:viewportHeight="24"
-    android:tint="#1A1A1A">
+    android:tint="@color/icon_tint">
     <!-- ：详情页字段「最新章」。原共用 ic_info。
          造型是「带书签的书」——跟 ic_book（整本书）、ic_shelf（书架）区分开。 -->
     <path android:fillColor="@android:color/white"
