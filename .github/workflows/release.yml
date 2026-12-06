@@ -47,9 +47,11 @@ jobs:
             gradle/wrapper/gradle-wrapper.properties
           chmod +x gradlew
 
-      # llama.cpp vendored 源码不入库（约 100 MB），构建前必须拉
-      - name: 拉取 llama.cpp
-        run: ./scripts/fetch_llama.sh
+      # llama.cpp vendored 源码不入库（约 100 MB），构建前必须拉。
+      # 钉在与本地快照一致的上游 commit（JNI 贴 C API，上游变动会编译失败）；
+      # 直连官方源在 runner 上最快，脚本的第三回退会命中它。
+      - name: 拉取 llama.cpp（钉上游 commit）
+        run: ./scripts/fetch_llama.sh ff5a23376725e5a889fa0bfb987b7541dc304da0
 
       # 从 Secrets 还原签名材料（与本地 keystore.properties / keystore/ 布局一致）
       - name: 还原签名 keystore
