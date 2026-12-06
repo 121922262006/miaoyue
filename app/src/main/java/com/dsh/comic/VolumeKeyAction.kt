@@ -12,12 +12,12 @@ object VolumeKeyAction {
     enum class Act { IGNORE, PREV_PAGE, NEXT_PAGE, PREV_CHAPTER, NEXT_CHAPTER }
 
     /**
-     * @param volumeUp         是否音量上键
-     * @param atFirstPage      是否在本章第一页
-     * @param atLastPage       是否在本章最后一页
-     * @param hasPrevChapter   本章之前还有章（有目录信息才可能为真）
-     * @param hasNextChapter   本章之后还有章
-     * @param chapterJump      用户是否开启「到章末跳章」
+     * @param volumeUp 是否音量上键
+     * @param atFirstPage 是否在本章第一页
+     * @param atLastPage 是否在本章最后一页
+     * @param hasPrevChapter 本章之前还有章（有目录信息才可能为真）
+     * @param hasNextChapter 本章之后还有章
+     * @param chapterJump 用户是否开启「到章末跳章」
      */
     fun resolve(
         volumeUp: Boolean,

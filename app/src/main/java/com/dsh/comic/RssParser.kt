@@ -31,8 +31,8 @@ object RssParser {
     /**
      * 日期格式表。
      *
-     * ★ 2026-10-10（钉子）：`SimpleDateFormat` **默认是宽松的（lenient）**，
-     * 于是 `2025-13-45 99:99:99` 这种明显非法的串会被"顺延"成 2026-02-14 —— 不报错、
+     * `SimpleDateFormat` **默认是宽松的（lenient）**，
+     * 于是 ` 99:99:99` 这种明显非法的串会被"顺延"成 —— 不报错、
      * 但订阅列表里就是一个悄悄错掉的日期（还会影响排序）。
      * 所以 ISO / 裸格式一律**严格**解析。
      *
@@ -73,18 +73,18 @@ object RssParser {
     /**
      * RSS/Atom 的**状态机本体**，脱离 XML 解析器。
      *
-     * ★ 2026-10-11：抽出来的直接原因是 `parse()` 用了 `android.util.Xml`，
-     *   在 JVM 单测里是桩、跑不起来 —— 于是这块最容易悄悄出错的逻辑**一直测不到**，
-     *   而它恰恰出过一次真 bug（见下面「嵌套标签」）。现在测试可以直接投喂事件序列，
-     *   不用任何 XML 实现。
+     * 抽出来的直接原因是 `parse` 用了 `android.util.Xml`，
+     * 在 JVM 单测里是桩、跑不起来 —— 于是这块最容易悄悄出错的逻辑**一直测不到**，
+     * 而它恰恰出过一次真 bug（见下面「嵌套标签」）。现在测试可以直接投喂事件序列，
+     * 不用任何 XML 实现。
      *
      * ⚠ 嵌套标签的坑（本次修的就是它）：
-     *   `<title>Vol.1 <b>特别版</b></title>`
-     *   旧写法在遇到内层 `<b>` 的 START_TAG 时也会 `buf.setLength(0)`、并把当前字段换掉，
-     *   于是外层 title 只收到后半段 "特别版"（前半段 "Vol.1 " 被吞），
-     *   更糟的是内层 `</b>` 会把"当前字段"清空，外层 `</title>` 收尾时完全对不上。
-     *   现在用「字段深度」界定：只有闭合的标签正好是开启收集的那个标签时，
-     *   buf 里才是该字段的完整文本；内层标签只往 buf 里追加文本。
+     * `<title>Vol.1 <b>特别版</b></title>`
+     * 旧写法在遇到内层 `<b>` 的 START_TAG 时也会 `buf.setLength(0)`、并把当前字段换掉，
+     * 于是外层 title 只收到后半段 "特别版"（前半段 "Vol.1 " 被吞），
+     * 更糟的是内层 `</b>` 会把"当前字段"清空，外层 `</title>` 收尾时完全对不上。
+     * 现在用「字段深度」界定：只有闭合的标签正好是开启收集的那个标签时，
+     * buf 里才是该字段的完整文本；内层标签只往 buf 里追加文本。
      */
     class FeedCollector {
 
@@ -134,7 +134,7 @@ object RssParser {
             if (depthStack.isNotEmpty()) depthStack.removeAt(depthStack.size - 1)
             if (inItem && (name == "item" || name == "entry")) {
                 // ★ 容器标签收尾：它本身不是「字段」（never 设 fieldDepth），
-                //   但必须在这里把这一条落进列表 —— 早先漏了这步，所有 item 都收不进来。
+                // 但必须在这里把这一条落进列表 —— 早先漏了这步，所有 item 都收不进来。
                 items.add(
                     FeedItem(
                         title = RssParser.html(tTitle).ifEmpty { "(无标题)" },

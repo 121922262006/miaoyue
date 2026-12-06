@@ -1,5 +1,5 @@
 <!--
-  2026-12-06 P2-a：设置行卡片底 —— 日间行和页面终于分得开了。
+  设置行卡片底 —— 日间行和页面终于分得开了。
 
   根因：baseRow 的 background 只挂了 selectableItemBackground（涟漪），
   行本体是**透明的**，铺在 bg_page 上 —— 日间 bg_page #FAF7F3 上什么都看不见，

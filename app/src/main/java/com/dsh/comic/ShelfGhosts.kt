@@ -5,7 +5,7 @@ import org.json.JSONObject
 import java.io.File
 
 /**
- * 书架「收藏位」（2026-10-25）：删掉离线副本后，书**仍然留在书架上**。
+ * 书架「收藏位」：删掉离线副本后，书**仍然留在书架上**。
  *
  * 背景：`mergeLibrary` 的书架 = 扫描到的书 ∪ 有离线副本的书。对"只有离线副本"
  * 的书（在线下载、原目录已移走、分享接收），删缓存 = 两条来源同时消失 = 书从
@@ -65,13 +65,13 @@ object ShelfGhosts {
     /**
      * 解析结果的内存缓存（文件路径 + mtime + size → 解析结果）。
      *
-     * ★ 2026-10-31：`all()` 原来**每次调用都 `readText()` + JSON 解析一遍**，而它的
-     *   调用方是书架最热的路径 —— `LibraryActivity` 传给 `LibraryAdapter` 的
-     *   `ghostOf = { c -> ShelfGhosts.contains(this, c.key) }`，**每本书 bind 一次
-     *   就把整个 ghosts.json 读一遍、解析一遍**，全在 onBindViewHolder 的主线程上。
-     *   500 本的书架滚一屏就是几百次文件读。
+     * `all` 原来**每次调用都 `readText` + JSON 解析一遍**，而它的
+     * 调用方是书架最热的路径 —— `LibraryActivity` 传给 `LibraryAdapter` 的
+     * `ghostOf = { c -> ShelfGhosts.contains(this, c.key) }`，**每本书 bind 一次
+     * 就把整个 ghosts.json 读一遍、解析一遍**，全在 onBindViewHolder 的主线程上。
+     * 500 本的书架滚一屏就是几百次文件读。
      *
-     *   这和 2026-10-11 修 [ShelfMeta.all] 是**同一个问题**（那边加了缓存，这边漏了）。
+     * 这和 修 [ShelfMeta.all] 是**同一个问题**（那边加了缓存，这边漏了）。
      *
      * 缓存键用 (mtime, size)：任何一次写入都会改文件，自动失效，不必手动维护失效点。
      * 但 [save] 用的是 `AtomicWrite`（delete + rename），**同一毫秒内 mtime/size 可能
@@ -203,8 +203,8 @@ object ShelfGhosts {
             )
         }
         // ★ 写完立刻让缓存指向新内容：AtomicWrite 是 delete + rename，同一毫秒内
-        //   mtime/size 可能不变，光靠 (mtime,size) 校验会读到旧快照（同 ShelfMeta.save）。
-        //   复制一份：调用方传进来的是可变 map，别让缓存和它共享同一个实例。
+        // mtime/size 可能不变，光靠 (mtime,size) 校验会读到旧快照（同 ShelfMeta.save）。
+        // 复制一份：调用方传进来的是可变 map，别让缓存和它共享同一个实例。
         cacheValue = java.util.LinkedHashMap(map)
         val f = file(ctx)
         cacheKey = "${f.absolutePath}|${f.lastModified()}|${f.length()}"

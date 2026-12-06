@@ -1,7 +1,7 @@
 package com.dsh.comic.llm
 
 /**
- * 本地 LLM 翻译的**后端抽象**（任务卡 T5）。
+ * 本地 LLM 翻译的**后端抽象**。
  *
  * ## 为什么先定接口、后接 native
  * llama.cpp 的 JNI / CMake 集成风险高、由交付方主导；但上层（翻译调度、降级、
@@ -30,11 +30,11 @@ interface LlmTranslator {
     /**
      * 翻译一批掩码后的原文。
      *
-     * @param lines  掩码后的原文，与 [prompt] 的行一一对应（保留参数是为了让
-     *               实现方不必从 prompt 里反解原文；两者应同源）
+     * @param lines 掩码后的原文，与 [prompt] 的行一一对应（保留参数是为了让
+     * 实现方不必从 prompt 里反解原文；两者应同源）
      * @param prompt 组装好的 prompt（系统指令 + 用户消息 + 术语占位符对照）
      * @return 与 [lines] 等长的译文列表；**任何失败返回 null**（行数不符、推理失败、
-     *         被取消……），由上层走在线降级。与 PageTranslator 同一风格：失败不炸、不弹框。
+     * 被取消……），由上层走在线降级。与 PageTranslator 同一风格：失败不炸、不弹框。
      */
     suspend fun translate(lines: List<String>, prompt: LlmPrompt.Bundle): List<String>?
 

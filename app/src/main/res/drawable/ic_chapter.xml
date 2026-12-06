@@ -2,7 +2,7 @@
     android:width="24dp" android:height="24dp"
     android:viewportWidth="24" android:viewportHeight="24"
     android:tint="#1A1A1A">
-    <!-- 2026-12-05 P1-a：详情页字段「最新章」。原共用 ic_info。
+    <!-- ：详情页字段「最新章」。原共用 ic_info。
          造型是「带书签的书」——跟 ic_book（整本书）、ic_shelf（书架）区分开。 -->
     <path android:fillColor="@android:color/white"
         android:pathData="M17,3H7c-1.1,0 -2,0.9 -2,2v14c0,1.1 0.9,2 2,2h10c1.1,0 2,-0.9 2,-2V5c0,-1.1 -0.9,-2 -2,-2zM17,19H7V5h10v14zM9,7h6v2H9zM9,11h6v2H9zM9,15h4v2H9z" />

@@ -6,7 +6,7 @@ package com.dsh.comic
  * ## 为什么要转换
  * Anime4K（MIT，见 `assets/anime4k/LICENSE.txt`）的模型是**权重内联的 GLSL**：
  * 一个 18 KB 的文本里装着 4 层卷积 + CReLU + 像素重排，**不需要推理框架、不需要 native 库**。
- * 但它写成了 **mpv 的 hook 格式**（`//!HOOK` / `//!BIND` / `//!SAVE` / `vec4 hook()`），
+ * 但它写成了 **mpv 的 hook 格式**（`//!HOOK` / `//!BIND` / `//!SAVE` / `vec4 hook`），
  * 需要把每个 pass 包成独立的片元着色器，才能喂给 GLES。
  *
  * ## 转换规则（对着 mpv 的语义来）
@@ -17,19 +17,19 @@ package com.dsh.comic
  * | `<bind>_pos` | 当前片元在输出上的归一化坐标 | `gl_FragCoord.xy / uOutSize` |
  * | `<bind>_size` | 该纹理的像素尺寸 | `uSizeN` |
  * | `<bind>_pt` | 一个 texel 的归一化大小 | `1.0 / uSizeN` |
- * | `vec4 hook()` | 片元主函数 | 包成 `void main()` |
+ * | `vec4 hook` | 片元主函数 | 包成 `void main` |
  *
- * ## 三类坑（都踩过，见 HANDOFF 踩坑 58）
+ * ## 三类坑（都踩过）
  * 1. **`#define` 的形态不止一种**。S 档写 `#define go_0(x_off, y_off) (...)`，
- *    M 档的稠密层写 **`#define g_0 (max(...))`（没有参数列表）** ——
- *    早期正则只认 `go_N(...)`，M 档那 14 个宏会被**整块丢掉**，生成的 GLSL 直接编译失败。
- *    现在按「任意 `#define` 整行」抓。
+ * M 档的稠密层写 **`#define g_0 (max(...))`（没有参数列表）** ——
+ * 早期正则只认 `go_N(...)`，M 档那 14 个宏会被**整块丢掉**，生成的 GLSL 直接编译失败。
+ * 现在按「任意 `#define` 整行」抓。
  * 2. **辅助函数/宏不能按"是不是 1× pass"来给**。早期只在 2× 的 Depth-to-Space 里生成
- *    `_tex/_pos/_size/_pt`，可 M 档的稠密层是 **1× 的 pass 却在用 `<bind>_tex(<bind>_pos)`**。
- *    现在按「这个 pass 里**实际引用了哪些**」逐个生成（词边界匹配，避免 `a` 误命中 `aa_pos`）。
+ * `_tex/_pos/_size/_pt`，可 M 档的稠密层是 **1× 的 pass 却在用 `<bind>_tex(<bind>_pos)`**。
+ * 现在按「这个 pass 里**实际引用了哪些**」逐个生成（词边界匹配，避免 `a` 误命中 `aa_pos`）。
  * 3. **`//!SAVE` 是网络的连线**。mpv 靠名字把 pass 串起来（`conv2d_tf` → … → `conv2d_last_tf`），
- *    M 档的稠密层一次读 **7 张**中间纹理 —— 这就是渲染器必须从 ping-pong 改成
- *    「按名字管理纹理」的原因，规划逻辑在 [Anime4kPlan]。
+ * M 档的稠密层一次读 **7 张**中间纹理 —— 这就是渲染器必须从 ping-pong 改成
+ * 「按名字管理纹理」的原因，规划逻辑在 [Anime4kPlan]。
  *
  * ## 纯逻辑
  * 只做文本变换，不碰 GL —— 所以能在 JVM 单测里钉住"pass 数、binds、输出倍率、生成源码合法"。
@@ -106,7 +106,7 @@ object Anime4kShader {
         return n.coerceAtLeast(1).toFloat()
     }
 
-    /** 取 `vec4 hook() {` 到**顶格** `}` 之间的函数体。 */
+    /** 取 `vec4 hook {` 到**顶格** `}` 之间的函数体。 */
     private fun hookBody(blk: String): String? {
         val m = HOOK.find(blk) ?: return null
         val start = m.range.last + 1

@@ -3,7 +3,7 @@ package com.dsh.comic.translate
 import org.json.JSONObject
 
 /**
- * manifest 的导出 / 导入（P2-5）：让 PC 精修后的译文能回传手机。
+ * manifest 的导出 / 导入：让 PC 精修后的译文能回传手机。
  *
  * ## 为什么直接用 manifest.json 当交换格式
  *
@@ -48,8 +48,8 @@ object ManifestIo {
      * 半份导入会让用户以为 PC 的修改生效了，实际只生效了一部分，比明确失败更难查。
      *
      * @param expectedKey 当前章 key；非空时必须与文件里的 bookKey 一致。
-     *   防的是"导错书"——用户从网盘拿了别的书的 manifest，文件名改成自己的导进来，
-     *   不校验就会把别人的译文覆盖到本书（且坐标/气泡全对不上，重渲出一片混乱）。
+     * 防的是"导错书"——用户从网盘拿了别的书的 manifest，文件名改成自己的导进来，
+     * 不校验就会把别人的译文覆盖到本书（且坐标/气泡全对不上，重渲出一片混乱）。
      */
     fun parse(text: String, expectedKey: String? = null): Result? {
         if (text.length > 40 * 1024 * 1024) return null // 40MB 上限，防 OOM

@@ -11,15 +11,15 @@ import java.io.File
  *
  * 为什么单独存一个文件（而不是塞进 `comics/index.json`）：
  * 1. 书架上的书来自**扫描**（SAF 目录），很多书根本没有离线副本、不在缓存索引里；
- *    合集要能标在这些书上，就不能挂在缓存条目上；
+ * 合集要能标在这些书上，就不能挂在缓存条目上；
  * 2. 缓存清理只该动缓存索引，不该顺手把用户的合集分组清掉——两者生命周期不同。
  *
  * 存储：`files/shelf_meta.json`，键是 `Comic.key`。
  *
- * ⚠ **`Comic.key` 并不总是稳定的**（2026-10-11 更正）：扫描态是 SAF documentId
- *   （`primary:Comics/x.cbz`），而缓存态（`ComicCache.toComic`）是 `<md5>.cbz`。
- *   所以同一本书在"缓存/删副本"前后 key 会变 —— 已有 [mergeKeys] 在两态之间搬运，
- *   调用方在 key 发生切换的路径上（`ComicCache.import` / 删除离线副本）必须调用它。
+ * ⚠ **`Comic.key` 并不总是稳定的**（更正）：扫描态是 SAF documentId
+ * （`primary:Comics/x.cbz`），而缓存态（`ComicCache.toComic`）是 `<md5>.cbz`。
+ * 所以同一本书在"缓存/删副本"前后 key 会变 —— 已有 [mergeKeys] 在两态之间搬运，
+ * 调用方在 key 发生切换的路径上（`ComicCache.import` / 删除离线副本）必须调用它。
  */
 object ShelfMeta {
 
@@ -41,7 +41,7 @@ object ShelfMeta {
         val author: String = "",
         /** 私密库标记：书架默认隐藏，需用户设定的 PIN 解锁后才显示。不是文件加密。 */
         val privateBook: Boolean = false,
-        /** 置顶（2026-10-25）：任何排序下都排在最前。用户意图，随备份走。 */
+        /** 置顶：任何排序下都排在最前。用户意图，随备份走。 */
         val pinned: Boolean = false,
     ) {
         /**
@@ -60,13 +60,13 @@ object ShelfMeta {
     /**
      * 解析结果的内存缓存（按文件绝对路径 → 该文件的 mtime+size 与解析结果）。
      *
-     * ★ 2026-10-11：原来 [get] 直接走 [all]，而 `all()` **每次都要读整个
-     *   `shelf_meta.json` 并从 JSON 解析一遍**。调用方却是热路径：
-     *   `LibraryActivity.matches()`（书架搜索）每敲一个键就对每本书调一次，
-     *   一个 500 本的书架 × 一次 3 字符的输入 = 1500 次「读文件 + 全量解析」，
-     *   全部落在主线程 → 搜索框明显卡顿。
-     *   缓存用 (mtime, size) 做校验键：任何一次写入都会改文件，于是自动失效，
-     *   不必再手动维护失效点（也避免漏掉某个写入口）。
+     * 原来 [get] 直接走 [all]，而 `all` **每次都要读整个
+     * `shelf_meta.json` 并从 JSON 解析一遍**。调用方却是热路径：
+     * `LibraryActivity.matches`（书架搜索）每敲一个键就对每本书调一次，
+     * 一个 500 本的书架 × 一次 3 字符的输入 = 1500 次「读文件 + 全量解析」，
+     * 全部落在主线程 → 搜索框明显卡顿。
+     * 缓存用 (mtime, size) 做校验键：任何一次写入都会改文件，于是自动失效，
+     * 不必再手动维护失效点（也避免漏掉某个写入口）。
      */
     private var cacheKey: String? = null
     private var cacheValue: Map<String, Meta> = emptyMap()
@@ -74,16 +74,16 @@ object ShelfMeta {
     /**
      * 上一次做指纹检查的时刻。
      *
-     * ★ 2026-10-31：**指纹检查本身也是成本**，而且被书架放大了。
-     *   书架 `onBindViewHolder` 一格就要读三个 store —— 书名（[get] → [all]）、
-     *   私密（[isPrivate] → [get] → [all]）、新书角标（[firstSeen]），
-     *   再加上 `ShelfGhosts.contains` —— 合计**每格 9~12 次 `stat`**
-     *   （每次 `exists` + `lastModified` + `length`），全落在主线程上；
-     *   滚动时每帧 1~3 格。
+     * **指纹检查本身也是成本**，而且被书架放大了。
+     * 书架 `onBindViewHolder` 一格就要读三个 store —— 书名（[get] → [all]）、
+     * 私密（[isPrivate] → [get] → [all]）、新书角标（[firstSeen]），
+     * 再加上 `ShelfGhosts.contains` —— 合计**每格 9~12 次 `stat`**
+     * （每次 `exists` + `lastModified` + `length`），全落在主线程上；
+     * 滚动时每帧 1~3 格。
      *
-     *   所以 [all] / [firstSeen] 多了一个 `revalidate` 参数：**默认 true = 老行为**
-     *   （每次调用都 stat，外部改动立刻可见）；书架 bind 路径显式传 `false`，
-     *   在 [STAT_TTL_MS] 窗口内直接吃缓存。见 [STAT_TTL_MS] 的说明。
+     * 所以 [all] / [firstSeen] 多了一个 `revalidate` 参数：**默认 true = 老行为**
+     * （每次调用都 stat，外部改动立刻可见）；书架 bind 路径显式传 `false`，
+     * 在 [STAT_TTL_MS] 窗口内直接吃缓存。见 [STAT_TTL_MS] 的说明。
      */
     @Volatile
     private var checkedAt = 0L
@@ -94,7 +94,7 @@ object ShelfMeta {
      * 节流窗口必须连路径一起判：`ShelfMeta` 是 `object`，缓存是**进程级静态字段**。
      * 只看 `checkedAt` 的话，换了 `filesDir`（设备保护存储 / 单测的沙箱目录）之后
      * 仍会在窗口内命中**上一个目录**的快照 —— 单测里表现为用例互相串味，
-     * 真机上如果哪天用了 `createDeviceProtectedStorageContext()` 就是读到别人的书架。
+     * 真机上如果哪天用了 `createDeviceProtectedStorageContext` 就是读到别人的书架。
      */
     private var cachePath: String? = null
 
@@ -112,8 +112,8 @@ object ShelfMeta {
 
     /**
      * @param revalidate `true`（默认）= 每次都用 (mtime, size) 校验文件，外部改动立刻可见。
-     *   `false` = 在 [STAT_TTL_MS] 窗口内直接返回缓存 —— **只给 UI 的热路径用**
-     *   （书架 bind），而且仍然会判"缓存是不是这个文件的"。
+     * `false` = 在 [STAT_TTL_MS] 窗口内直接返回缓存 —— **只给 UI 的热路径用**
+     * （书架 bind），而且仍然会判"缓存是不是这个文件的"。
      */
     @Synchronized
     fun all(ctx: Context, revalidate: Boolean = true): Map<String, Meta> {
@@ -171,9 +171,9 @@ object ShelfMeta {
     /**
      * 把一本书的标签/合集从 [from] 键搬到 [to] 键（两键合并，[from] 之后被删掉）。
      *
-     * ★ 2026-10-11：**书的 key 会在"扫描态"和"缓存态"之间变**（见文件头注释）。
-     *   不搬的话，「打标签 → 缓存/删副本」之后这些信息就"消失"了（书还在，分组没了）。
-     *   合并规则见 [ShelfMetaMerge]（纯逻辑，已单测）。
+     * **书的 key 会在"扫描态"和"缓存态"之间变**（见文件头注释）。
+     * 不搬的话，「打标签 → 缓存/删副本」之后这些信息就"消失"了（书还在，分组没了）。
+     * 合并规则见 [ShelfMetaMerge]（纯逻辑，已单测）。
      */
     @Synchronized
     fun mergeKeys(ctx: Context, from: String, to: String): Boolean {
@@ -233,7 +233,7 @@ object ShelfMeta {
     fun isPrivate(ctx: Context, key: String, revalidate: Boolean = true): Boolean =
         get(ctx, key, revalidate).privateBook
 
-    /** 现有合集名（去重 + 自然序）。有书派生 ∪ 手动声明的空合集（2026-10-25）。 */
+    /** 现有合集名（去重 + 自然序）。有书派生 ∪ 手动声明的空合集。 */
     fun collections(ctx: Context): List<String> =
         (all(ctx).values.map { it.collection }.filter { it.isNotEmpty() } + declaredCollections(ctx))
             .distinct()
@@ -270,7 +270,7 @@ object ShelfMeta {
     fun tags(ctx: Context): List<String> =
         all(ctx).values.flatMap { it.tags }.distinct().sortedWith { a, b -> NaturalOrder.compare(a, b) }
 
-    // ================= 2026-10-25：置顶 / 显示名 / 声明式合集 / 首见时间 =================
+    // =================：置顶 / 显示名 / 声明式合集 / 首见时间 =================
 
     /** 置顶/取消置顶（排序时最优先，见 [ShelfSort]）。 */
     @Synchronized
@@ -330,7 +330,7 @@ object ShelfMeta {
         }
     }
 
-    // ---- 首见时间（「加入时间」排序的数据源）----
+    // ---- 首见时间（「加入时间」排序的数据源） ----
     // Comic 没有时间戳字段（扫描态拿不到 addedAt），所以第一次在书架上见到
     // 某个 key 时记一笔。设备本地辅助数据（换机后从现在重新起算），不进备份，
     // 也不塞进 shelf_meta.json（否则每本书都得占一条元数据，纯为排序膨胀存储）。
@@ -340,12 +340,12 @@ object ShelfMeta {
     /**
      * 「首次见到这本书」的时间戳缓存（与 [all] 的缓存同一个套路，但**另一个文件**）。
      *
-     * ★ 2026-10-31：`firstSeen()` 原来每次调用都 `readText()` + JSON 解析，而它的调用方
-     *   是书架 bind 里的 `isNewOf = { c -> ... ShelfMeta.firstSeen(this)[c.key] ... }`。
-     *   虽然 `Prefs.lastPage(...) <= 0` 是短路，但**刚导入一整个书库时每一本都是"没读过"**，
-     *   于是 500 本书 = 500 次「读文件 + 全量解析」，全在主线程的 onBindViewHolder 里。
+     * `firstSeen` 原来每次调用都 `readText` + JSON 解析，而它的调用方
+     * 是书架 bind 里的 `isNewOf = { c -> ... ShelfMeta.firstSeen(this)[c.key] ... }`。
+     * 虽然 `Prefs.lastPage(...) <= 0` 是短路，但**刚导入一整个书库时每一本都是"没读过"**，
+     * 于是 500 本书 = 500 次「读文件 + 全量解析」，全在主线程的 onBindViewHolder 里。
      *
-     *   [all] 早在 2026-10-11 就加了缓存，这里漏了 —— 同一个问题漏了第二个文件。
+     * [all] 早在 就加了缓存，这里漏了 —— 同一个问题漏了第二个文件。
      */
     private var seenCacheKey: String? = null
     private var seenCacheValue: Map<String, Long> = emptyMap()

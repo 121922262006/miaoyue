@@ -12,7 +12,7 @@ package com.dsh.comic
  * 所以这里先把「谁输出、谁输入、各自多大、什么时候能释放」算清楚，[Anime4kGl] 只负责照着执行：
  * - **按名字管理纹理**：mpv 的 `//!SAVE` 名就是纹理名，`//!BIND` 名就是输入名（见 [SOURCE]）；
  * - **引用计数释放**：一张中间纹理在**最后一个读它的 pass 之后**立刻释放 ——
- *   M 档峰值时要同时活着 7 张 float 纹理（8 字节/像素），不释放会白占几十 MB 显存；
+ * M 档峰值时要同时活着 7 张 float 纹理（8 字节/像素），不释放会白占几十 MB 显存；
  * - **峰值显存**：规划时就能算出来，用它决定「这一页配不配用 M 档」（见 [pick]）。
  *
  * 规划失败（有 `//!BIND` 找不到生产者）返回 null —— 调用方回落到别的档，绝不影响"能不能看"。
@@ -64,7 +64,7 @@ object Anime4kPlan {
      * 规划一次 2× 超分。
      *
      * @return null 表示**这个 pass 列表接不上**（某个 `//!BIND` 没有生产者 / 尺寸算不出来）
-     *         → 调用方回落到别的档位
+     * → 调用方回落到别的档位
      */
     fun plan(passes: List<Anime4kShader.Pass>, srcW: Int, srcH: Int): Plan? {
         if (passes.isEmpty() || srcW <= 0 || srcH <= 0) return null
@@ -82,10 +82,10 @@ object Anime4kPlan {
         val steps = ArrayList<Step>(passes.size)
 
         for ((i, p) in passes.withIndex()) {
-            // ★ 2026-10-30：没有 bind 的 pass 直接判为"接不上"。
-            //   下面 `tex[inputs[0].name]` 的兜底会**在 inputs 为空时抛 IOOBE** ——
-            //   正常 shader 不会这么写，但这是解析用户/资源文件得来的结构，
-            //   一条空 `//!BIND` 列表就能让超分在解码线程上崩掉，而报错信息与真正原因无关。
+            // 没有 bind 的 pass 直接判为"接不上"。
+            // 下面 `tex[inputs[0].name]` 的兜底会**在 inputs 为空时抛 IOOBE** ——
+            // 正常 shader 不会这么写，但这是解析用户/资源文件得来的结构，
+            // 一条空 `//!BIND` 列表就能让超分在解码线程上崩掉，而报错信息与真正原因无关。
             if (p.binds.isEmpty()) return null
             val inputs = ArrayList<Input>(p.binds.size)
             for (b in p.binds) {
@@ -165,9 +165,9 @@ object Anime4kPlan {
     /** 人类可读的显存账（日志用）。 */
     fun mb(bytes: Long): String = String.format("%.1f MB", bytes / 1048576.0)
 
-    // ------------------------------------------------------------------
+    // - ----- ----- ----- ----- ----- ----- ----- ----- ----- ----- ----- ----- -----
     // 分块（大页面用）：整页装不下显存时，把源图按横条切开跑
-    // ------------------------------------------------------------------
+    // - ----- ----- ----- ----- ----- ----- ----- ----- ----- ----- ----- ----- -----
 
     /**
      * 横向重叠（halo，单位：**源像素**）。

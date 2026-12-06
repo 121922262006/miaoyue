@@ -29,11 +29,11 @@ object RemoteSources {
     /**
      * 把用户填的地址规范化：补协议、去掉结尾斜杠。
      *
-     * ★ 2026-10-30 修：原来 `while (u.endsWith("/")) u = u.dropLast(1)` 会**把协议本身削掉** ——
-     *   `"https://"` → `"https:/"` → `"https:"`（`"https:"` 不再以 `/` 结尾，循环才停）。
-     *   用户只填了 `https://` 这种半截地址时，存下去的是一个连 URI 都解析不了的串，
-     *   之后每次列目录都失败，报错还看不出是地址的问题。
-     *   现在下限锁在协议长度（`https://` = 8 / `http://` = 7），不再往下削。
+     * 修：原来 `while (u.endsWith("/")) u = u.dropLast(1)` 会**把协议本身削掉** ——
+     * `"https://"` → `"https:/"` → `"https:"`（`"https:"` 不再以 `/` 结尾，循环才停）。
+     * 用户只填了 `https://` 这种半截地址时，存下去的是一个连 URI 都解析不了的串，
+     * 之后每次列目录都失败，报错还看不出是地址的问题。
+     * 现在下限锁在协议长度（`https://` = 8 / `http://` = 7），不再往下削。
      */
     fun normalize(url: String): String {
         var u = url.trim()
@@ -47,10 +47,10 @@ object RemoteSources {
     /**
      * 按地址猜类型。
      *
-     * ★ 2026-10-30 删除：原来这里是
+     * 删除：原来这里是
      * ```
      * if (url.contains("dav", true) || url.contains("webdav", true)) WEBDAV
-     * else WEBDAV      // 默认按 WebDAV 试
+     * else WEBDAV // 默认按 WebDAV 试
      * ```
      * 两个分支返回同一个值 —— 读起来像"会识别类型"，实际永远不识别。
      * 而且**全仓库没有任何调用点**（`RemoteAddActivity` 的类型由用户点分段按钮决定）。

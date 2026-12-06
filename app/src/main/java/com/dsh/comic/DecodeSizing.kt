@@ -17,7 +17,7 @@ package com.dsh.comic
  * 所以规则改成两步：
  * 1. **不高于屏幕预算**（原有行为，保证不浪费内存与时间）；
  * 2. **再加一道内存上限**：解出来的字节数不许超过 [budget]。
- *    普通页（≤2× 屏幕）永远碰不到这道上限，行为不变；只有超大页会被降级。
+ * 普通页（≤2× 屏幕）永远碰不到这道上限，行为不变；只有超大页会被降级。
  */
 object DecodeSizing {
 
@@ -48,7 +48,7 @@ object DecodeSizing {
      *
      * 普通设备也不再无限随堆放大：上限 96 MB（1 GB 堆的机器没有必要为翻页缓存留 170 MB）。
      *
-     * @param heapMaxBytes `Runtime.getRuntime().maxMemory()`
+     * @param heapMaxBytes `Runtime.getRuntime.maxMemory`
      * @param lowRam [UiKit.isLowRam] 的结果
      */
     fun cacheBudget(heapMaxBytes: Long, lowRam: Boolean): Int {
@@ -111,7 +111,7 @@ object DecodeSizing {
         return decodedBytes(w, h, s, bpp) > byteCap
     }
 
-    // ---------------- F2：快速滑动时的两段式解码 ----------------
+    // - ----- ----- ----- F2：快速滑动时的两段式解码 - ----- ----- -----
 
     /** 低清预览的最低采样率（4 = 每边 1/4，像素量 1/16）。 */
     const val PREVIEW_MIN_SAMPLE = 4
@@ -129,7 +129,7 @@ object DecodeSizing {
      * 要不要先上低清预览（两段式解码）。
      *
      * @param scrolling 用户**正在快速滚动**：此刻他要的是"看得见"而不是"看得清"，
-     *   先给一张粗图能消掉整屏黑。
+     * 先给一张粗图能消掉整屏黑。
      * @param alreadyFull 该页全清**已在内存缓存**里：直接用就行，再做一遍预览纯属浪费。
      */
     fun shouldPreview(scrolling: Boolean, alreadyFull: Boolean): Boolean =

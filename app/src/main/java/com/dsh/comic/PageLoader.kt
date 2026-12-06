@@ -11,10 +11,10 @@ import java.io.IOException
  * 单本书的页面解码 + 缓存。
  *
  * 漫画页往往 2000~4000px 宽，直接整页解码极易 OOM。做法：
- *   ① inJustDecodeBounds 先只读尺寸
- *   ② 算 inSampleSize，让解码结果接近「屏幕宽 × 缩放余量」，留一点放大余量
- *   ③ 用**按字节数**计的 LruCache 缓存已解码页，内存上限自适应：
- *      普通机 堆/6（上限 96 MB）、低内存机 堆/10（上限 48 MB），见 [DecodeSizing.cacheBudget]
+ * ① inJustDecodeBounds 先只读尺寸
+ * ② 算 inSampleSize，让解码结果接近「屏幕宽 × 缩放余量」，留一点放大余量
+ * ③ 用**按字节数**计的 LruCache 缓存已解码页，内存上限自适应：
+ * 普通机 堆/6（上限 96 MB）、低内存机 堆/10（上限 48 MB），见 [DecodeSizing.cacheBudget]
  */
 class PageLoader(
     private val session: ComicSession,
@@ -121,9 +121,9 @@ class PageLoader(
      * - 长边目标放到 [OCR_TARGET_LONG_EDGE]（原图更小就用原图）
      * - 仍受 [byteCap] 兜底 —— 8000×12000 的扫描页不能整页进内存
      * - **不进正式缓存**：翻译一次性用完就丢，缓存留给翻页路径
-     *   （否则一次整章翻译就能把翻页缓存顶穿）
+     * （否则一次整章翻译就能把翻页缓存顶穿）
      *
-     * ⚠️ 与 [get] 的所有权约定不同：**返回的 Bitmap 归调用方所有，用完必须 recycle()**。
+     * ⚠️ 与 [get] 的所有权约定不同：**返回的 Bitmap 归调用方所有，用完必须 recycle**。
      * [get] 返回的是 LruCache 里的图，回收它会让翻页崩；这里是每次新建的，
      * 不回收就是整章翻译每页漏 12~24 MB（2000 长边 ARGB_8888）。
      */
@@ -203,7 +203,7 @@ class PageLoader(
      */
     fun pageSizeCached(index: Int): ImageSize.Size? = session.pageSizeCached(index)
 
-    // ---------------- C1：离线预增强结果的读取 ----------------
+    // - ----- ----- ----- C1：离线预增强结果的读取 - ----- ----- -----
 
     /** 本书的书架 key（C1 用它定位离线预增强目录）。 */
     val comicKey: String get() = session.comic.key
@@ -213,9 +213,9 @@ class PageLoader(
      *
      * 两点与实时解码不同，都是刻意的：
      * - **不裁边**：落盘图在生成时已经裁过边（[OfflineEnhanceWorker] 用 [get] 取图），
-     *   再裁一次等于二次处理；且裁边检测本身有耗时。
+     * 再裁一次等于二次处理；且裁边检测本身有耗时。
      * - **仍然按屏幕预算采样**：落盘图可能比屏幕大（按增益放大的），
-     *   不采样会解出比实时路径更大的位图 —— 内存守卫必须继续生效。
+     * 不采样会解出比实时路径更大的位图 —— 内存守卫必须继续生效。
      *
      * [index] 用于把落盘图的真实尺寸登记进缓存（同 [decode]，连续滚动的占位高度靠它）。
      */
@@ -259,7 +259,7 @@ class PageLoader(
         session.noteSize(index, bounds.outWidth, bounds.outHeight)
 
         // ② 算采样率：先满足目标尺寸，再受**单页内存上限**约束
-        //    （压测实测：8000×12000 的扫描页在「原图」档会解出 384 MB → 真机必被杀）
+        // （压测实测：8000×12000 的扫描页在「原图」档会解出 384 MB → 真机必被杀）
         val sample0 = DecodeSizing.sampleSize(
             bounds.outWidth, bounds.outHeight, tw, th, byteCap
         )
@@ -350,9 +350,9 @@ object CoverLoader {
     /**
      * 内存缓存：按**字节数**上限，不再是"条目数 64"。
      *
-     * ★ 2026-10-11：原来 `LruCache<String, Bitmap>(64) { sizeOf = 1 }` ——
-     *   一张 2000×3000 的 sidecar 封面（`copySidecarCover` 会按**原尺寸**落盘）
-     *   解出来是 24 MB，64 张就是 1.5 GB。按条目计数完全挡不住这种量级。
+     * 原来 `LruCache<String, Bitmap>(64) { sizeOf = 1 }` ——
+     * 一张 2000×3000 的 sidecar 封面（`copySidecarCover` 会按**原尺寸**落盘）
+     * 解出来是 24 MB，64 张就是 1.5 GB。按条目计数完全挡不住这种量级。
      */
     private val cache = object : LruCache<String, Bitmap>(cacheLimitBytes()) {
         override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount.coerceAtLeast(1)
@@ -362,7 +362,7 @@ object CoverLoader {
     private fun cacheLimitBytes(): Int =
         (Runtime.getRuntime().maxMemory() / 8).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
 
-    // ---------------- 磁盘封面缓存 ----------------
+    // - ----- ----- ----- 磁盘封面缓存 - ----- ----- -----
     // 封面以前只在内存里缓存，每次冷启动都要重新打开压缩包解码。
     // 落盘之后：冷启动直接读小图，离线也能秒出封面。
 
@@ -372,16 +372,16 @@ object CoverLoader {
     /**
      * 磁盘封面文件名 —— **带上尺寸档**。
      *
-     * ★ 2026-10-11：原来名字只由 `comic.key` 决定，而调用方有三档尺寸需求：
-     *   指纹计算要 96（`Dedup.firstPageHash`）、书架网格要 320（`LibraryAdapter`）、
-     *   大横幅要 480（`LibraryActivity`）。而 96 那次是**自动**跑的
-     *   （`ComicCache.import` → `ComicMeta.enrichCache`），于是导入一本离线副本就会
-     *   先把一张 96px 的 PNG 钉在磁盘上 —— 书架封面从此永远是 96px 拉伸的糊图，
-     *   **重启也不会自愈**（磁盘那份就是 96px）。
-     *   把尺寸编进键之后，各档各存各的，谁先跑都不会污染别人。
+     * 原来名字只由 `comic.key` 决定，而调用方有三档尺寸需求：
+     * 指纹计算要 96（`Dedup.firstPageHash`）、书架网格要 320（`LibraryAdapter`）、
+     * 大横幅要 480（`LibraryActivity`）。而 96 那次是**自动**跑的
+     * （`ComicCache.import` → `ComicMeta.enrichCache`），于是导入一本离线副本就会
+     * 先把一张 96px 的 PNG 钉在磁盘上 —— 书架封面从此永远是 96px 拉伸的糊图，
+     * **重启也不会自愈**（磁盘那份就是 96px）。
+     * 把尺寸编进键之后，各档各存各的，谁先跑都不会污染别人。
      */
     /**
-     * 磁盘封面文件名（**internal**：私密库审计的单测要按 key 反查文件是否在，见 [diskStatsFor]）。
+     * 磁盘封面文件名（**internal**：，见 [diskStatsFor]）。
      */
     internal fun fileOf(ctx: android.content.Context, key: String, sizePx: Int): File {
         val h = Hex.md5("$key@$sizePx")
@@ -391,8 +391,8 @@ object CoverLoader {
     /**
      * 取内存封面 —— **必须带上调用方的尺寸档**。
      *
-     * ★ 2026-10-11：内存键已改为 `key@sizePx`（见 [cacheKey]），所以调用方
-     *   如果还用旧的无尺寸签名，就会拿到 null 并白白回源一次。
+     * 内存键已改为 `key@sizePx`（见 [cacheKey]），所以调用方
+     * 如果还用旧的无尺寸签名，就会拿到 null 并白白回源一次。
      *
      * [sizePx] 默认值只是给「不关心清晰度、仅做占位判断」的场景兜底，
      * 正式取图请显式传 [GRID_COVER_SIZE] / [BANNER_COVER_SIZE]。
@@ -410,7 +410,7 @@ object CoverLoader {
     /**
      * 只按给定 key 集合统计磁盘封面（张数 / 字节）。
      *
-     * 私密库审计（2026-10-17 残留②）用：锁定态界面若全量统计，「封面缓存 N 张」
+     *）用：锁定态界面若全量统计，「封面缓存 N 张」
      * 会比可见书架多出来——用户数一数书就知道"还有看不见的书"，等于从侧面报数。
      * 磁盘文件名 = `md5(key@size)`，所以可以**正向枚举**（拿可见书的 key 算文件名查存在性），
      * 不需要任何反向映射，也不碰未在集合里的 key。
@@ -448,9 +448,9 @@ object CoverLoader {
     /**
      * 只删**超过 [days] 天**的封面（按文件修改时间）。
      *
-     * ★ 2026-10-10（钉子）：自动清理的设置写的是"超过 N 天"，
-     *   但之前直接调 [clear] 把**所有**封面删了 —— 后果是整个书架的封面重新解码
-     *   （慢、耗电），而且源文件夹不在线（网盘/授权被回收）时封面直接消失。
+     * 自动清理的设置写的是"超过 N 天"，
+     * 但之前直接调 [clear] 把**所有**封面删了 —— 后果是整个书架的封面重新解码
+     * （慢、耗电），而且源文件夹不在线（网盘/授权被回收）时封面直接消失。
      */
     fun deleteOlderThan(ctx: android.content.Context, days: Int): Int {
         if (days <= 0) return 0
@@ -490,21 +490,21 @@ object CoverLoader {
      * 有些来源会把封面单独放一个文件而不是塞在压缩包里，例如：
      * ```
      * 我的漫画/
-     *     cover.jpg        ← 这本的封面
-     *     第01話.zip
+     * cover.jpg ← 这本的封面
+     * 第01話.zip
      * ```
      * 或者单文件旁边放同名图：
      * ```
      * 我的漫画.cbz
-     *    我的漫画.jpg      ← 它的封面
+     * 我的漫画.jpg ← 它的封面
      * ```
      * 命中就直接拿来用，比拿第一页顶替准确得多；没命中返回 null，
      * 调用方继续走「第一页兜底」。
      *
      * 判定规则（大小写不敏感）：
-     *  - 优先 `cover.*` / `folder.*` / `封面.*`
-     *  - 其次与书名同名的图片（`<title>.jpg` 之类）
-     *  - 只认常见图片扩展名
+     * - 优先 `cover.*` / `folder.*` / `封面.*`
+     * - 其次与书名同名的图片（`<title>.jpg` 之类）
+     * - 只认常见图片扩展名
      */
     fun findSidecar(dir: File?, title: String): File? {
         if (dir == null || !dir.isDirectory) return null
@@ -536,7 +536,7 @@ object CoverLoader {
     @Throws(IOException::class)
     fun load(context: android.content.Context, comic: Comic, sizePx: Int): Bitmap? {
         // ★ 缓存键带上尺寸档（见 fileOf 的长注释）：不同调用方要不同清晰度，
-        //   共用一个键会让"先跑的小图"把"后要的大图"顶掉，且磁盘上也永久是糊的。
+        // 共用一个键会让"先跑的小图"把"后要的大图"顶掉，且磁盘上也永久是糊的。
         val ck = cacheKey(comic.key, sizePx)
         cache.get(ck)?.let { if (!it.isRecycled) return it }
 
@@ -553,9 +553,9 @@ object CoverLoader {
         // 这是**兜底策略**：拿第 0 页当封面。
         // 对 WebDAV / HTTP 目录这类通用来源来说，协议里根本没有「封面」这个字段
         // （RemoteClient.Entry 只有 name/url/isDir/size/modified），所以第一页
-        // 已经是能拿到的最好结果 —— 除非用户按 findSidecar() 的约定在旁边放了
+        // 已经是能拿到的最好结果 —— 除非用户按 findSidecar 的约定在旁边放了
         // 一张独立封面图（那条路在导入时就写进缓存了，命中会走上面的 1)。
-        // 自带 Cover 的来源则在导入时 putDisk() 直接写好，同样走 1)。
+        // 自带 Cover 的来源则在导入时 putDisk 直接写好，同样走 1)。
         val bmp = try {
             ComicSession.open(context, comic).use {
                 if (it.pageCount == 0) null

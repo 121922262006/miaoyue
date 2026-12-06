@@ -144,7 +144,7 @@ object ComicCompressor {
         return rep
     }
 
-    // ------------------------------------------------------------------
+    // - ----- ----- ----- ----- ----- ----- ----- ----- ----- ----- ----- ----- -----
 
     private fun forEachPage(ctx: Context, action: (File) -> Unit) =
         forEachPagePair(ctx) { _, f -> action(f) }

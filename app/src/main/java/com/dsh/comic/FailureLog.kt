@@ -4,7 +4,7 @@ import android.content.Context
 import java.io.File
 
 /**
- * 失败留痕（P2-1「失败可见化」的落点）。
+ * 失败留痕（「失败可见化」的落点）。
  *
  * ## 为什么不能塞进 [CrashLog]
  *
@@ -51,7 +51,7 @@ object FailureLog {
      * 一条失败记录。
      *
      * @param area 失败发生在哪条链路上：`translate` / `ocr` / `render` / `persist`。
-     *   用来在设置页分组（「翻译 12 处、渲染 3 处」比一个总数有用）。
+     * 用来在设置页分组（「翻译 12 处、渲染 3 处」比一个总数有用）。
      * @param page 章内页号（0 基）。不适用时 -1。
      */
     data class Entry(
@@ -96,11 +96,11 @@ object FailureLog {
     /** 落盘路径。放在 filesDir：清缓存不该把失败证据一起清掉。 */
     fun file(ctx: Context): File = File(ctx.filesDir, FILE)
 
-    // ---------- 以下是纯逻辑，单测直接测 ----------
+    // - ----- ---- 以下是纯逻辑，单测直接测 - ----- ----
 
     internal fun sanitize(msg: String): String =
         // 先吃掉 CRLF 整体：只逐个替换 \r 和 \n 会让一个换行变成两个空格，
-        // 在设置页的等宽字体里显示成「a b  c」，看着像排版坏了。
+        // 在设置页的等宽字体里显示成「a b c」，看着像排版坏了。
         msg.replace("\r\n", " ")
             .replace('\n', ' ')
             .replace('\r', ' ')

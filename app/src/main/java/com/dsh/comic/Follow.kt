@@ -145,7 +145,7 @@ object Follow {
      */
     fun showSettings(a: android.app.Activity) {
         val all = list(a)
-        // 私密库审计（2026-10-17）：标题里「多少部」不把私密书算进去；
+        //）：标题里「多少部」不把私密书算进去；
         // 但"最近检查时间"不算隐私，仍按**全部**名单算，免得锁定态下误报"还没检查过"。
         val items = all.filter { !PrivateShelf.isHidden(a, it.key) }
         val intervals = intArrayOf(6, 12, 24, 48)

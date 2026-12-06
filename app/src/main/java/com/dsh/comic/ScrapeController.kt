@@ -9,7 +9,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * 书架「元数据刮削」子系统（2026-10-20 从 LibraryActivity 拆出，#6 工程债切片）。
+ * 书架「元数据刮削」子系统（从 LibraryActivity 拆出）。
  *
  * 拆出前这块占了 LibraryActivity ~170 行：批量自动匹配、单选手动挑、
  * 换关键词重搜三条路径，全靠 `Metadata` / `Scraper` / `Scrape` 三个独立模块，

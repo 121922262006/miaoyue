@@ -61,10 +61,10 @@ class FeedActivity : AppCompatActivity() {
 
         feedUrl = intent.getStringExtra(EXTRA_URL) ?: run { finish(); return }
         val feedName = intent.getStringExtra(EXTRA_NAME) ?: "订阅源"
-        // ★ 2026-10-30：夹紧到合法档位。`EXTRA_FILTER` 是 intent 里的裸 int，
-        //   而 `renderNoMatch()` 里直接 `FILTER_LABELS[filter]` —— 越界就是 AIOOBE。
-        //   这和设置页那批「旧版本残留的值越界 → `FIT_LABELS[i]` 崩」是同一类问题，
-        //   只是入口从 SharedPreferences 换成了 Intent。夹紧是零成本的。
+        // 夹紧到合法档位。`EXTRA_FILTER` 是 intent 里的裸 int，
+        // 而 `renderNoMatch` 里直接 `FILTER_LABELS[filter]` —— 越界就是 AIOOBE。
+        // 这和设置页那批「旧版本残留的值越界 → `FIT_LABELS[i]` 崩」是同一类问题，
+        // 只是入口从 SharedPreferences 换成了 Intent。夹紧是零成本的。
         filter = intent.getIntExtra(EXTRA_FILTER, FILTER_ALL)
             .coerceIn(0, FILTER_LABELS.lastIndex)
         val focusSearch = intent.getBooleanExtra(EXTRA_SEARCH, false)

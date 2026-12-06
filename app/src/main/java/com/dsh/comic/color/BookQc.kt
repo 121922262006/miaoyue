@@ -4,7 +4,7 @@ import android.graphics.Bitmap
 import kotlin.math.hypot
 
 /**
- * 出书自检（B5，2026-11-08）：PC 侧三个**物理项**指标的端侧实现。
+ * 出书自检（B5）：PC 侧三个**物理项**指标的端侧实现。
  *
  * ## 为什么只做三项
  *
@@ -29,14 +29,14 @@ import kotlin.math.hypot
  *
  * ## 结果去哪
  *
- * 打日志（tag `BookQc`），并且**已经是门禁**（2026-11-16 起）：任一项超标 → 调用方不落盘，
+ * 打日志（tag `BookQc`），并且**已经是门禁**（起）：任一项超标 → 调用方不落盘，
  * 阅读端退回原图。这是"上色不影响阅读"唯一的硬保证，不是概率问题。
  *
  * 两个边界：
  * - 只对 `EnhanceBackend.changesColor` 为 true 的后端生效。超分/锐化不改色，量出来的偏色
- *   是原扫描件本来就有的，拦它等于把合格结果白白丢掉。
+ * 是原扫描件本来就有的，拦它等于把合格结果白白丢掉。
  * - 被拦的页由 `OfflineEnhanceStore.markRejected` 打标记，下一轮直接跳过 ——
- *   否则会重新增强再拦一次，白烧算力且永远跑不完。
+ * 否则会重新增强再拦一次，白烧算力且永远跑不完。
  */
 object BookQc {
 
@@ -46,7 +46,7 @@ object BookQc {
     /** 缩样长边。512 = 0.37M 像素，单页全程 <50ms（1080p 页约为原像素数的 1/7）。 */
     const val QC_LONG_EDGE = 512
 
-    // ---- 阈值（与 PC book_qc.TH 逐值对齐）----
+    // ---- 阈值（与 PC book_qc.TH 逐值对齐） ----
     const val PAPER_TH = 10f
     const val DARK_TH = 14f
     const val DARK_WARM_TH = 6f
@@ -110,7 +110,7 @@ object BookQc {
 
         // 四个掩膜各一个采样缓冲（512 长边下约 3 MB）。
         // 原来这里还声明过一个 `scratch` 想"单块复用"，但四个指标是在同一轮循环里
-        // 各自累积的，复用需要来回搬运，实际从未用上 —— 2026-11-16 删掉。
+        // 各自累积的，复用需要来回搬运，实际从未用上 —— 删掉。
         val paperBuf = FloatArray(n)
         val darkBuf = FloatArray(n)
         val warmBuf = FloatArray(n)

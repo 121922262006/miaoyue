@@ -46,7 +46,7 @@ object Metadata {
      * 为什么不能只删括号：`994173 [Kunkakunka Teikoku] Cosplay Taimashi...` 这种文件名里，
      * 方括号里装的是**系列名**而不是汉化组。只删括号会把最有辨识度的词丢掉。
      * 所以给出几个变体，由调用方依次尝试（命中就停）：
-     *   ① 去括号版（最干净）② 保留括号内容的版本 ③「不像噪声组名」的括号内容本身。
+     * ① 去括号版（最干净）② 保留括号内容的版本 ③「不像噪声组名」的括号内容本身。
      */
     fun queryVariants(raw: String): List<String> {
         val base = dropExtension(raw)
@@ -159,12 +159,12 @@ object Metadata {
             .map { it.first }
             .distinctBy { normalize(it.title).take(24) }
 
-    // ---------------- 响应解析 ----------------
+    // - ----- ----- ----- 响应解析 - ----- ----- -----
 
     /**
      * Bangumi 旧版搜索：`GET https://api.bgm.tv/search/subject/{kw}?type=2&responseGroup=large`
      * 形如 `{"results":3,"list":[{"id":..,"name":"..","name_cn":"..","images":{"large":".."},
-     * "summary":"..","air_date":"2004-01-01","rating":{"score":8.1},
+     * "summary":"..","air_date":"","rating":{"score":8.1},
      * "tags":[{"name":"漫画"}],"infobox":[{"key":"作者","value":"..."}]}]}`
      */
     fun parseBangumi(text: String?): List<Candidate> {

@@ -261,7 +261,7 @@ class GlossaryActivity : AppCompatActivity() {
     /**
      * 低频操作：自动抽取 / 跟随内置 / 清理失效 / A/B 对比 / 导出度量。
      *
-     * A/B 度量是交接文档 §8#1 的调试手段（临时停用内置术语表，同页对比收益），
+     * A/B 度量是调试手段（临时停用内置术语表，同页对比收益），
      * 收进这里仍然可发现，但不再常驻占版面。
      */
     private fun showMoreActions() {
@@ -362,7 +362,7 @@ class GlossaryActivity : AppCompatActivity() {
                 val e = runCatching { GlossaryStore.load(this@GlossaryActivity, bookKey) }
                     .getOrDefault(emptyList())
                 // ★ 列表里只放**本书自己的**条目：内置表有几百条，
-                //   全列出来既卡又没法看；内置是隐式生效的（effective 合并）。
+                // 全列出来既卡又没法看；内置是隐式生效的（effective 合并）。
                 val n = runCatching { DefaultGlossary.entries(this@GlossaryActivity).size }
                     .getOrDefault(0)
                 e to n
@@ -441,9 +441,9 @@ class GlossaryActivity : AppCompatActivity() {
 
     private fun persist(entries: List<GlossaryEntry>) {
         lifecycleScope.launch {
-            // save() 返回是否真写成功 —— 它内部 runCatching 过，异常不会抛到这里
+            // save 返回是否真写成功 —— 它内部 runCatching 过，异常不会抛到这里
             // ★ saveOverrides：与内置表相同的条目不落盘（内置表以后更新仍能生效），
-            //   只存差异 + "停用内置"的空译文标记。
+            // 只存差异 + "停用内置"的空译文标记。
             val ok = withContext(Dispatchers.IO) {
                 runCatching { GlossaryStore.saveOverrides(this@GlossaryActivity, bookKey, entries) }
                     .getOrDefault(false)
@@ -473,8 +473,8 @@ class GlossaryActivity : AppCompatActivity() {
     private fun autoExtractFromBook() {
         lifecycleScope.launch {
             val (pages, existing) = withContext(Dispatchers.IO) {
-                // ★ 审核修正（2026-11-17）：译文按**章级** key 存，这里原来按书级 key 读，
-                //   在线多章书上永远读到空表 → 自动抽术语一个候选都出不来。改成逐章取。
+                // ★ 审核修正：译文按**章级** key 存，这里原来按书级 key 读，
+                // 在线多章书上永远读到空表 → 自动抽术语一个候选都出不来。改成逐章取。
                 val corpus = runCatching {
                     TranslateStore.chapterKeysOfBook(this@GlossaryActivity, bookKey)
                         .flatMap { k ->

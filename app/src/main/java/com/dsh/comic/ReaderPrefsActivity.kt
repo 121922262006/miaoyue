@@ -65,7 +65,7 @@ class ReaderPrefsActivity : AppCompatActivity() {
             setBackgroundColor(UiKit.cRow(ctx))
         }
 
-        // ---- 标题栏：返回 + 标题（视觉沿用阅读器顶部栏）----
+        // ---- 标题栏：返回 + 标题（视觉沿用阅读器顶部栏） ----
         val head = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -135,7 +135,7 @@ class ReaderPrefsActivity : AppCompatActivity() {
             // 主页摘要要在"从子页回来"时反映新值（onResume → render）
 
             // ---- 恢复默认：兜底出口。逐项调乱后一键回到出厂值（删键，见 Prefs 的实现）。
-            //      放最底、要过确认对话框 —— 它会覆盖用户调好的所有阅读项。
+            // 放最底、要过确认对话框 —— 它会覆盖用户调好的所有阅读项。
             listBox.addView(UiKit.rowAction(
                 ctx, R.drawable.ic_close, "恢复默认阅读设置",
                 "所有阅读项回到出厂值（不影响书签、进度与深色主题）"

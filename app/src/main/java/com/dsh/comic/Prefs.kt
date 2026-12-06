@@ -47,9 +47,9 @@ object Prefs {
     /**
      * 提前把 prefs 的 XML 加载**踢起来**（本身不阻塞）。
      *
-     * ★ 2026-10-31：这个 App 把「每本书的阅读进度 / 阅读统计 / 书籍级设置覆盖」
-     *   全塞进同一个 `comic_reader` prefs —— 书多、章多的时候这份 XML 有几千个键，
-     *   解析是实打实的几十毫秒。
+     * 这个 App 把「每本书的阅读进度 / 阅读统计 / 书籍级设置覆盖」
+     * 全塞进同一个 `comic_reader` prefs —— 书多、章多的时候这份 XML 有几千个键，
+     * 解析是实打实的几十毫秒。
      *
      * `getSharedPreferences` 是**立即返回**的：真正的解析在 SharedPreferencesImpl
      * 自己的后台线程上做，但**谁第一个 `get*` 谁就等它解析完**。而本 App 的第一个
@@ -80,11 +80,11 @@ object Prefs {
         sp(c).edit().putInt(K_LAST + key, page).apply()
     }
 
-    // ---- 每本书「读到哪里」（P0-9 S3 进度双写）----
+    // ---- 每本书「读到哪里」（进度双写） ----
     //
     // 跨章连续滚动后一本书的进度是 (章, 页, 页内比例) 三元组：
-    //   - 章级 [lastPage] 的键是**章 key**，一本书下每一章各记各的；
-    //   - 这一层 [lastPos] 的键是**书 key**，只记"最后停在哪"。
+    // - 章级 [lastPage] 的键是**章 key**，一本书下每一章各记各的；
+    // - 这一层 [lastPos] 的键是**书 key**，只记"最后停在哪"。
     // 「继续阅读」读后者，才能在跨章之后退出再进时直接落到对的章。
     //
     // 键空间不同（书 key ≠ 章 key），所以 [clearProgress] 之类的按章 key 清理
@@ -107,9 +107,9 @@ object Prefs {
     fun mergeProgress(c: Context, keyA: String, keyB: String): Boolean {
         if (keyA == keyB) return false
         // ⚠ 两边都有进度时必须**比一比**（时间新的赢、时间相同取更远的页）。
-        //   原实现只在"一边为 0"时才搬运，两边都有就各留各的页码 ——
-        //   于是换源后用户会莫名回到更早的一页（"换源"这件事的意义就没了）。
-        //   规则与跨设备同步的 ProgressSync.merge 保持一致，避免两处各写一套。
+        // 原实现只在"一边为 0"时才搬运，两边都有就各留各的页码 ——
+        // 于是换源后用户会莫名回到更早的一页（"换源"这件事的意义就没了）。
+        // 规则与跨设备同步的 ProgressSync.merge 保持一致，避免两处各写一套。
         val d = ProgressMerge.decide(
             pageA = lastPage(c, keyA), atA = openedAt(c, keyA),
             pageB = lastPage(c, keyB), atB = openedAt(c, keyB),
@@ -136,11 +136,11 @@ object Prefs {
     /**
      * 一次写掉「读到第几页」+「什么时候读的」。
      *
-     * ★ 2026-10-31：阅读器里原来是 `setLastPage` + `setOpenedAt` **两连调用**，
-     *   也就是两次 `apply()` —— 而 `apply()` 每次都要把**整份 prefs 序列化成 XML**
-     *   交给后台线程落盘（这个 App 把全部书的进度/统计/书级设置塞在同一个 prefs 里，
-     *   几千个键很常见）。合进一个 `edit()` 后，这条最热的写路径开销直接减半，
-     *   也少一次 `QueuedWork` 记账（`onPause` 的 `waitToFinish` 要等它们）。
+     * 阅读器里原来是 `setLastPage` + `setOpenedAt` **两连调用**，
+     * 也就是两次 `apply` —— 而 `apply` 每次都要把**整份 prefs 序列化成 XML**
+     * 交给后台线程落盘（这个 App 把全部书的进度/统计/书级设置塞在同一个 prefs 里，
+     * 几千个键很常见）。合进一个 `edit` 后，这条最热的写路径开销直接减半，
+     * 也少一次 `QueuedWork` 记账（`onPause` 的 `waitToFinish` 要等它们）。
      *
      * 两个键**必须同时更新**：`ProgressMerge` 靠 `opened_at_*` 判断"哪边的进度更新"，
      * 只写页码不写时间会让换源/跨设备合并选错方向。
@@ -153,9 +153,9 @@ object Prefs {
      * 清除全部阅读进度。
      *
      * @param mayRemove 可选过滤：返回 false 的 key **保留**。
-     *   私密库审计（2026-10-17）用它跳过锁定态的私密书——
-     *   设置页文案按"可见的书"报数，清除动作必须是同一集合，
-     *   否则用户以为只清了自己看得见的书，私密书的进度却被悄悄抹掉。
+     *）用它跳过锁定态的私密书——
+     * 设置页文案按"可见的书"报数，清除动作必须是同一集合，
+     * 否则用户以为只清了自己看得见的书，私密书的进度却被悄悄抹掉。
      */
     fun clearAllProgress(c: Context, mayRemove: ((String) -> Boolean)? = null) {
         val e = sp(c).edit()
@@ -185,10 +185,10 @@ object Prefs {
     /**
      * 当前阅读作用域的**快照**：书 key / `bk_` 前缀 / 覆盖开关缓存。
      *
-     * ★ 2026-10-31：这三样必须**一起**换。分开存的话，换书的瞬间别的线程可能读到
-     *   「新书的前缀 + 旧书的开关」，于是把上一本的画面设置套到这一本上 ——
-     *   这种 bug 只在"换书正好撞上另一个线程读设置"时出现，几乎不可能复现。
-     *   打包成一个不可变对象后，一次 volatile 读就拿到全部，天然一致。
+     * 这三样必须**一起**换。分开存的话，换书的瞬间别的线程可能读到
+     * 「新书的前缀 + 旧书的开关」，于是把上一本的画面设置套到这一本上 ——
+     * 这种 bug 只在"换书正好撞上另一个线程读设置"时出现，几乎不可能复现。
+     * 打包成一个不可变对象后，一次 volatile 读就拿到全部，天然一致。
      */
     private class Scope(val key: String?, val prefix: String?, @Volatile var on: Boolean?)
 
@@ -232,18 +232,18 @@ object Prefs {
      * 打开时把**当前对本书生效的值**复制进本书作用域：用户是从「现在的样子」开始调的，
      * 而不是从默认值开始。
      *
-     * ★ 2026-10-11 修正两处：
-     *   ① **关闭时不再抹掉 `bk_*` 值**，只把 enabled 标志翻成 false。
-     *      原实现是 `sp.all.keys.filter { it.startsWith(prefix) }.forEach { e.remove(it) }` ——
-     *      用户「关掉 → 再打开」时，本书设置**必然**被重置成全局值（数据已经被删了），
-     *      表现为"我刚调好的本书画面设置莫名其妙没了"。保留成"休眠"值，
-     *      重新打开就能原样恢复；`bookOverrideOn` 为 false 时这些键不会被读取。
-     *   ② 播种**只在本书还没有这个键时**发生（`!contains(bk)`），播的是**全局键**的
-     *      当前值。两件事合起来就是：新开的覆盖从"用户现在看到的样子"起步；
-     *      而关过一次（休眠值还在）的书重新打开时，走的是"已有键 → 跳过"分支，
-     *      休眠值原样恢复，不会被全局值覆盖。
-     *      （原注释写成"走 getter 读当前生效值"，与实现对不上 —— 实现读的是全局键，
-     *        行为是对的，注释错了。2026-10-31 更正。）
+     * 修正两处：
+     * ① **关闭时不再抹掉 `bk_*` 值**，只把 enabled 标志翻成 false。
+     * 原实现是 `sp.all.keys.filter { it.startsWith(prefix) }.forEach { e.remove(it) }` ——
+     * 用户「关掉 → 再打开」时，本书设置**必然**被重置成全局值（数据已经被删了），
+     * 表现为"我刚调好的本书画面设置莫名其妙没了"。保留成"休眠"值，
+     * 重新打开就能原样恢复；`bookOverrideOn` 为 false 时这些键不会被读取。
+     * ② 播种**只在本书还没有这个键时**发生（`!contains(bk)`），播的是**全局键**的
+     * 当前值。两件事合起来就是：新开的覆盖从"用户现在看到的样子"起步；
+     * 而关过一次（休眠值还在）的书重新打开时，走的是"已有键 → 跳过"分支，
+     * 休眠值原样恢复，不会被全局值覆盖。
+     * （原注释写成"走 getter 读当前生效值"，与实现对不上 —— 实现读的是全局键，
+     * 行为是对的，注释错了。 更正。）
      */
     fun setBookOverride(c: Context, on: Boolean) {
         val key = scope.key ?: return
@@ -359,7 +359,7 @@ object Prefs {
     fun fitWidthNoCrop(c: Context): Boolean = getBoolSetting(c, K_FIT_NOCROP, "fitnocrop", true)
     fun setFitWidthNoCrop(c: Context, v: Boolean) = setBoolSetting(c, K_FIT_NOCROP, "fitnocrop", v)
 
-    // ---- 2026-10-09 阅读器增强 ----
+    // ---- 阅读器增强 ----
     /** 音量键翻页：true = 音量键翻页，false = 音量键调音量（默认关，避免误触） */
     fun volKeyPage(c: Context): Boolean = sp(c).getBoolean(K_VOLKEY, false)
     fun setVolKeyPage(c: Context, v: Boolean) { sp(c).edit().putBoolean(K_VOLKEY, v).apply() }
@@ -379,12 +379,12 @@ object Prefs {
     fun slideBrightness(c: Context): Boolean = sp(c).getBoolean(K_SLIDE_BRIGHT, true)
     fun setSlideBrightness(c: Context, v: Boolean) { sp(c).edit().putBoolean(K_SLIDE_BRIGHT, v).apply() }
 
-    /** 阅读时保持屏幕常亮（P0-7①，2026-10-16）。 */
+    /** 阅读时保持屏幕常亮。 */
     fun keepScreenOn(c: Context): Boolean = sp(c).getBoolean(K_KEEP_SCREEN, true)
     fun setKeepScreenOn(c: Context, v: Boolean) { sp(c).edit().putBoolean(K_KEEP_SCREEN, v).apply() }
 
     /**
-     * 自动备份开关（P0-8，2026-10-16）。默认**开**：
+     * 自动备份开关。默认**开**：
      * 每天往内部目录写一份整库备份（几百 KB，零权限、零网络、零用户打扰），
      * 是"误恢复/误清数据"时的安全网 —— 这种兜底功能默认关等于没有。
      */
@@ -405,7 +405,7 @@ object Prefs {
     fun setOfflineEnhanceOn(c: Context, v: Boolean) { sp(c).edit().putBoolean(K_OFFLINE_ENHANCE, v).apply() }
 
     /**
-     * P2-8（2026-11-17）：批量翻译队列在**充电时自动续跑**。
+     * 批量翻译队列在**充电时自动续跑**。
      *
      * 默认**关**：翻译会调云端 OCR / LLM、耗电也耗流量，不能像备份那样默认打开。
      * 开了之后 WorkManager 只在充电窗口触发队列执行器；用户手动点「开始」仍然立即跑，
@@ -415,7 +415,7 @@ object Prefs {
     fun setTranslateNightOn(c: Context, v: Boolean) { sp(c).edit().putBoolean(K_TRANSLATE_NIGHT, v).apply() }
 
     /**
-     * 连续滚动时「长条两侧留白」（P0-7③，2026-10-16）：dp 值。
+     * 连续滚动时「长条两侧留白」：dp 值。
      * 0 = 不留（默认，保持既有行为）；8/16/24 = 左右各留这么多。
      * 依据：条漫撑满宽度时两侧贴边，长时间阅读/单手捏持都累，
      * 一点留白明显舒服。只对连续滚动生效（翻页模式一页一屏，没有"长条"）。
@@ -447,7 +447,7 @@ object Prefs {
 
     /**
      * 画质增强（超分）档位，见 [SuperRes]。
-     * 默认**锐化**（2026-10-16 从「关」改，A2）：锐化门槛 0.95 几乎总触发、开销低，
+     * 默认**锐化**（从「关」改，A2）：锐化门槛 0.95 几乎总触发、开销低，
      * "开了没感觉"的反馈才会消失。真正耗电的 AI 档仍要用户自己选。
      */
     fun superResLevel(c: Context): Int =
@@ -516,17 +516,17 @@ object Prefs {
         sp(c).edit().putString(K_CAIYUN_TOKEN, if (t.isEmpty()) "" else SecretStore.encrypt(t)).apply()
     }
 
-    // ---- 云端 LLM 翻译通道（2026-11-10）----
+    // ---- 云端 LLM 翻译通道 ----
     //
     // 与彩云/Google 那两级「通用机翻」不同：这一级走 OpenAI 兼容的 chat/completions，
     // prompt / 术语表 / 掩码 / 跨页上下文 / 质量闸门**全套沿用本地 LLM 那套**
-    // （见 HANDOFF-20261110-云端LLM通道.md §4）。本地模型仍是第一优先，云通道只接管。
+    // 。本地模型仍是第一优先，云通道只接管。
 
     /**
      * 总开关，**默认关**。
      *
      * ★ 为什么开关和 url 分开：只填了 URL 但没开开关时必须**不生效**，
-     *   否则用户填一半配置就开始把日文原文发到第三方了。
+     * 否则用户填一半配置就开始把日文原文发到第三方了。
      */
     fun cloudLlmOn(c: Context): Boolean = sp(c).getBoolean(K_CLOUD_LLM_ON, false)
 
@@ -534,13 +534,13 @@ object Prefs {
         sp(c).edit().putBoolean(K_CLOUD_LLM_ON, v).apply()
 
     /**
-     * ★ 2026-11-10：**多套配置 + 一键切换**。
+     * **多套配置 + 一键切换**。
      *
-     *   原来的设计是「URL / Key / 模型」三个独立字段，换端点（家里 Sakura ↔ 出门 DeepSeek）
-     *   就得把三个字段全改一遍；漏改一个就静默降级到彩云，用户根本不知道是自己填错。
-     *   现在改成一份「配置列表」，每条自带 URL/Key/模型，切换只是换下标。
+     * 原来的设计是「URL / Key / 模型」三个独立字段，换端点（家里 Sakura ↔ 出门 DeepSeek）
+     * 就得把三个字段全改一遍；漏改一个就静默降级到彩云，用户根本不知道是自己填错。
+     * 现在改成一份「配置列表」，每条自带 URL/Key/模型，切换只是换下标。
      *
-     *   存法：JSON 数组 + activeIndex。旧的三字段保留，作为**首次迁移来源**。
+     * 存法：JSON 数组 + activeIndex。旧的三字段保留，作为**首次迁移来源**。
      */
     data class CloudProfile(
         val name: String,
@@ -631,14 +631,14 @@ object Prefs {
     fun cloudLlmReady(c: Context): Boolean = cloudLlmOn(c) && cloudLlmUrl(c).isNotEmpty()
 
     /**
-     * P2-6：用户自定义翻译风格（追加到 system prompt 末尾的一句要求）。
+     * 用户自定义翻译风格（追加到 system prompt 末尾的一句要求）。
      *
      * ★ 为什么不是"让用户输入完整 system prompt"：
-     *   `LlmPrompt` 的措辞是反复踩坑调出来的（删掉"要求："或改开放结尾 →
-     *   1.5B 模型复述整段 system prompt，18→86 token，整页降级）。
-     *   开放完整 prompt 等于把用户直接扔进这个雷区。这里只开放**风格后缀**：
-     *   三条硬规则和结构标记全部锁死，用户只能追加一句如"用敬语""更口语"。
-     *   换行会被清洗（见 LlmPrompt.sanitizeStyleSuffix），防止注入伪段落。
+     * `LlmPrompt` 的措辞是反复踩坑调出来的（删掉"要求："或改开放结尾 →
+     * 1.5B 模型复述整段 system prompt，18→86 token，整页降级）。
+     * 开放完整 prompt 等于把用户直接扔进这个雷区。这里只开放**风格后缀**：
+     * 三条硬规则和结构标记全部锁死，用户只能追加一句如"用敬语""更口语"。
+     * 换行会被清洗（见 LlmPrompt.sanitizeStyleSuffix），防止注入伪段落。
      */
     fun llmStyleSuffix(c: Context): String =
         sp(c).getString(K_LLM_STYLE_SUFFIX, "").orEmpty().trim()
@@ -658,15 +658,15 @@ object Prefs {
     fun setCloudOcrUrl(c: Context, v: String?) =
         sp(c).edit().putString(K_CLOUD_OCR_URL, v?.trim().orEmpty()).apply()
 
-    // ★ 2026-11-11：OCR 端点改成**三级**（在家 / 短暂外出 / 保底）。
+    // OCR 端点改成**三级**（在家 / 短暂外出 / 保底）。
     //
-    //   单值满足不了真实使用：
-    //     ① 在家走局域网最快（实测 1.3 秒/页）
-    //     ② 短暂外出时电脑还开着，但手机不在同一网络 → 只能走 VPS 反向隧道（约 6 秒/页）
-    //     ③ 长期在外且电脑关机 → 两个都连不上，硬中止会让队列一页都跑不了
+    // 单值满足不了真实使用：
+    // ① 在家走局域网最快（实测 1.3 秒/页）
+    // ② 短暂外出时电脑还开着，但手机不在同一网络 → 只能走 VPS 反向隧道（约 6 秒/页）
+    // ③ 长期在外且电脑关机 → 两个都连不上，硬中止会让队列一页都跑不了
     //
-    //   所以拆成两个地址 + 一个回退开关：
-    //     LAN 短超时先试 → WAN 长超时再试 → 都失败时按开关决定用 ML Kit 还是中止
+    // 所以拆成两个地址 + 一个回退开关：
+    // LAN 短超时先试 → WAN 长超时再试 → 都失败时按开关决定用 ML Kit 还是中止
     fun cloudOcrUrlLan(c: Context): String =
         sp(c).getString(K_CLOUD_OCR_LAN, "").orEmpty().trim()
 
@@ -712,7 +712,7 @@ object Prefs {
         sp(c).edit().putString(K_LLM_MODEL, id.orEmpty()).apply()
 
     /**
-     * 术语表 A/B 度量（交接文档 §8#1）：临时停用内置术语表，用于同页对比、量化收益。
+     * 术语表 A/B 度量：临时停用内置术语表，用于同页对比、量化收益。
      * 默认**关**（正常翻译用内置表）。开启后翻译按「无术语表」进行，
      * 且缓存前缀独立（见 [MangaOcr.translateBatch] 的 ver=-1），两套译文互不命中。
      */
@@ -749,7 +749,7 @@ object Prefs {
      * AI 超分档的触发倍率阈值（A4，0.10 步进存整数：12 = 1.2）。
      *
      * 为什么可调：固定 1.5 时，"中度放大"（0.9~1.35）的页面永远走不到 AI 档
-     * （09 文档 §1.2① 实测的"开了没感觉"主因）。默认 1.2，范围 1.0~1.5。
+     * （实测"开了没感觉"的主因）。默认 1.2，范围 1.0~1.5。
      */
     fun gpuMinGainTenths(c: Context): Int = getIntSetting(
         c, K_GPU_MIN_GAIN, "gpumingain", (SuperRes.GPU_MIN_GAIN_DEFAULT * 10).toInt()
@@ -775,7 +775,7 @@ object Prefs {
     const val TAP_ZONE_OFF = 5
 
     /**
-     * 上下半区（2026-10-17 用户体验轮）：**与阅读方向无关**的竖切方案——
+     * 上下半区（用户体验轮）：**与阅读方向无关**的竖切方案——
      * 上半屏=上一页、下半屏=下一页（拇指够得着），中间窄带唤出工具栏。
      * 给「左手勾不到右半区」的用户一个不用进设置反转的选项。
      */
@@ -804,7 +804,7 @@ object Prefs {
     fun setDualCoverAlone(c: Context, v: Boolean) = setBoolSetting(c, K_DUAL_COVER, "dualcover", v)
 
     /**
-     * 双页时交换左右（P0-2 缺项，2026-10-17）：扫描顺序与阅读方向相反时，
+     * 双页时交换左右（缺项）：扫描顺序与阅读方向相反时，
      * 把每个配对内的两页对调。只影响画面摆放，进度/书签仍按槽位记账（见 [DualPair]）。
      * 按书覆盖（`dualswap`）——同一本书的扫描顺序是固定的。
      */
@@ -825,7 +825,7 @@ object Prefs {
     fun setWideSplit(c: Context, v: Boolean) = setBoolSetting(c, K_WIDE_SPLIT, "wide", v)
 
     /**
-     * 宽图自动放大（P1-10，2026-10-17）：宽页在整页适配下放大到高度撑满，横向拖动看两半。
+     * 宽图自动放大：宽页在整页适配下放大到高度撑满，横向拖动看两半。
      * 默认**开**——不开时双页扫描图缩成屏幕中间一条，字看不清（见 [WideZoom]）。
      * 只对翻页模式生效；已启用宽页拆分时以拆分为准。
      */
@@ -833,7 +833,7 @@ object Prefs {
     fun setAutoZoomWide(c: Context, v: Boolean) = setBoolSetting(c, K_AUTO_ZOOM_WIDE, "autozoomwide", v)
 
     /**
-     * 缩放起始位置对齐阅读起点（P1-10）：溢出时从"该读的那一边"开始而不是居中。
+     * 缩放起始位置对齐阅读起点：溢出时从"该读的那一边"开始而不是居中。
      * 默认**开**——居中必然停在双页接缝上，每次都要多拖一次。
      */
     fun zoomStartEdge(c: Context): Boolean = getBoolSetting(c, K_ZOOM_START_EDGE, "zoomstartedge", true)
@@ -844,7 +844,7 @@ object Prefs {
     fun setAutoScrollLevel(c: Context, v: Int) { sp(c).edit().putInt(K_AUTO_SCROLL, v).apply() }
 
     /**
-     * 菜单自动收起秒数（P0-7 残余，2026-10-17）：显示工具栏后多少秒自动隐藏。
+     * 菜单自动收起秒数（残余）：显示工具栏后多少秒自动隐藏。
      * 0 = 不自动收起（保持旧行为：一直显示到用户再点中间区）。
      * 全局习惯而非书的属性 → 不用书级覆盖。
      */
@@ -865,7 +865,7 @@ object Prefs {
     fun setPageOffset(c: Context, key: String, v: Float) {
         sp(c).edit().putFloat("off_$key", v.coerceIn(0f, PageProgress.MAX_RATIO)).apply()
     }
-    // ---- 条漫自动识别（阅读体验）----
+    // ---- 条漫自动识别（阅读体验） ----
 
     /** 自动识别条漫并切到连续+适宽（默认开；关掉就完全手动） */
     fun autoWebtoon(c: Context): Boolean = sp(c).getBoolean(K_AUTO_WEBTOON, true)
@@ -878,15 +878,15 @@ object Prefs {
     fun setWebtoonAutoApplied(c: Context, key: String, v: Boolean) {
         sp(c).edit().putBoolean("webtoon_auto_$key", v).apply()
     }
-    // ---- 跨设备进度同步（P2-⑯）----
+    // ---- 跨设备进度同步（P2-⑯） ----
     //
     // 只存用户自己的 WebDAV 凭据，且**只在本机**；App 不参与任何中转。
 
-    // ★ 2026-11-16：URL / 用户名 / Token 全部走 [SecretStore] 加密。
-    //   原来只有密码加密，而 `allowBackup=true` 下整个 `comic_reader.xml` 会被云备份带走 ——
-    //   服务器地址 + 用户名 + 彩云 Token 明文躺在备份包里，等于密码加密白做。
-    //   Keystore 密钥是设备绑定的，所以换机后这几项解不开 → 返回空串 → UI 当"未配置"处理，
-    //   用户重填即可。凭据本来就不该跟着备份跑。
+    // URL / 用户名 / Token 全部走 [SecretStore] 加密。
+    // 原来只有密码加密，而 `allowBackup=true` 下整个 `comic_reader.xml` 会被云备份带走 ——
+    // 服务器地址 + 用户名 + 彩云 Token 明文躺在备份包里，等于密码加密白做。
+    // Keystore 密钥是设备绑定的，所以换机后这几项解不开 → 返回空串 → UI 当"未配置"处理，
+    // 用户重填即可。凭据本来就不该跟着备份跑。
     fun syncUrl(c: Context): String = SecretStore.readAndMigrate(
         K_SYNC_URL,
         get = { k: String -> sp(c).getString(k, "") },
@@ -946,7 +946,7 @@ object Prefs {
 
     fun syncLastAt(c: Context): Long = sp(c).getLong(K_SYNC_LAST, 0L)
     fun setSyncLastAt(c: Context, v: Long) { sp(c).edit().putLong(K_SYNC_LAST, v).apply() }
-    // ---- 追更（P1-⑩）----
+    // ---- 追更（P1-⑩） ----
 
     /** 追更检查间隔（小时）；WorkManager 下限 15 分钟，这里从 6 小时起（低频防封）。 */
     fun followIntervalHours(c: Context): Int = sp(c).getInt(K_FOLLOW_INTERVAL, 12)
@@ -956,7 +956,7 @@ object Prefs {
     fun followWifiOnly(c: Context): Boolean = sp(c).getBoolean(K_FOLLOW_WIFI, false)
     fun setFollowWifiOnly(c: Context, v: Boolean) { sp(c).edit().putBoolean(K_FOLLOW_WIFI, v).apply() }
 
-    // ---- 在线书更新检查（自动登记已入库的在线书；与追更各有各的开关/间隔）----
+    // ---- 在线书更新检查（自动登记已入库的在线书；与追更各有各的开关/间隔） ----
 
     /** 是否开启「在线书更新检查」。默认**开**：自动登记的书本来就少，替用户盯着更省心。 */
     fun onlineUpdateEnabled(c: Context): Boolean = sp(c).getBoolean(K_ONLINE_UPDATE, true)
@@ -971,7 +971,7 @@ object Prefs {
     fun setOnlineLastSummary(c: Context, v: String) { sp(c).edit().putString(K_ONLINE_SUMMARY, v).apply() }
 
     /**
-     * 智能调度（P1-4）：按每本书的历史更新间隔预测"下次该看的时间"，没到期就不请求源站。
+     * 智能调度：按每本书的历史更新间隔预测"下次该看的时间"，没到期就不请求源站。
      * 默认**开**——这是纯粹的省请求（源站少挨打）、省电，只可能推迟请求，不会多发。
      */
     fun onlineSmartUpdate(c: Context): Boolean = sp(c).getBoolean(K_ONLINE_SMART, true)
@@ -989,11 +989,11 @@ object Prefs {
 
     // ---- 阅读统计 ----
     //
-    // ★ 2026-10-31：写入口**只有 [addStats] 一个**。
-    //   原来这里有 `addReadingSeconds` / `addPagesRead` / `addTotals` 三个，
-    //   阅读器每次都成对调用（当日 + 累计）= 每次翻页/结算**两次 `apply()`**，
-    //   而 `apply()` 会把整份 prefs 序列化成 XML。三个函数已随合并删除，
-    //   免得以后有人照着旧写法再写成两遍。
+    // 写入口**只有 [addStats] 一个**。
+    // 原来这里有 `addReadingSeconds` / `addPagesRead` / `addTotals` 三个，
+    // 阅读器每次都成对调用（当日 + 累计）= 每次翻页/结算**两次 `apply`**，
+    // 而 `apply` 会把整份 prefs 序列化成 XML。三个函数已随合并删除，
+    // 免得以后有人照着旧写法再写成两遍。
 
     fun readingSeconds(c: Context, day: String): Long = sp(c).getLong("stat_sec_$day", 0L)
 
@@ -1004,13 +1004,13 @@ object Prefs {
     fun totalPagesRead(c: Context): Int = sp(c).getInt("stat_pages_total", 0)
 
     /**
-     * 记一次阅读统计：当日 + 累计，**一次 `apply()` 写掉**。
+     * 记一次阅读统计：当日 + 累计，**一次 `apply` 写掉**。
      *
-     * ★ 2026-10-31：原来阅读器是「当日」和「累计」两次调用（`addReadingSeconds` +
-     *   `addTotals`，或 `addPagesRead` + `addTotals`），也就是**两次 `apply()`**
-     *   —— 而每次 `apply()` 都要把**整份 prefs 序列化成 XML**。
-     *   翻页是阅读器里最高频的动作（[ReaderActivity.countPageRead] 每翻一页一次），
-     *   合并之后这条路径的序列化次数直接减半。
+     * 原来阅读器是「当日」和「累计」两次调用（`addReadingSeconds` +
+     * `addTotals`，或 `addPagesRead` + `addTotals`），也就是**两次 `apply`**
+     * —— 而每次 `apply` 都要把**整份 prefs 序列化成 XML**。
+     * 翻页是阅读器里最高频的动作（[ReaderActivity.countPageRead] 每翻一页一次），
+     * 合并之后这条路径的序列化次数直接减半。
      *
      * @param seconds 本次结算的阅读秒数；0 = 只记页数
      * @param pages 本次翻过的页数；0 = 只记时长
@@ -1075,7 +1075,7 @@ object Prefs {
     /** 术语表 A/B 度量：临时停用内置术语表（默认 false）。 */
     private const val K_GLOSSARY_AB_OFF = "glossary_ab_off"
 
-    // ---- 云端 LLM 翻译通道（2026-11-10，见 HANDOFF-20261110-云端LLM通道.md §4）----
+    // ---- 云端 LLM 翻译通道（） ----
     /** 总开关，默认关。只填 URL 不开开关**不生效**（避免填一半就往云端发原文）。 */
     private const val K_CLOUD_LLM_ON = "cloud_llm_on"
     /** OpenAI 兼容端点；空 = 未配置。 */
@@ -1093,7 +1093,7 @@ object Prefs {
     private const val K_CLOUD_LLM_KEY = "cloud_llm_key"
     /** 模型名；空 = 用 [DEFAULT_CLOUD_LLM_MODEL]。 */
     private const val K_CLOUD_LLM_MODEL = "cloud_llm_model"
-    /** 自定义翻译风格后缀（P2-6），追加到 system prompt 末尾；空 = 用默认。 */
+    /** 自定义翻译风格后缀，追加到 system prompt 末尾；空 = 用默认。 */
     private const val K_LLM_STYLE_SUFFIX = "llm_style_suffix"
 
     /** 没填模型名时的默认值（Sakura 系端点的常用别名）。 */
@@ -1252,9 +1252,9 @@ object Prefs {
      * 作用层：
      * - **总是**清全局阅读键；
      * - 有书级作用域（[readerScope] 非空，即正在读书时）则连 `bk_<key>_*`
-     *   （含覆盖开关本身）一起清 —— 这本书完全回到默认。清空覆盖开关与
-     *   [setBookOverride] 关闭时的"休眠不删"语义不同：**恢复默认是显式销毁**，
-     *   不留休眠值。
+     * （含覆盖开关本身）一起清 —— 这本书完全回到默认。清空覆盖开关与
+     * [setBookOverride] 关闭时的"休眠不删"语义不同：**恢复默认是显式销毁**，
+     * 不留休眠值。
      *
      * 刻意**不含** `dark_mode`：那个键同时驱动**整个 App** 的主题（书架设置页
      * 也在写它），"恢复阅读设置"不应该顺手把用户的深色偏好翻掉。
@@ -1285,7 +1285,7 @@ object Prefs {
         scope.on = false
     }
 
-    // ---- 订阅源（以本地为准：可自由添加 / 禁用 / 删除）----
+    // ---- 订阅源（以本地为准：可自由添加 / 禁用 / 删除） ----
     private const val K_SOURCES = "rss_sources_v1"
 
     /** 读取全部来源；首次运行用内置源初始化 */
@@ -1362,7 +1362,7 @@ object Prefs {
 
     fun lockedCount(c: Context): Int = sources(c).count { it.locked }
 
-    // ---- 已保存的书架搜索（P1-6，2026-10-17）----
+    // ---- 已保存的书架搜索 ----
     // 存原始查询串（含引号/排除词），归一化只用于去重判等——保存的是用户写的样子。
 
     private const val K_SAVED_SEARCHES = "shelf_saved_searches_v1"
@@ -1411,7 +1411,7 @@ object Prefs {
         return removed
     }
 
-    // ---- 章节级跳过（P1-7，2026-10-17）----
+    // ---- 章节级跳过 ----
     // 默认三条全开：不跳过的话「下载全部」对追更用户就是重复劳动（见 ChapterSkip 顶部说明）。
 
     private const val K_CH_SKIP_READ = "ch_skip_read_v1"
@@ -1539,7 +1539,7 @@ object Prefs {
         return add.size
     }
 
-    // ---- 网络来源（自己的 WebDAV / HTTP 服务器）----
+    // ---- 网络来源（自己的 WebDAV / HTTP 服务器） ----
     private const val K_REMOTE = "remote_sources_v1"
     private const val K_REMOTE_SORT = "remote_sort"
 
@@ -1550,7 +1550,7 @@ object Prefs {
      * 语义是"ShelfMeta 上的字段"；远程目录手上只有服务器给的 mtime 和体积，
      * 拿书架的枚举来套会得到几个根本算不出来的档位。这里只需要两档。
      *
-     * 也不用 `getIntSetting()` 那套带默认值的引擎：那个引擎要求先播种、
+     * 也不用 `getIntSetting` 那套带默认值的引擎：那个引擎要求先播种、
      * 还要维护 resetReadingSettings 的白名单，一个浏览器的排序偏好不值得牵动它们。
      */
     fun remoteSort(c: Context): Int = sp(c).getInt(K_REMOTE_SORT, 0)
@@ -1605,7 +1605,7 @@ object Prefs {
         saveRemoteSources(c, list)
     }
 
-    // ---- 已读标记（按订阅源分别存）----
+    // ---- 已读标记（按订阅源分别存） ----
     private const val K_READ = "read_"
 
     fun readSet(c: Context, feedUrl: String): Set<String> =

@@ -38,7 +38,7 @@ object GlossaryStore {
             JSONObject(txt).optInt(K_SCHEMA, SCHEMA_VERSION)
         }.getOrDefault(SCHEMA_VERSION)
         // ★ 内置表也在改：它的 version 必须进缓存键，否则内置术语改了旧译文不重翻。
-        //   编成 `内置版本 * 100 + 书级 schema`，两者任一变化都会让缓存失效。
+        // 编成 `内置版本 * 100 + 书级 schema`，两者任一变化都会让缓存失效。
         return DefaultGlossary.version(ctx) * 100 + schema
     }
 
@@ -179,8 +179,8 @@ object GlossaryStore {
      * - 日文空 → 丢弃（半条术语既没法掩码也没法还原）；
      * - 中文非空 → 正常条目；
      * - 中文空且日文命中内置 → 保留为**停用标记**（zh 留空 = 不要这条内置术语）。
-     *   界面上提示写着"中文留空 = 停用内置"，以前这里直接把这种行丢掉，
-     *   用户按提示操作却什么也没发生（真机审查发现的死路）。
+     * 界面上提示写着"中文留空 = 停用内置"，以前这里直接把这种行丢掉，
+     * 用户按提示操作却什么也没发生（真机审查发现的死路）。
      * - 中文空且不在内置 → 丢弃（书级空条目没有任何意义）。
      */
     fun collectEditable(
@@ -228,7 +228,7 @@ object GlossaryStore {
      * 写入术语表。
      *
      * @return 是否真的写成功。**必须回传**：原先内部 `runCatching` 吞掉所有异常且返回
-     *         Unit，调用方无从判断，写盘失败也会提示「已保存」（真机审查发现）。
+     * Unit，调用方无从判断，写盘失败也会提示「已保存」（真机审查发现）。
      */
     fun save(ctx: android.content.Context, bookKey: String, entries: List<GlossaryEntry>): Boolean {
         val f = file(ctx, bookKey)

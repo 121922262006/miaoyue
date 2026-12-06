@@ -5,7 +5,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * 多本翻译的**串行队列**（2026-11-10）。
+ * 多本翻译的**串行队列**。
  *
  * ## 为什么要队列
  *
@@ -45,8 +45,8 @@ object TranslateQueue {
          * 书的原始 uri / 类型 / 大小。
          *
          * ★ 为什么必须存：书架上大部分书是**直接读外部存储（SAF）**的，
-         *   `ComicCache.comics()` 只返回「已缓存到本地」的那些 —— 只按 key 去缓存里找，
-         *   会得到「书架有书但一本都加不进来」。存下这三样就能把 Comic 完整重建出来。
+         * `ComicCache.comics` 只返回「已缓存到本地」的那些 —— 只按 key 去缓存里找，
+         * 会得到「书架有书但一本都加不进来」。存下这三样就能把 Comic 完整重建出来。
          */
         val uri: String = "",
         val kind: String = "ZIP",

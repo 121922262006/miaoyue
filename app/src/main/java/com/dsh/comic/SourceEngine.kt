@@ -15,7 +15,7 @@ import java.io.File
 /**
  * 把规则引擎接到喵阅的「本地仓储」上。
  *
- * 设计取舍（与 HANDOFF §「网络来源」一致）：**先落地再看**。
+ * 设计取舍（与）：**先落地再看**。
  * 在线章节抓下来的图片按 `filesDir/comics/<id>/` 目录落盘并登记进
  * [ComicCache]，于是它立刻变成一本「已收进喵阅」的本地书：
  * 书架能列、阅读器能翻、**断网也能看**，不用为在线源单独写一套阅读路径。
@@ -69,8 +69,8 @@ object SourceEngine {
         // 防盗链：规则里 `@Header:{...}` 优先；没写 Referer 时按 规则源习惯带页面地址
         // （规则里显式写 "none" 的会在 imageRequestHeaders 里被剔除，这里不会补回来）。
         // ★ 取图请求必须带上**源自己的**头（UA 等）。之前只用规则里的 @Header:{...} + Referer，
-        //   而 OkHttp 默认 UA 是 `okhttp/4.x` —— 站点对图片单独校验 UA 时会 403：
-        //   现象是"能搜到、目录也正常，但阅读/下载时图是空的"。快照里 38.8% 的源带自定义 UA/头。
+        // 而 OkHttp 默认 UA 是 `okhttp/4.x` —— 站点对图片单独校验 UA 时会 403：
+        // 现象是"能搜到、目录也正常，但阅读/下载时图是空的"。快照里 38.8% 的源带自定义 UA/头。
         val headers = ImageHeaders.merge(rt.headers, rt.imageRequestHeaders, chapter.url)
 
         val id = ComicCache.remoteId(origin)
@@ -97,7 +97,7 @@ object SourceEngine {
             throw e
         }
         // bookTitle 一起落盘：「清除本书译文」只有书级 key，靠它精确区分
-        // 《X》与《X · 番外》这类书名互为前缀的两本书（2026-11-17 真机复现误删）。
+        // 《X》与《X · 番外》这类书名互为前缀的两本书（真机复现误删）。
         return ComicCache.registerDir(ctx, id, title, imgs.size, bytes, origin, bookTitle = bookTitle)
     }
 
@@ -113,7 +113,7 @@ object SourceEngine {
     suspend fun detail(src: ComicSource, book: Book): Pair<Book, List<Chapter>> =
         runtime(src).detail(book.bookUrl)
 
-    // ---------- 发现页（分类浏览）----------
+    // - ----- ---- 发现页（分类浏览） ----- -----
 
     /**
      * 源的发现页入口：`名称 to url` 列表。
@@ -140,7 +140,7 @@ object SourceEngine {
         nextUrl: String? = null,
     ): Paged<Book> = runtime(src).explore(entryUrl, page, nextUrl)
 
-    // ---------- 源体检（三档探针）----------
+    // - ----- ---- 源体检（三档探针） ----- -----
 
     /**
      * 体检结果。[total] = 本次考察了几档：
@@ -179,12 +179,12 @@ object SourceEngine {
         val books = try {
             rt.search(keyword).items
         } catch (e: Exception) {
-            // ★ 2026-10-11：**传输层失败（断网/超时/DNS/TLS）不等于「源坏了」**。
-            //   原来一律 `Probe(0, …)`，而调用方（runHealthCheck）把 score==0 的源
-            //   直接 `setEnabledMany(…, false)` **永久禁用**。于是「在飞机上点了一次体检」
-            //   就能把用户整个源库全禁掉 —— 而且提示写的是「已自动禁用」，
-            //   用户很难想到要重新启用。
-            //   这里把「网络不可达」标成 **UNREACHABLE**，交调用方跳过（不禁用、不计失败）。
+            // **传输层失败（断网/超时/DNS/TLS）不等于「源坏了」**。
+            // 原来一律 `Probe(0, …)`，而调用方（runHealthCheck）把 score==0 的源
+            // 直接 `setEnabledMany(…, false)` **永久禁用**。于是「在飞机上点了一次体检」
+            // 就能把用户整个源库全禁掉 —— 而且提示写的是「已自动禁用」，
+            // 用户很难想到要重新启用。
+            // 这里把「网络不可达」标成 **UNREACHABLE**，交调用方跳过（不禁用、不计失败）。
             if (isTransportFailure(e)) return Probe(0, if (quick) 1 else 3, "网络不可达，未判定", true)
             return Probe(0, if (quick) 1 else 3, "搜索失败：${e.message?.take(60) ?: e.javaClass.simpleName}")
         }

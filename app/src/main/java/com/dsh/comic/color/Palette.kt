@@ -50,7 +50,7 @@ object Palette {
         val n = pixels.size
         val kk = minOf(k, n)
 
-        // ---------- k-means++ 初始化（固定种子 → 确定性） ----------
+        // - ----- ---- k-means++ 初始化（固定种子 → 确定性） - ----- ----
         // 比「随机撒点」好在：新中心按「离已有中心越远越可能」挑，天然分散，
         // 少走弯路；并列/退路都有确定性行为。
         val rng = Random(SEED)
@@ -86,7 +86,7 @@ object Palette {
             m++
         }
 
-        // ---------- Lloyd 迭代 ----------
+        // - ----- ---- Lloyd 迭代 - ----- ----
         val assign = IntArray(n)
         val sumR = DoubleArray(m)
         val sumG = DoubleArray(m)
@@ -139,11 +139,11 @@ object Palette {
             if (maxMove < CONVERGE) break
         }
 
-        // ---------- 最终分配：拿权重（最后一轮更新后中心可能没被重新分配过） ----------
+        // - ----- ---- 最终分配：拿权重（最后一轮更新后中心可能没被重新分配过） - ----- ----
         java.util.Arrays.fill(cnt, 0)
         for (i in 0 until n) cnt[nearestIdx(pixels[i], m, cx, cy, cz)]++
 
-        // ---------- 按权重降序输出；并列按颜色值升序（输出顺序也确定） ----------
+        // - ----- ---- 按权重降序输出；并列按颜色值升序（输出顺序也确定） - ----- ----
         // var：合并近邻主色时要原位改写
         class C(var r: Float, var g: Float, var b: Float, var w: Int)
         val ordered = (0 until m).filter { cnt[it] > 0 }
@@ -175,8 +175,8 @@ object Palette {
      * 把一个颜色吸附到调色板里最近的一个。
      *
      * @param strength 0f = 原色不动，1f = 完全替换为最近主色；
-     *   中间值按通道线性混合。为什么线性而不是直接替换：整页替换会把
-     *   亮度/层次一起抹平，「向调色板拉近」才能既统一色又保住画面细节。
+     * 中间值按通道线性混合。为什么线性而不是直接替换：整页替换会把
+     * 亮度/层次一起抹平，「向调色板拉近」才能既统一色又保住画面细节。
      */
     fun snap(color: Int, palette: List<Int>, strength: Float): Int {
         if (palette.isEmpty()) return color          // 没有调色板：原样返回，绝不崩
@@ -206,7 +206,7 @@ object Palette {
         return sqrt(redmean2(r1, g1, b1, r2, g2, b2))
     }
 
-    // ---------- 内部工具 ----------
+    // - ----- ---- 内部工具 - ----- ----
 
     /** redmean 距离平方（内层循环用，免开方）。 */
     private fun redmean2(r1: Float, g1: Float, b1: Float, r2: Float, g2: Float, b2: Float): Float {

@@ -12,9 +12,9 @@ import java.security.MessageDigest
  * 漫画离线缓存：把用户书架里的漫画**复制进应用私有目录**，从此不依赖原文件夹。
  *
  * 为什么需要：
- *   书架原本直接读用户选的 SAF 目录（content://）。如果那个目录在网盘 / NAS 上、
- *   或者授权被系统回收，离线就打不开了。复制到 filesDir/comics/ 之后，
- *   漫画真正落在本机，断网、拔卡、撤销授权都能读。
+ * 书架原本直接读用户选的 SAF 目录（content://）。如果那个目录在网盘 / NAS 上、
+ * 或者授权被系统回收，离线就打不开了。复制到 filesDir/comics/ 之后，
+ * 漫画真正落在本机，断网、拔卡、撤销授权都能读。
  */
 object ComicCache {
 
@@ -39,11 +39,11 @@ object ComicCache {
         /**
          * **引用模式的原始目录绝对路径**（空 = 普通离线副本）。
          *
-         * 为什么要有这个（2026-11-09）：本机导入原来是「逐张复制进私有目录」，
+         * 为什么要有这个：本机导入原来是「逐张复制进私有目录」，
          * 用户 `/sdcard/本子` 有 **84 GB / 10.8 万张图 / 1375 个书目录**，手机只剩 22 GB，
          * 复制必然爆盘 —— 用户看到的现象就是「扫到了但收不进去」。
          *
-         * 改成引用后：书架只存路径，`localFile()` 直接返回原目录，
+         * 改成引用后：书架只存路径，`localFile` 直接返回原目录，
          * 阅读器本来就支持 `file://` 目录就地读页（离线副本走的就是这条路），
          * 所以**不需要复制、不占额外空间、导入是秒级**。
          * 代价：原文件被删/移动后条目失效，需要提示用户重新定位。
@@ -52,7 +52,7 @@ object ComicCache {
         /**
          * **所属书的书名**（只对在线章节缓存有意义；空 = 不知道 / 老条目）。
          *
-         * 为什么要有它（2026-11-17 真机复现）：在线章的标题是
+         * 为什么要有它（真机复现）：在线章的标题是
          * `SourceEngine.titleOf(书名, 章名)` = 「书名 · 章名」，而「清除本书译文」
          * 只有书级 key（`源id|书名`），只能拿标题去猜哪些章属于这本书。
          *
@@ -71,7 +71,7 @@ object ComicCache {
 
     fun idOf(comic: Comic): String = Hex.md5(comic.uri.toString())
 
-    // ---------------- 索引 ----------------
+    // - ----- ----- ----- 索引 - ----- ----- -----
 
     fun list(ctx: Context): List<Entry> {
         val f = indexFile(ctx)
@@ -193,18 +193,18 @@ object ComicCache {
     /**
      * 存量自愈：把 `bytes <= 0` 但文件还在的条目按磁盘重算一次。
      *
-     * ★ 2026-10-25：真机抓到一条「江口家的純情魅魔」——`bytes = 0`，磁盘 155 MB。
-     *   根因在导入侧「已是最新」早退分支（已修），但**已经写坏的索引不会自己好**：
-     *   用户不重导一次，这本书在缓存页永远是 0 B，且不计入缓存上限（等于隐形占位）。
-     *   进缓存页时顺手修一遍，代价只是对少数几条走 stat。
+     * 真机抓到一条「江口家的純情魅魔」——`bytes = 0`，磁盘 155 MB。
+     * 根因在导入侧「已是最新」早退分支（已修），但**已经写坏的索引不会自己好**：
+     * 用户不重导一次，这本书在缓存页永远是 0 B，且不计入缓存上限（等于隐形占位）。
+     * 进缓存页时顺手修一遍，代价只是对少数几条走 stat。
      *
      * @return 修好的条数
      */
     /**
-     * ★ 2026-11-15【崩溃修复】对账/自愈专用锁。
+     * 【崩溃修复】对账/自愈专用锁。
      *
      * 原来这两个方法都标 `@Synchronized`（= 锁住整个 `ComicCache` 对象），而方法体里
-     * 的 `sizeOf()` 是逐页 `walkTopDown` 的慢 IO。后台对账一旦碰上 486 本 / 60 G 的大库，
+     * 的 `sizeOf` 是逐页 `walkTopDown` 的慢 IO。后台对账一旦碰上 486 本 / 60 G 的大库，
      * 会把对象锁占住几分钟，主线程所有 `@Synchronized` 缓存操作（add / remove /
      * updateBytes…）全部排队 → ANR → 进程被杀。改用**独立的对账锁**串行化这两个
      * 方法，慢 IO 期间不再阻塞主线程的其它缓存操作；写索引仍由 `saveIndex` 自己的
@@ -219,7 +219,7 @@ object ComicCache {
         val next = cur.map { e ->
             if (e.bytes > 0L) return@map e
             // ⚠ 引用条目 bytes 恒为 0 是**正确的**（不占私有空间），
-            //   而且 sizeOf(原目录) 会把用户那 84 GB 记到缓存头上 —— 必须跳过。
+            // 而且 sizeOf(原目录) 会把用户那 84 GB 记到缓存头上 —— 必须跳过。
             if (isRef(e)) return@map e
             val real = sizeOf(localFile(ctx, e))
             if (real <= 0L) return@map e
@@ -233,21 +233,21 @@ object ComicCache {
     /**
      * 宽口径对账：**逐条**把 `bytes` 和磁盘实况比一遍，偏差超过 [tolerance] 才回写。
      *
-     * ★ 2026-10-30（A4）：[repairZeroBytes] 只治 `bytes == 0` 这一种病，但根因是
-     *   **`bytes` 天生就是「写入那一刻的快照」**，不是实时值。任何一条改动了副本体积
-     *   却没回写 `updateBytes` 的路径（压缩 `ComicCompress`、离线预增强
-     *   `OfflineEnhanceStore`、以后新写的）都会留下**非零但错**的账 —— 这种更难发现，
-     *   因为它看起来"有数"。
+     * （A4）：[repairZeroBytes] 只治 `bytes == 0` 这一种病，但根因是
+     * **`bytes` 天生就是「写入那一刻的快照」**，不是实时值。任何一条改动了副本体积
+     * 却没回写 `updateBytes` 的路径（压缩 `ComicCompress`、离线预增强
+     * `OfflineEnhanceStore`、以后新写的）都会留下**非零但错**的账 —— 这种更难发现，
+     * 因为它看起来"有数"。
      *
      * 为什么不改成"每次现算"：缓存页主线程 `walkTopDown` 51 个目录会明显卡顿。
      * 所以这里是**后台 + 节流**调用（见 [StorageAudit]），发现偏差才重建页面。
      *
      * 边界：
      * - 文件/目录**不存在**的条目一律不动 —— 那是「书架体检」的活，
-     *   在这里乱填只会把一个错数换成另一个错数；
+     * 在这里乱填只会把一个错数换成另一个错数；
      * - `real <= 0`（空目录/0 字节文件）不动，避免把正常的空壳写成 0；
      * - 判据用**相对偏差**：`abs(real - bytes) > bytes * tolerance`。
-     *   小文件几 KB 的块对齐差异不会被当成失真（`du` 与 `length()` 本来就有出入）。
+     * 小文件几 KB 的块对齐差异不会被当成失真（`du` 与 `length` 本来就有出入）。
      *
      * @param tolerance 相对容差，默认 5%
      * @param only 只对账这些 id（null = 全部）。私密库用它只处理可见副本。
@@ -342,22 +342,22 @@ object ComicCache {
     /**
      * 缓存条目的**书架键**（= `toComic(ctx, e).key`，但不经 Uri —— 平台安全）。
      *
-     * ★ 2026-11-17（真机推翻旧结论）：这里原来无条件写 `e.id + extOf(e.kind)`，
-     *   注释声称"= toComic().key"，实际只对**文件型**条目成立 ——
-     *   `localFile()` 对目录型条目返回的是 `File(dir, id)`（**没有扩展名**），
-     *   于是 `toComic().key` = `<id>`，本函数却给 `<id>.bin`。
+     * （真机推翻旧结论）：这里原来无条件写 `e.id + extOf(e.kind)`，
+     * 注释声称"= toComic.key"，实际只对**文件型**条目成立 ——
+     * `localFile` 对目录型条目返回的是 `File(dir, id)`（**没有扩展名**），
+     * 于是 `toComic.key` = `<id>`，本函数却给 `<id>.bin`。
      *
-     *   后果不是"键不好看"：译文一律按 `Comic.key` 落盘，而
-     *   [com.dsh.comic.translate.TranslateStore.chapterKeysOfBook] 用它反解「这本书的章」，
-     *   两个口径一错，「清除本书译文」在**在线多章书**（章缓存全是目录型）上
-     *   删的是一堆不存在的 `<md5>.bin` 目录 → 提示清了多少页、实际一点没清。
-     *   旧单测没抓住是因为它拿 `kind="ZIP", isDir=false` 造数据 —— 与生产形状不符。
+     * 后果不是"键不好看"：译文一律按 `Comic.key` 落盘，而
+     * [com.dsh.comic.translate.TranslateStore.chapterKeysOfBook] 用它反解「这本书的章」，
+     * 两个口径一错，「清除本书译文」在**在线多章书**（章缓存全是目录型）上
+     * 删的是一堆不存在的 `<md5>.bin` 目录 → 提示清了多少页、实际一点没清。
+     * 旧单测没抓住是因为它拿 `kind="ZIP", isDir=false` 造数据 —— 与生产形状不符。
      *
-     *   现在三种形态都与 `toComic().key` 对齐（由
-     *   `ComicCacheRobolectricTest.keyOfEntryEqualsComicKeyForEveryShape` 钉住）：
-     *   - 目录型（在线章缓存 / 本地目录导入）→ `<id>`
-     *   - 引用模式（`refPath`）→ 原目录名
-     *   - 文件型（ZIP/PDF）→ `<id><ext>`
+     * 现在三种形态都与 `toComic.key` 对齐（由
+     * `ComicCacheRobolectricTest.keyOfEntryEqualsComicKeyForEveryShape` 钉住）：
+     * - 目录型（在线章缓存 / 本地目录导入）→ `<id>`
+     * - 引用模式（`refPath`）→ 原目录名
+     * - 文件型（ZIP/PDF）→ `<id><ext>`
      *
      * 收藏位（ShelfGhosts）与译文都靠这个键，键断了进度/元数据就丢了。
      */
@@ -399,14 +399,14 @@ object ComicCache {
 
     fun bytes(ctx: Context): Long = list(ctx).sumOf { it.bytes }
 
-    // ---------------- 离线缓存上限（P1 补充） ----------------
+    // - ----- ----- ----- 离线缓存上限（P1 补充） - ----- ----- -----
 
     /**
      * 把索引条目转成"清理候选"（带上各自的最后打开时间，供 LRU 排序）。
      *
-     * @param only 只统计这些条目（传 null = 全部）。私密库审计（2026-10-17）用它让
-     *   锁定态的缓存页**只对可见副本**计算超限与清理计划——否则清理对话框会把
-     *   私密书的标题列出来，还会删掉用户看不到的副本。
+     * @param only 只统计这些条目（传 null = 全部）。）用它让
+     * 锁定态的缓存页**只对可见副本**计算超限与清理计划——否则清理对话框会把
+     * 私密书的标题列出来，还会删掉用户看不到的副本。
      */
     fun trimItems(ctx: Context, only: List<Entry>? = null): List<CacheTrim.Item> = (only ?: list(ctx)).map { e ->
         CacheTrim.Item(
@@ -414,13 +414,13 @@ object ComicCache {
             title = e.title,
             bytes = e.bytes,
             addedAt = e.addedAt,
-            // ★ 2026-10-11：进度/打开时间一律按 **Comic.key** 存：
-            //   `Prefs.setOpenedAt(…, comic.key, …)`（ReaderActivity / LibraryActivity），
-            //   而 Comic.key = `uri.lastPathSegment`。
-            //   原来这里查的是 `e.id`（副本文件的 MD5 名）和 `e.originUri`（整个 content:// 串），
-            //   两个**都不是** key → 永远取到 0 → 「最近 7 天打开过就保护」形同虚设，
-            //   自动清理会把刚看完的副本也排进删除队列。
-            //   正确取法是还原成 Comic 再取它在书架上的 key（与写入端同一口径）。
+            // 进度/打开时间一律按 **Comic.key** 存：
+            // `Prefs.setOpenedAt(…, comic.key, …)`（ReaderActivity / LibraryActivity），
+            // 而 Comic.key = `uri.lastPathSegment`。
+            // 原来这里查的是 `e.id`（副本文件的 MD5 名）和 `e.originUri`（整个 content:// 串），
+            // 两个**都不是** key → 永远取到 0 → 「最近 7 天打开过就保护」形同虚设，
+            // 自动清理会把刚看完的副本也排进删除队列。
+            // 正确取法是还原成 Comic 再取它在书架上的 key（与写入端同一口径）。
             openedAt = Prefs.openedAt(ctx, toComic(ctx, e).key),
         )
     }
@@ -431,9 +431,9 @@ object ComicCache {
         var freed = 0L
         for (k in keys) {
             val e = list(ctx).firstOrNull { it.id == k } ?: continue
-            // ★ 2026-10-30：释放量按**磁盘实况**算，不用 `e.bytes`。
-            //   那是写入时的快照，压缩/漏回写之后会失真 —— 用户会看到「释放 155 MB」
-            //   而实际只腾出 3 MB（或反过来），两种都像 bug。
+            // 释放量按**磁盘实况**算，不用 `e.bytes`。
+            // 那是写入时的快照，压缩/漏回写之后会失真 —— 用户会看到「释放 155 MB」
+            // 而实际只腾出 3 MB（或反过来），两种都像 bug。
             val before = sizeOf(localFile(ctx, e))
             if (remove(ctx, k)) freed += before
         }
@@ -442,14 +442,14 @@ object ComicCache {
 
     fun count(ctx: Context): Int = list(ctx).size
 
-    // ---------------- 复制 ----------------
+    // - ----- ----- ----- 复制 - ----- ----- -----
 
     /**
      * 把一本漫画收进私有目录。在 IO 线程调用。
      *
-     * ★ 2026-11-11：**单文件是「移动」不是「复制」** —— 搬完就把源删掉
-     *   （见 [moveFileInto] / [deleteSourceDocument]）。目录类仍是复制，
-     *   因为删一个几十 GB 的源目录风险太高，而目录另有「引用模式」可选。
+     * **单文件是「移动」不是「复制」** —— 搬完就把源删掉
+     * （见 [moveFileInto] / [deleteSourceDocument]）。目录类仍是复制，
+     * 因为删一个几十 GB 的源目录风险太高，而目录另有「引用模式」可选。
      *
      * @return 成功返回新 Entry，失败返回 null
      */
@@ -465,16 +465,16 @@ object ComicCache {
             }
         }.getOrNull()?.also {
             copySidecarCover(ctx, comic, it)
-            // ★ 2026-10-11：把进度从「来源 key」接到「副本 key」上。
-            //   两者不一样：来源是 SAF documentId（`primary:Comics/x.cbz`），
-            //   副本是 files/comics 下的 `<md5>.cbz`。而阅读进度按 Comic.key 存，
-            //   不搬的话用户「缓存到本地」之后进度直接从零开始（书架显示未读）。
+            // 把进度从「来源 key」接到「副本 key」上。
+            // 两者不一样：来源是 SAF documentId（`primary:Comics/x.cbz`），
+            // 副本是 files/comics 下的 `<md5>.cbz`。而阅读进度按 Comic.key 存，
+            // 不搬的话用户「缓存到本地」之后进度直接从零开始（书架显示未读）。
             val copyKey = toComic(ctx, it).key
             if (copyKey != comic.key) {
                 runCatching { Prefs.mergeProgress(ctx, comic.key, copyKey) }
-                // ★ 2026-10-11：标签/合集**也按 Comic.key 存**（ShelfMeta），
-                //   同样要从「来源 key」搬到「副本 key」。不搬的话用户「缓存到本地」之后
-                //   那本书的标签与合集归属就查不到了（书还在，分组消失）。
+                // 标签/合集**也按 Comic.key 存**（ShelfMeta），
+                // 同样要从「来源 key」搬到「副本 key」。不搬的话用户「缓存到本地」之后
+                // 那本书的标签与合集归属就查不到了（书还在，分组消失）。
                 runCatching { ShelfMeta.mergeKeys(ctx, comic.key, copyKey) }
             }
             // 顺手补元数据（ComicInfo 的作者/系列）+ 首图指纹（重复书检测用）
@@ -542,8 +542,8 @@ object ComicCache {
         val e = Entry(id, comic.title, comic.kind.name, pagesOf(ctx, comic, dst), dst.length(), false,
             System.currentTimeMillis(), comic.uri.toString())
         saveIndex(ctx, list(ctx) + e)
-        // ★ 2026-11-11：移动语义。索引写完、副本非空之后才动源文件 ——
-        //   顺序反了就会出现「源删了、索引没写成」这种最坏情况。
+        // 移动语义。索引写完、副本非空之后才动源文件 ——
+        // 顺序反了就会出现「源删了、索引没写成」这种最坏情况。
         if (dst.length() > 0) deleteSourceDocument(ctx, comic.uri)
         return e
     }
@@ -551,7 +551,7 @@ object ComicCache {
     /**
      * 复制完成后确定"到底多少页"。
      *
-     * ★ 2026-10-10（钉子）：走「用别的 App 打开 → 收进喵阅」这条路径时，调用方还没打开过这个包，
+     * 走「用别的 App 打开 → 收进喵阅」这条路径时，调用方还没打开过这个包，
      * `comic.pageCount` 是 **0**；沿用就会让索引里永久留着 0 页 ——
      * 书架与详情显示不准、"继续阅读"没有总数、跨设备同步上报的 total 也是 0。
      * 文件夹导入（[copyFolder]）与扫描导入本来就是自己数的，这里补齐。
@@ -568,8 +568,8 @@ object ComicCache {
 
     /**
      * 打开来源流。不能只依赖 contentResolver：
-     *  - 有些设备/授权状态下 openInputStream 对 file:// 会返回 null 而不是抛异常
-     *  - 反过来 content:// 又必须走 resolver
+     * - 有些设备/授权状态下 openInputStream 对 file:// 会返回 null 而不是抛异常
+     * - 反过来 content:// 又必须走 resolver
      * 所以两条路都试一遍。
      */
     fun openSource(ctx: Context, uri: Uri): java.io.InputStream? {
@@ -581,7 +581,7 @@ object ComicCache {
         return null
     }
 
-    // ---------------- 移动语义（2026-11-11）----------------
+    // - ----- ----- ----- 移动语义 ----- ----- ------
 
     /**
      * 把源文件搬进私有目录。**只负责「把副本弄好」，不删源** ——
@@ -589,10 +589,10 @@ object ComicCache {
      * 这样「索引没写成」时源文件还在，不会两头落空。
      *
      * 为什么分两档：
-     *  - `/sdcard` → `/data/data/.../files` 是**跨挂载点**，`renameTo` 必定返回 false
-     *    （Linux 的 rename 不能跨文件系统），所以不能只靠改名。
-     *  - 同一分区时 `renameTo` 是原子操作、零拷贝，比复制快几个数量级，优先走它。
-     *    ⚠ 这条路本身就会把源移走，属于「已经移动完成」。
+     * - `/sdcard` → `/data/data/.../files` 是**跨挂载点**，`renameTo` 必定返回 false
+     * （Linux 的 rename 不能跨文件系统），所以不能只靠改名。
+     * - 同一分区时 `renameTo` 是原子操作、零拷贝，比复制快几个数量级，优先走它。
+     * ⚠ 这条路本身就会把源移走，属于「已经移动完成」。
      *
      * 校验用「长度一致且非 0」——比校验内容便宜，且能挡住截断 / 0 字节这类真实故障。
      *
@@ -635,10 +635,10 @@ object ComicCache {
 
     /**
      * 删掉 SAF 导入的源文档（移动语义）。**只删自己能确认可写的**：
-     *  - `file://`：直接删文件
-     *  - `content://`：必须 `canWrite()` 为真，再走 `DocumentsContract.deleteDocument`
+     * - `file://`：直接删文件
+     * - `content://`：必须 `canWrite` 为真，再走 `DocumentsContract.deleteDocument`
      *
-     * 为什么这么保守：`import()` 也被「用别的 App 打开 → 收进喵阅」复用，
+     * 为什么这么保守：`import` 也被「用别的 App 打开 → 收进喵阅」复用，
      * 那种来源可能是邮件附件、聊天记录的临时 URI，删掉就是把别人的东西弄没了。
      * 删不动一律静默 —— 副本已经落盘，导入本身是成功的。
      */
@@ -677,7 +677,7 @@ object ComicCache {
         return e
     }
 
-    // ---------------- 远程来源 ----------------
+    // - ----- ----- ----- 远程来源 - ----- ----- -----
 
     /** 远程下载的落点：id 由远程地址算出，保证同一本书重复下载不会堆副本 */
     fun remoteId(originUrl: String): String = Hex.md5(originUrl)
@@ -705,7 +705,7 @@ object ComicCache {
         return e
     }
 
-    // ---------------- 目录型副本（整章图片已复制进 filesDir/comics/<id>/）----------------
+    // - ----- ----- ----- 目录型副本（整章图片已复制进 filesDir/comics/<id>/） ----- ----- ------
 
     /** 给已经填好内容的目录登记索引，书架就会把它当成「已收进喵阅」的一本 */
     @Synchronized
@@ -733,10 +733,10 @@ object ComicCache {
         if (n == 0) return null
         val list = list(ctx).toMutableList()
         list.removeAll { it.id == id }
-        // ★ 2026-10-25：bytes 传 0 时按磁盘重算。
-        //   调用方（导入的「已是最新」分支）曾经把 0 写死，真机上留下一条
-        //   「磁盘 155 MB / 索引 0」的条目：缓存页显示 0 B、清空统计漏算、
-        //   缓存上限与 LRU 清理都当它不存在。这里兜一层，任何调用方漏算都不会再落盘成 0。
+        // bytes 传 0 时按磁盘重算。
+        // 调用方（导入的「已是最新」分支）曾经把 0 写死，真机上留下一条
+        // 「磁盘 155 MB / 索引 0」的条目：缓存页显示 0 B、清空统计漏算、
+        // 缓存上限与 LRU 清理都当它不存在。这里兜一层，任何调用方漏算都不会再落盘成 0。
         val real = if (bytes > 0L) bytes else sizeOf(d)
         val e = Entry(
             id, title, Comic.Kind.FOLDER.name, if (pageCount > 0) pageCount else n,
@@ -747,10 +747,10 @@ object ComicCache {
         return e
     }
 
-    // ---------------- 按文件路径导入（迅雷下载 / SD 卡 / 任意目录）----------------
+    // - ----- ----- ----- 按文件路径导入（迅雷下载 / SD 卡 / 任意目录） ----- ----- ------
 
     /**
-     * 从本地路径导入。与 import() 的区别是不依赖 SAF 的 content://，
+     * 从本地路径导入。与 import 的区别是不依赖 SAF 的 content://，
      * 直接按 File 读，覆盖迅雷下载目录、外插 SD 卡这类场景。
      */
     @Synchronized
@@ -763,10 +763,10 @@ object ComicCache {
         return runCatching {
             when (f.kind) {
                 Comic.Kind.FOLDER -> {
-                    // ★ 2026-11-09：**引用模式**，不再逐张复制。
-                    //   实测用户库 84 GB / 10.8 万张图，手机剩 22 GB，复制必然爆盘
-                    //   —— 现象就是「扫到了但收不进去」。这里只登记路径，
-                    //   阅读时 `ComicSession` 走 `file://` 目录就地读页。
+                    // **引用模式**，不再逐张复制。
+                    // 实测用户库 84 GB / 10.8 万张图，手机剩 22 GB，复制必然爆盘
+                    // —— 现象就是「扫到了但收不进去」。这里只登记路径，
+                    // 阅读时 `ComicSession` 走 `file://` 目录就地读页。
                     val imgs = DeviceScanner.safeList(f.file)
                         .filter { it.isFile && ZipArchive.isImage(it.name) }
                         .sortedWith { a, b -> NaturalOrder.compare(a.name, b.name) }
@@ -777,9 +777,9 @@ object ComicCache {
                 else -> {
                     val dst = File(dir(ctx), id + extOf(f.kind.name))
                     onProgress(f.title)
-                    // ★ 2026-11-11（用户要求）：单文件导入从「复制」改成「移动」。
-                    //   以前是 copyTo，源文件留在下载目录里，同一本书占两份空间。
-                    //   搬移的失败语义见 [moveFileInto]：**副本没校验通过就绝不删源**。
+                    // （用户要求）：单文件导入从「复制」改成「移动」。
+                    // 以前是 copyTo，源文件留在下载目录里，同一本书占两份空间。
+                    // 搬移的失败语义见 [moveFileInto]：**副本没校验通过就绝不删源**。
                     if (!moveFileInto(f.file, dst)) return@runCatching null
                     val list = list(ctx).toMutableList()
                     list.removeAll { it.id == id }
@@ -795,18 +795,18 @@ object ComicCache {
         }.getOrNull()
     }
 
-    // ---------------- 删除 ----------------
+    // - ----- ----- ----- 删除 - ----- ----- -----
 
     @Synchronized
     fun remove(ctx: Context, id: String): Boolean {
         val list = list(ctx)
-        // ★ 2026-10-11：找不到就**返回 false**，别再静默 return。
-        //   原先返回 Unit 时，调用方（书架的「删除离线副本」）传了个错的 id 也照样
-        //   弹「已删除」—— 用户看到的是"提示成功但书还在"，是最难排查的一类反馈。
+        // 找不到就**返回 false**，别再静默 return。
+        // 原先返回 Unit 时，调用方（书架的「删除离线副本」）传了个错的 id 也照样
+        // 弹「已删除」—— 用户看到的是"提示成功但书还在"，是最难排查的一类反馈。
         val e = list.firstOrNull { it.id == id } ?: return false
         runCatching {
             // ⚠ 引用模式**绝不能**删原目录 —— 那里面是用户自己的 84 GB 文件。
-            //   只把索引条目去掉即可。
+            // 只把索引条目去掉即可。
             if (isRef(e)) return@runCatching
             if (e.isDir) File(dir(ctx), e.id).deleteRecursively()
             else localFile(ctx, e).delete()
@@ -831,12 +831,12 @@ object ComicCache {
     /**
      * 按 Comic 删除离线副本 —— **外部调用方应该一律用这个**。
      *
-     * ★ 2026-10-11：`remove(ctx, id)` 需要调用方自己把 id 算对，而 id 有两种口径：
-     *   索引里的 `Entry.id` = `idOf(来源 comic)`（`import` 时生成），
-     *   而书架上那本缓存书的 `comic.uri` 是 `file://…/<md5>.cbz` —— 对它再算一次 `idOf`
-     *   得到的是**另一个值**。`LibraryActivity.removeOffline` 就踩了这个坑：
-     *   删不掉、还弹成功。这里用 [entryFor] 统一匹配（它同时认来源 uri 和本地文件 uri），
-     *   调用方不必再关心自己手上这本 comic 是"扫描态"还是"缓存态"。
+     * `remove(ctx, id)` 需要调用方自己把 id 算对，而 id 有两种口径：
+     * 索引里的 `Entry.id` = `idOf(来源 comic)`（`import` 时生成），
+     * 而书架上那本缓存书的 `comic.uri` 是 `file://…/<md5>.cbz` —— 对它再算一次 `idOf`
+     * 得到的是**另一个值**。`LibraryActivity.removeOffline` 就踩了这个坑：
+     * 删不掉、还弹成功。这里用 [entryFor] 统一匹配（它同时认来源 uri 和本地文件 uri），
+     * 调用方不必再关心自己手上这本 comic 是"扫描态"还是"缓存态"。
      *
      * @return true 表示确实删掉了一条
      */
@@ -845,10 +845,10 @@ object ComicCache {
         val e = entryFor(ctx, comic) ?: return false
         val copyKey = toComic(ctx, e).key
         val ok = remove(ctx, e.id)
-        // ★ 2026-10-11：删掉副本后，书架上的这本书会**回到扫描态**（key 变成 SAF documentId）——
-        //   所以标签/合集要从「副本 key」搬回「来源 key」，否则删副本后分组消失。
-        //   来源 key 的算法与 `Comic.key` 一致：originUri 存的就是当初扫描态 comic.uri 的字符串
-        //   （见 copyFile 里 `comic.uri.toString()`），所以 `Uri.parse(originUri).lastPathSegment` 即 key。
+        // 删掉副本后，书架上的这本书会**回到扫描态**（key 变成 SAF documentId）——
+        // 所以标签/合集要从「副本 key」搬回「来源 key」，否则删副本后分组消失。
+        // 来源 key 的算法与 `Comic.key` 一致：originUri 存的就是当初扫描态 comic.uri 的字符串
+        // （见 copyFile 里 `comic.uri.toString`），所以 `Uri.parse(originUri).lastPathSegment` 即 key。
         if (ok) {
             // C1：离线预增强结果按 `Comic.key` 存盘 —— 副本删掉后这些文件成了孤儿，
             // 顺手清掉（不清的话用户删书也腾不出空间，越用越占）。

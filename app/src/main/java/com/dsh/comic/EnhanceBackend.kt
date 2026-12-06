@@ -5,7 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.Rect
 
 /**
- * 「离线增强」的**后端抽象**（2026-10-17 接手后新增）。
+ * 「离线增强」的**后端抽象**（接手后新增）。
  *
  * ## 为什么需要这层
  * C1 离线预增强原本直接调 [SuperResRenderer.enhance]：只有"双三次放大 + USM 锐化"这一种做法。
@@ -54,7 +54,7 @@ interface EnhanceBackend {
     /**
      * 这一页要不要为「离线预增强」落盘。
      *
-     * 默认按**显示倍率**判断（页比屏幕大就不值得存）——这是 2026-10-11 定的口径。
+     * 默认按**显示倍率**判断（页比屏幕大就不值得存）——这是 定的口径。
      * 但这条只对"放大类"后端成立：上色后端与页面尺寸/倍率无关，
      * 沿用默认会把大部分页直接跳过（等于没跑）。所以判据挂在后端上，由后端自己说。
      *
@@ -115,14 +115,14 @@ data class EnhanceRequest(
      *
      * 契约：
      * - 入参 Int 是**跳过的页数**（重试窗口递进：第 1 次重试传 0，之后每次 +REF_PAGES；
-     *   实现里解第 i 页就该用绝对页号 i，让每次重试往后扫一段新窗口）；
+     * 实现里解第 i 页就该用绝对页号 i，让每次重试往后扫一段新窗口）；
      * - 后端**只读**它，不持有、不回收 —— 返回值不是 Bitmap，所以没有所有权问题；
      * - 实现里通常取前几页（漫画封面就是彩页），建议直接用
-     *   [com.dsh.comic.color.PaletteStore.refStatsFromPages]（把 skip 透传进去），
-     *   两侧口径才一致；
+     * [com.dsh.comic.color.PaletteStore.refStatsFromPages]（把 skip 透传进去），
+     * 两侧口径才一致；
      * - 返回 null **不再**立刻被判成"这本书没有彩页"：会重试
-     *   [com.dsh.comic.color.PaletteStore.REF_MAX_TRIES] 次才认输 —— 取彩页要解码一张图，
-     *   偶发失败（坏页 / OOM）不该永久关掉整本书的功能；
+     * [com.dsh.comic.color.PaletteStore.REF_MAX_TRIES] 次才认输 —— 取彩页要解码一张图，
+     * 偶发失败（坏页 / OOM）不该永久关掉整本书的功能；
      * - 为 null 时后端直接跳过校准，**且不落任何负缓存**（没给 ≠ 没有）。
      */
     val refProvider: ((Int) -> com.dsh.comic.color.PaletteStore.BookRef?)? = null,
@@ -136,7 +136,7 @@ data class EnhanceRequest(
      * 契约：
      * - 入参 Int 是**跳过的页数**，语义与 [refProvider] 完全一致（重试窗口递进）；
      * - 返回的 Bitmap **归调用方所有**，后端只读不回收 —— 它可能来自 `PageLoader` 的
-     *   LruCache，谁 recycle 谁就把翻页搞崩（同 [ColorizeBackend.composeBack] 的教训）；
+     * LruCache，谁 recycle 谁就把翻页搞崩（同 [ColorizeBackend.composeBack] 的教训）；
      * - 为 null 时服务端后端会跳过这本书（准则一：没有参考页绝不上色）。
      */
     val refPageProvider: ((Int) -> Bitmap?)? = null,
@@ -168,11 +168,11 @@ object EnhanceBackends {
 
     init {
         register(SuperResBackend)
-        // AI 上色（2026-10-18 落地）：注册即可用，离线管线与阅读端不用改一行。
+        // AI 上色（落地）：注册即可用，离线管线与阅读端不用改一行。
         register(ColorizeBackend)
-        // 服务端上色（2026-11-08）：PC 跑 1.7GB 扩散模型 + 准则一参考条件。
+        // 服务端上色：PC 跑 1.7GB 扩散模型 + 准则一参考条件。
         // 与 ColorizeBackend 必须**同时存在**：端侧适合没网/离线，服务端适合质量优先。
-        // available() 只判"配了地址没有"，所以没配地址时它不会抢走后端选择。
+        // available 只判"配了地址没有"，所以没配地址时它不会抢走后端选择。
         register(ServerColorizeBackend)
     }
 
@@ -208,7 +208,7 @@ object EnhanceBackends {
      * 1. 首选可用就用首选；
      * 2. 首选不可用 / 没指定 → 用兜底（`cpu`，它永远可用）；
      * 3. 连兜底都不在可用集合里（理论上不会发生）→ 仍然返回兜底，
-     *    让上层拿到一个确定的值，而不是 null 造成空指针。
+     * 让上层拿到一个确定的值，而不是 null 造成空指针。
      */
     fun choose(preferred: String?, available: Set<String>, fallback: String = OfflineEnhance.DEFAULT_BACKEND): String {
         if (preferred != null && preferred in available) return preferred

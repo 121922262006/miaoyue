@@ -4,7 +4,7 @@ import java.util.Calendar as JavaCalendar
 import java.util.TimeZone
 
 /**
- * 追更日历（调研 P0-5 的缺项「日历视图」，2026-10-17 补）。
+ * 追更日历（调研 的缺项「日历视图」， 补）。
  *
  * 现状：在线书更新已有 [UpdatePredictor] 的「下次预计」能力，但那是**一本书一行**的
  * 文字提示，回答不了用户真正的问题——「**接下来几天哪几本会更新**」。
@@ -14,9 +14,9 @@ import java.util.TimeZone
  * 口径（和 [UpdatePredictor] 保持一致，别在这里另造一套）：
  * - 「预计时间」= 最近一次发现新章 + 节奏中位数（[UpdatePredictor.nextExpected]）；
  * - 记录不足（< 2 次更新）的书**不进日历**，只计数（[Calendar.unpredicted]）——
- *   它们仍按旧规则每次检查，只是没资格占预测位；
+ * 它们仍按旧规则每次检查，只是没资格占预测位；
  * - 已过预计时间的进 [Calendar.overdue]，不占未来的格子：预测时间早于现在，
- *   放进「今天」会误导成"马上更"；
+ * 放进「今天」会误导成"马上更"；
  * - 窗口 = 今天 0 点起 [days] 天（含今天、不含第 days 天 0 点），边界一律左闭右开。
  *
  * 为什么按本地时区切天：日历是给人看的，"今天/明天"必须和用户手机的日历一致。
@@ -95,7 +95,7 @@ object UpdateCalendar {
     /** [ms] 所在自然日的 0 点（按 [tz]）。公开给 UI 做"今天/明天"标签与单测对账。 */
     fun dayStart(ms: Long, tz: TimeZone = TimeZone.getDefault()): Long {
         // ⚠ 用别名 JavaCalendar：本对象里有一个同名嵌套类型 [Calendar]（日历结果），
-        //   不别名的话这里解析到嵌套类型，全部成员都"不存在"。
+        // 不别名的话这里解析到嵌套类型，全部成员都"不存在"。
         val cal = JavaCalendar.getInstance(tz)
         cal.timeInMillis = ms
         cal.set(JavaCalendar.HOUR_OF_DAY, 0)

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  开关滑块（thumb）配色 —— 2026-12-05 真机 P1-i。
+  开关滑块（thumb）配色。
 
   ## 为什么需要
   `SwitchCompat` 不设 tint 时用的是 Material 默认派生色，跟本项目这套暖色板对不上。

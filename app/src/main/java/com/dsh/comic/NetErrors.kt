@@ -15,7 +15,7 @@ import java.security.cert.CertificateNotYetValidException
 /**
  * 把网络异常翻译成「用户看得懂 + 知道下一步该做什么」的中文提示。
  *
- * 2026-10-11 从 [RemoteClient] 抽出来（原 `friendly()` 是 private，无法单测）。
+ * 从 [RemoteClient] 抽出来（原 `friendly` 是 private，无法单测）。
  * 本类是**纯函数**：只读异常的**类型与 message**，不碰网络/Context —— 因此可被 JVM 单测覆盖。
  *
  * ## 为什么证书错误要细分
@@ -32,7 +32,7 @@ import java.security.cert.CertificateNotYetValidException
  * | **协议不匹配** | 老服务器只支持 TLS1.0，与证书本身无关 |
  *
  * ⚠ **刻意不做的事**：不提供"一键忽略证书错误"。
- * 那会把全局 TLS 校验撬开（见盘点文档"无任何 TLS 降级"这一条），
+ * 那会把全局 TLS 校验撬开（"无任何 TLS 降级"是本工程的底线），
  * 本工程全仓库 0 处 `TrustManager` 自定义，这个底线不能被这条提示破坏。
  */
 object NetErrors {
@@ -45,7 +45,7 @@ object NetErrors {
     fun friendly(e: Exception): String {
         val m = e.message ?: ""
 
-        // ---- SSL/证书：必须先于通用 SSLException 判断（子类优先级更高）----
+        // ---- SSL/证书：必须先于通用 SSLException 判断（子类优先级更高） ----
         // 注意顺序：SSLHandshakeException 是 SSLException 的子类，
         // 而"证书过期"等又常常**包在** SSLHandshakeException 的 cause 里。
         sslReason(e)?.let { return it }
@@ -55,10 +55,10 @@ object NetErrors {
         // 它不是 SSLException，落到下面的通用分支只会得到"网络异常"，用户完全猜不到
         // 该去改 network_security_config。这里单独给一句能直接照做的提示。
         //
-        // ★ 2026-11-08：`<domain includeSubdomains="true">192.168.1.0</domain>` **并不放行**
-        //   192.168.1.8 —— AOSP `ApplicationConfig.getConfigForHostname` 的子域判定是
-        //   「后缀 + 后缀前必须是字面点号」，所以白名单里的 IP 只按**精确字面量**命中。
-        //   `CleartextPolicy.isLanHost` 只是给 UI 提示用的分类器，**不会**让系统放行。
+        // `<domain includeSubdomains="true">192.168.1.0</domain>` **并不放行**
+        // 192.168.1.8 —— AOSP `ApplicationConfig.getConfigForHostname` 的子域判定是
+        // 「后缀 + 后缀前必须是字面点号」，所以白名单里的 IP 只按**精确字面量**命中。
+        // `CleartextPolicy.isLanHost` 只是给 UI 提示用的分类器，**不会**让系统放行。
         if (e is java.net.UnknownServiceException && m.contains("CLEARTEXT", true)) {
             val host = Regex("""to\s+([^\s]+)\s+not permitted""")
                 .find(m)?.groupValues?.getOrNull(1) ?: "该主机"
@@ -69,7 +69,7 @@ object NetErrors {
         }
 
         return when {
-            // ---- 先按异常类型分流（比抠 message 更可靠）----
+            // ---- 先按异常类型分流（比抠 message 更可靠） ----
             e is SocketTimeoutException -> {
                 if (m.contains("connect", true) || m.contains("connect timed out", true))
                     "连接超时：连不上服务器，检查地址与网络（可能不在同一局域网）"
@@ -141,13 +141,13 @@ object NetErrors {
         ) {
             return "证书域名与访问地址不符：检查是否用 IP 直连，或改用证书签发的那个域名"
         }
-        // ★ 自签名证书在**真实 JVM/Android TLS 栈**上的实际形态（2026-10-11 实测）：
-        //   抛的不是 SSLPeerUnverifiedException，而是一个普通的 SSLHandshakeException，
-        //   message = "(certificate_unknown) PKIX path building failed:
-        //              ...SunCertPathBuilderException: unable to find valid certification path"
-        //   —— 一个英文技术串，用户完全看不懂。这些关键词必须覆盖到，
-        //   否则最常见的"自建 NAS 用了自签名证书"会掉进兜底分支，
-        //   把整段英文异常原文糊到用户脸上。
+        // ★ 自签名证书在**真实 JVM/Android TLS 栈**上的实际形态（实测）：
+        // 抛的不是 SSLPeerUnverifiedException，而是一个普通的 SSLHandshakeException，
+        // message = "(certificate_unknown) PKIX path building failed:
+        // ...SunCertPathBuilderException: unable to find valid certification path"
+        // —— 一个英文技术串，用户完全看不懂。这些关键词必须覆盖到，
+        // 否则最常见的"自建 NAS 用了自签名证书"会掉进兜底分支，
+        // 把整段英文异常原文糊到用户脸上。
         if (joined.contains("pkix") || joined.contains("certpathbuilder") ||
             joined.contains("certification path") ||
             joined.contains("unable to find valid certification") ||
@@ -175,9 +175,9 @@ object NetErrors {
         // 5) 只是 SSL 握手失败，但上面都不匹配
         if (handshake || chain.any { it is SSLException }) {
             // 这种情况里最常见的两类「服务端把连接掐了」：
-            //   - "connection closed" / "unexpected end of stream"：
-            //     服务端在握手阶段直接断开（对端根本不谈 TLS，或中间设备拦截）
-            //   - "Connection reset"：同义
+            // - "connection closed" / "unexpected end of stream"：
+            // 服务端在握手阶段直接断开（对端根本不谈 TLS，或中间设备拦截）
+            // - "Connection reset"：同义
             // 光说"握手失败"用户无从下手，这里给出**可执行**的两条路。
             if (joined.contains("connection closed") || joined.contains("connection reset") ||
                 joined.contains("unexpected end of stream") || joined.contains("broken pipe") ||

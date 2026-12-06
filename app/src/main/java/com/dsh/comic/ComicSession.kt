@@ -11,11 +11,11 @@ import java.io.IOException
 
 /**
  * 打开一本书用于阅读。按类型提供"取第 N 页"的能力：
- *  - ZIP   : 自研 ZipArchive 随机读取 → 原始图片字节
- *  - RAR   : junrar 解压 .cbr/.rar → 原始图片字节
- *  - FOLDER: 列出图片 Uri → 原始图片字节
- *  - PDF   : PdfRenderer 渲染成 Bitmap
- * 用完必须 close()。
+ * - ZIP : 自研 ZipArchive 随机读取 → 原始图片字节
+ * - RAR : junrar 解压 .cbr/.rar → 原始图片字节
+ * - FOLDER: 列出图片 Uri → 原始图片字节
+ * - PDF : PdfRenderer 渲染成 Bitmap
+ * 用完必须 close。
  */
 class ComicSession private constructor(
     private val appContext: Context,

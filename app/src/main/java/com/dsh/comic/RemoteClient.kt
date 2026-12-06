@@ -20,8 +20,8 @@ import java.util.Locale
 
 /**
  * 访问用户自己的网络存储：
- *  - **WebDAV**：用标准的 `PROPFIND`（Depth: 1）列目录
- *  - **HTTP 目录**：解析 nginx / Alist 之类 autoindex 页面里的 `<a href>`
+ * - **WebDAV**：用标准的 `PROPFIND`（Depth: 1）列目录
+ * - **HTTP 目录**：解析 nginx / Alist 之类 autoindex 页面里的 `<a href>`
  *
  * 只做「列目录 + 取文件」两件事，没有任何针对特定站点的抓取规则。
  */
@@ -30,11 +30,11 @@ object RemoteClient {
     private const val UA = "Mozilla/5.0 (Linux; Android 12) ComicReader/0.2"
 
     /**
-     * 超时策略（2026-10-09 细化）：
-     *  - 列目录（PROPFIND / autoindex）是「网页级」小请求，连不上就该快点报错，
-     *    所以 connect 10s / read 20s；
-     *  - 下载大文件（漫画几百 MB）走后一个客户端的 callTimeout=null（不限总时长），
-     *    但**单次读取**给 30s——网盘挂起时能感知到，而不是永久卡死。
+     * 超时策略（细化）：
+     * - 列目录（PROPFIND / autoindex）是「网页级」小请求，连不上就该快点报错，
+     * 所以 connect 10s / read 20s；
+     * - 下载大文件（漫画几百 MB）走后一个客户端的 callTimeout=null（不限总时长），
+     * 但**单次读取**给 30s——网盘挂起时能感知到，而不是永久卡死。
      */
     private const val CONNECT_TIMEOUT = 10_000L
     private const val LIST_READ_TIMEOUT = 20_000L
@@ -142,9 +142,9 @@ object RemoteClient {
 
     /**
      * 把底层异常翻译成用户看得懂的话。
-     * 2026-10-09：细分「连接超时」与「读取超时」——前者多半是地址/网络不通，
+     *细分「连接超时」与「读取超时」——前者多半是地址/网络不通，
      * 后者是服务器活着但不回应（网盘限速、目录太大、服务假死），给的建议完全不同。
-     * 2026-10-11：实现抽到 [NetErrors]（纯函数，可单测），并细分证书错误。
+     *实现抽到 [NetErrors]（纯函数，可单测），并细分证书错误。
      */
     private fun friendly(e: Exception): String = NetErrors.friendly(e)
 
@@ -154,7 +154,7 @@ object RemoteClient {
         return base.trimEnd('/') + "/" + path.trimStart('/')
     }
 
-    // ---------- WebDAV ----------
+    // - ----- ---- WebDAV - ----- ----
 
     private val PROPFIND_BODY = """
         <?xml version="1.0" encoding="utf-8"?>
@@ -268,7 +268,7 @@ object RemoteClient {
         return 0L
     }
 
-    // ---------- HTTP 目录（autoindex HTML） ----------
+    // - ----- ---- HTTP 目录（autoindex HTML） - ----- ----
 
     private val LINK = Regex("""<a\s+[^>]*href\s*=\s*["']([^"']+)["'][^>]*>(.*?)</a>""",
         setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
@@ -350,7 +350,7 @@ object RemoteClient {
         done
     }
 
-    // ---------- 工具 ----------
+    // - ----- ---- 工具 - ----- ----
 
     private fun httpGetText(src: RemoteSource, url: String): String {
         val req = reqBuilder(src, url).get().build()

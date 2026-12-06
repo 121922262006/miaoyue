@@ -46,14 +46,14 @@ class LibraryAdapter(
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
         val v = LayoutInflater.from(parent.context).inflate(R.layout.item_comic, parent, false)
         val h = VH(v)
-        // ★ 2026-10-31：点击/长按/按压反馈**只装一次**。
-        //   原来这三句写在 `onBindViewHolder` 里 —— 每次 bind 都 new 两个 lambda
-        //   （每个都捕获 `comic`）、两次 `setOnClickListener`（内部会改 clickable 标志位、
-        //   进而触发一次 `setFlags`），以及 `pressEffect` 里再 new 一个 OnTouchListener。
-        //   滚动时一屏 6 格、每帧若干次重绑，全是同一种垃圾。
-        //   改成在 ViewHolder 上按 `bindingAdapterPosition` 取当前书 ——
-        //   列表数据变了 `notifyDataSetChanged` 必然重绑，位置与内容始终一致；
-        //   动画期间位置为 NO_POSITION 时直接忽略这一次点击（旧写法会点到已经换掉的书面）。
+        // 点击/长按/按压反馈**只装一次**。
+        // 原来这三句写在 `onBindViewHolder` 里 —— 每次 bind 都 new 两个 lambda
+        // （每个都捕获 `comic`）、两次 `setOnClickListener`（内部会改 clickable 标志位、
+        // 进而触发一次 `setFlags`），以及 `pressEffect` 里再 new 一个 OnTouchListener。
+        // 滚动时一屏 6 格、每帧若干次重绑，全是同一种垃圾。
+        // 改成在 ViewHolder 上按 `bindingAdapterPosition` 取当前书 ——
+        // 列表数据变了 `notifyDataSetChanged` 必然重绑，位置与内容始终一致；
+        // 动画期间位置为 NO_POSITION 时直接忽略这一次点击（旧写法会点到已经换掉的书面）。
         v.setOnClickListener {
             val p = h.bindingAdapterPosition
             if (p != RecyclerView.NO_POSITION) items.getOrNull(p)?.let(onClick)
@@ -94,7 +94,7 @@ class LibraryAdapter(
         } else {
             holder.itemView.alpha = 1f
             // ② 左上：私密。独立判断 —— 以前它被拼进右下角文字里（「私密 · 已读」），
-            //    于是私密的书永远显示不了读进度。
+            // 于是私密的书永远显示不了读进度。
             holder.lockBadge.visibility = if (privateOf(comic)) View.VISIBLE else View.GONE
             // ③ 右上：新书
             holder.newDot.visibility = if (isNewOf(comic)) View.VISIBLE else View.GONE
@@ -116,16 +116,16 @@ class LibraryAdapter(
 
         holder.cover.tag = comic.key
 
-        // ★ 2026-10-31：**先查缓存，再决定要不要清空**。
-        //   原来是"无条件 `setImageBitmap(null)` + 占位高度"，命中缓存后再设一次真图 ——
-        //   于是每个命中缓存的格子白跑一次 `setImageDrawable(null)`
-        //   （清 drawable + invalidate，尺寸变化时还要 requestLayout）
-        //   和一次 `applyCoverHeight`（里面读 `Prefs.spanCount` 并写 layoutParams）。
-        //   命中缓存时"占位"这一步本来就没有意义 —— 瀑布流下占位比例是常量 1.45、
-        //   真图是实际比例，先占位再收反而多一次 requestLayout。
+        // **先查缓存，再决定要不要清空**。
+        // 原来是"无条件 `setImageBitmap(null)` + 占位高度"，命中缓存后再设一次真图 ——
+        // 于是每个命中缓存的格子白跑一次 `setImageDrawable(null)`
+        // （清 drawable + invalidate，尺寸变化时还要 requestLayout）
+        // 和一次 `applyCoverHeight`（里面读 `Prefs.spanCount` 并写 layoutParams）。
+        // 命中缓存时"占位"这一步本来就没有意义 —— 瀑布流下占位比例是常量 1.45、
+        // 真图是实际比例，先占位再收反而多一次 requestLayout。
         //
-        // ★ 2026-10-11：尺寸档必须与下面 load() 的 GRID_COVER_SIZE 一致，否则这里永远
-        //   读不到内存缓存（内存键 = "key@sizePx"），每次都白跑一趟磁盘/回源。
+        // 尺寸档必须与下面 load 的 GRID_COVER_SIZE 一致，否则这里永远
+        // 读不到内存缓存（内存键 = "key@sizePx"），每次都白跑一趟磁盘/回源。
         val cached = CoverLoader.cached(comic.key, CoverLoader.GRID_COVER_SIZE)
         if (cached != null) {
             holder.cover.setImageBitmap(cached)
@@ -165,7 +165,7 @@ class LibraryAdapter(
     }
 
     /**
-     * 书名 + 搜索命中高亮（2026-10-17 用户体验轮）。
+     * 书名 + 搜索命中高亮（用户体验轮）。
      *
      * 搜「火影」时把命中的字加上半透明底色，长书名/被刮削改名的书一眼能看到命中在哪。
      * 命中区间由纯逻辑 [SearchHighlight.ranges] 算（有单测），这里只负责往上贴 Span。

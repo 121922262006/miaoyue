@@ -15,7 +15,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 /**
- * 多本翻译队列的**执行器**（2026-11-10）。
+ * 多本翻译队列的**执行器**。
  *
  * ## 为什么要脱离阅读器
  *
@@ -23,7 +23,7 @@ import kotlinx.coroutines.launch
  * 用户想「睡前排 5 本、早上全好」是做不到的。
  *
  * 这里沿用 `OfflineEnhanceWorker` 的做法：**不开界面**，直接
- * `ComicSession.open() → PageLoader → TranslateRunner`，逐本串行。
+ * `ComicSession.open → PageLoader → TranslateRunner`，逐本串行。
  *
  * ## 为什么串行
  *
@@ -79,16 +79,16 @@ object TranslateQueueRunner {
         totalBooks = items.size
         if (items.isEmpty()) return
 
-        // ★ 2026-11-11【批量翻译必须先探活云端 OCR】
+        // 【批量翻译必须先探活云端 OCR】
         //
-        //   真机事故：PC 上的 OCR 服务没起的那 3 分半，队列照跑不误，
-        //   每页静默回退手机端 ML Kit，跑出来的零气泡率是 61%~84%
-        //   （服务起来后同样几本只有 10%~41%）。等于整本书"翻译完成"却全是生肉，
-        //   更糟的是 0 气泡的页会被写成空记录、之后重跑被断点快进跳过 —— 永久废掉。
+        // 真机事故：PC 上的 OCR 服务没起的那 3 分半，队列照跑不误，
+        // 每页静默回退手机端 ML Kit，跑出来的零气泡率是 61%~84%
+        // （服务起来后同样几本只有 10%~41%）。等于整本书"翻译完成"却全是生肉，
+        // 更糟的是 0 气泡的页会被写成空记录、之后重跑被断点快进跳过 —— 永久废掉。
         //
-        //   所以：配了端点却连不上时**直接中止**，一本都不跑。
-        //   用户没配云端 OCR（返回 null）时不拦 —— 那种情况手机端就是预期路径。
-        //   刻意**不改书的状态**：留在 QUEUED，修好隧道再点一次「开始」就能续上。
+        // 所以：配了端点却连不上时**直接中止**，一本都不跑。
+        // 用户没配云端 OCR（返回 null）时不拦 —— 那种情况手机端就是预期路径。
+        // 刻意**不改书的状态**：留在 QUEUED，修好隧道再点一次「开始」就能续上。
         val ocrReady = runCatching { MangaOcr.probeCloudOcr(ctx) }.getOrNull()
         if (ocrReady == false) {
             android.util.Log.w("TranslateQueue", "云端 OCR 连不上，中止本次队列")
@@ -100,12 +100,12 @@ object TranslateQueueRunner {
         val byKey = runCatching { ComicCache.comics(ctx).associateBy { it.key } }
             .getOrDefault(emptyMap())
 
-        // ★ 2026-11-11：**小本优先**。
+        // **小本优先**。
         //
-        //   队列里混着 500+ 页的大本子和 16~25 页的小册子。按加入顺序跑时，
-        //   大本子会先占掉几个小时，用户「想先看几本」的诉求一直落空。
-        //   这里把未完成的按页数升序排 —— 小册子几分钟就完成，用户马上有东西可读。
-        //   已完成的条目保持原样（它们本来就会被跳过）。
+        // 队列里混着 500+ 页的大本子和 16~25 页的小册子。按加入顺序跑时，
+        // 大本子会先占掉几个小时，用户「想先看几本」的诉求一直落空。
+        // 这里把未完成的按页数升序排 —— 小册子几分钟就完成，用户马上有东西可读。
+        // 已完成的条目保持原样（它们本来就会被跳过）。
         val ordered = items.filter { it.isTerminal } +
             items.filter { !it.isTerminal }.sortedBy { it.total }
         for ((i, item) in ordered.withIndex()) {
@@ -113,9 +113,9 @@ object TranslateQueueRunner {
             if (item.isTerminal) continue
             currentIndex = i
             TranslateQueue.update(ctx, item.bookKey) { it.copy(status = TranslateQueue.RUNNING, message = null) }
-            // ★ 2026-11-11：通知里带**总进度 + 预计剩余时间**。
-            //   场景是「出门前把书都翻好」：用户要的是「还要多久能走」，
-            //   而不是「当前这本书第几页」。按实测 4 秒/页估算。
+            // 通知里带**总进度 + 预计剩余时间**。
+            // 场景是「出门前把书都翻好」：用户要的是「还要多久能走」，
+            // 而不是「当前这本书第几页」。按实测 4 秒/页估算。
             val totalPages = items.sumOf { it.total }
             val donePages = items.filter { it.isTerminal }.sumOf { it.done }
             val remainPages = (totalPages - donePages).coerceAtLeast(0)
@@ -182,8 +182,8 @@ object TranslateQueueRunner {
                 lowRam = UiKit.isLowRam(ctx),
             )
             val storeKey = s.comic.key
-            // ★ 2026-11-15：与 ReaderActivity.translatedFileAt 的 probe 日志配对。
-            //   两边把 key/页数并排打出来，才能判断「跑批写的位置」和「阅读器查的位置」是否同一处。
+            // 与 ReaderActivity.translatedFileAt 的 probe 日志配对。
+            // 两边把 key/页数并排打出来，才能判断「跑批写的位置」和「阅读器查的位置」是否同一处。
             runCatching {
                 android.util.Log.i(
                     "TranslateKey",

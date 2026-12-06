@@ -12,10 +12,10 @@ object TapZones {
     enum class Action { PREV, NEXT, MENU, NONE }
 
     /**
-     * @param zone    预设（见 [Prefs.tapZone]）
-     * @param fx      点击位置（0..1，**已应用左右反转**）
-     * @param fy      点击位置（0..1，**已应用上下反转**）
-     * @param rtl     是否右→左阅读
+     * @param zone 预设（见 [Prefs.tapZone]）
+     * @param fx 点击位置（0..1，**已应用左右反转**）
+     * @param fy 点击位置（0..1，**已应用上下反转**）
+     * @param rtl 是否右→左阅读
      */
     fun resolve(zone: Int, rtl: Boolean, fx: Float, fy: Float): Action {
         // 左侧/右侧各自代表什么，只由阅读方向决定

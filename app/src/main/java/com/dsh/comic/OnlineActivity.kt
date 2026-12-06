@@ -158,8 +158,8 @@ class OnlineActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(buildUi())
-        // ★ 2026-10-16：从「发现 → 搜漫画」点结果进来时，**直接打开那本书的详情**，
-        //   而不是回到源列表让用户再搜一遍（参数由 Pages.buildComicSearch 写入）。
+        // 从「发现 → 搜漫画」点结果进来时，**直接打开那本书的详情**，
+        // 而不是回到源列表让用户再搜一遍（参数由 Pages.buildComicSearch 写入）。
         val sid = intent.getStringExtra(OnlineIntent.EXTRA_SOURCE_ID)
         val bjson = intent.getStringExtra(OnlineIntent.EXTRA_BOOK_JSON)
         val src = sid?.let { id -> SourceStore.list(this).find { it.id == id } }
@@ -244,10 +244,10 @@ class OnlineActivity : AppCompatActivity() {
     /**
      * 载入某个分类的第 [page] 页；[append] = true 表示「加载更多」追加。
      *
-     * ⚠ **有 in-flight 守卫**（2026-10-11 补）：`append=true` 时没有加载遮罩，
-     *   而 `explorePage` 要等请求成功才更新 —— 用户快速双击「加载下一页」会用
-     *   同一个 `explorePage+1` 发两次请求，两次都 `rows.removeAll{More}` 后追加，
-     *   结果是**同一页的书出现两遍**、后面分页全乱。用 [exploreLoading] 挡住重复请求。
+     * ⚠ **有 in-flight 守卫**（补）：`append=true` 时没有加载遮罩，
+     * 而 `explorePage` 要等请求成功才更新 —— 用户快速双击「加载下一页」会用
+     * 同一个 `explorePage+1` 发两次请求，两次都 `rows.removeAll{More}` 后追加，
+     * 结果是**同一页的书出现两遍**、后面分页全乱。用 [exploreLoading] 挡住重复请求。
      */
     private fun loadExplore(
         src: ComicSource,
@@ -579,8 +579,8 @@ class OnlineActivity : AppCompatActivity() {
             .setPositiveButton("导入") { _, _ ->
                 val url = et.text.toString().trim()
                 if (url.isEmpty()) return@setPositiveButton
-                // ★ 2026-10-11：公网 http 会被 network_security_config 拦掉，
-                //   提前说清楚"换成 https"，别让用户对着"下载失败"发懵。
+                // 公网 http 会被 network_security_config 拦掉，
+                // 提前说清楚"换成 https"，别让用户对着"下载失败"发懵。
                 CleartextPolicy.hint(url)?.let {
                     Feedback.warn(this@OnlineActivity, it, 30)
                     return@setPositiveButton
@@ -747,8 +747,8 @@ class OnlineActivity : AppCompatActivity() {
                         }
                         reports.add(SourceStore.ProbeReport(s.id, probe.score, probe.total, probe.note))
                         if (probe.unreachable) {
-                            // ★ 2026-10-11：网络到不了 → **跳过**，既不禁用也不算失败。
-                            //   否则在断网/飞机模式下点一次体检，整个源库会被永久禁用。
+                            // 网络到不了 → **跳过**，既不禁用也不算失败。
+                            // 否则在断网/飞机模式下点一次体检，整个源库会被永久禁用。
                             unreachable.incrementAndGet()
                         } else if (probe.score == 0) {
                             deadIds.add(s.id)
@@ -821,10 +821,10 @@ class OnlineActivity : AppCompatActivity() {
         healthBtn.visibility = View.VISIBLE
         subsBtn.visibility = View.VISIBLE
         manageBtn.visibility = View.VISIBLE
-        // ★ 2026-10-11：体检 / 检查更新这两类任务**中途停下时没有可用的结果列表**
-        //   （rows 被 startTask 清空了，只填了一半）—— 原来只复位按钮和标题，
-        //   于是界面停在"空的结果页"上，看起来像坏了，得再按一次返回才回书源列表。
-        //   这里直接回到书源列表（搜索结果页不受影响：它是 `「x」的结果`，不会命中下面这些标题）。
+        // 体检 / 检查更新这两类任务**中途停下时没有可用的结果列表**
+        // （rows 被 startTask 清空了，只填了一半）—— 原来只复位按钮和标题，
+        // 于是界面停在"空的结果页"上，看起来像坏了，得再按一次返回才回书源列表。
+        // 这里直接回到书源列表（搜索结果页不受影响：它是 `「x」的结果`，不会命中下面这些标题）。
         val wasTaskTitle = titleView.text in setOf("体检中", "快速体检中", "深度体检中", "检查订阅更新")
         if (wasTaskTitle) {
             showSources()
@@ -840,9 +840,9 @@ class OnlineActivity : AppCompatActivity() {
      * 一轮搜索/体检结束后的收尾。
      *
      * ⚠ 这里的"找到几条"用 [rows] 里实际的 [Row.Bk] 计数（`found`），
-     *   而**不是**调用方累加的 `hits` —— 探针命中数和最终渲染出的条目数
-     *   可能因为去重/过滤而不等，界面上显示的必须是用户真能看到的那一个。
-     *   （原来签名里传了 `hits` 但函数体从不读它，2026-10-11 清掉。）
+     * 而**不是**调用方累加的 `hits` —— 探针命中数和最终渲染出的条目数
+     * 可能因为去重/过滤而不等，界面上显示的必须是用户真能看到的那一个。
+     * （原来签名里传了 `hits` 但函数体从不读它， 清掉。）
      */
     private fun finishTask(failed: Int, total: Int, errs: List<String>, keyword: String) {
         searchBtn.text = "搜索"
@@ -1011,9 +1011,9 @@ class OnlineActivity : AppCompatActivity() {
     /**
      * 静默版：不弹加载遮罩、不弹反馈，只返回一行结果 —— 给「检查更新」串行 await 用。
      *
-     * ★ 2026-10-11：原来 checkUpdates 在循环里直接调 [fetchSub]，而后者内部**自己 launch**
-     *   一个游离协程 ⇒ 循环没有任何挂起点、瞬间跑完，弹窗读的还是空 summary，
-     *   无论有多少订阅都显示「没有可更新的订阅」。改成 suspend 才能真的等。
+     * 原来 checkUpdates 在循环里直接调 [fetchSub]，而后者内部**自己 launch**
+     * 一个游离协程 ⇒ 循环没有任何挂起点、瞬间跑完，弹窗读的还是空 summary，
+     * 无论有多少订阅都显示「没有可更新的订阅」。改成 suspend 才能真的等。
      */
     private suspend fun fetchSubQuiet(input: String, force: Boolean): String =
         fetchSubCore(input, force, null)
@@ -1173,7 +1173,7 @@ class OnlineActivity : AppCompatActivity() {
         chapters: List<Chapter>,
         onlyMissing: Boolean,
     ) {
-        // P1-7：先过「章节级跳过」（已读/重复/关键词；规则可在 Tools 行**长按**里调）。
+        // 先过「章节级跳过」（已读/重复/关键词；规则可在 Tools 行**长按**里调）。
         // 跳过规则只在"下载"路径生效——「阅读」单章不受影响，用户点开就是要看。
         val plan = ChapterSkip.plan(chapters, readChapterUrls(s, chapters), Prefs.chapterSkipRules(this))
         val todo = if (onlyMissing) {
@@ -1204,7 +1204,7 @@ class OnlineActivity : AppCompatActivity() {
     }
 
     /**
-     * 「已读」章节判据（P1-7）：该章**已缓存**，且本地进度读到了最后一页。
+     * 「已读」章节判据：该章**已缓存**，且本地进度读到了最后一页。
      *
      * 为什么不把"点开过"也算：点开看一眼就退出（进度还在第 1 页）不该让这一章
      * 永远从下载队列里消失——那是"跳过"最容易变成"丢章"的坑。
@@ -1222,7 +1222,7 @@ class OnlineActivity : AppCompatActivity() {
     }
 
     /**
-     * 章节级跳过的设置（P1-7）：Tools 行长按进入。
+     * 章节级跳过的设置：Tools 行长按进入。
      *
      * 放进对话框而不是常驻开关：这是"偶尔调一次"的策略项，
      * 但**必须能被发现**——否则用户只会觉得"怎么下载变少了"。
@@ -1305,7 +1305,7 @@ class OnlineActivity : AppCompatActivity() {
     /**
      * 打开一章（本地文件 → 阅读器）。
      *
-     * P1-8：带上**整本目录 + 当前章位置 + 源信息**，阅读器才能在读到末尾时给出
+     * 带上**整本目录 + 当前章位置 + 源信息**，阅读器才能在读到末尾时给出
      * 「上一章/下一章」过渡卡；不带也能读，只是没有过渡卡（从书架进的书就属于这种）。
      */
     private fun openCached(e: ComicCache.Entry, chapter: Chapter? = null) {
@@ -1373,7 +1373,7 @@ class OnlineActivity : AppCompatActivity() {
 
             return when (viewType) {
                 0 -> {
-                    // 书源行原来用的是 coverView()（44×58 的封面位），但 bind 里
+                    // 书源行原来用的是 coverView（44×58 的封面位），但 bind 里
                     // **从来没有给它设过图** —— 483 个书源，每行左边挂着一个空色块，
                     // 看着像图挂了，还白占 54dp 宽。书源没有封面可显示，改成首字头像。
                     val avatar = sourceAvatar()
@@ -1409,7 +1409,7 @@ class OnlineActivity : AppCompatActivity() {
                     val stop = textButton("停止") {}
                     // 追更（P1-⑩）：详情页直接开关，比让用户去设置页找合理
                     val follow = textButton("追更") {}
-                    // 继续阅读（P0-9 S3 2.6）：跨章连续滚动后一本书的停靠点是
+                    // 继续阅读（2.6）：跨章连续滚动后一本书的停靠点是
                     // (章, 页)，不再是"第几页"。有书级进度才显示 —— 没有记录时
                     // 这个按钮不该出现，用户点章节列表就是明确的"我要从这章开始"。
                     val resume = textButton("继续读") {}
@@ -1459,7 +1459,7 @@ class OnlineActivity : AppCompatActivity() {
                     val h = holder as SrcVH
                     h.title.text = (if (r.s.locked) "🔒 " else "") + r.s.name.ifEmpty { r.s.id }
                     // 头像取名字前两个字（不带 🔒，那是标题的事）；名字为空时退到 id。
-                    // 取两个而不是一个，理由见 sourceAvatar() 的注释。
+                    // 取两个而不是一个，理由见 sourceAvatar 的注释。
                     h.avatar.text = (r.s.name.trim().ifEmpty { r.s.id.trim() }).take(2)
                         .ifEmpty { "?" }
                     val bad = if (r.s.isUnhealthy) " · ⚠ 可能失效" else ""
@@ -1537,7 +1537,7 @@ class OnlineActivity : AppCompatActivity() {
                     h.missing.text = "下载未读（$missing）"
                     h.all.isEnabled = r.total > 0
                     h.missing.isEnabled = missing > 0
-                    // 继续阅读（P0-9 S3 2.6）：书级进度 Prefs.lastPos(源id|书名)
+                    // 继续阅读（2.6）：书级进度 Prefs.lastPos(源id|书名)
                     // 指向哪一章就开哪一章；没记录 / 章号越界就藏起这个按钮。
                     //
                     // 复用会带着上一个 book 的可见性，所以**两个分支都要赋值**，
@@ -1552,10 +1552,10 @@ class OnlineActivity : AppCompatActivity() {
                         h.resume.visibility = View.GONE
                         h.resume.setOnClickListener(null)
                     }
-                    // ★ 2026-10-11：原来判的是 `downloadJob?.isActive`，而 downloadJob 的
-                    //   唯一赋值点在 downloadChaptersInline（全项目无调用点，是死代码）
-                    //   ⇒ 这个按钮**永久灰着**，用户根本点不了。现在的下载都走全局队列，
-                    //   所以要看"这个源在队列里还有没有活"。
+                    // 原来判的是 `downloadJob?.isActive`，而 downloadJob 的
+                    // 唯一赋值点在 downloadChaptersInline（全项目无调用点，是死代码）
+                    // ⇒ 这个按钮**永久灰着**，用户根本点不了。现在的下载都走全局队列，
+                    // 所以要看"这个源在队列里还有没有活"。
                     h.stop.isEnabled = DownloadQueue.pendingCountOfSource(r.s.id) > 0
                     h.all.setOnClickListener {
                         downloadChapters(r.s, r.b, detailChapters, onlyMissing = false)
@@ -1566,13 +1566,13 @@ class OnlineActivity : AppCompatActivity() {
                         adapter.notifyDataSetChanged()
                     }
                     h.stop.setOnClickListener {
-                        // 只停**当前这个源**的排队任务。原来调 cancelAll() 会把别的书一起停掉。
+                        // 只停**当前这个源**的排队任务。原来调 cancelAll 会把别的书一起停掉。
                         DownloadQueue.attach(this@OnlineActivity)
                         val n = DownloadQueue.cancelBySource(r.s.id)
                         status.text = if (n > 0) "已取消本源的 $n 个下载任务" else "本源没有在排队的下载"
                         adapter.notifyDataSetChanged()
                     }
-                    // P1-7：长按这一行设置「章节级跳过」规则（已读/重复/关键词）
+                    // 长按这一行设置「章节级跳过」规则（已读/重复/关键词）
                     h.itemView.setOnLongClickListener {
                         showChapterSkipSettings()
                         true
@@ -1584,11 +1584,11 @@ class OnlineActivity : AppCompatActivity() {
                             this@OnlineActivity, r.s.id, r.b.bookUrl, r.b.name,
                             r.b.coverUrl, r.total
                         )
-                        // ★ 2026-10-31：这里原来调 `notifyDataSetChanged()`。
-                        //   追更只改**这一行**的按钮文字，却把整个章节列表（动辄上千行）
-                        //   全部重新 onBind 一遍 —— 点一下"追更"卡半秒就是这个原因。
-                        //   用 bindingAdapterPosition（点击时刻的位置）而不是 bind 时的
-                        //   `position`：中间列表可能已经变过，旧 position 会刷错行。
+                        // 这里原来调 `notifyDataSetChanged`。
+                        // 追更只改**这一行**的按钮文字，却把整个章节列表（动辄上千行）
+                        // 全部重新 onBind 一遍 —— 点一下"追更"卡半秒就是这个原因。
+                        // 用 bindingAdapterPosition（点击时刻的位置）而不是 bind 时的
+                        // `position`：中间列表可能已经变过，旧 position 会刷错行。
                         val p = holder.bindingAdapterPosition
                         if (p != RecyclerView.NO_POSITION) adapter.notifyItemChanged(p)
                         else adapter.notifyDataSetChanged()
@@ -1687,13 +1687,13 @@ object OnlineIntent {
  *
  * **非 private**：发现页的搜索结果卡片也要用它（同一个文件级对象，避免两套缓存）。
  *
- * ★ 2026-10-31：两个真问题一起修（原来都是「全尺寸解码」的后果）
- * 1. **解码在主线程**：`load()` 里只有 `getBytes` 自己切了 IO 线程，
- *    `BitmapFactory.decodeByteArray` 跑在调用方的 `lifecycleScope`（Main）上。
- *    一张 800×1200 的封面主线程解码 20~60 ms，搜索结果一屏 20 张 = 明显掉帧。
+ * 两个真问题一起修（原来都是「全尺寸解码」的后果）
+ * 1. **解码在主线程**：`load` 里只有 `getBytes` 自己切了 IO 线程，
+ * `BitmapFactory.decodeByteArray` 跑在调用方的 `lifecycleScope`（Main）上。
+ * 一张 800×1200 的封面主线程解码 20~60 ms，搜索结果一屏 20 张 = 明显掉帧。
  * 2. **按条数计缓存**：`LruCache<String, Bitmap>(60)` 是 60 **张全尺寸图**，
- *    800×1200 ARGB = 3.8 MB/张 ⇒ 理论上限 228 MB，弱机上直接 OOM。
- *    而实际显示位置只有 44×58 dp（3x 屏 ≈ 132×174 px），多解出来的像素全浪费。
+ * 800×1200 ARGB = 3.8 MB/张 ⇒ 理论上限 228 MB，弱机上直接 OOM。
+ * 而实际显示位置只有 44×58 dp（3x 屏 ≈ 132×174 px），多解出来的像素全浪费。
  *
  * 现在：解码挪到 [Dispatchers.Default]、按 [TARGET_W] 采样、缓存按**字节**计。
  */
@@ -1728,7 +1728,7 @@ internal object OnlineCover {
     /**
      * 内存吃紧时放掉已解码的缩略图（磁盘/网络都不动，下次用到再解）。
      *
-     * 调用点：[App.onTrimMemory]。原来只有 `CoverLoader.clear()`，这里漏了 ——
+     * 调用点：[App.onTrimMemory]。原来只有 `CoverLoader.clear`，这里漏了 ——
      * 而它自己也有 16 MB 上限。
      */
     fun clear() {

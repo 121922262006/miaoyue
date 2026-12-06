@@ -1,7 +1,7 @@
 package com.dsh.comic
 
 /**
- * 「滑动刚落停时别立刻响应唤菜单」（2026-10-17 用户体验轮）。
+ * 「滑动刚落停时别立刻响应唤菜单」（用户体验轮）。
  *
  * 用户调研原话：『阅读中手指滑动结束会很容易触发操作栏弹出，很影响全面阅读』（venera#680）。
  * 手指离开屏幕的那一瞬，尾巴上的一下轻触常被系统当成 click 派发，于是工具栏"自己弹出来"。
@@ -21,8 +21,8 @@ object TapCooldown {
     const val MENU_WINDOW_MS = 250L
 
     /**
-     * @param lastScrollStopAt 最近一次滚动停止的时刻（`SystemClock.uptimeMillis()`）；<= 0 表示从未滚动
-     * @param now              本次点击时刻
+     * @param lastScrollStopAt 最近一次滚动停止的时刻（`SystemClock.uptimeMillis`）；<= 0 表示从未滚动
+     * @param now 本次点击时刻
      * @return true = 这次「唤菜单」应当被忽略（仍在冷却窗口内）
      */
     fun shouldIgnoreMenu(lastScrollStopAt: Long, now: Long): Boolean {

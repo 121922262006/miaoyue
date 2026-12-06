@@ -2,7 +2,7 @@
     android:width="24dp" android:height="24dp"
     android:viewportWidth="24" android:viewportHeight="24"
     android:tint="#1A1A1A">
-    <!-- 2026-12-05 P1-a：「查找重复书」。原共用 ic_info。
+    <!-- ：「查找重复书」。原共用 ic_info。
          造型是两张错位叠放的卡片 —— 重复 = 两个一样的东西。 -->
     <path android:fillColor="@android:color/white"
         android:pathData="M15,1H5c-1.1,0 -2,0.9 -2,2v12c0,1.1 0.9,2 2,2h10c1.1,0 2,-0.9 2,-2V3c0,-1.1 -0.9,-2 -2,-2zM15,15H5V3h10v12zM19,5h2v14c0,1.1 -0.9,2 -2,2H7v-2h12V5z" />

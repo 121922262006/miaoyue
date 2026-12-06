@@ -19,8 +19,8 @@ import androidx.core.content.ContextCompat
  * 文章阅读页。
  *
  * 正文用 WebView 渲染，并注入一段「阅读模式」CSS：
- *  - 限宽、行高、字号、段间距，去掉站点自带的侧栏/广告位样式
- *  - 配色跟随当前日夜模式
+ * - 限宽、行高、字号、段间距，去掉站点自带的侧栏/广告位样式
+ * - 配色跟随当前日夜模式
  * 正文来自订阅源自己公开发布的 RSS（可能只有摘要），需要看全文时点右上角到浏览器打开原站。
  */
 class ArticleActivity : AppCompatActivity() {

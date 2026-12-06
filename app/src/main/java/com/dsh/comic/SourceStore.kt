@@ -10,7 +10,7 @@ import java.io.File
  *
  * ## 纪律（别破坏）
  * 只存**用户自己导入**的源：**不预置、不分发**任何社区源快照
- * （喵阅 HANDOFF §一 的边界 + 2026-10-09 与用户确认过的取舍：
+ * （喵阅
  * 只提供**引擎**，不预置任何指向盗版站的源规则）。
  *
  * 存储格式与 [ComicCache] 的索引一致：`{"version":1,"sources":[...]}`，
@@ -19,7 +19,7 @@ import java.io.File
 object SourceStore {
 
     /**
-     * 内存缓存：483 条源的 JSON 有 ~5 MB，每次 `list()` 都重新解析会让
+     * 内存缓存：483 条源的 JSON 有 ~5 MB，每次 `list` 都重新解析会让
      * 设置页/书源页明显卡顿。所有写路径都会刷新它。
      */
     @Volatile
@@ -72,12 +72,12 @@ object SourceStore {
                 s.lastError = cur[idx].lastError
                 s.lastFailedAt = cur[idx].lastFailedAt
                 s.lastOkAt = cur[idx].lastOkAt
-                // ★ 2026-10-11：**必须一并保留 `locked`**。
-                //   `locked` 是用户主动设的"防误删"保护（书源列表里显示 🔒、
-                //   批量删除会跳过它、单个删除会被拦下）。而重新导入订阅时
-                //   `incoming` 是全新解析出来的对象，`locked` 默认 false ——
-                //   原实现的白名单漏了这个字段，于是"更新一次订阅 = 所有锁全掉"，
-                //   下次批量删除就把用户特意保护的源删掉了（数据丢失）。
+                // **必须一并保留 `locked`**。
+                // `locked` 是用户主动设的"防误删"保护（书源列表里显示 🔒、
+                // 批量删除会跳过它、单个删除会被拦下）。而重新导入订阅时
+                // `incoming` 是全新解析出来的对象，`locked` 默认 false ——
+                // 原实现的白名单漏了这个字段，于是"更新一次订阅 = 所有锁全掉"，
+                // 下次批量删除就把用户特意保护的源删掉了（数据丢失）。
                 s.locked = cur[idx].locked
                 cur[idx] = s
             } else {

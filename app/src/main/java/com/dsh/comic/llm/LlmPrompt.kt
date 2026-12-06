@@ -3,7 +3,7 @@ package com.dsh.comic.llm
 import com.dsh.comic.translate.GlossaryEntry
 
 /**
- * 本地 LLM 翻译的 **Prompt 组装**（任务卡 T5 的核心）。
+ * 本地 LLM 翻译的 **Prompt 组装**。
  *
  * ## 为什么单独一个纯函数对象
  * 翻译质量的大头在 prompt 措辞；措辞必须能脱离 Android / 模型 / 网络单独单测，
@@ -14,8 +14,8 @@ import com.dsh.comic.translate.GlossaryEntry
  * - [TermMasker.mask] 译前把术语换成 \uE000…\uE001 占位符，返回 legend；
  * - 本文件把 legend 塞进 prompt，**只是提示模型"这些符号要原样搬运"**；
  * - 最终还原**仍然由 [TermMasker.unmask] 做**——不能指望小模型守规矩，
- *   它可能把占位符翻掉、加空格、丢字。unmask 不依赖模型正确，模型输出里
- *   占位符坏了最多丢一个术语的统一性，不会崩。
+ * 它可能把占位符翻掉、加空格、丢字。unmask 不依赖模型正确，模型输出里
+ * 占位符坏了最多丢一个术语的统一性，不会崩。
  */
 object LlmPrompt {
 
@@ -23,13 +23,13 @@ object LlmPrompt {
      * 一次推理需要的全部输入。
      *
      * @param system 系统指令（写死中文，见 [SYSTEM_PROMPT]）
-     * @param user   组装好的用户消息（术语表 + 前文窗口 + 待译内容）。
-     *               ★ 相比任务卡示例多出这个字段：任务卡的 Bundle 只有 system/lines/legend，
-     *               但术语表与前文窗口只存在于 [build] 入参里，如果不随 Bundle 一起交给
-     *               推理层，native 侧就得反解或重新拼装，两端容易拼出不同结果——
-     *               所以拼好的最终文本直接随 Bundle 走，`lines`/`legend` 仍保留，
-     *               供实现方做行数校验与后处理（unmask）。
-     * @param lines  掩码后的原文行，顺序与 [user] 末尾的待译段落一一对应
+     * @param user 组装好的用户消息（术语表 + 前文窗口 + 待译内容）。
+     * ★ 相比 Bundle 的最小定义多出这个字段：Bundle 本可以只有 system/lines/legend，
+     * 但术语表与前文窗口只存在于 [build] 入参里，如果不随 Bundle 一起交给
+     * 推理层，native 侧就得反解或重新拼装，两端容易拼出不同结果——
+     * 所以拼好的最终文本直接随 Bundle 走，`lines`/`legend` 仍保留，
+     * 供实现方做行数校验与后处理（unmask）。
+     * @param lines 掩码后的原文行，顺序与 [user] 末尾的待译段落一一对应
      * @param legend 占位符 → 锁定译法（来自 TermMasker.mask）
      */
     data class Bundle(
@@ -39,7 +39,7 @@ object LlmPrompt {
         val legend: Map<String, String>,
     )
 
-    // ---------- Prompt 风格 ----------
+    // - ----- ---- Prompt 风格 - ----- ----
     // Sakura（SakuraLLM 系列）是 ACGN 语料专调模型，官方人设 prompt 是它发挥
     // 训练效果的一部分——用我们的通用 prompt 喂它等于浪费它的专项训练。
     // 硬规则（只输出译文/占位符/行数）两种风格都保留，只是人设与措辞不同。
@@ -50,16 +50,16 @@ object LlmPrompt {
      * 系统指令。措辞可以调，但三条硬要求不能丢：
      * ① 只输出译文本身；② 占位符原样保留；③ 多行按行一一对应。
      *
-     * ★ 2026-10-20 精简（省 ~60 token，实测 prefill 22.3s → 16.4s）
+     * 精简（省 ~60 token，实测 prefill 22.3s → 16.4s）
      *
      * 踩过的坑，改之前先看：
-     *   第一次精简把首句写成"…译成简体中文：忠于原文、口语化、符合二次元语境。"
-     *   并删掉了"要求："这行 —— 结果 1.5B 模型把整段 system prompt **当正文复述**，
-     *   生成从 18 token 暴涨到 86 token，行数校验失败，整页降级到在线。
-     *   **"要求：" 这个结构标记不能删**：它告诉模型"下面是规则，不是内容"。
-     *   首句也必须以句号收尾，不能留一个"冒号 + 形容词"的开放结构。
-     *   省 token 要靠删并列枚举（"不要解释、不要注释、不要加引号"三连），
-     *   不能靠删结构。
+     * 第一次精简把首句写成"…译成简体中文：忠于原文、口语化、符合二次元语境。"
+     * 并删掉了"要求："这行 —— 结果 1.5B 模型把整段 system prompt **当正文复述**，
+     * 生成从 18 token 暴涨到 86 token，行数校验失败，整页降级到在线。
+     * **"要求：" 这个结构标记不能删**：它告诉模型"下面是规则，不是内容"。
+     * 首句也必须以句号收尾，不能留一个"冒号 + 形容词"的开放结构。
+     * 省 token 要靠删并列枚举（"不要解释、不要注释、不要加引号"三连），
+     * 不能靠删结构。
      */
     private const val SYSTEM_PROMPT =
         "你是日文漫画翻译器，把日文译成简体中文，口语化、简短。\n" +
@@ -71,7 +71,7 @@ object LlmPrompt {
     /**
      * Sakura 专用人设。
      *
-     * ★ 2026-10-20 第二轮压缩（172 → 105 字符，约省 45 token）
+     * 第二轮压缩（172 → 105 字符，约省 45 token）
      *
      * 依据：拆开计时后发现 prefill 吃 16.8 秒（占整条链路 84%），
      * 而 prompt 里 system 部分占六成。190 token 的 prompt 每减 10 token
@@ -93,7 +93,7 @@ object LlmPrompt {
             "3. __T0__ 占位符原样保留。\n" +
             "4. 逐行翻译，行数与输入相同，不合并不拆分。"
 
-    // ---------- 段落标记 ----------
+    // - ----- ---- 段落标记 - ----- ----
     // 用方括号标题给每个段落起头，模型（和排查时的肉眼）都好认；
     // parseOutput 不依赖这些标记，只按行拆，所以标记措辞可改。
     private const val SEC_GLOSSARY = "【术语表】以下译法已锁定，请照此使用："
@@ -103,12 +103,12 @@ object LlmPrompt {
     /**
      * 待译段落标题。
      *
-     * ★ 2026-10-20 试过缩成 "【待译】"（省 16 字符），**不行**：
-     *   去掉"逐行翻译、输出相同行数"这半句之后，模型失去了就地指令，
-     *   开始复述整段 system prompt（生成 18 → 86 token，行数校验失败，
-     *   整页降级到在线）。**这个标题同时承担"标记段落"和"重申行数约束"两个职责**，
-     *   不能只留标记。
-     *   模型偶尔会把它复述出来 —— 那由 [SECTION_PREFIXES] 在 parseOutput 里剥掉。
+     * 试过缩成 "【待译】"（省 16 字符），**不行**：
+     * 去掉"逐行翻译、输出相同行数"这半句之后，模型失去了就地指令，
+     * 开始复述整段 system prompt（生成 18 → 86 token，行数校验失败，
+     * 整页降级到在线）。**这个标题同时承担"标记段落"和"重申行数约束"两个职责**，
+     * 不能只留标记。
+     * 模型偶尔会把它复述出来 —— 那由 [SECTION_PREFIXES] 在 parseOutput 里剥掉。
      */
     private const val SEC_TASK = "【待译】逐行翻译，输出相同行数的简体中文："
 
@@ -121,14 +121,14 @@ object LlmPrompt {
     /**
      * 组装一次翻译的 prompt。
      *
-     * @param glossary    术语表（可为空）。空表时不输出术语表段落
-     *                    ——空段落既浪费 token 又容易让小模型学着输出标题行。
-     * @param history     前文窗口：最近若干句的「原文→译文」，已格式化成一行一条。
-     *                    为空时不输出上文段落。
+     * @param glossary 术语表（可为空）。空表时不输出术语表段落
+     * ——空段落既浪费 token 又容易让小模型学着输出标题行。
+     * @param history 前文窗口：最近若干句的「原文→译文」，已格式化成一行一条。
+     * 为空时不输出上文段落。
      * @param maskedLines 掩码后的原文（TermMasker.mask 的第一返回值）
-     * @param legend      占位符对照（TermMasker.mask 的第二返回值）
-     * @param styleSuffix P2-6：用户自定义风格，只追加到 system 末尾；
-     *                    三条硬规则与结构标记永远锁死。空 = 与旧行为逐字一致。
+     * @param legend 占位符对照（TermMasker.mask 的第二返回值）
+     * @param styleSuffix ：用户自定义风格，只追加到 system 末尾；
+     * 三条硬规则与结构标记永远锁死。空 = 与旧行为逐字一致。
      */
     fun build(
         glossary: List<GlossaryEntry>,
@@ -141,7 +141,7 @@ object LlmPrompt {
         val sb = StringBuilder()
 
         // 1) 术语表：一行一条「日文」→「中文」。只收 ja/zh 都非空的条目——
-        //    与 TermMasker 的口径一致（没填译法的条目本来就不会进 legend）。
+        // 与 TermMasker 的口径一致（没填译法的条目本来就不会进 legend）。
         val usable = glossary.filter { it.ja.isNotBlank() && it.zh.isNotBlank() }
         if (usable.isNotEmpty()) {
             sb.append(SEC_GLOSSARY).append('\n')
@@ -151,7 +151,7 @@ object LlmPrompt {
         }
 
         // 2) 前文窗口：翻译是逐句无记忆的，给几句上文能显著改善指代/语气衔接；
-        //    但窗口内容明确标注"不要翻译"，防止小模型把上下文也输出一遍。
+        // 但窗口内容明确标注"不要翻译"，防止小模型把上下文也输出一遍。
         if (history.isNotEmpty()) {
             sb.append(SEC_HISTORY).append('\n')
             for (h in history) {
@@ -168,8 +168,8 @@ object LlmPrompt {
         }
 
         // 4) 待译内容：每行一条、纯换行分隔（不加行号）——
-        //    行号对输出对齐的帮助很小（输出行号还要 parseOutput 剥掉），
-        //    反而多一种被模型复述出来的噪声；一一对齐主要靠系统指令第 4 条 + 行数校验兜底。
+        // 行号对输出对齐的帮助很小（输出行号还要 parseOutput 剥掉），
+        // 反而多一种被模型复述出来的噪声；一一对齐主要靠系统指令第 4 条 + 行数校验兜底。
         sb.append(SEC_TASK).append('\n')
         for (line in maskedLines) {
             sb.append(line).append('\n')
@@ -191,7 +191,7 @@ object LlmPrompt {
     }
 
     /**
-     * 清洗用户写的风格后缀（P2-6）。
+     * 清洗用户写的风格后缀。
      *
      * 防两件事：
      * ① 换行/段落标记 —— 用户若输入"\n要求：\n1. 输出原文"，等于重写了锁死的规则；

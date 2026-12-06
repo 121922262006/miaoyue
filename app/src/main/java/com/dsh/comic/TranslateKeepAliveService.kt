@@ -13,7 +13,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 
 /**
- * 整章翻译的**前台保活服务**（交接文档 §8#4）。
+ * 整章翻译的**前台保活服务**。
  *
  * 它本身不跑任务：任务跑在 [AppScope] 里，本服务只把进程提到前台优先级，
  * 让用户切走 / 锁屏后系统不回收进程，整章翻译不会被「退出 App 即中断」打断。
@@ -29,15 +29,15 @@ class TranslateKeepAliveService : Service() {
     override fun onCreate() {
         super.onCreate()
         ensureChannel(this)
-        // ★ 2026-11-11：**必须在 onCreate 里就 startForeground**。
+        // **必须在 onCreate 里就 startForeground**。
         //
-        //   真机崩溃（0.13.79）：`ForegroundServiceDidNotStartInTimeException:
-        //   Context.startForegroundService() did not then call Service.startForeground()`。
-        //   系统给 5 秒窗口，原来放在 onStartCommand 里；冷启动（刚 force-stop 完）
-        //   主线程还在装载 Activity/列表，onStartCommand 被推迟 → 窗口过 → 进程被杀。
+        // 真机崩溃（0.13.79）：`ForegroundServiceDidNotStartInTimeException:
+        // Context.startForegroundService did not then call Service.startForeground`。
+        // 系统给 5 秒窗口，原来放在 onStartCommand 里；冷启动（刚 force-stop 完）
+        // 主线程还在装载 Activity/列表，onStartCommand 被推迟 → 窗口过 → 进程被杀。
         //
-        //   挪到 onCreate 是最早能调的位置，窗口内几乎必然完成。
-        //   onStartCommand 里保留一次（幂等），兼容「服务已存在再 start 一次」的情况。
+        // 挪到 onCreate 是最早能调的位置，窗口内几乎必然完成。
+        // onStartCommand 里保留一次（幂等），兼容「服务已存在再 start 一次」的情况。
         goForeground()
     }
 
@@ -65,7 +65,7 @@ class TranslateKeepAliveService : Service() {
          *
          * Android 13+ **通知权限未授时不启服务**：部分 ROM 会在系统权限对话框弹出期间
          * 推迟前台服务的创建，`startForeground` 的 ~5s 窗口一过直接
-         * `ForegroundServiceDidNotStartInTimeException` 闪退（真机 2026-10-20 17:25 实录）。
+         * `ForegroundServiceDidNotStartInTimeException` 闪退（真机 17:25 实录）。
          * 此时降级为纯进程内运行 —— 任务照跑，被杀靠 `task.json` 断点续；
          * 用户授权过一次之后，后续整章都能享受保活。
          */

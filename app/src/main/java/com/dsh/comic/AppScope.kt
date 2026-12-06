@@ -11,7 +11,7 @@ import kotlinx.coroutines.SupervisorJob
  * 配 [TranslateKeepAliveService] 的前台保活：用户切走/锁屏时进程不回收，任务继续跑。
  *
  * 注意：这里的协程不会随 Activity 销毁而取消；需要停止请用业务自己的取消入口
- * （整章翻译用 `TranslateRunner.cancel()`），不要指望 scope 被取消。
+ * （整章翻译用 `TranslateRunner.cancel`），不要指望 scope 被取消。
  */
 object AppScope {
     val io: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)

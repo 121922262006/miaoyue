@@ -20,7 +20,7 @@ object TermExtractor {
     /**
      * 汉字/假名 1–6 字 + 称谓。
      *
-     * ★ 称谓必须用**非捕获组** `(?:...)`：下面的 add() 约定「有捕获组就取组 1」，
+     * ★ 称谓必须用**非捕获组** `(?:...)`：下面的 add 约定「有捕获组就取组 1」，
      * 若这里写成捕获组，取到的会是称谓后缀「さん」本身，而不是「佐藤さん」整体
      * （这个 bug 是被 TranslateGlossaryTest 抓出来的）。
      */
@@ -48,7 +48,7 @@ object TermExtractor {
      *
      * @param blocks 全书所有气泡的原文
      * @param minFreq 最低出现次数。整书抽取用 2（只出现一次的多半是噪声）；
-     *                单页「疑似专名」提示用 1（一页里专名往往只说一次）。
+     * 单页「疑似专名」提示用 1（一页里专名往往只说一次）。
      */
     fun extract(blocks: List<String>, limit: Int = 30, minFreq: Int = 2): List<String> {
         val freq = LinkedHashMap<String, Int>()
@@ -87,7 +87,7 @@ object TermExtractor {
      * - `minFreq` 默认 1：一页里人名往往只出现一次，按整书的 ≥2 次筛就永远看不到；
      * - **剥掉称谓后缀**：`佐藤さん` → `佐藤`（用户要锁的是名字，不是"名字+さん"）；
      * - 剔除已入表、以及被已入表词条包含的候选 —— 否则提示里全是"已经锁好的词"，
-     *   用户反而以为术语表没生效。
+     * 用户反而以为术语表没生效。
      */
     fun unmatched(
         blocks: List<String>,

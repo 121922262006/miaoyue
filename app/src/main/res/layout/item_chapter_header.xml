@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  跨章连续滚动的章节分隔条（P0-9 S3）。
+  跨章连续滚动的章节分隔条。
 
   ⚠ 高度必须 wrap_content：RecyclerView 的 item 若 match_parent 会占满一屏
     （item_page.xml 就是那样，因为每页要撑满），分隔条不能跟着学。

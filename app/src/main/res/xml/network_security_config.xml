@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-    明文（http）流量策略（2026-10-11 收紧 → 2026-11-08 回退为全局允许）。
+    明文（http）流量策略（收紧 → 回退为全局允许）。
 
-    ## 现状（2026-11-08）：base-config 允许明文
+    ## 现状：base-config 允许明文
 
-    历史：2026-10-11 这里曾改成「内网白名单放行、公网一律强制 HTTPS」。
-    2026-11-08 查 AOSP 源码后确认那条路**走不通**，只能回退：
+    历史： 这里曾改成「内网白名单放行、公网一律强制 HTTPS」。
+    查 AOSP 源码后确认那条路**走不通**，只能回退：
 
       `ApplicationConfig.getConfigForHostname` 的子域判定是
       「`hostname.endsWith(domain)` **且** 后缀前一个字符是字面 `.`」——

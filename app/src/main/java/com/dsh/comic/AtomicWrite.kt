@@ -34,11 +34,11 @@ object AtomicWrite {
      * `Files.move(ATOMIC_MOVE, REPLACE_EXISTING)` 就会抛 `AccessDeniedException`
      * （见下面 [replace] 里的实测说明）。重试几次基本都能过 —— 文件的占用窗口是微秒级。
      *
-     * ★ 2026-10-17（P1 收尾跑全量单测）：12 次不够——`AtomicWriteTest` 的"热读者"
-     *   线程（无间隔地 `readText`）在机器高负载下能把占用窗口连成片，12 次全部失败后
-     *   掉进**非原子直写**退路，测试如实抓到半截内容（本文件开头要消除的正是这个）。
-     *   预算提到 ~1 秒级（40 次、退避封顶 32ms）：正常场景第一次就成功，开销为零；
-     *   持续占用场景下也几乎总能等到一个微秒级空隙，不再退化成直写。
+     * （P1 收尾跑全量单测）：12 次不够——`AtomicWriteTest` 的"热读者"
+     * 线程（无间隔地 `readText`）在机器高负载下能把占用窗口连成片，12 次全部失败后
+     * 掉进**非原子直写**退路，测试如实抓到半截内容（本文件开头要消除的正是这个）。
+     * 预算提到 ~1 秒级（40 次、退避封顶 32ms）：正常场景第一次就成功，开销为零；
+     * 持续占用场景下也几乎总能等到一个微秒级空隙，不再退化成直写。
      */
     private const val MOVE_RETRIES = 40
 
@@ -78,18 +78,18 @@ object AtomicWrite {
     /**
      * 把内容交给 [wrote]，再原子地让它就位。
      *
-     * ★ 2026-10-11：这里用**真·原子替换**（java.nio 的 ATOMIC_MOVE）。
-     *   旧写法是「先 target.delete() 再 renameTo」—— 那中间有一个**空窗**：
-     *   文件被删了、新文件还没就位。此刻被系统杀进程 / 掉电，用户数据（合集、
-     *   标签、离线索引、追更列表）就直接没了 —— 恰好是这文件的注释开头说要避免的事。
+     * 这里用**真·原子替换**（java.nio 的 ATOMIC_MOVE）。
+     * 旧写法是「先 target.delete 再 renameTo」—— 那中间有一个**空窗**：
+     * 文件被删了、新文件还没就位。此刻被系统杀进程 / 掉电，用户数据（合集、
+     * 标签、离线索引、追更列表）就直接没了 —— 恰好是这文件的注释开头说要避免的事。
      *
-     *   ⚠ 实测（Windows 11 + Temurin 17）：**只要有别的线程/进程正把 target
-     *     打开着读，`ATOMIC_MOVE` 就会抛 `AccessDeniedException`**
-     *     （Windows 的 `MoveFileEx(REPLACE_EXISTING)` 在目标被占用时的行为）。
-     *     压测 500 次：约 4 成失败。因此**必须重试**，而不是失败就退化成直写 ——
-     *     直写（`writeText`）是「截断 + 覆盖」，非原子，正好会把上面要消除的
-     *     空窗/半截重新引回来（实测半截可读）。
-     *     重试期间别 sleep 太久：这些文件都是小文件、等待窗口是微秒级。
+     * ⚠ 实测（Windows 11 + Temurin 17）：**只要有别的线程/进程正把 target
+     * 打开着读，`ATOMIC_MOVE` 就会抛 `AccessDeniedException`**
+     * （Windows 的 `MoveFileEx(REPLACE_EXISTING)` 在目标被占用时的行为）。
+     * 压测 500 次：约 4 成失败。因此**必须重试**，而不是失败就退化成直写 ——
+     * 直写（`writeText`）是「截断 + 覆盖」，非原子，正好会把上面要消除的
+     * 空窗/半截重新引回来（实测半截可读）。
+     * 重试期间别 sleep 太久：这些文件都是小文件、等待窗口是微秒级。
      */
     private inline fun replace(target: File, parent: File?, wrote: (File) -> Unit): Boolean {
         // 临时名带序号：即便将来放宽这把锁，也不会两个写入者共用同一个临时文件
@@ -99,12 +99,12 @@ object AtomicWrite {
 
             repeat(MOVE_RETRIES) { attempt ->
                 if (attempt > 0) {
-                    // ★ 2026-10-11 修正：这里原先是 `if (!target.exists()) return true`。
-                    //   **那是错的** —— `target` 不存在并不代表"我们这次要写的内容已就位"：
-                    //   它可能只是被别的线程删掉了，而我们手里 tmp 的内容还没落盘。
-                    //   直接 return true 会 ① 丢掉这次写入（下次写才补上）② 跳过下面
-                    //   catch 里的 `tmp.delete()`，把 `xxx.tmpN` 永久留在用户目录里。
-                    //   正确做法：继续重试移动（目标不存在时移动一定成功）。
+                    // 修正：这里原先是 `if (!target.exists) return true`。
+                    // **那是错的** —— `target` 不存在并不代表"我们这次要写的内容已就位"：
+                    // 它可能只是被别的线程删掉了，而我们手里 tmp 的内容还没落盘。
+                    // 直接 return true 会 ① 丢掉这次写入（下次写才补上）② 跳过下面
+                    // catch 里的 `tmp.delete`，把 `xxx.tmpN` 永久留在用户目录里。
+                    // 正确做法：继续重试移动（目标不存在时移动一定成功）。
                     runCatching { Thread.sleep(1L shl (attempt - 1).coerceAtMost(5)) }
                 }
                 val ok = runCatching {
@@ -122,8 +122,8 @@ object AtomicWrite {
             if (tmp.renameTo(target)) return true
 
             // 退路 2：rename 不被支持（少数文件系统）→ 只能直写。
-            //   直写是**非原子**的（截断 + 覆盖），是这里唯一会留下半截的路径，
-            //   所以放在最后，且只在前面两条路都走不通时才用。
+            // 直写是**非原子**的（截断 + 覆盖），是这里唯一会留下半截的路径，
+            // 所以放在最后，且只在前面两条路都走不通时才用。
             target.writeBytes(tmp.readBytes())
             tmp.delete()
             true

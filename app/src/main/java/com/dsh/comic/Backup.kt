@@ -29,7 +29,7 @@ object Backup {
      * 备份文件大小上限。
      *
      * 恢复时用户是从系统文件选择器里挑文件的，**完全可能挑错**（一段视频、一张大图）。
-     * 原来直接 `readBytes()` 会把整个文件读进内存 → 几百 MB 的文件直接把 App 撑爆。
+     * 原来直接 `readBytes` 会把整个文件读进内存 → 几百 MB 的文件直接把 App 撑爆。
      * 64 MB 对"纯文本 JSON 备份"来说已经非常宽裕（正常备份几百 KB 到几 MB）。
      */
     const val MAX_BACKUP_BYTES = 64 * 1024 * 1024
@@ -92,7 +92,7 @@ object Backup {
             put("comicIndex", index)
             // 合集/标签/显示标题/私密标记存在独立 files/shelf_meta.json，也必须进备份。
             put("shelfMeta", ShelfMetaCodec.encode(ShelfMeta.all(ctx)))
-            // 2026-10-25：手动声明的（可能为空的）合集与收藏位同样进备份 ——
+            //手动声明的（可能为空的）合集与收藏位同样进备份 ——
             // 都是用户在书架上花时间组织出来的东西，换机丢了要骂人。
             put("shelfCollections", org.json.JSONArray(ShelfMeta.declaredCollections(ctx)))
             val ghosts = JSONObject()
@@ -162,7 +162,7 @@ object Backup {
             ShelfMeta.replaceAll(ctx, meta)
         }
 
-        // 3.5) 声明式合集 + 收藏位（2026-10-25 新增字段；旧备份没有就跳过）
+        // 3.5) 声明式合集 + 收藏位（新增字段；旧备份没有就跳过）
         root.optJSONArray("shelfCollections")?.let { arr ->
             for (i in 0 until arr.length()) {
                 val name = arr.optString(i)
@@ -259,7 +259,7 @@ object Backup {
         return Result(nSources, nSubs, nIndex, nPrefs)
     }
 
-    // ---------- SharedPreferences 值的 JSON 化 ----------
+    // - ----- ---- SharedPreferences 值的 JSON 化 - ----- ----
 
     private fun encodeValue(v: Any?): Any = BackupValues.encode(v)
 
@@ -288,8 +288,8 @@ object Backup {
  * 1. `all` 里有 **StringSet**（订阅已读标记），`org.json` 不认识 Set；
  * 2. `SharedPreferences` 把 Int / Long / Float 分开存，**读错类型会抛 ClassCastException**；
  * 3. JSON 解析器对「数字」的还原不统一——实测 `org.json:json:20240303` 把小数解析成
- *    **`java.math.BigDecimal`**（不是 Double），Android 自带实现则是 Double。
- *    靠「猜类型」一定会丢值，所以干脆写成 `{"__t":"i| l|f|s","v":…}`。
+ * **`java.math.BigDecimal`**（不是 Double），Android 自带实现则是 Double。
+ * 靠「猜类型」一定会丢值，所以干脆写成 `{"__t":"i| l|f|s","v":…}`。
  */
 object BackupValues {
 

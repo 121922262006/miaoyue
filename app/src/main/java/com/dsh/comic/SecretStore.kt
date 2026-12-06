@@ -16,7 +16,7 @@ import javax.crypto.spec.GCMParameterSpec
  * 为什么值得做（三条真实泄露路径，都不是假想）：
  * 1. **系统云备份**：manifest 里 `allowBackup="true"`，明文密码会被换机恢复/`adb backup` 带走；
  * 2. **我们自己的「整库备份」**：那个 JSON 是把 SharedPreferences 整个导出的 ——
- *    用户很可能把备份丢网盘或发给自己，**密码就跟着跑了**；
+ * 用户很可能把备份丢网盘或发给自己，**密码就跟着跑了**；
  * 3. **root / 开过 USB 调试的手机**：应用私有目录里的 `shared_prefs` XML 明文可读。
  *
  * 实现：Android Keystore 里生成一把**不可导出**的 AES 密钥，用 AES-GCM 加密（带随机 IV）。
@@ -35,7 +35,7 @@ object SecretStore {
     /** 能加密吗（API 23+）。老设备上 UI 要提示。 */
     val supported: Boolean get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
 
-    // ---------------- 对外：字符串加解密 ----------------
+    // - ----- ----- ----- 对外：字符串加解密 - ----- ----- -----
 
     /** 加密后存进偏好（含格式前缀）。不支持加密的设备退化为 `plain:`。 */
     fun encrypt(plain: String): String {
@@ -85,7 +85,7 @@ object SecretStore {
         return supported
     }
 
-    // ---------------- Keystore ----------------
+    // - ----- ----- ----- Keystore - ----- ----- -----
 
     private fun key(): SecretKey {
         val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
@@ -106,7 +106,7 @@ object SecretStore {
         return gen.generateKey()
     }
 
-    // ---------------- 便捷封装：直接读写某个偏好键 ----------------
+    // - ----- ----- ----- 便捷封装：直接读写某个偏好键 - ----- ----- -----
 
     /** 读取并**顺带迁移**：旧明文读出来后立刻写成密文 */
     fun readAndMigrate(key: String, get: (String) -> String?, put: (String, String) -> Unit): String {

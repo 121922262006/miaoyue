@@ -14,10 +14,10 @@ class SourceRequest(
     companion object {
         /**
          * 解析规则 URL 的 `@` 语法：
-         * - `url`                                → GET
-         * - `url@k=v&k2=v2`                      → POST form
+         * - `url` → GET
+         * - `url@k=v&k2=v2` → POST form
          * - `url@{json}` 或 `url@{json}@PostJson` → POST JSON
-         * - `url@…@Header:{...}`                 → 附加请求头（键可不带引号，宽容解析）
+         * - `url@…@Header:{...}` → 附加请求头（键可不带引号，宽容解析）
          * - `url@PostJson@{json}` / `url@Post@表单体` 也接受（标记位置不限）
          */
         fun parse(raw: String, headers: Map<String, String>? = null): SourceRequest {

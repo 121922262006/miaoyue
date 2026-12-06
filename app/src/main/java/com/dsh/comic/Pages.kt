@@ -44,25 +44,25 @@ object Pages {
     /**
      * 设置页「离线预增强」进度轮询的句柄。
      *
-     * `buildSettings` 每次切开关都会 `removeAllViews()` 重建整页 —— 不取消旧的轮询，
+     * `buildSettings` 每次切开关都会 `removeAllViews` 重建整页 —— 不取消旧的轮询，
      * 每切一次就多一个协程在写已经不在屏幕上的 TextView，越切越多。
      * 文件级单例（同一时刻只有一个设置页），重建前 cancel 掉。
      */
     private var progressPollJob: Job? = null
 
     internal val FIT_LABELS = arrayOf("整页", "适宽", "适高", "原始")
-    // ★ 2026-10-11：这里**必须**和 Prefs.resolution 的合法域（0..3，见 Prefs.resolutionScale
-    //   的 `3 -> 100`）以及 ReaderSettings.RES 完全对齐。原来只写了 3 项：
-    //   · 档位 3（原图）在设置页显示不出来 → 用户在阅读器里选了原图，回设置页却显示「默认」；
-    //   · 从档位 3 点一下会用 `coerceIn(0,2)` 压成 2 再 +1 取模 → 跳到 0，**跳过 1/2**。
+    // 这里**必须**和 Prefs.resolution 的合法域（0..3，见 Prefs.resolutionScale
+    // 的 `3 -> 100`）以及 ReaderSettings.RES 完全对齐。原来只写了 3 项：
+    // · 档位 3（原图）在设置页显示不出来 → 用户在阅读器里选了原图，回设置页却显示「默认」；
+    // · 从档位 3 点一下会用 `coerceIn(0,2)` 压成 2 再 +1 取模 → 跳到 0，**跳过 1/2**。
     internal val RES_LABELS = arrayOf("省流量", "默认", "高清", "原图")
     internal val CLEAN_LABELS = arrayOf("从不", "超过 1 天", "超过 3 天", "超过 7 天")
-    /** 下标 = Prefs.darkMode() + 1 */
+    /** 下标 = Prefs.darkMode + 1 */
     internal val DARK_LABELS = arrayOf("跟随系统", "关", "开")
     internal val DIR_LABELS = arrayOf("系统默认", "左 → 右", "右 → 左")
     internal val SLICE_LABELS = arrayOf("不切割", "切 2 段", "切 3 段", "切 4 段")
 
-    // ---- 发现页「搜漫画」----
+    // ---- 发现页「搜漫画」 ----
     /** 跨源搜索并发度（与 OnlineActivity.SEARCH_CONCURRENCY 同口径：6 是实测比较稳的值）。 */
     private const val SEARCH_CONCURRENCY = 6
     /** 单个源的搜索上限；超时算失败，不拖住整批。 */
@@ -73,16 +73,16 @@ object Pages {
     private val HOT_WORDS = arrayOf("海贼王", "火影忍者", "进击的巨人", "鬼灭之刃", "咒术回战", "间谍过家家")
 
     // ==================================================================
-    //  设置页
+    // 设置页
     // ==================================================================
 
     /**
      * 书库索引里的 `(书名, key)` 列表，key = `originUri` 的 lastPathSegment（与 `Comic.key` 同口径）。
      *
-     * ★ 2026-10-31：设置页「术语表」和「上色调色板」两个入口各抄了一份
-     *   「读 `comics/index.json` + 手写 JSONArray 遍历」的 20 行代码 —— 完全一样，
-     *   改口径时漏一处就会让两个入口对不上书。收成一个函数，顺带复用 [ComicCache.list]
-     *   （它本来就解析同一个文件，字段名/缺省值只有一处）。
+     * 设置页「术语表」和「上色调色板」两个入口各抄了一份
+     * 「读 `comics/index.json` + 手写 JSONArray 遍历」的 20 行代码 —— 完全一样，
+     * 改口径时漏一处就会让两个入口对不上书。收成一个函数，顺带复用 [ComicCache.list]
+     * （它本来就解析同一个文件，字段名/缺省值只有一处）。
      */
     private fun libraryBookKeys(a: android.content.Context): List<Pair<String, String>> =
         runCatching {
@@ -145,11 +145,11 @@ object Pages {
     fun buildSettings(a: LibraryActivity, box: LinearLayout) {
         box.removeAllViews()
 
-        // 页头（2026-12-05 P1-b）：原来第一行直接是 12sp 灰字「阅读偏好」贴状态栏，
+        // 页头：原来第一行直接是 12sp 灰字「阅读偏好」贴状态栏，
         // 页面没有视觉起点，分组标题和页面名混在同一层级。
         box.addView(UiKit.pageHeader(a, "设置"))
 
-        // ---------- 阅读偏好 ----------
+        // - ----- ---- 阅读偏好 - ----- ----
         box.addView(UiKit.groupTitle(a, "阅读偏好"))
         box.addView(UiKit.rowValue(a, R.drawable.ic_swap, "翻页方向",
             DIR_LABELS.getOrElse(Prefs.dirMode(a)) { DIR_LABELS[0] }) {
@@ -159,9 +159,9 @@ object Pages {
         })
         box.addView(UiKit.rowValue(a, R.drawable.ic_fit, "默认适配",
             FIT_LABELS.getOrElse(Prefs.fitMode(a)) { FIT_LABELS[0] }) {
-            // ★ 2026-10-11：所有「档位数组下标」都要先钳制。
-            //   Prefs 里这些档位是裸 getInt（默认值只在键不存在时生效），
-            //   旧版本残留 / 手动改过的值可能越界 → `FIT_LABELS[i]` 直接 AIOOBE 崩在设置页。
+            // 所有「档位数组下标」都要先钳制。
+            // Prefs 里这些档位是裸 getInt（默认值只在键不存在时生效），
+            // 旧版本残留 / 手动改过的值可能越界 → `FIT_LABELS[i]` 直接 AIOOBE 崩在设置页。
             val n = (Prefs.fitMode(a).coerceIn(0, FIT_LABELS.size - 1) + 1) % FIT_LABELS.size
             Prefs.setFitMode(a, n); buildSettings(a, box); a.flash("默认适配：" + FIT_LABELS[n])
         })
@@ -213,7 +213,7 @@ object Pages {
 
         box.addView(UiKit.gap(a))
 
-        // ---------- 外观 ----------
+        // - ----- ---- 外观 - ----- ----
         box.addView(UiKit.groupTitle(a, "外观"))
         // 三态：开关只有开/关，会丢掉"跟随系统"，所以用值行循环
         box.addView(UiKit.rowValue(a, R.drawable.ic_settings, "暗黑模式",
@@ -227,11 +227,11 @@ object Pages {
                     else -> AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
                 }
             )
-            // ★ 2026-11-09【修复】这里**不能**只 `buildSettings(a, box)`：
-            //   `setDefaultNightMode` 只影响之后新建的 View，**已经 inflate 的根布局
-            //   背景（`@color/bg_page`）不会重刷** —— 结果就是「背景日间 + 文字夜间」，
-            //   设置页行标题 #F0EAE5 画在 #FAF7F3 上，几乎完全看不见（真机 P0）。
-            //   显式 recreate() 让整棵树按新配置重建，背景和文字才会一致。
+            // 【修复】这里**不能**只 `buildSettings(a, box)`：
+            // `setDefaultNightMode` 只影响之后新建的 View，**已经 inflate 的根布局
+            // 背景（`@color/bg_page`）不会重刷** —— 结果就是「背景日间 + 文字夜间」，
+            // 设置页行标题 #F0EAE5 画在 #FAF7F3 上，几乎完全看不见（真机 P0）。
+            // 显式 recreate 让整棵树按新配置重建，背景和文字才会一致。
             a.recreate()
         })
         box.addView(UiKit.rowSwitch(a, R.drawable.ic_waterfall, "瀑布流显示", Prefs.waterfall(a)) { on ->
@@ -246,7 +246,7 @@ object Pages {
 
         box.addView(UiKit.gap(a))
 
-        // ---------- 性能 ----------
+        // - ----- ---- 性能 - ----- ----
         box.addView(UiKit.groupTitle(a, "性能"))
         box.addView(UiKit.rowValue(a, R.drawable.ic_concurrent, "搜索并发",
             "${Prefs.searchConcurrency(a)} 个源同时搜") {
@@ -261,8 +261,8 @@ object Pages {
             Prefs.setCrossPageContext(a, on)
             a.flash(if (on) "翻译带上一页末两句：更连贯，但更耗 prefill" else "跨页上下文已关")
         })
-        // ★ 2026-11-16 P2-6：翻译风格后缀（只追加一句要求，三条硬规则锁死）。
-        //   不开放完整 system prompt：那是反复踩坑调出来的（删"要求："→ 模型复述整段 → 整页降级）。
+        // 翻译风格后缀（只追加一句要求，三条硬规则锁死）。
+        // 不开放完整 system prompt：那是反复踩坑调出来的（删"要求："→ 模型复述整段 → 整页降级）。
         box.addView(UiKit.rowValue(a, R.drawable.ic_translate, "翻译风格（自定义）",
             Prefs.llmStyleSuffix(a).ifEmpty { "默认" }) {
             val cur = Prefs.llmStyleSuffix(a)
@@ -287,9 +287,9 @@ object Pages {
                 .setTitle("翻译风格")
                 .setView(wrap)
                 .setPositiveButton("保存") { _, _ ->
-                    // ★ 审核修正（2026-11-17）：原来只要清洗结果是空就提示「已恢复默认风格」，
-                    //   于是用户输了一句含换行/「要求：」的话，被整句拒掉后界面还夸他恢复默认 ——
-                    //   输入被静默吞掉是最难自查的一类反馈。这里按「空输入 / 被拒 / 正常」分别提示。
+                    // ★ 审核修正：原来只要清洗结果是空就提示「已恢复默认风格」，
+                    // 于是用户输了一句含换行/「要求：」的话，被整句拒掉后界面还夸他恢复默认 ——
+                    // 输入被静默吞掉是最难自查的一类反馈。这里按「空输入 / 被拒 / 正常」分别提示。
                     val raw = et.text.toString().trim()
                     val cleaned = com.dsh.comic.llm.LlmPrompt.sanitizeStyleSuffix(raw)
                     Prefs.setLlmStyleSuffix(a, cleaned)
@@ -319,10 +319,10 @@ object Pages {
 
         box.addView(UiKit.gap(a))
 
-        // ---------- 详情页展示 ----------
-        // ★ 2026-12-05 P1-a：这五行原来全是 ic_info —— 真机截图里连排三个 ⓘ，
-        //   等于没有图标。改成各自语义图标（ic_person / ic_tag / ic_chapter /
-        //   ic_schedule / ic_source 均为本次新增）。
+        // - ----- ---- 详情页展示 - ----- ----
+        // 这五行原来全是 ic_info —— 真机截图里连排三个 ⓘ，
+        // 等于没有图标。改成各自语义图标（ic_person / ic_tag / ic_chapter /
+        // ic_schedule / ic_source 均为本次新增）。
         box.addView(UiKit.groupTitle(a, "详情页展示"))
         box.addView(UiKit.rowSwitch(a, R.drawable.ic_person, "作者", Prefs.detailFieldVisible(a, Prefs.DETAIL_AUTHOR)) { on ->
             Prefs.setDetailFieldVisible(a, Prefs.DETAIL_AUTHOR, on)
@@ -342,7 +342,7 @@ object Pages {
 
         box.addView(UiKit.gap(a))
 
-        // ---------- 数据 ----------
+        // - ----- ---- 数据 - ----- ----
         box.addView(UiKit.groupTitle(a, "数据"))
         box.addView(UiKit.rowChevron(a, R.drawable.ic_shelf, "管理书架合集", "重命名 / 解散") {
             a.manageCollections()
@@ -356,7 +356,7 @@ object Pages {
             showSyncDialog(a)
         })
         box.addView(UiKit.rowChevron(a, R.drawable.ic_recent, "追更",
-            // 私密库审计（2026-10-17）：锁定态的"多少部"不把私密书算进去
+            //）：锁定态的"多少部"不把私密书算进去
             "${Follow.list(a).count { !PrivateShelf.isHidden(a, it.key) }} 部 · 每 ${Prefs.followIntervalHours(a)} 小时") {
             Follow.showSettings(a)
         })
@@ -368,7 +368,7 @@ object Pages {
             }) {
             showOnlineUpdateDialog(a)
         })
-        // 追更日历（P0-5 缺项）：把在线书的「下次预计更新」按天排开，回答"接下来几天哪本更"
+        // 追更日历（缺项）：把在线书的「下次预计更新」按天排开，回答"接下来几天哪本更"
         box.addView(UiKit.rowChevron(a, R.drawable.ic_recent, "追更日历", followCalendarBrief(a)) {
             showFollowCalendar(a)
         })
@@ -385,7 +385,7 @@ object Pages {
         })
         box.addView(UiKit.rowChevron(a, R.drawable.ic_download, "备份全部数据",
             "进度 · 源 · 订阅 · 偏好") { a.backupTo() })
-        // 自动备份（P0-8）：每天静默写一份到内部目录（保留最近 7 份）。
+        // 自动备份：每天静默写一份到内部目录（保留最近 7 份）。
         // 默认开 —— 零权限零网络的兜底，手动导出那条路不受影响。
         box.addView(UiKit.rowSwitch(a, R.drawable.ic_download, "自动备份（每天一次）",
             Prefs.autoBackupOn(a)) { v ->
@@ -402,7 +402,7 @@ object Pages {
         box.addView(UiKit.rowChevron(a, R.drawable.ic_folder, "从备份恢复…", "选一个备份文件") {
             a.restoreFrom()
         })
-        // ★ 2026-11-10：批量翻译队列（串行多本）。
+        // 批量翻译队列（串行多本）。
         //
         // 原来整本翻译只能在阅读器里一本一本跑，人得守着。这里给一个队列：
         // 选多本 → 入队 → 串行跑完。串行不是偷懒：OCR 服务有全局锁、
@@ -506,7 +506,7 @@ object Pages {
                 .show()
         })
 
-        // P2-8（2026-11-17）：夜间自动翻译。只对**队列**生效，手动点「开始」不受影响。
+        // 夜间自动翻译。只对**队列**生效，手动点「开始」不受影响。
         // 默认关：翻译走云端 OCR/LLM，耗电耗流量，不能像备份那样新装即开。
         val (nightRow, _) = UiKit.rowSwitchSub(
             a, R.drawable.ic_translate, "夜间自动翻译（充电时）",
@@ -527,11 +527,11 @@ object Pages {
 
         // C1 离线预增强：充电时把书库里的书提前增强好落盘（默认关，会占磁盘）。
         //
-        // ★ 2026-10-31：副标题改成**实时进度**。原来只有一个开关，而 Worker 里
-        //   `setProgress(KEY_DONE/KEY_TOTAL/KEY_SAVED)` 一直在写、**没有任何地方读** ——
-        //   AI 上色真机 20~30 秒/页（原话的 4~5 秒是桌面 CPU 的数字）、一本要一个多小时，
-        //   这期间用户完全看不到"在跑还是没跑"，
-        //   很容易当成功能坏了。
+        // 副标题改成**实时进度**。原来只有一个开关，而 Worker 里
+        // `setProgress(KEY_DONE/KEY_TOTAL/KEY_SAVED)` 一直在写、**没有任何地方读** ——
+        // AI 上色真机 20~30 秒/页（原话的 4~5 秒是桌面 CPU 的数字）、一本要一个多小时，
+        // 这期间用户完全看不到"在跑还是没跑"，
+        // 很容易当成功能坏了。
         val enhanceOn = Prefs.offlineEnhanceOn(a)
         val (enhanceRow, enhanceSub) = UiKit.rowSwitchSub(
             a, R.drawable.ic_download, "离线预增强（充电时）",
@@ -545,7 +545,7 @@ object Pages {
         }
         box.addView(enhanceRow)
         if (enhanceOn) {
-            // 3 秒一刷：`.get()` 是阻塞的 ListenableFuture，必须放 IO。
+            // 3 秒一刷：`.get` 是阻塞的 ListenableFuture，必须放 IO。
             // 先 cancel 旧协程再起新的 —— 见 progressPollJob 的注释。
             progressPollJob?.cancel()
             progressPollJob = a.lifecycleScope.launch {
@@ -562,7 +562,7 @@ object Pages {
             progressPollJob?.cancel()
             progressPollJob = null
         }
-        // P2-7（2026-11-16）：上色自检报告。门禁拦下的页**不产 jpg**，所以"已落盘 N 页"
+        // 上色自检报告。门禁拦下的页**不产 jpg**，所以"已落盘 N 页"
         // 里根本看不到它们；只在 logcat 留一行 = 跑完就没了。这里给用户一个入口，
         // 看到"哪本书被挡了几页、第几页因为哪项超标"。
         // 只列**当前后端+档位**：报告按后端分文件，其它后端的结果是另一回事。
@@ -621,26 +621,26 @@ object Pages {
         // 切换后**已有结果按后端分目录**，互不覆盖，不用重算也不会串。
         val curBackendId = EnhanceBackends.currentId(a)
         val colorOk = runCatching { ColorizeBackend.available(a) }.getOrDefault(false)
-        // ★ 2026-10-31：标签里带上**成本**。原来只写"黑白页变彩，慢"，
-        //   "慢"到什么程度、"占多少磁盘"用户完全不知道，而这是选它之前就该知道的：
-        //   结果按 JPEG 落盘、每页数百 KB，一本可能上百 MB。
+        // 标签里带上**成本**。原来只写"黑白页变彩，慢"，
+        // "慢"到什么程度、"占多少磁盘"用户完全不知道，而这是选它之前就该知道的：
+        // 结果按 JPEG 落盘、每页数百 KB，一本可能上百 MB。
         //
-        // ★ 2026-11-01：把「4~5 秒/页」改成实测值。那个数字是**桌面 CPU** 的
-        //   （`colorize_eval.py` 的 3.4~5.1 s/页），被搬到手机上当承诺用了 ——
-        //   真机（Huawei JLN-AL00 / Kirin 960）实测 **20~30 秒/页**，差一个数量级。
-        //   一本 200 页按 25 s/页 = 83 分钟，而且单轮预算只有 8 分钟（每轮约 19 页），
-        //   要跑 11 个充电窗口才跑完 —— 用户有权在选它之前知道这件事。
-        // ★ 2026-11-16：实测手机端上色不达标 —— 单一基准色相统一涂，发色对了、肤色陪葬。
-        //   代码保留（PC 后端复用同一套 palette 逻辑），但标签上必须明说是实验，
-        //   否则用户会以为"选它就能得到彩色漫画"。默认后端本来就是 cpu（OfflineEnhance.DEFAULT_BACKEND），
-        //   全新安装不会走到这条路上，所以这里只需改文案，不动默认值。
+        // 把「4~5 秒/页」改成实测值。那个数字是**桌面 CPU** 的
+        // （`colorize_eval.py` 的 3.4~5.1 s/页），被搬到手机上当承诺用了 ——
+        // 真机（Huawei JLN-AL00 / Kirin 960）实测 **20~30 秒/页**，差一个数量级。
+        // 一本 200 页按 25 s/页 = 83 分钟，而且单轮预算只有 8 分钟（每轮约 19 页），
+        // 要跑 11 个充电窗口才跑完 —— 用户有权在选它之前知道这件事。
+        // 实测手机端上色不达标 —— 单一基准色相统一涂，发色对了、肤色陪葬。
+        // 代码保留（PC 后端复用同一套 palette 逻辑），但标签上必须明说是实验，
+        // 否则用户会以为"选它就能得到彩色漫画"。默认后端本来就是 cpu（OfflineEnhance.DEFAULT_BACKEND），
+        // 全新安装不会走到这条路上，所以这里只需改文案，不动默认值。
         val colorLabel =
             if (colorOk) "AI 上色（实验，建议用 PC 后端；约 20~30 秒/页，占磁盘）"
             else "AI 上色（模型不可用）"
-        // ★ 2026-11-08：多了「服务端上色」（PC 跑 1.7 GB 扩散模型，见 ServerColorizeBackend）。
-        //   它必须和 `color` **并列**而不是替换：端侧适合没网/离线，服务端适合质量优先，
-        //   而且两者落盘目录不同（后端 id 编进了路径），切换不会互相覆盖。
-        //   没配地址时也照样列出来 —— 用户得先看见这一项，才知道要去填地址。
+        // 多了「服务端上色」（PC 跑 1.7 GB 扩散模型，见 ServerColorizeBackend）。
+        // 它必须和 `color` **并列**而不是替换：端侧适合没网/离线，服务端适合质量优先，
+        // 而且两者落盘目录不同（后端 id 编进了路径），切换不会互相覆盖。
+        // 没配地址时也照样列出来 —— 用户得先看见这一项，才知道要去填地址。
         val serverOk = runCatching { ServerColorizeBackend.available(a) }.getOrDefault(false)
         val serverLabel =
             if (serverOk) "服务端上色（PC 算，质量最好，需同一局域网）" else "服务端上色（还没填 PC 地址）"
@@ -668,8 +668,8 @@ object Pages {
                         d.dismiss()
                         serverUrlDialog(a) {
                             // ★ 只有真填了地址才算选中。`EnhanceBackends.choose` 会在
-                            //   「首选不可用」时兜底成 `cpu`，所以先存后端再存地址的话，
-                            //   设置页会立刻把这一项弹回「锐化/放大」，看起来像没保存成功。
+                            // 「首选不可用」时兜底成 `cpu`，所以先存后端再存地址的话，
+                            // 设置页会立刻把这一项弹回「锐化/放大」，看起来像没保存成功。
                             if (ServerColorizeBackend.available(a)) {
                                 Prefs.setEnhanceBackend(a, ServerColorizeBackend.id)
                                 a.flash("已切换到服务端上色")
@@ -679,7 +679,7 @@ object Pages {
                     } else {
                         Prefs.setEnhanceBackend(a, picked)
                         // ★ 原来直接拼 `$picked` —— 那是内部 id（"cpu"/"color"），
-                        //   用户会看到「已切换：color（下次充电时生效…）」。换成中文名。
+                        // 用户会看到「已切换：color（下次充电时生效…）」。换成中文名。
                         val pickedName = when (picked) {
                             ColorizeBackend.id -> "AI 上色"
                             ServerColorizeBackend.id -> "服务端上色"
@@ -701,10 +701,10 @@ object Pages {
             ) {
                 serverUrlDialog(a) { buildSettings(a, box) }
             })
-            // ★ 2026-11-09：质量档。四档不是"猜的档位"，是 4 本书的真值实测
-            //   （ΔE76 + 秒/页），所以把数字直接写在选项里——用户有权在选之前知道
-            //   "最高"要花 20 秒/页换 1.3 个 ΔE 到底值不值。
-            //   两个参数（res / ensemble）由后端拼进 `/colorize`，见 ServerColorizeBackend.Quality。
+            // 质量档。四档不是"猜的档位"，是 4 本书的真值实测
+            // （ΔE76 + 秒/页），所以把数字直接写在选项里——用户有权在选之前知道
+            // "最高"要花 20 秒/页换 1.3 个 ΔE 到底值不值。
+            // 两个参数（res / ensemble）由后端拼进 `/colorize`，见 ServerColorizeBackend.Quality。
             val q = ServerColorizeBackend.Quality.ofPrefs(a)
             box.addView(UiKit.rowValue(a, R.drawable.ic_chart, "上色质量",
                 "${q.label} · ${q.cost}"
@@ -724,10 +724,10 @@ object Pages {
                     .show()
             })
         }
-        // ★ 2026-10-31：占用是**三层目录遍历**（每本书一个目录、每档一个子目录、
-        //   每页一个文件），4000 页就是 4000 次 `length()`。原来同步算在 buildSettings 里，
-        //   而设置页每次切页都会重建 —— 上色跑得多的机器上，切一次设置页就顿一下。
-        //   现在先摆「计算中…」，后台算完回填（tag 做 token，防止旧的算完盖掉新的）。
+        // 占用是**三层目录遍历**（每本书一个目录、每档一个子目录、
+        // 每页一个文件），4000 页就是 4000 次 `length`。原来同步算在 buildSettings 里，
+        // 而设置页每次切页都会重建 —— 上色跑得多的机器上，切一次设置页就顿一下。
+        // 现在先摆「计算中…」，后台算完回填（tag 做 token，防止旧的算完盖掉新的）。
         val (offRow, offValue) = UiKit.rowChevronPair(a, R.drawable.ic_delete, "清除离线预增强",
             "计算中…") {
             val off = Prefs.offlineEnhanceOn(a)
@@ -787,15 +787,15 @@ object Pages {
                 .setNegativeButton(android.R.string.cancel, null)
                 .show()
         })
-        // 云端 LLM 通道（2026-11-10）：OpenAI 兼容端点，典型用法是自建 Sakura。
+        // 云端 LLM 通道：OpenAI 兼容端点，典型用法是自建 Sakura。
         // 与彩云/Google 那两级「通用机翻」的本质区别：这一级复用本地 LLM 那一套
-        // prompt / 术语表 / 掩码 / 跨页上下文 / 质量闸门（见 HANDOFF-20261110-云端LLM通道.md）。
+        // prompt / 术语表 / 掩码 / 跨页上下文 / 质量闸门。
         // ⚠ 隐私：开了这一级，**日文原文会发到该端点**，所以默认关、且文案必须写明。
-        // ★ 2026-11-10：入口改成「配置列表」。
+        // 入口改成「配置列表」。
         //
-        //   原来的痛点（用户原话）：「每次换个模型都要改一次，用 deepseek 也要换一个 key」——
-        //   换端点要重填 URL/Key/模型三项，漏一项就静默降级到彩云。
-        //   现在：点这一行 → 列出所有配置 → 点一下切换；要加新的才进编辑框。
+        // 原来的痛点（用户原话）：「每次换个模型都要改一次，用 deepseek 也要换一个 key」——
+        // 换端点要重填 URL/Key/模型三项，漏一项就静默降级到彩云。
+        // 现在：点这一行 → 列出所有配置 → 点一下切换；要加新的才进编辑框。
         val openCloudEditor: () -> Unit = {
             val on = UiKit.tintSwitch(a, androidx.appcompat.widget.SwitchCompat(a).apply {
                 text = "启用云端 LLM 通道"
@@ -807,11 +807,11 @@ object Pages {
                 maxLines = 1
                 inputType = android.text.InputType.TYPE_CLASS_TEXT
             }
-            // ★ 2026-11-10：**新增配置时字段一律留空**。
-            //   原来三个字段都预填「当前生效配置」的值，用户输入会**追加**在后面，
-            //   拼出 `https://api.deepseek.com/https://xxx…` 这种垃圾配置，保存后才发现
-            //   （真机踩到，还连累 model 变成 `sakura-7bdeepseek-chat`）。
-            //   列表里只有「新增」没有「编辑」，所以从空开始才是正确语义。
+            // **新增配置时字段一律留空**。
+            // 原来三个字段都预填「当前生效配置」的值，用户输入会**追加**在后面，
+            // 拼出 `https://api.deepseek.com/https://xxx…` 这种垃圾配置，保存后才发现
+            // （真机踩到，还连累 model 变成 `sakura-7bdeepseek-chat`）。
+            // 列表里只有「新增」没有「编辑」，所以从空开始才是正确语义。
             val etUrl = EditText(a).apply {
                 hint = "https://…/v1/chat/completions"
                 maxLines = 1
@@ -828,18 +828,18 @@ object Pages {
                 maxLines = 1
                 inputType = android.text.InputType.TYPE_CLASS_TEXT
             }
-            // ★ 2026-11-11：云端 OCR 地址已从这里**移走**（提成设置页独立一行）。
-            //   留在这儿的副作用是：保存任意一条 LLM 配置都会顺带覆盖全局 OCR 地址，
-            //   并把新建的那条设为当前 —— 只想改 OCR 端口的人被迫动 LLM 配置。
+            // 云端 OCR 地址已从这里**移走**（提成设置页独立一行）。
+            // 留在这儿的副作用是：保存任意一条 LLM 配置都会顺带覆盖全局 OCR 地址，
+            // 并把新建的那条设为当前 —— 只想改 OCR 端口的人被迫动 LLM 配置。
             val box3 = LinearLayout(a).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(dp(a, 20), dp(a, 8), dp(a, 20), 0)
             }
-            // ★ 2026-11-10：预设按钮。
+            // 预设按钮。
             //
-            //   场景是「出门没有电脑、只有手机」—— 端点必须不依赖家里那台机器，
-            //   也就是云 API。地址和模型名手敲很容易错（少个 /v1、模型名带空格），
-            //   给两个常用预设一键填好，只留 Key 让用户自己粘。
+            // 场景是「出门没有电脑、只有手机」—— 端点必须不依赖家里那台机器，
+            // 也就是云 API。地址和模型名手敲很容易错（少个 /v1、模型名带空格），
+            // 给两个常用预设一键填好，只留 Key 让用户自己粘。
             val presets = LinearLayout(a).apply {
                 orientation = LinearLayout.HORIZONTAL
                 setPadding(0, dp(a, 8), 0, 0)
@@ -883,7 +883,7 @@ object Pages {
                         CleartextPolicy.hint(url)?.let { Feedback.warn(a, it, 30) }
                     }
                     // ★ 存成**一条配置**而不是三个散字段：
-                    //   这样以后切换端点只需点一下，不用重填 URL/Key/模型。
+                    // 这样以后切换端点只需点一下，不用重填 URL/Key/模型。
                     val name = etName.text.toString().trim().ifEmpty { "配置 ${Prefs.cloudProfiles(a).size + 1}" }
                     val list = Prefs.cloudProfiles(a).toMutableList()
                     list.add(
@@ -896,8 +896,8 @@ object Pages {
                     )
                     Prefs.setCloudProfiles(a, list)
                     Prefs.setCloudProfileIndex(a, list.size - 1)
-                    // ★ 2026-11-11：这里**不再**动 OCR 地址（已提成设置页独立一行）。
-                    //   原来这一行会让「新建 LLM 配置」顺带覆盖全局 OCR 地址。
+                    // 这里**不再**动 OCR 地址（已提成设置页独立一行）。
+                    // 原来这一行会让「新建 LLM 配置」顺带覆盖全局 OCR 地址。
                     Prefs.setCloudLlmOn(a, on.isChecked && url.isNotEmpty())
                     buildSettings(a, box)
                     a.flash("已保存配置「$name」")
@@ -925,10 +925,10 @@ object Pages {
                 setPadding(0, dp(a, 8), 0, dp(a, 8))
             }
             val active = Prefs.cloudProfileIndex(a)
-            // ★ 2026-11-11：切换后**就地刷新本列表**。
-            //   原来点一行只重建了下面的设置页，弹窗里的勾选和「（当前）」留在原地，
-            //   看起来像"点了没反应"，必须关掉重开才看到切换成功（真机反馈）。
-            //   所以这里保留每行的图标/标题/副标题引用，点完立刻改它们。
+            // 切换后**就地刷新本列表**。
+            // 原来点一行只重建了下面的设置页，弹窗里的勾选和「（当前）」留在原地，
+            // 看起来像"点了没反应"，必须关掉重开才看到切换成功（真机反馈）。
+            // 所以这里保留每行的图标/标题/副标题引用，点完立刻改它们。
             // 元素类型必须是 ViewGroup（不能写 View）：repaint 里要 getChildAt 改图标，
             // View 上没有这个方法 —— 上一版就是这里编译不过。
             val rows = ArrayList<Triple<android.view.ViewGroup, android.widget.TextView, android.widget.TextView>>()
@@ -987,11 +987,11 @@ object Pages {
                 .setNegativeButton("关闭", null)
                 .show()
         })
-        // ★ 2026-11-11：**清除全部译文**（全局）。
+        // **清除全部译文**（全局）。
         //
-        //   单本清理在阅读器长按菜单里，但「书架上每本都被翻过、且都带旧版本脏数据」
-        //   时一本本点根本清不完（真机：3070 条记录里 300 页被重复翻，第 7 页 24 次）。
-        //   这里给一个整目录清理入口，并在确认框里说清「删什么、不删什么」。
+        // 单本清理在阅读器长按菜单里，但「书架上每本都被翻过、且都带旧版本脏数据」
+        // 时一本本点根本清不完（实测：3070 条记录里 300 页被重复翻，第 7 页 24 次）。
+        // 这里给一个整目录清理入口，并在确认框里说清「删什么、不删什么」。
         run {
             val kb = com.dsh.comic.translate.TranslateStore.totalBytesKb(a)
             val books = com.dsh.comic.translate.TranslateStore.bookCount(a)
@@ -1015,13 +1015,13 @@ object Pages {
                     .show()
             })
         }
-        // ★ 2026-11-11：云端识别服务（OCR）提成**独立一行**。
+        // 云端识别服务（OCR）提成**独立一行**。
         //
-        //   原来它只存在于「云端 LLM 翻译 → 新增配置」对话框里（etOcr），而那个对话框的
-        //   保存按钮会顺带 `setCloudOcrUrl` + 把新建配置设为当前 + 重设开关 ——
-        //   也就是「只想改一下 OCR 端口」也得凭空造一条 LLM 配置、还把当前配置切走。
-        //   OCR 地址本来就是**全局单值**（CloudProfile 只有 name/url/key/model，没有 ocr 字段），
-        //   挂在配置对话框里纯属历史遗留，这里给它自己的入口，并把对话框里那个字段删掉。
+        // 原来它只存在于「云端 LLM 翻译 → 新增配置」对话框里（etOcr），而那个对话框的
+        // 保存按钮会顺带 `setCloudOcrUrl` + 把新建配置设为当前 + 重设开关 ——
+        // 也就是「只想改一下 OCR 端口」也得凭空造一条 LLM 配置、还把当前配置切走。
+        // OCR 地址本来就是**全局单值**（CloudProfile 只有 name/url/key/model，没有 ocr 字段），
+        // 挂在配置对话框里纯属历史遗留，这里给它自己的入口，并把对话框里那个字段删掉。
         val ocrUrlNow = Prefs.cloudOcrUrl(a)
         box.addView(UiKit.rowChevron(a, R.drawable.ic_translate, "云端识别服务（OCR）",
             when {
@@ -1035,11 +1035,11 @@ object Pages {
                 else -> "未启用（只用本机 ML Kit）"
             }
         ) {
-            // ★ 2026-11-11：**三级端点**，自动切换。
+            // **三级端点**，自动切换。
             //
-            //   ① 在家（局域网）：1.3 秒/页，最快。3 秒超时——连不上说明不在家，别浪费时间。
-            //   ② 外出（公网/隧道）：约 6 秒/页，走 VPS 反向隧道，家里电脑开着就可用。
-            //   ③ 都连不上：回退本机 ML Kit（覆盖率低但不会让队列一页不跑）。
+            // ① 在家（局域网）：1.3 秒/页，最快。3 秒超时——连不上说明不在家，别浪费时间。
+            // ② 外出（公网/隧道）：约 6 秒/页，走 VPS 反向隧道，家里电脑开着就可用。
+            // ③ 都连不上：回退本机 ML Kit（覆盖率低但不会让队列一页不跑）。
             val etLan = android.widget.EditText(a).apply {
                 setText(Prefs.cloudOcrUrlLan(a))
                 hint = "在家：http://192.168.x.x:8770/ocr"
@@ -1112,9 +1112,9 @@ object Pages {
         // 选中 ≠ 生效：还要文件下载完整 + native 加载成功，任一失败翻译自动走在线降级，
         // 所以这里的状态展示按「未下载 / 已下载 / 已就绪」三档，跟 isReady 对齐。
         //
-        // ★ 2026-11-01：这一行的文案会**自己变**（模型被 `onTrimMemory` 释放 / 被
-        //   `MangaOcr` 就地加载）。用 rowChevronPair 把右侧 TextView 交给 Activity 存着，
-        //   状态一变就地改这一行 —— 不然用户看到的是一句谎话（见 LibraryActivity.llmRowValue）。
+        // 这一行的文案会**自己变**（模型被 `onTrimMemory` 释放 / 被
+        // `MangaOcr` 就地加载）。用 rowChevronPair 把右侧 TextView 交给 Activity 存着，
+        // 状态一变就地改这一行 —— 不然用户看到的是一句谎话（见 LibraryActivity.llmRowValue）。
         val (llmRow, llmValue) = UiKit.rowChevronPair(
             a, R.drawable.ic_translate, "本地翻译模型", llmModelSummary(a)
         ) {
@@ -1236,7 +1236,7 @@ object Pages {
 
         box.addView(UiKit.gap(a))
 
-        // ---------- 子页入口 ----------
+        // - ----- ---- 子页入口 - ----- ----
         box.addView(UiKit.groupTitle(a, "更多"))
         box.addView(UiKit.rowChevron(a, R.drawable.ic_settings, "阅读器设置") {
             showReaderSettings(a)
@@ -1271,9 +1271,9 @@ object Pages {
             "下载目录 / 存储卡") { a.scanDeviceForComics() })
         box.addView(UiKit.gap(a))
 
-        // ---------- 关于 ----------
+        // - ----- ---- 关于 - ----- ----
         box.addView(UiKit.groupTitle(a, "关于"))
-        // 翻译失败记录（P2-1，2026-11-16）：崩溃是「App 没了」，失败是「这页没翻成」——
+        // 翻译失败记录：崩溃是「App 没了」，失败是「这页没翻成」——
         // 后者安静得多：一本 200 页挂 30 页，界面上只是"完成（失败 30）"，
         // 翻回去才发现哪页还是日文，而且跑完就再也查不到原因。
         // 有才显眼（>0 报条数），没有也保留这一行 —— 用户得知道证据在哪。
@@ -1324,7 +1324,7 @@ object Pages {
                 .setNegativeButton("关闭", null)
                 .show()
         })
-        // 崩溃日志（2026-10-30）：这个 App 之前完全没有崩溃捕获，排查全靠
+        // 崩溃日志：这个 App 之前完全没有崩溃捕获，排查全靠
         // 「手机连着电脑 + 崩溃时正好在抓 logcat」，实际几乎不可能。
         // 有才显眼（>0 时副标题报条数），干净时也保留这一行 —— 用户需要知道
         // 「这个功能在哪」，否则下次真崩了还是找不到。
@@ -1364,15 +1364,15 @@ object Pages {
                 .setNegativeButton("关闭", null)
                 .show()
         })
-        // ★ 2026-12-05 P1-a：「版本」是 ic_info 唯一正当的用途（它就是"关于"信息）。
-        //   本次把其余 8 处滥用全换成了语义图标，这里**故意保留**，别再换掉。
+        // 「版本」是 ic_info 唯一正当的用途（它就是"关于"信息）。
+        // 本次把其余 8 处滥用全换成了语义图标，这里**故意保留**，别再换掉。
         box.addView(UiKit.rowAction(a, R.drawable.ic_info, "版本", BuildConfig.VERSION_NAME) {})
-        // ★ 2026-12-05 P1-h：原文案「本地文件 + 公开 RSS + 自备书源」实测宽约 610px，
-        //   超过 UiKit.value() 的半屏上限（540px），折成两行且把「自备书源」从中间
-        //   劈成「自备」+「书源」，行高也被撑到 106px（其它行 65px），整页行距节奏断掉。
-        //   注：交接文档说这一行「左对齐」不成立 —— 像素实测两行右边缘都在 1030~1034，
-        //   gravity=END 是生效的，缺陷只是折行本身。
-        //   去掉「公开」这个修饰（RSS 本来就是公开订阅源，不是自备的）后约 508px，一行放得下。
+        // 原文案「本地文件 + 公开 RSS + 自备书源」实测宽约 610px，
+        // 超过 UiKit.value 的半屏上限（540px），折成两行且把「自备书源」从中间
+        // 劈成「自备」+「书源」，行高也被撑到 106px（其它行 65px），整页行距节奏断掉。
+        // 注：像素实测两行右边缘都在 1030~1034，
+        // gravity=END 是生效的，缺陷只是折行本身。
+        // 去掉「公开」这个修饰（RSS 本来就是公开订阅源，不是自备的）后约 508px，一行放得下。
         box.addView(UiKit.rowAction(a, R.drawable.ic_book, "内容来源",
             "本地文件 + RSS + 自备书源") {})
     }
@@ -1384,7 +1384,7 @@ object Pages {
     }
 
     // ==================================================================
-    //  本地翻译模型（llama.cpp）管理
+    // 本地翻译模型（llama.cpp）管理
     // ==================================================================
 
     /** 「本地翻译模型」那行的摘要文案。 */
@@ -1394,9 +1394,9 @@ object Pages {
         val m = LlmModelManager.bundledModels().firstOrNull { it.id == id }
             ?: return "未启用（走在线翻译）"
         return when {
-            // ★ 用 isReadyFor(选中的 id) 而不是 isReady()：后者只要"加载了随便哪个模型"
-            //   就为真，会把旧模型的状态显示成新模型的（2026-10-20 真机踩过：
-            //   显示「3B 已就绪」实际跑 1.5B，测出一组假数据）。
+            // ★ 用 isReadyFor(选中的 id) 而不是 isReady：后者只要"加载了随便哪个模型"
+            // 就为真，会把旧模型的状态显示成新模型的（真机踩过：
+            // 显示「3B 已就绪」实际跑 1.5B，测出一组假数据）。
             LlamaCppTranslator.isReadyFor(id) -> "${m.name} · 已就绪"
             LlamaCppTranslator.isReady() ->
                 "${m.name} · 已下载，待加载（当前实际跑的是 ${
@@ -1435,7 +1435,7 @@ object Pages {
         androidx.appcompat.app.AlertDialog.Builder(a)
             .setTitle("本地翻译模型（下载后完全离线、零外传）")
             // ★ 不能 setMessage + setItems 同用：appcompat 1.7 上列表会被吞掉
-            //   （真机实测只剩 message + 取消）。说明文字并进条目里的 1.5B 标签。
+            // （真机实测只剩 message + 取消）。说明文字并进条目里的 1.5B 标签。
             .setItems(items.map { it.first }.toTypedArray()) { _, which -> items[which].second.run() }
             // 没有直链的模型（Sakura 自制量化）只能走这条路：
             // 系统文件选择器挑 .gguf → 按大小匹配清单 → 复制进 files/llm/。
@@ -1492,8 +1492,8 @@ object Pages {
         androidx.appcompat.app.AlertDialog.Builder(a)
             .setTitle("下载 ${m.name}")
             // ★ 括号不能省：`.` 的优先级高于 `+`，写成
-            //   "A %.1f" + "B".format(x) 时 format 只作用于 "B"，
-            //   A 里的 %.1f 会原样显示给用户（2026-10-20 真机实测踩到）。
+            // "A %.1f" + "B".format(x) 时 format 只作用于 "B"，
+            // A 里的 %.1f 会原样显示给用户（真机实测踩到）。
             .setMessage(
                 ("约 %.1f GB，走当前网络直连 HuggingFace（国内可能需自行换源）。" +
                     "下载支持断点续传，中途取消不丢进度。").format(m.approxBytes / 1073741824.0)
@@ -1530,7 +1530,7 @@ object Pages {
                         else "模型加载失败，翻译走在线（文件已保留）")
                 }
                 // ★ 失败原因要照实说：校验类失败会把 .part 删掉，这时候再说
-                //   「已保留进度」就是骗人 —— 用户重试从 0 开始，还以为是自己网络的问题。
+                // 「已保留进度」就是骗人 —— 用户重试从 0 开始，还以为是自己网络的问题。
                 is LlmModelManager.DownloadResult.Failed ->
                     a.flash(if (r.keptPartial) "${r.reason} · 重试可续传" else r.reason)
             }
@@ -1543,7 +1543,7 @@ object Pages {
     }
 
     // ==================================================================
-    //  钉色板（AI 上色跨页一致性的手动修正）
+    // 钉色板（AI 上色跨页一致性的手动修正）
     // ==================================================================
 
     /**
@@ -1645,7 +1645,7 @@ object Pages {
     }
 
     // ==================================================================
-    //  发现页 · 搜漫画（用已导入的书源跨源搜索）
+    // 发现页 · 搜漫画（用已导入的书源跨源搜索）
     // ==================================================================
 
     /**
@@ -1828,19 +1828,19 @@ object Pages {
     }
 
     // ==================================================================
-    //  发现页（订阅源管理：搜索 / 添加 / 导入 OPML / 多选批量 / 禁用 / 删除）
+    // 发现页（订阅源管理：搜索 / 添加 / 导入 OPML / 多选批量 / 禁用 / 删除）
     // ==================================================================
     fun buildDiscover(a: LibraryActivity, box: LinearLayout) {
         box.removeAllViews()
 
-        // ---------- 顶部：常用书源 ----------
+        // - ----- ---- 顶部：常用书源 - ----- ----
         buildSourceQuickBar(a, box)
 
-        // ---------- 搜漫画（用已导入的书源）----------
+        // - ----- ---- 搜漫画（用已导入的书源） ----- -----
         buildComicSearch(a, box)
         box.addView(UiKit.gap(a))
 
-        // ---------- 推荐流：未在书架 / 未缓存的新书 ----------
+        // - ----- ---- 推荐流：未在书架 / 未缓存的新书 - ----- ----
         buildRecommendFeed(a, box)
         box.addView(UiKit.gap(a))
 
@@ -1850,7 +1850,7 @@ object Pages {
             visibility = View.GONE
         }
 
-        // ---------- 顶部操作条 ----------
+        // - ----- ---- 顶部操作条 - ----- ----
         val bar = LinearLayout(a).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -1897,7 +1897,7 @@ object Pages {
             }
         })
 
-        // ---------- 搜索框 ----------
+        // - ----- ---- 搜索框 - ----- ----
         val search = android.widget.EditText(a).apply {
             hint = "搜索名称 / 网址 / 描述"
             setSingleLine()
@@ -1919,13 +1919,13 @@ object Pages {
             LinearLayout.LayoutParams.MATCH_PARENT, UiKit.dp(a, 42)
         ))
 
-        // ---------- 先建容器与函数，再创建视图 ----------
-        // ★ 2026-10-11：这里**不再**快照 `Prefs.sources(a)`。
-        //   原实现把 `all` 捕获一次，而 `rebuildList()` 会被反复调用
-        //   （每次搜索输入 / 点分类 chip / 来源卡片里的增删启用）。于是
-        //   「共 N 个 · 启用 M」永远停在**打开这一页那一刻**的数字 ——
-        //   新增一个源、或启用/禁用之后，这里不会跟着变（用户看到的计数是错的）。
-        //   改成每次重建时现取（`discoverList()` 本来就是这个刷新粒度）。
+        // - ----- ---- 先建容器与函数，再创建视图 - ----- ----
+        // 这里**不再**快照 `Prefs.sources(a)`。
+        // 原实现把 `all` 捕获一次，而 `rebuildList` 会被反复调用
+        // （每次搜索输入 / 点分类 chip / 来源卡片里的增删启用）。于是
+        // 「共 N 个 · 启用 M」永远停在**打开这一页那一刻**的数字 ——
+        // 新增一个源、或启用/禁用之后，这里不会跟着变（用户看到的计数是错的）。
+        // 改成每次重建时现取（`discoverList` 本来就是这个刷新粒度）。
         val cats = ArrayList<String>()
         cats.add("全部")
         Prefs.sources(a).map { it.category }.distinct().sorted().forEach { cats.add(it) }
@@ -1968,7 +1968,7 @@ object Pages {
             for (s in list) listBox.addView(sourceCard(a, s) { rebuildList() })
         }
 
-        // ---------- 按顺序装配（全部进 manageBox，默认收起）----------
+        // - ----- ---- 按顺序装配（全部进 manageBox，默认收起） ----- -----
         manageBox.addView(bar)
         manageBox.addView(searchWrap)
 
@@ -2009,7 +2009,7 @@ object Pages {
             }
         })
 
-        // ---------- 我的订阅源（默认收起，点开才看长列表）----------
+        // - ----- ---- 我的订阅源（默认收起，点开才看长列表） ----- -----
         box.addView(UiKit.rowChevron(
             a, R.drawable.ic_discover, "我的订阅源", "${Prefs.sources(a).size} 个 · 点击展开"
         ) {
@@ -2020,7 +2020,7 @@ object Pages {
     }
 
     // ==================================================================
-    //  发现页 v4：常用书源 + 推荐流（未在书架/未缓存的新书）
+    // 发现页 v4：常用书源 + 推荐流（未在书架/未缓存的新书）
     // ==================================================================
 
     /** 顶部「常用书源」横向条：按源健康分排序，点一下直接进该源的发现浏览。 */
@@ -2067,13 +2067,13 @@ object Pages {
 
     /** 推荐流：并发从各源发现页拉一页，过滤「已在书架 / 已缓存」，按热度+更新时间排序。 */
     private fun buildRecommendFeed(a: LibraryActivity, box: LinearLayout) {
-        // ★ 2026-10-31：发现页改成**建一次就复用**（切页签不再重新联网拉推荐），
-        //   所以必须补一个显式的「换一批」—— 否则这一屏会一直停在
-        //   "打开 App 那一刻"的样子，用户会以为推荐坏了。
+        // 发现页改成**建一次就复用**（切页签不再重新联网拉推荐），
+        // 所以必须补一个显式的「换一批」—— 否则这一屏会一直停在
+        // "打开 App 那一刻"的样子，用户会以为推荐坏了。
         //
-        //   刻意**不做**「超过 N 分钟自动重建」：那会把用户刚搜出来的结果、
-        //   滚到的位置一起清掉（重建的是整页，不是这一块）。手动换一批 + 重启
-        //   两个出口，比"悄悄重置"更可预期。
+        // 刻意**不做**「超过 N 分钟自动重建」：那会把用户刚搜出来的结果、
+        // 滚到的位置一起清掉（重建的是整页，不是这一块）。手动换一批 + 重启
+        // 两个出口，比"悄悄重置"更可预期。
         val head = LinearLayout(a).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -2162,7 +2162,7 @@ object Pages {
                             }
                         }
                         // 3) 可用性校验只当**排序权重**（不剔除）：可用源的书排前，失效源排后，
-                        //    避免 detail 超时/误判把可用源也一起清空。
+                        // 避免 detail 超时/误判把可用源也一起清空。
                         val available = items.firstOrNull()?.let { b ->
                             runCatching {
                                 withTimeout(10_000) { SourceEngine.detail(s, b).second.isNotEmpty() }
@@ -2517,8 +2517,8 @@ object Pages {
             val cat = etCat.text.toString().trim().ifEmpty { "自定义" }
             if (url.isEmpty()) { a.flash("请填写 RSS 地址"); return@setOnClickListener }
             if (!url.startsWith("http://") && !url.startsWith("https://")) url = "https://$url"
-            // ★ 2026-10-11：公网 http 会被 network_security_config 拦掉，
-            //   提前说清楚"换成 https"，别让用户对着"连不上"发懵。
+            // 公网 http 会被 network_security_config 拦掉，
+            // 提前说清楚"换成 https"，别让用户对着"连不上"发懵。
             CleartextPolicy.hint(url)?.let { a.flash(it); return@setOnClickListener }
             val finalName = name.ifEmpty {
                 runCatching { java.net.URI(url).host ?: url }.getOrDefault(url)
@@ -2535,24 +2535,24 @@ object Pages {
     }
 
     // ==================================================================
-    //  缓存页
+    // 缓存页
     // ==================================================================
     fun buildCache(a: LibraryActivity, box: LinearLayout) {
         box.removeAllViews()
 
-        // 页头（2026-12-05 P1-b）：理由同 buildSettings。
+        // 页头：理由同 buildSettings。
         box.addView(UiKit.pageHeader(a, "缓存"))
 
-        // ---------- 漫画离线缓存 ----------
+        // - ----- ---- 漫画离线缓存 - ----- ----
         box.addView(UiKit.groupTitle(a, "漫画离线缓存"))
-        // ★ 2026-11-15【崩溃修复】这里原来有一行主线程 `ComicCache.repairZeroBytes(a)`。
-        //   它对索引里每本 `bytes=0` 的条目做 walkTopDown 逐页 stat，而紧接着的
-        //   StorageAudit 后台对账又是 `@Synchronized` 占着同一把 ComicCache 对象锁
-        //   遍历整库 —— 486 本 / 60 G 在鸿蒙 ANCO + bindfs 上会锁几分钟，
-        //   主线程直接 ANR → 进程被杀（表现为「点缓存/设置就崩」）。
-        //   现在页面**只用索引里的快照数字**，零目录遍历；自愈交给后台对账，
-        //   且 StorageAudit 对大库整轮跳过，不会再碰磁盘。
-        // 后台对账（2026-10-30，A4）：`bytes` 是「写入时的快照」，压缩 / 离线预增强之后
+        // 【崩溃修复】这里原来有一行主线程 `ComicCache.repairZeroBytes(a)`。
+        // 它对索引里每本 `bytes=0` 的条目做 walkTopDown 逐页 stat，而紧接着的
+        // StorageAudit 后台对账又是 `@Synchronized` 占着同一把 ComicCache 对象锁
+        // 遍历整库 —— 486 本 / 60 G 在鸿蒙 ANCO + bindfs 上会锁几分钟，
+        // 主线程直接 ANR → 进程被杀（表现为「点缓存/设置就崩」）。
+        // 现在页面**只用索引里的快照数字**，零目录遍历；自愈交给后台对账，
+        // 且 StorageAudit 对大库整轮跳过，不会再碰磁盘。
+        // 后台对账（A4）：`bytes` 是「写入时的快照」，压缩 / 离线预增强之后
         // 只要有一条路径漏了 `updateBytes` 回写，账就歪了 —— 而**非零但错**的账比 0 更难发现。
         // 同步算会卡（几十个目录 walkTopDown 在主线程），所以后台 + 10 分钟节流 + 大库跳过；
         // 只有真的改写了索引才重建这一页，并且保住滚动位置（别把用户弹回顶部）。
@@ -2568,7 +2568,7 @@ object Pages {
         box.addView(UiKit.rowAction(a, R.drawable.ic_shelf, "清空全部离线副本",
             "${visibleCopies.size} 本 · ${fmt(visibleCopies.sumOf { it.bytes })}") {
             // ⚠ 这一行看起来像"信息行"，点一下却会把**全部离线副本**删掉。
-            //   离线副本可能正是唯一能读的形态（源在网盘/授权被回收），必须确认。
+            // 离线副本可能正是唯一能读的形态（源在网盘/授权被回收），必须确认。
             val cur = PrivateShelf.visibleEntries(a)
             val n = cur.size
             if (n == 0) {
@@ -2583,10 +2583,10 @@ object Pages {
                 a.flash("已清空漫画离线副本，释放 ${fmt(freed)}")
             }
         })
-        // ---------- 书架体检：文件丢失的副本（点开会失败的静默坏）----------
-        // ★ 2026-11-15【崩溃修复】原来在页面构建时同步跑 `missingFiles`：486 本 =
-        //   486 次 `exists()`，鸿蒙 bindfs 上每次都是一次跨桥 stat；点进去的点击回调
-        //   还要再跑一遍。现在改成「点一下才在后台查」，页面构建零磁盘遍历。
+        // - ----- ---- 书架体检：文件丢失的副本（点开会失败的静默坏） ----- -----
+        // 【崩溃修复】原来在页面构建时同步跑 `missingFiles`：486 本 =
+        // 486 次 `exists`，鸿蒙 bindfs 上每次都是一次跨桥 stat；点进去的点击回调
+        // 还要再跑一遍。现在改成「点一下才在后台查」，页面构建零磁盘遍历。
         box.addView(UiKit.rowAction(a, R.drawable.ic_warn, "书架体检（找打不开的书）",
             "点一下开始检查") {
             a.lifecycleScope.launch {
@@ -2620,15 +2620,15 @@ object Pages {
                     .show()
             }
         })
-        // ---------- 孤儿副本：磁盘上有、索引里没有 ----------
+        // - ----- ---- 孤儿副本：磁盘上有、索引里没有 - ----- ----
         // 体检管的是反方向（索引有、文件没了）。这一向一直没人管：
         // 中断的导入/下载、旧版本残留（`index.json.bak_*`）会永久占着空间，
         // 既不算进上面的总数，「清空全部离线副本」也删不到。
         // 真机实测 3 项 3.2 MB，最早的一项从 10-09 躺到现在。
         // 有才显示：干净时不占一行位置（缓存页的行本来就多）。
-        // ★ 2026-11-15【崩溃修复】`orphans()` 会对 filesDir 下每个目录做 sizeOf
-        //   （walkTopDown），原来同步跑在主线程。改成后台扫描 + 结果回填到占位容器；
-        //   页面重建时 holder 会被 removeAllViews 摘掉，用 `parent === box` 判断是否作废。
+        // 【崩溃修复】`orphans` 会对 filesDir 下每个目录做 sizeOf
+        // （walkTopDown），原来同步跑在主线程。改成后台扫描 + 结果回填到占位容器；
+        // 页面重建时 holder 会被 removeAllViews 摘掉，用 `parent === box` 判断是否作废。
         val orphanHolder = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL }
         box.addView(orphanHolder)
         a.lifecycleScope.launch {
@@ -2675,10 +2675,10 @@ object Pages {
                 }
             })
         }
-        // ---------- 已下载副本：逐本管理（可删单本）----------
+        // - ----- ---- 已下载副本：逐本管理（可删单本） ----- -----
         // ★ 之前只有上面那条「清空全部」，用户没法删其中某一本。
-        //   这里补逐本列表：书名 + 页数/大小 + 单个删除。删除只动这一本，
-        //   不影响其它副本；私密书靠 visibleEntries 过滤（锁定态不露出）。
+        // 这里补逐本列表：书名 + 页数/大小 + 单个删除。删除只动这一本，
+        // 不影响其它副本；私密书靠 visibleEntries 过滤（锁定态不露出）。
         // 按大小降序：来缓存页的核心诉求是腾空间，最占地方的书排最前（标占比）
         val cachedBooks = PrivateShelf.visibleEntries(a).sortedByDescending { it.bytes }
         if (cachedBooks.isNotEmpty()) {
@@ -2694,11 +2694,11 @@ object Pages {
                 // 这里原来是一个 34×46 的纯色 View（bg_cover_ph）—— 从来不放图，
                 // 就是一块空占位。缓存页的核心用途是"腾空间"，不需要真封面，
                 // 但需要一个视觉锚点把行分段，跟在线漫画的书源列表统一成首字头像。
-                // ★ 2026-11-15：**真封面**。
-                //   原来只有一个"首字头像"（`bg_cover_ph` 那种纯色块），
-                //   书多了根本分不清是哪本 —— 缓存页最常做的事是"认出这本书再决定删不删"，
-                //   没有封面这一步就是瞎猜。这里叠一个 ImageView 在首字上，
-                //   图加载出来就盖住占位；加载失败保留首字（不会变空白）。
+                // **真封面**。
+                // 原来只有一个"首字头像"（`bg_cover_ph` 那种纯色块），
+                // 书多了根本分不清是哪本 —— 缓存页最常做的事是"认出这本书再决定删不删"，
+                // 没有封面这一步就是瞎猜。这里叠一个 ImageView 在首字上，
+                // 图加载出来就盖住占位；加载失败保留首字（不会变空白）。
                 val thumbBox = FrameLayout(a).apply {
                     layoutParams = LinearLayout.LayoutParams(
                         UiKit.dp(a, 40), UiKit.dp(a, 52)
@@ -2761,12 +2761,12 @@ object Pages {
                         setPadding(0, UiKit.dp(a, 2), 0, 0)
                     }
                 )
-                // ★ 2026-11-15：补一行**阅读进度 + 最近阅读时间**。
-                //   缓存页原来只有"多少页 / 多大"，是纯"腾空间"视角 ——
-                //   本地导入的书在书架里和下载的分不清，这里看不出读没读过。
-                //   进度键用 ComicCache.toComic().key（与书架、阅读器写入侧一致）。
-                // ★ 2026-11-16：原来这里只为拿一个 key 就临时构造一次 Comic。
-                //   现在「点一下直接读」也要这本书对象，留下复用 —— key / 封面 / 点击三处共用。
+                // 补一行**阅读进度 + 最近阅读时间**。
+                // 缓存页原来只有"多少页 / 多大"，是纯"腾空间"视角 ——
+                // 本地导入的书在书架里和下载的分不清，这里看不出读没读过。
+                // 进度键用 ComicCache.toComic.key（与书架、阅读器写入侧一致）。
+                // 原来这里只为拿一个 key 就临时构造一次 Comic。
+                // 现在「点一下直接读」也要这本书对象，留下复用 —— key / 封面 / 点击三处共用。
                 val comicObj = runCatching { ComicCache.toComic(a, e) }.getOrNull()
                 val comicKey = comicObj?.key ?: ""
                 val readPage = runCatching { Prefs.lastPage(a, comicKey) }.getOrDefault(0)
@@ -2804,13 +2804,13 @@ object Pages {
                     }
                 }
                 row.addView(info)
-                // ★ 2026-11-16：点一下直接读。
-                //   这一行原来只有两个出口 —— 右侧垃圾桶（删）和长按（归入合集 / 删）——
-                //   想读一本已经在本地的书，得退回书架去翻。缓存页恰恰是「本地到底有哪些书」
-                //   最直观的地方，读不了的话它只是个腾空间的工具。
-                //   走 `LibraryActivity.openReader` 这同一条路径：写 openedAt、带上
-                //   ReaderActivity 约定的三个 extra，与书架点击的语义完全一致
-                //   （阅读器自己按 Prefs.lastPage 续读，不需要在这里算页号）。
+                // 点一下直接读。
+                // 这一行原来只有两个出口 —— 右侧垃圾桶（删）和长按（归入合集 / 删）——
+                // 想读一本已经在本地的书，得退回书架去翻。缓存页恰恰是「本地到底有哪些书」
+                // 最直观的地方，读不了的话它只是个腾空间的工具。
+                // 走 `LibraryActivity.openReader` 这同一条路径：写 openedAt、带上
+                // ReaderActivity 约定的三个 extra，与书架点击的语义完全一致
+                // （阅读器自己按 Prefs.lastPage 续读，不需要在这里算页号）。
                 if (comicObj != null) {
                     row.isClickable = true
                     runCatching {
@@ -2849,9 +2849,9 @@ object Pages {
                     }
                     Unit
                 }
-                // ★ 2026-11-15：长按给「归入合集」。
-                //   缓存页原来是死路一条（只能删），用户想给本地导入的书分类
-                //   必须回书架长按 —— 而缓存页恰恰是他"看得见每一本"的地方。
+                // 长按给「归入合集」。
+                // 缓存页原来是死路一条（只能删），用户想给本地导入的书分类
+                // 必须回书架长按 —— 而缓存页恰恰是他"看得见每一本"的地方。
                 row.setOnLongClickListener {
                     val items = ArrayList<String>(2)
                     if (comicKey.isNotEmpty()) items += "归入合集…"
@@ -2882,15 +2882,15 @@ object Pages {
             }
             box.addView(UiKit.gap(a))
         }
-        // ---------- 压缩离线副本（转 WebP，省空间）----------
-        //  为什么放在手机上做：弱机（4GB/Android 9）不支持 USB 调试，电脑压好也推不进去；
-        //  而这些页本来就在手机上。判据与安全约定见 ComicCompress / ComicCompressor。
+        // - ----- ---- 压缩离线副本（转 WebP，省空间） ----- -----
+        // 为什么放在手机上做：弱机（4GB/Android 9）不支持 USB 调试，电脑压好也推不进去；
+        // 而这些页本来就在手机上。判据与安全约定见 ComicCompress / ComicCompressor。
         run {
             val compressing = ComicCompressor.isRunning()
-            // ★ 2026-10-11：`ComicCompressor.scan` 会**逐页打开离线副本里的每个条目、读 16 字节头**
-            //   （`scan` → `forEachPage` → `readHead`），几百页 = 几百次磁盘随机读。
-            //   原来在 `buildCache` 里同步调，而 `buildCache` 跑在主线程（设置页点「缓存」就调），
-            //   大库上打开这一页会明显卡顿。改成：先建行、再后台扫描、回来后只刷新那一行的副标题。
+            // `ComicCompressor.scan` 会**逐页打开离线副本里的每个条目、读 16 字节头**
+            // （`scan` → `forEachPage` → `readHead`），几百页 = 几百次磁盘随机读。
+            // 原来在 `buildCache` 里同步调，而 `buildCache` 跑在主线程（设置页点「缓存」就调），
+            // 大库上打开这一页会明显卡顿。改成：先建行、再后台扫描、回来后只刷新那一行的副标题。
             // `scan` 只在同一协程里写、UI 线程里读；用普通 var 即可
             // （原来是 @Volatile 局部变量 —— 注解不允许加在局部变量上，编译不过）。
             var scan: ComicCompressor.Scan? = null
@@ -2925,8 +2925,8 @@ object Pages {
                             val rep = ComicCompressor.run(a) { done, total, saved ->
                                 a.runOnUiThread {
                                     runCatching {
-                                        // ★ 2026-10-11：用户可能已按返回键关掉 loading，
-                                        //   View 销毁后再 setText 会崩 / 泄漏 —— 先判存活。
+                                        // 用户可能已按返回键关掉 loading，
+                                        // View 销毁后再 setText 会崩 / 泄漏 —— 先判存活。
                                         if (!a.isDestroyed && !a.isFinishing) {
                                             loading.setText("压缩中 $done / $total\n已省 ${fmt(saved)}")
                                         }
@@ -2964,7 +2964,7 @@ object Pages {
                 }
             }
         }
-        // ---------- 离线缓存上限 ----------
+        // - ----- ---- 离线缓存上限 - ----- ----
         val limitMb = Prefs.cacheLimitMb(a)
         // 上限与超限判定同样按可见副本算：锁定态下不把私密副本的占用算进来
         val usedBytes = PrivateShelf.visibleEntries(a).sumOf { it.bytes }
@@ -3019,16 +3019,16 @@ object Pages {
                 "之后就算原文件夹在网盘上、或系统回收了授权，也照样能打开阅读。"
         )
 
-        // ---------- 下载队列 ----------
-        // ★ 2026-12-05 P1-g：原来这里还有一行 groupTitle「下载队列」，紧跟着的行标题
-        //   也是「下载队列」—— 同一个词上下贴两遍，纯冗余。这一组只有一行，
-        //   分组标题起不到分组作用，去掉后它归回上面的「漫画离线缓存」组
-        //   （下载队列本来就是离线副本的来源），层级反而更顺。
+        // - ----- ---- 下载队列 - ----- ----
+        // 原来这里还有一行 groupTitle「下载队列」，紧跟着的行标题
+        // 也是「下载队列」—— 同一个词上下贴两遍，纯冗余。这一组只有一行，
+        // 分组标题起不到分组作用，去掉后它归回上面的「漫画离线缓存」组
+        // （下载队列本来就是离线副本的来源），层级反而更顺。
         box.addView(UiKit.gap(a))
         box.addView(UiKit.rowChevron(a, R.drawable.ic_download, "下载队列",
             queueBrief()) { a.showDownloadQueue() })
 
-        // ---------- 订阅缓存 ----------
+        // - ----- ---- 订阅缓存 - ----- ----
         box.addView(UiKit.gap(a))
         box.addView(UiKit.groupTitle(a, "订阅缓存"))
         box.addView(UiKit.rowAction(a, R.drawable.ic_discover, "订阅源文件",
@@ -3055,7 +3055,7 @@ object Pages {
             Prefs.setAutoClean(a, n); buildCache(a, box)
         })
 
-        // ---------- 离线 ----------
+        // - ----- ---- 离线 - ----- ----
         box.addView(UiKit.gap(a))
         box.addView(UiKit.groupTitle(a, "离线"))
         box.addView(UiKit.rowAction(a, R.drawable.ic_download, "缓存全部订阅的正文",
@@ -3073,7 +3073,7 @@ object Pages {
                 "注意：缓存的是订阅源自己发布的内容；只有摘要的源，离线也只能看摘要。"
         )
 
-        // ---------- 图片缓存 ----------
+        // - ----- ---- 图片缓存 - ----- ----
         box.addView(UiKit.gap(a))
         box.addView(UiKit.groupTitle(a, "图片缓存"))
         box.addView(UiKit.rowAction(a, R.drawable.ic_cache, "封面缓存",
@@ -3083,7 +3083,7 @@ object Pages {
             }
         })
 
-        // ---------- 阅读数据 ----------
+        // - ----- ---- 阅读数据 - ----- ----
         box.addView(UiKit.gap(a))
         box.addView(UiKit.groupTitle(a, "阅读数据"))
         box.addView(UiKit.rowAction(a, R.drawable.ic_settings, "已记录进度",
@@ -3097,7 +3097,7 @@ object Pages {
             ) { Prefs.clearAllProgress(a) { key -> !PrivateShelf.isHidden(a, key) }; buildCache(a, box); a.refreshShelf(); a.flash("阅读进度已清除") }
         })
 
-        // ---------- 汇总 ----------
+        // - ----- ---- 汇总 - ----- ----
         box.addView(UiKit.gap(a))
         box.addView(UiKit.groupTitle(a, "占用汇总"))
         val total = FeedRepository.cacheBytes(a) + ArticleCache.bytes(a) +
@@ -3297,7 +3297,7 @@ object Pages {
      * 所以主体是"有哪些书在盯着"，而不是"加/减关注"。
      */
     fun showOnlineUpdateDialog(a: LibraryActivity) {
-        // 私密库审计（2026-10-17）：锁定态不把私密书的书名列进这个管理页
+        //）：锁定态不把私密书的书名列进这个管理页
         val items = OnlineBooks.list(a).filter { !PrivateShelf.isHidden(a, it.key) }
         val enabled = Prefs.onlineUpdateEnabled(a)
         val smart = Prefs.onlineSmartUpdate(a)
@@ -3315,7 +3315,7 @@ object Pages {
             append("不需要手动添加——下载过一次就算在意这本书。\n\n")
             append(if (items.isEmpty()) "名单还是空的：去「在线漫画」里下载或打开任意一章就会自动登记。"
             else "正在盯 ${items.size} 部：" + items.take(4).joinToString("、") {
-                // P1-4：有足够更新历史的书直接显示预测，用户能看懂"为什么这轮没查"
+                // 有足够更新历史的书直接显示预测，用户能看懂"为什么这轮没查"
                 val lb = UpdatePredictor.label(it.updateLog, now)
                 if (lb == null) "《${it.title}》" else "《${it.title}》（$lb）"
             } + if (items.size > 4) "…等" else "")
@@ -3380,7 +3380,7 @@ object Pages {
      * 「追更日历」行右侧摘要：未来 7 天预计更新数 + 拖更数。
      */
     fun followCalendarBrief(ctx: android.content.Context): String {
-        // 私密库审计（2026-10-17）：摘要里的"多少部"同样不把私密书算进去
+        //）：摘要里的"多少部"同样不把私密书算进去
         val cal = UpdateCalendar.build(
             OnlineBooks.list(ctx).filter { !PrivateShelf.isHidden(ctx, it.key) },
             System.currentTimeMillis()
@@ -3396,14 +3396,14 @@ object Pages {
     }
 
     /**
-     * 追更日历（P0-5 缺项）：把在线书的「下次预计更新」按天排开。
+     * 追更日历（缺项）：把在线书的「下次预计更新」按天排开。
      *
      * 数据全部来自 [UpdateCalendar]/[UpdatePredictor]，这里只负责排版与文案——
      * 预测口径（>12 小时地板、30 天兜底、记录不足不进日历）保持单点，不在 UI 里重算。
      */
     fun showFollowCalendar(a: LibraryActivity) {
         val now = System.currentTimeMillis()
-        // 私密库审计（2026-10-17）：锁定态不把私密书的书名排进日历
+        //）：锁定态不把私密书的书名排进日历
         val cal = UpdateCalendar.build(
             OnlineBooks.list(a).filter { !PrivateShelf.isHidden(a, it.key) }, now
         )
@@ -3447,7 +3447,7 @@ object Pages {
 
     /** 立即跑一次在线书更新检查（交给 WorkManager，不占当前页面）。 */
     private fun checkOnlineNow(a: LibraryActivity) {
-        // 私密库审计（2026-10-17）：锁定态的"登记了多少部"不把私密书算进去
+        //）：锁定态的"登记了多少部"不把私密书算进去
         val n = OnlineBooks.list(a).count { !PrivateShelf.isHidden(a, it.key) }
         if (n == 0) {
             Feedback.info(a, "名单是空的：去「在线漫画」下载或打开一章就会自动登记", 26)
@@ -3468,11 +3468,11 @@ object Pages {
         }
         val loader = Feedback.loading(a, "正在同步进度…")
         a.lifecycleScope.launch {
-            // ★ 2026-10-11：这里原来把「key → 标题」的逻辑内联写了一遍
-            //   （`key.substringAfterLast('/').substringBeforeLast('.')`），
-            //   与 SyncEngine.titleResolver 重复 —— 正是第三轮 #1/#7 的 bug 模式
-            //   （同一个东西写两处，改一处漏一处）。现在统一走 titleResolver，
-            //   它会**优先用刮削来的正式书名**，冲突弹窗里才认得出是哪本书。
+            // 这里原来把「key → 标题」的逻辑内联写了一遍
+            // （`key.substringAfterLast('/').substringBeforeLast('.')`），
+            // 与 SyncEngine.titleResolver 重复 —— 正是第三轮 #1/#7 的 bug 模式
+            // （同一个东西写两处，改一处漏一处）。现在统一走 titleResolver，
+            // 它会**优先用刮削来的正式书名**，冲突弹窗里才认得出是哪本书。
             val r = SyncEngine.sync(a, SyncEngine.titleResolver(a))
             loader.dismiss()
             if (!r.ok) {

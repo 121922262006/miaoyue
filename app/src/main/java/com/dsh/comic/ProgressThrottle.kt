@@ -4,11 +4,11 @@ package com.dsh.comic
  * 阅读进度写入节流（纯逻辑，不碰 Context / Handler，便于 JVM 单测）。
  *
  * ## 为什么需要
- * `ReaderActivity.onPositionChanged()` 挂在 `RecyclerView.onScrolled` 上 —— **每帧都会调**。
- * 它原来每次都写两条 SharedPreferences，而 `SharedPreferences.apply()` 每次都要把
+ * `ReaderActivity.onPositionChanged` 挂在 `RecyclerView.onScrolled` 上 —— **每帧都会调**。
+ * 它原来每次都写两条 SharedPreferences，而 `SharedPreferences.apply` 每次都要把
  * **整份 prefs XML** 重写一遍。连续滚动 10 秒 ≈ 600 帧 ≈ 1200 次整文件写。
  *
- * 代价不只是耗电：离开页面时系统会 `QueuedWork.waitToFinish()` 等这些写落盘，
+ * 代价不只是耗电：离开页面时系统会 `QueuedWork.waitToFinish` 等这些写落盘，
  * 积压多时主线程直接卡住（表现是"退出阅读器时顿一下"）。
  *
  * ## 三条规则
@@ -18,13 +18,13 @@ package com.dsh.comic
  *
  * ## 不变量（单测就是盯着这个）
  * - **被节流**的那次一定进 [pending]，并且后续的 `offer` 会用**更新的页**覆盖它 ——
- *   所以"滚到第 50 页就停下不动"时，那次写一定会被 [takePending] 取到，不会丢。
+ * 所以"滚到第 50 页就停下不动"时，那次写一定会被 [takePending] 取到，不会丢。
  * - 翻回"上次已经写过的位置"时，[pending] 会被**丢掉**：那是个用户已经离开的中间页，
- *   再补写它就是记错位置。
+ * 再补写它就是记错位置。
  * - [takePending] 取过一次就清空，重复调用返回 null（避免重复写）。
  * - [markWritten] 会顺手清掉 pending：调用方已经写了更新的位置，旧的攒着没意义。
  *
- * 时间由调用方传入（`SystemClock.elapsedRealtime()`），不在这里取 ——
+ * 时间由调用方传入（`SystemClock.elapsedRealtime`），不在这里取 ——
  * 这样单测能精确控制"过了多少毫秒"。
  */
 internal class ProgressThrottle(private val intervalMs: Long) {
@@ -43,14 +43,14 @@ internal class ProgressThrottle(private val intervalMs: Long) {
      * 提交一次"现在在第 [page] 页"。
      *
      * @return `true` = 现在就该写（内部已 `markWritten`）；
-     *         `false` = 被节流（已存进 pending，调用方要按 [pendingDelay] 安排补写），
-     *         或者本来就不用写（同章同页 / 翻回了已写过的位置）。
+     * `false` = 被节流（已存进 pending，调用方要按 [pendingDelay] 安排补写），
+     * 或者本来就不用写（同章同页 / 翻回了已写过的位置）。
      */
     fun offer(key: String, page: Int, now: Long): Boolean {
         if (isRedundant(key, page)) {
             // ★ 翻回了"上次已经写过的位置"（5→6→5）：之前攒的那次（6）**已经过期**，
-            //   必须丢掉 —— 否则 500ms 后的补写会把一个用户已经离开的页写进去，
-            //   而这时候如果进程被系统杀掉（来不及 onPause），下次就从第 6 页开始。
+            // 必须丢掉 —— 否则 500ms 后的补写会把一个用户已经离开的页写进去，
+            // 而这时候如果进程被系统杀掉（来不及 onPause），下次就从第 6 页开始。
             pendingKey = null
             pendingPage = -1
             return false

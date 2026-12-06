@@ -39,7 +39,7 @@ class OnlineUpdateWorker(ctx: Context, params: WorkerParameters) : CoroutineWork
         val fresh = ArrayList<Pair<OnlineBooks.Item, Int>>()
         val now = System.currentTimeMillis()
         // 最久没检查的优先 + 单轮上限（同 FollowPlan 的理由：防单轮 10 分钟超时 + 防饿死）。
-        // P1-4：开了智能调度就按每本书的更新节奏筛——没到预测时间的不发请求（名单为空=本轮直接收工）。
+        // 开了智能调度就按每本书的更新节奏筛——没到预测时间的不发请求（名单为空=本轮直接收工）。
         val smart = Prefs.onlineSmartUpdate(ctx)
         val intervalMs = Prefs.onlineUpdateIntervalHours(ctx).toLong() * 60 * 60 * 1000
         val batch = if (smart) OnlineBooks.selectSmart(items, now, intervalMs)
@@ -81,7 +81,7 @@ class OnlineUpdateWorker(ctx: Context, params: WorkerParameters) : CoroutineWork
     }
 
     private fun notifyUpdates(ctx: Context, fresh: List<Pair<OnlineBooks.Item, Int>>) {
-        // 私密库审计（2026-10-17）：锁定态不把私密在线书的书名写进通知（通知上锁屏，更直接）
+        //）：锁定态不把私密在线书的书名写进通知（通知上锁屏，更直接）
         val visible = fresh.filter { !PrivateShelf.isHidden(ctx, it.first.key) }
         if (visible.isEmpty()) return
         val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager

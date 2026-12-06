@@ -69,11 +69,11 @@ class RuleEvaluator {
     /**
      * CSS 段的入口：**节点是 JSON（Map/List）时，裸键按 JSON 属性读**。
      *
-     * ★ 2026-10-10（钉子）：规则源的书源里，JSON 源的常见写法是
-     *   `ruleSearchName = name`、`ruleSearchAuthor = author`（裸字段名，靠"节点是什么类型"决定语义）。
-     *   之前裸键一律走 CSS，而 CSS 遇到 Map/List 只会返回空 ——
-     *   于是这类源**静默搜不到任何结果**：HTTP 200、返回的 JSON 完全正确，界面上却是"没有结果"，
-     *   用户只会以为"这个源坏了"。
+     * 规则源的书源里，JSON 源的常见写法是
+     * `ruleSearchName = name`、`ruleSearchAuthor = author`（裸字段名，靠"节点是什么类型"决定语义）。
+     * 之前裸键一律走 CSS，而 CSS 遇到 Map/List 只会返回空 ——
+     * 于是这类源**静默搜不到任何结果**：HTTP 200、返回的 JSON 完全正确，界面上却是"没有结果"，
+     * 用户只会以为"这个源坏了"。
      *
      * CSS 选择器对 Map/List 本来就没有意义，所以这个回退是安全的（HTML 侧行为完全不变）。
      */
@@ -104,7 +104,7 @@ class RuleEvaluator {
         return listOf(ev)
     }
 
-    // ---------- HTML / CSS ----------
+    // - ----- ---- HTML / CSS - ----- ----
 
     private fun evalCss(node: Any?, seg: Seg): List<Any?> {
         if (node is String) return emptyList()
@@ -184,12 +184,12 @@ class RuleEvaluator {
         else -> if (fn.startsWith("attr:")) e.attr(fn.substring(5)) else e.attr(fn)
     }
 
-    // ---------- XPath（子集） ----------
+    // - ----- ---- XPath（子集） - ----- ----
 
     /**
      * 支持子集：`//tag` `/tag` `.//tag` `*` `[n]` `[@attr='v']` `[@attr]`
      * `[@class~='v']` `contains(@attr,'v')`，尾部 `/@attr` 提取属性；
-     * `text()` 取文本。
+     * `text` 取文本。
      */
     private fun evalXPath(node: Any?, expr: String, attr: String?): List<Any?> {
         val scope: Element = node as? Element ?: return emptyList()
@@ -217,27 +217,27 @@ class RuleEvaluator {
                 val children: List<Element> = if (step.isDescendant) {
                     e.descendantsMatching(step.tag)
                 } else if (si == 0 && step.tag != "*") {
-                    // ★ 2026-10-11：**第一步**的 `tag` 是「相对于根的绝对/相对路径起点」，
-                    //   不能用 `children()` 严格比对 —— 那要求根节点直接就是 `<tag>`。
-                    //   而这里传进来的 `scope` 通常是 Jsoup 的 `Document`，它的 `children()`
-                    //   只有 `<html>`：
-                    //     · `/body//a`  → 第一步找 `body`，Document.children()=[html] → **恒空**
-                    //     · `./div/ul/li` → 第一步找 `div`，Document.children()=[html] → **恒空**
-                    //   实测：`@XPath:/body//a/@href` → `[]`、`@XPath:./div/ul/li` → `[]`，
-                    //   而 `//a/@href`（descendant 分支）正常。
-                    //   绝对路径本该「从根往下找」，所以第一步改用 `selectFirst`：
-                    //   它能穿透 Document→html→body 这一层，同时**保留**「绝对定位」的语义
-                    //   （不是无脑 descendant —— 见下面 else 分支仍按 children 逐级推进）。
+                    // **第一步**的 `tag` 是「相对于根的绝对/相对路径起点」，
+                    // 不能用 `children` 严格比对 —— 那要求根节点直接就是 `<tag>`。
+                    // 而这里传进来的 `scope` 通常是 Jsoup 的 `Document`，它的 `children`
+                    // 只有 `<html>`：
+                    // · `/body//a` → 第一步找 `body`，Document.children=[html] → **恒空**
+                    // · `./div/ul/li` → 第一步找 `div`，Document.children=[html] → **恒空**
+                    // 实测：`@XPath:/body//a/@href` → `[]`、`@XPath:./div/ul/li` → `[]`，
+                    // 而 `//a/@href`（descendant 分支）正常。
+                    // 绝对路径本该「从根往下找」，所以第一步改用 `selectFirst`：
+                    // 它能穿透 Document→html→body 这一层，同时**保留**「绝对定位」的语义
+                    // （不是无脑 descendant —— 见下面 else 分支仍按 children 逐级推进）。
                     //
-                    //   ⚠ `selectFirst` 吃的是 **CSS 选择器**语法，遇到畸形 tag（空串、
-                    //     `[[[` 之类）会抛 `SelectorParseException`。解析器面对的是任意输入，
-                    //     用户不该看到崩溃，所以这里兜住异常、退化成空结果。
+                    // ⚠ `selectFirst` 吃的是 **CSS 选择器**语法，遇到畸形 tag（空串、
+                    // `[[[` 之类）会抛 `SelectorParseException`。解析器面对的是任意输入，
+                    // 用户不该看到崩溃，所以这里兜住异常、退化成空结果。
                     runCatching { e.selectFirst(step.tag) }.getOrNull()?.let { listOf(it) }
                         ?: emptyList()
                 } else {
                     // Elements 自带一个已废弃的 filter(NodeFilter) 成员方法，会遮蔽
-                    // Kotlin 的 Iterable.filter，所以先 toList()
-                    // Jsoup 无 localName()，normalName() 即小写标签名
+                    // Kotlin 的 Iterable.filter，所以先 toList
+                    // Jsoup 无 localName，normalName 即小写标签名
                     e.children().toList().filter { step.tag == "*" || it.normalName() == step.tag }
                 }
                 for (c in children) {
@@ -285,15 +285,15 @@ class RuleEvaluator {
                 i = if (j > i) j else i + 1
                 continue
             }
-            // ★ 2026-10-11：**空 tag 不能当成一个真实步骤**。
-            //   `./a` / `.//a` 在剥掉 `./`（上面 i += 2）之后，紧接着就是 `/` 或 `//`，
-            //   于是这里读出的 tag 是空串，被当成「找一个标签名叫空的元素」→ 恒不命中。
-            //   实测：`@XPath:.//a/@href` → `[]`、`@XPath:./div/ul/li` → `[]`（就是死在这）。
-            //   空 tag 表示「这里只是一个路径分隔符」，跳过即可（`./` / 开头 `/` 的语义
-            //   已由上面那几步消费掉，不需要再产生一个步骤）。
+            // **空 tag 不能当成一个真实步骤**。
+            // `./a` / `.//a` 在剥掉 `./`（上面 i += 2）之后，紧接着就是 `/` 或 `//`，
+            // 于是这里读出的 tag 是空串，被当成「找一个标签名叫空的元素」→ 恒不命中。
+            // 实测：`@XPath:.//a/@href` → `[]`、`@XPath:./div/ul/li` → `[]`（就是死在这）。
+            // 空 tag 表示「这里只是一个路径分隔符」，跳过即可（`./` / 开头 `/` 的语义
+            // 已由上面那几步消费掉，不需要再产生一个步骤）。
             //
-            //   ⚠ 必须**强制推进下标**：当 `path[j] == '['` 时 `j == i`（tag 循环一进去就停），
-            //   直接 `i = j; continue` 会让 `@XPath:[[[` 这类畸形串**死转**。
+            // ⚠ 必须**强制推进下标**：当 `path[j] == '['` 时 `j == i`（tag 循环一进去就停），
+            // 直接 `i = j; continue` 会让 `@XPath:[[[` 这类畸形串**死转**。
             if (tag.isEmpty()) {
                 i = if (j > i) j else i + 1
                 continue
@@ -311,8 +311,8 @@ class RuleEvaluator {
                     }
                     k++
                 }
-                // ★ 2026-10-11：`[` 没闭合（k 走到末尾）→ 直接放弃这条规则的谓词，
-                //   并且**必须让 j 前进**，否则外层 while 会卡在这里死转。
+                // `[` 没闭合（k 走到末尾）→ 直接放弃这条规则的谓词，
+                // 并且**必须让 j 前进**，否则外层 while 会卡在这里死转。
                 if (k >= n) {
                     j = n
                     break
@@ -330,9 +330,9 @@ class RuleEvaluator {
                 if (path.startsWith("//", i)) break // 下一步循环处理为 descendant
                 i++
             }
-            // ★ 2026-10-11：防御性兜底 —— 任何分支若没能推进下标就直接退出，
-            //   否则畸形规则（如 `a[`、`[n]` 单独出现）会让这个循环**死转**。
-            //   解析器面对的是用户/社区的任意字符串，不能假设它一定合法。
+            // 防御性兜底 —— 任何分支若没能推进下标就直接退出，
+            // 否则畸形规则（如 `a[`、`[n]` 单独出现）会让这个循环**死转**。
+            // 解析器面对的是用户/社区的任意字符串，不能假设它一定合法。
             if (i <= before) break
         }
         return steps
@@ -375,7 +375,7 @@ class RuleEvaluator {
         return true
     }
 
-    // ---------- JSONPath（子集） ----------
+    // - ----- ---- JSONPath（子集） - ----- ----
 
     /** 支持 `a.b.c` `.a[0]` `a[*].b` `a.b|c`（键备选，单 `|` 逐支尝试）。 */
     private fun evalJsonPath(value: Any?, path: String): List<Any?> {
@@ -445,11 +445,11 @@ class RuleEvaluator {
     /**
      * 递归查找第一个叫 [key] 的字段（深度优先，含当前层）。
      *
-     * ★ 2026-10-10（钉子）：真实源里 `..`（递归下降）写法出现在 **43 个源**里，
-     *   例如 `$.data.author..name`、`$..image_list.*`。
-     *   之前的 token 解析只认 `.key`，遇到 `..key` 会**在那一处停下**，
-     *   于是整条路径静默少了一段（取到的是中间节点而不是目标值）。
-     *   语义取"深度优先找到的第一个" —— 与源作者的意图一致（作者也不知道确切层级才写 `..`）。
+     * 真实源里 `..`（递归下降）写法出现在 **43 个源**里，
+     * 例如 `$.data.author..name`、`$..image_list.*`。
+     * 之前的 token 解析只认 `.key`，遇到 `..key` 会**在那一处停下**，
+     * 于是整条路径静默少了一段（取到的是中间节点而不是目标值）。
+     * 语义取"深度优先找到的第一个" —— 与源作者的意图一致（作者也不知道确切层级才写 `..`）。
      */
     private fun jsonDeep(v: Any?, key: String): List<Any?> {
         if (v is Map<*, *>) {
@@ -488,19 +488,19 @@ class RuleEvaluator {
         else -> emptyList()
     }
 
-    // ---------- 字符串化与后处理 ----------
+    // - ----- ---- 字符串化与后处理 - ----- ----
 
     fun stringify(v: Any?): String = when (v) {
         null -> ""
         is String -> v
         is Document -> v.text().trim()
         is Element -> v.text().trim()
-        // ⚠ 必须**分开**写两个分支（2026-10-11 实测修复）：
-        //   `when` 的逗号分支不做智能转换，`is Number, is Boolean -> Json.numToString(v as Number)`
-        //   里的 `v as Number` 是受检 cast —— JSON 里出现布尔（`{"isEnd":true}`）时直接抛
-        //   ClassCastException，整条规则作废、该源被记成"失败"。
-        //   实测：`$.flag` on `{"flag":true}` → CCE；`$.a || $.b` 这类分支探测（下面
-        //   evalBranches 用 stringify 判空）同样会炸，所以影响面比"只是取不到值"更大。
+        // ⚠ 必须**分开**写两个分支（实测修复）：
+        // `when` 的逗号分支不做智能转换，`is Number, is Boolean -> Json.numToString(v as Number)`
+        // 里的 `v as Number` 是受检 cast —— JSON 里出现布尔（`{"isEnd":true}`）时直接抛
+        // ClassCastException，整条规则作废、该源被记成"失败"。
+        // 实测：`$.flag` on `{"flag":true}` → CCE；`$.a || $.b` 这类分支探测（下面
+        // evalBranches 用 stringify 判空）同样会炸，所以影响面比"只是取不到值"更大。
         is Boolean -> v.toString()
         is Number -> Json.numToString(v)
         is List<*>, is Map<*, *> -> Json.encode(v)
@@ -532,7 +532,7 @@ class RuleEvaluator {
     /**
      * JSONPath token：`key` 与 `index` **互斥**。
      *
-     * ⚠ 实现坑（2026-10-09 修复）：早期实现 `_JTok.index` 是 `int?`，键 token 为 null；
+     * ⚠ 实现坑（修复）：早期实现 `_JTok.index` 是 `int?`，键 token 为 null；
      * 起初写成 `val index: Int = 0`，于是每个键 token 都被 [jsonGet] 当成「下标 0」
      * 处理，`$.data.list[0].name` 之类**全部读空**（5 个单测同时红）。
      */
@@ -546,10 +546,10 @@ class RuleEvaluator {
 }
 
 /**
- * Jsoup 的 `select()` **会把自身也算进匹配结果**，而标准 DOM 的 `querySelectorAll`
+ * Jsoup 的 `select` **会把自身也算进匹配结果**，而标准 DOM 的 `querySelectorAll`
  * 只返回后代。这里补一层过滤，保证只返回后代。
  */
 internal fun Element.descendantsMatching(css: String): List<Element> =
     // Elements 自带一个已废弃的 filter(NodeFilter) 成员方法，会遮蔽 Kotlin 的
-    // Iterable.filter，所以先 toList()
+    // Iterable.filter，所以先 toList
     select(css).toList().filter { it !== this }

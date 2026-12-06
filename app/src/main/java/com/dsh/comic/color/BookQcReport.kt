@@ -6,18 +6,18 @@ import com.dsh.comic.OfflineEnhance
 import java.io.File
 
 /**
- * 上色自检结果落盘（P2-7）：把 [BookQc] 每页的实测指标留下来。
+ * 上色自检结果落盘：把 [BookQc] 每页的实测指标留下来。
  *
  * ## 为什么要有它
  *
- * P0-5 把 BookQc 从"只打日志"升级成门禁后，超标页会被静默挡下、退回原图。
+ * 把 BookQc 从"只打日志"升级成门禁后，超标页会被静默挡下、退回原图。
  * 但结果**只打 logcat，跑完就丢**——用户不知道一本书 20 页里 9 页被挡了，
- * 还以为上色就是这样。这和 P2-1 的翻译失败是同一类问题：
+ * 还以为上色就是这样。这和 的翻译失败是同一类问题：
  * **门禁做了决定，却不留证据。**
  *
  * ## 为什么不放翻译 manifest
  *
- * 路线图 P2-7 写"每页评分写入 manifest"，但那节在翻译章节里，
+ * 路线图 写"每页评分写入 manifest"，但那节在翻译章节里，
  * 而 BookQc 四项指标（纸白/暗部/暖偏/页边）量的是**上色质量**，跟翻译无关。
  * 塞进翻译 manifest 等于把两套关注点混进一个文件。这里放在上色自己的目录。
  *
@@ -27,11 +27,11 @@ import java.io.File
  * 一行一页：`{"i":12,"paper":8.3,"dark":null,"darkWarm":2.1,"edge":5.0,"rejected":false}`
  * - NaN 写 null（样本不足的掩膜，如纯文字页没有暗部）；
  * - **跨轮累计、按页号去重**：worker 一轮 8 分钟只跑 20 来页、要几个充电窗口才跑完一本，
- *   每轮清空的话用户永远只看得到最后一轮那 20 页。而门禁拦下/成功落盘的页下一轮都会
- *   `skip`，同一页通常只测一次，所以累计天然不会膨胀；`save()` 失败导致重测的页会在
- *   [read] 里按页号去重（保留最新一条）；
+ * 每轮清空的话用户永远只看得到最后一轮那 20 页。而门禁拦下/成功落盘的页下一轮都会
+ * `skip`，同一页通常只测一次，所以累计天然不会膨胀；`save` 失败导致重测的页会在
+ * [read] 里按页号去重（保留最新一条）；
  * - 清理跟着 `OfflineEnhanceStore.clearFor` 走（书移出书库/清预增强时整目录删除），
- *   所以这里**刻意放在书目录内**而不是 `offline/qc/` 平级目录——放外面会残留脏报告；
+ * 所以这里**刻意放在书目录内**而不是 `offline/qc/` 平级目录——放外面会残留脏报告；
  * - 上限 500 行；超过 64KB 才压实一次（常态 O(1) 追加），截断保留最新的。
  */
 object BookQcReport {
@@ -51,7 +51,7 @@ object BookQcReport {
         val edge: Float?,
         val rejected: Boolean,
     ) {
-        /** 这一页是否超标（四项任一越线）。与 BookQc.PageQc.violations() 同口径。 */
+        /** 这一页是否超标（四项任一越线）。与 BookQc.PageQc.violations 同口径。 */
         fun violated(): Boolean =
             (paper != null && paper > BookQc.PAPER_TH) ||
                 (dark != null && dark > BookQc.DARK_TH) ||
@@ -162,7 +162,7 @@ object BookQcReport {
     }
 
     /**
-     * 读回累计报告，**同一页号只保留最后一条**（`save()` 失败会让该页下一轮重测并再记一条）。
+     * 读回累计报告，**同一页号只保留最后一条**（`save` 失败会让该页下一轮重测并再记一条）。
      * 保持插入顺序，读出来就是页号顺序，设置页可以直接列。
      */
     fun read(
@@ -190,7 +190,7 @@ object BookQcReport {
      *
      * 按 [Entry.rejected]（门禁当时的实际决定）计数，不按 [Entry.violated]（拿**当前**阈值
      * 重算）——阈值以后调过的话两者会不一致，那时用户看到的历史记录应反映"当时真被挡了"。
-     * `violated()` 留给审核方复核阈值口径是否一致。
+     * `violated` 留给审核方复核阈值口径是否一致。
      */
     fun summary(entries: List<Entry>): String {
         if (entries.isEmpty()) return "还没有自检记录"

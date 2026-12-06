@@ -15,7 +15,7 @@ class ComicSource(
     var headers: MutableMap<String, String> = mutableMapOf(),
     var rules: RuleSet = RuleSet(),
 ) {
-    /** 源健康（app 侧回报，随源持久化）---- */
+    /** 源健康（app 侧回报，随源持久化） ---- */
     /** 最近一次失败原因（成功时清空）。 */
     var lastError: String = ""
 
@@ -34,7 +34,7 @@ class ComicSource(
     /** 最近成功时间（epoch 毫秒；0 = 从未成功）。 */
     var lastOkAt: Long = 0
 
-    // ---- 源体检（三档探针，见 SourceEngine.probe）----
+    // ---- 源体检（三档探针，见 SourceEngine.probe） ----
     /** 最近一次体检得分（0..[healthTotal]）。 */
     var healthScore: Int = 0
 

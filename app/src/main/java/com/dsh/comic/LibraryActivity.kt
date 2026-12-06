@@ -43,7 +43,7 @@ class LibraryActivity : AppCompatActivity() {
         /**
          * 搜索输入防抖（毫秒）。
          *
-         * 为什么需要：`afterTextChanged` 每敲一个字符就 `applyFilter()` 一次，
+         * 为什么需要：`afterTextChanged` 每敲一个字符就 `applyFilter` 一次，
          * 而一次 applyFilter = 过滤 500 本 + 排序（n·log₂n ≈ 4500 次比较）+
          * `notifyDataSetChanged` 重绑整屏 + DefaultItemAnimator 给每行做一次淡入淡出。
          * 真机上连着打三四个字就是连续几次掉帧，肉眼看是"格子一闪一闪"。
@@ -60,7 +60,7 @@ class LibraryActivity : AppCompatActivity() {
     private lateinit var appBar: AppBarLayout
 
     /**
-     * 空状态的外层滚动容器（C-a）。
+     * 空状态的外层滚动容器。
      *
      * 空状态本身是 `wrap_content` 的垂直 LinearLayout + `gravity=center`：
      * 内容装得下时要垂直居中，装不下时（横屏矮屏）要能滚 —— 两件事只能靠
@@ -79,12 +79,12 @@ class LibraryActivity : AppCompatActivity() {
      * 设置页「本地翻译模型」那一行右侧的文案 TextView（`Pages.buildSettings` 每次
      * 重建时重新塞进来；页面没建过就是 null）。
      *
-     * ★ 2026-11-01：这行的状态会**在没有用户操作的情况下变**——
-     *   - 切后台时 `App.onTrimMemory(UI_HIDDEN)` 把模型还给系统（1GB → 0）；
-     *   - 回到前台第一次翻译时 `MangaOcr` 就地 `prepare()` 又把它加载回来。
-     *   而 `buildSettings` 只在切页时跑，所以真机上看到过「内存里已经没有模型了，
-     *   设置页还写着『已就绪』」—— 用户据此判断"模型还在"，或者反过来以为坏了。
-     *   有了这个引用 + [llmStateListener]，状态一变就地改这一行（不重建整页）。
+     * 这行的状态会**在没有用户操作的情况下变**——
+     * - 切后台时 `App.onTrimMemory(UI_HIDDEN)` 把模型还给系统（1GB → 0）；
+     * - 回到前台第一次翻译时 `MangaOcr` 就地 `prepare` 又把它加载回来。
+     * 而 `buildSettings` 只在切页时跑，所以真机上看到过「内存里已经没有模型了，
+     * 设置页还写着『已就绪』」—— 用户据此判断"模型还在"，或者反过来以为坏了。
+     * 有了这个引用 + [llmStateListener]，状态一变就地改这一行（不重建整页）。
      */
     internal var llmRowValue: TextView? = null
 
@@ -92,9 +92,9 @@ class LibraryActivity : AppCompatActivity() {
      * 模型就绪状态变更的订阅回调。
      *
      * ⚠ 可能来自**任意线程**（`onTrimMemory` 不保证主线程），所以只做一件事：
-     *   `runOnUiThread` 切回主线程改一行字。
-     * ⚠ 绝不能在这里同步调 `LlmRuntime.releaseIfIdle()` / `reload()` —— 发通知的
-     *   `close()` 正持着 `loadMutex`，同步回头会自己等自己。
+     * `runOnUiThread` 切回主线程改一行字。
+     * ⚠ 绝不能在这里同步调 `LlmRuntime.releaseIfIdle` / `reload` —— 发通知的
+     * `close` 正持着 `loadMutex`，同步回头会自己等自己。
      */
     private val llmStateListener: () -> Unit = {
         runOnUiThread { refreshLlmRow() }
@@ -110,17 +110,17 @@ class LibraryActivity : AppCompatActivity() {
     /**
      * 三个非书架页各自的容器（下标 = tab 常量）。
      *
-     * ★ 2026-10-31：原来四个页签**共用一个 `pageBox`**，每次 `switchTab` 都
-     *   `buildXxx(this, pageBox)`，而三个 build 方法第一句都是 `box.removeAllViews()` ——
-     *   等于每次切页都把整页拆掉重建。两个后果：
-     *   1. **发现页每次切回都重新联网**：`buildDiscover` 会调 `loadRecommended`，
-     *      最多 16 个书源、并发 4，页面先闪一句「正在从书源加载推荐…」再出内容。
-     *      而源站按 IP 限速（本项目一直在刻意少打扰源站），切几次页签就白打几十个请求。
-     *   2. 滚动位置归零：在设置页翻到「关于」再切走回来，又回到顶部。
+     * 原来四个页签**共用一个 `pageBox`**，每次 `switchTab` 都
+     * `buildXxx(this, pageBox)`，而三个 build 方法第一句都是 `box.removeAllViews` ——
+     * 等于每次切页都把整页拆掉重建。两个后果：
+     * 1. **发现页每次切回都重新联网**：`buildDiscover` 会调 `loadRecommended`，
+     * 最多 16 个书源、并发 4，页面先闪一句「正在从书源加载推荐…」再出内容。
+     * 而源站按 IP 限速（本项目一直在刻意少打扰源站），切几次页签就白打几十个请求。
+     * 2. 滚动位置归零：在设置页翻到「关于」再切走回来，又回到顶部。
      *
-     *   现在每个页签一个常驻容器，只切 `visibility`。发现页**建一次就复用**
-     *   （数据由 `rebuildDiscover()` 显式刷新）；缓存页与设置页每次都重建，
-     *   因为它们显示的是会变的本地数字（占用、追更数量），重建比维护失效标记更省心。
+     * 现在每个页签一个常驻容器，只切 `visibility`。发现页**建一次就复用**
+     * （数据由 `rebuildDiscover` 显式刷新）；缓存页与设置页每次都重建，
+     * 因为它们显示的是会变的本地数字（占用、追更数量），重建比维护失效标记更省心。
      */
     private val tabBoxes = arrayOfNulls<LinearLayout>(4)
     /** 每个页签上次离开时的滚动位置（见 [tabBoxes] 的第 2 条理由）。 */
@@ -137,9 +137,9 @@ class LibraryActivity : AppCompatActivity() {
     /**
      * 当前书架上的书（扫描结果 + 离线副本合并后的全量）。
      *
-     * ★ 2026-11-10：批量翻译队列的选书列表要它。
-     *   之前选书用的是 `ComicCache.comics()` —— 那只有「已缓存到本地」的书，
-     *   而书架上的书大多是直接读外部存储的，于是列表全空、一本都加不进去。
+     * 批量翻译队列的选书列表要它。
+     * 之前选书用的是 `ComicCache.comics` —— 那只有「已缓存到本地」的书，
+     * 而书架上的书大多是直接读外部存储的，于是列表全空、一本都加不进去。
      */
     fun shelfComics(): List<Comic> = all.toList()
     /** 上一次扫描到的原始条目（不含缓存副本），用于缓存后重新合并 */
@@ -148,11 +148,11 @@ class LibraryActivity : AppCompatActivity() {
     private var tab = TAB_SHELF
     private var scanning = false
 
-    // ---- 发现页状态（来源管理）----
+    // ---- 发现页状态（来源管理） ----
     var discCat = "全部"
     var discQuery = ""
 
-    // ---- 发现页「搜漫画」（用已导入的书源跨源搜索）----
+    // ---- 发现页「搜漫画」（用已导入的书源跨源搜索） ----
     // 状态挂在 Activity 上而不是 Pages 的闭包里：切 tab 会重建发现页，
     // 状态若只在闭包里，用户"搜完切走再切回来"结果就没了。
     /** 上次搜索的关键词（重进发现页要回填输入框）。 */
@@ -162,17 +162,17 @@ class LibraryActivity : AppCompatActivity() {
     /** 是否正在搜索（决定是否显示"搜索中…"）。 */
     var comicSearching = false
 
-    // ---- 多选 / 批量：来源与漫画共用一条操作条（逻辑已抽到 ShelfBatch）----
+    // ---- 多选 / 批量：来源与漫画共用一条操作条（逻辑已抽到 ShelfBatch） ----
     lateinit var batch: ShelfBatch
         private set
 
-    // ---- 导入子系统（扫本机 / 扫文件夹 / 一键离线缓存正文）----
+    // ---- 导入子系统（扫本机 / 扫文件夹 / 一键离线缓存正文） ----
     private lateinit var imports: ImportController
 
-    // ---- 元数据刮削子系统（批量自动匹配 / 单选手动挑 / 换关键词重搜）----
+    // ---- 元数据刮削子系统（批量自动匹配 / 单选手动挑 / 换关键词重搜） ----
     private lateinit var scrapes: ScrapeController
 
-    // ---- 合集编辑子系统（归入/新建/移出、重命名/解散的对话框流程）----
+    // ---- 合集编辑子系统（归入/新建/移出、重命名/解散的对话框流程） ----
     private lateinit var collections: CollectionController
     /** 兼容旧的外部调用点（Pages.kt 等）：语义不变 */
     val selectMode: Boolean get() = batch.selectMode
@@ -185,21 +185,21 @@ class LibraryActivity : AppCompatActivity() {
     /**
      * 「阅读日期」格式化器（继续阅读横幅）。
      *
-     * ★ 2026-10-31：原来每次渲染都 `new SimpleDateFormat("yyyy/MM/dd HH:mm", Locale.getDefault())`。
-     * 这个横幅在 `applyFilter()` 里渲染，也就是**每敲一个字、每切一次标签**都要重建一次
+     * 原来每次渲染都 `new SimpleDateFormat("yyyy/MM/dd HH:mm", Locale.getDefault)`。
+     * 这个横幅在 `applyFilter` 里渲染，也就是**每敲一个字、每切一次标签**都要重建一次
      * 格式化器（连带 Locale 查表与 pattern 编译）。只在主线程用，复用一个实例是安全的。
      */
     private val headerDateFmt =
         java.text.SimpleDateFormat("yyyy/MM/dd HH:mm", java.util.Locale.getDefault())
 
-    // ---- 书架搜索 / 合集筛选（2026-10-09 P1）----
+    // ---- 书架搜索 / 合集筛选（P1） ----
     private var searchQuery: String = ""
 
     /**
-     * 搜索防抖句柄（2026-10-31）。
+     * 搜索防抖句柄。
      *
      * 只给**输入路径**用（`afterTextChanged`）。切页签、改排序、导入完成这些
-     * 仍然立即 `applyFilter()` —— 那是"用户点了一下，必须马上有反馈"，
+     * 仍然立即 `applyFilter` —— 那是"用户点了一下，必须马上有反馈"，
      * 延迟 120ms 反而像卡了。详见 [SEARCH_DEBOUNCE_MS]。
      */
     private var searchFilterJob: kotlinx.coroutines.Job? = null
@@ -277,7 +277,7 @@ class LibraryActivity : AppCompatActivity() {
         dlg.setOnCancelListener { job.cancel() }
     }
 
-    // ---- 整库备份 / 恢复（SAF 存/取一个 JSON）----
+    // ---- 整库备份 / 恢复（SAF 存/取一个 JSON） ----
 
     private val createBackup = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri == null) return@registerForActivityResult
@@ -289,10 +289,10 @@ class LibraryActivity : AppCompatActivity() {
             }
             val ok = withContext(Dispatchers.IO) {
                 runCatching {
-                    // ★ 2026-10-11：`openOutputStream` 允许返回 null（provider 不可写 / 目标被回收）。
-                    //   原来写成 `openOutputStream(uri)?.use { ... }` 后面无条件 `true`，
-                    //   流是 null 时整行被跳过、照样返回 true → 弹「备份已保存」，
-                    //   而磁盘上什么都没有。备份是"最后一根救命稻草"，不能假成功。
+                    // `openOutputStream` 允许返回 null（provider 不可写 / 目标被回收）。
+                    // 原来写成 `openOutputStream(uri)?.use { ... }` 后面无条件 `true`，
+                    // 流是 null 时整行被跳过、照样返回 true → 弹「备份已保存」，
+                    // 而磁盘上什么都没有。备份是"最后一根救命稻草"，不能假成功。
                     val os = contentResolver.openOutputStream(uri) ?: return@runCatching false
                     os.use { it.write(text.toByteArray(Charsets.UTF_8)) }
                     true
@@ -310,9 +310,9 @@ class LibraryActivity : AppCompatActivity() {
     /**
      * 追更通知权限（Android 13+ 必需）。
      *
-     * ★ 2026-10-10（钉子）：清单里声明了 POST_NOTIFICATIONS，但代码从不申请也不检查 ——
-     *   13+ 上没授权时通知会被**静默丢弃**："追更"永远不提醒，用户只以为功能坏了。
-     *   13 以下没有这个运行时权限，关掉通知只能去系统设置，所以走 [NotifyGate] 分流。
+     * 清单里声明了 POST_NOTIFICATIONS，但代码从不申请也不检查 ——
+     * 13+ 上没授权时通知会被**静默丢弃**："追更"永远不提醒，用户只以为功能坏了。
+     * 13 以下没有这个运行时权限，关掉通知只能去系统设置，所以走 [NotifyGate] 分流。
      */
     private val notifyPermLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -348,11 +348,11 @@ class LibraryActivity : AppCompatActivity() {
     /**
      * 跳去系统的通知开关。
      *
-     * ★ 2026-10-10（钉子）：原本用 `ACTION_APP_NOTIFICATION_SETTINGS`（直达通知页，主流 ROM 上最好）。
-     *   实测 MuMu 的 Android 12 镜像上这个 action **能解析、却打不开**（点了没反应，也不报错）——
-     *   用户以为"去设置"坏了。`ACTION_APPLICATION_DETAILS_SETTINGS`（应用详情页，通知开关就在里面）
-     *   在各家 ROM 上都稳定可用，所以改用它：**多一次点击，换"一定打得开"**。
-     *   同时把落点写进提示文案，用户知道该点哪里。
+     * 原本用 `ACTION_APP_NOTIFICATION_SETTINGS`（直达通知页，主流 ROM 上最好）。
+     * 实测 MuMu 的 Android 12 镜像上这个 action **能解析、却打不开**（点了没反应，也不报错）——
+     * 用户以为"去设置"坏了。`ACTION_APPLICATION_DETAILS_SETTINGS`（应用详情页，通知开关就在里面）
+     * 在各家 ROM 上都稳定可用，所以改用它：**多一次点击，换"一定打得开"**。
+     * 同时把落点写进提示文案，用户知道该点哪里。
      */
     private fun openNotificationSettings() {
         val detail = Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
@@ -433,7 +433,7 @@ class LibraryActivity : AppCompatActivity() {
         if (uri != null) imports.importFolder(uri)
     }
 
-    // ---- 导出 CBZ（P1-9）----
+    // ---- 导出 CBZ ----
     // 单本走 CreateDocument（用户自己命名/选位置）；批量走 OpenDocumentTree（选一个目录，逐本落文件）。
     private var pendingCbzComic: Comic? = null
     private var pendingExportList: List<Comic> = emptyList()
@@ -476,28 +476,28 @@ class LibraryActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // ⚠ 2026-11-09：暗黑模式的应用**已挪到 `App.onCreate()`**。
-        //   放在这里（super 之后）会让 Activity 先按旧 uiMode 把根布局 inflate 出来，
-        //   背景被解析成日间色，而随后新建的文字用夜间色 —— 设置页因此几乎不可读。
-        //   Application 里一次定好，所有 Activity 从一开始就是正确配置。
+        // ⚠：暗黑模式的应用**已挪到 `App.onCreate`**。
+        // 放在这里（super 之后）会让 Activity 先按旧 uiMode 把根布局 inflate 出来，
+        // 背景被解析成日间色，而随后新建的文字用夜间色 —— 设置页因此几乎不可读。
+        // Application 里一次定好，所有 Activity 从一开始就是正确配置。
         setContentView(R.layout.activity_library)
 
         // 按"自动清理图片缓存"策略清理封面缓存与正文缓存
         //
-        // ★ 2026-10-31：这两行原来**同步跑在 onCreate 里**，而它们是纯目录遍历
-        //   （`listFiles()` + 每个文件 stat/delete）。封面缓存按 320px 一档、
-        //   一本一文件，用久了动辄几千个文件 —— 触发清理的那一次冷启动，
-        //   第一帧就得等这几千次 stat，用户感受是"有时候点图标要愣一下"。
+        // 这两行原来**同步跑在 onCreate 里**，而它们是纯目录遍历
+        // （`listFiles` + 每个文件 stat/delete）。封面缓存按 320px 一档、
+        // 一本一文件，用久了动辄几千个文件 —— 触发清理的那一次冷启动，
+        // 第一帧就得等这几千次 stat，用户感受是"有时候点图标要愣一下"。
         //
-        //   这与 §2.9 搬走的四件排期是同一类问题：产物首屏一个都用不到。
-        //   现在挪到后台并稍作让路；`lastClean` 在**删完之后**才写，
-        //   半路被系统杀掉只是下次重做一遍（删除是幂等的）。
+        // 这与早前搬走的四件排期是同一类问题：产物首屏一个都用不到。
+        // 现在挪到后台并稍作让路；`lastClean` 在**删完之后**才写，
+        // 半路被系统杀掉只是下次重做一遍（删除是幂等的）。
         val days = Prefs.autoCleanDays(this)
         val now = System.currentTimeMillis()
         if (days > 0 && now - Prefs.lastClean(this) > days * 86_400_000L) {
             // ⚠ 协程跑在**进程级** scope 上，可能比 Activity 活得久（延迟 + 遍历最多两秒）。
-            //   所以只捕获 applicationContext，绝不捕获 `this` —— 否则用户在这两秒里
-            //   退出/旋屏，Activity 会被一个后台任务钉住（本项目其它 AppScope 任务同理）。
+            // 所以只捕获 applicationContext，绝不捕获 `this` —— 否则用户在这两秒里
+            // 退出/旋屏，Activity 会被一个后台任务钉住（本项目其它 AppScope 任务同理）。
             val appCtx = applicationContext
             AppScope.io.launch {
                 kotlinx.coroutines.delay(StartupTasks.DEFAULT_DELAY_MS)
@@ -539,11 +539,11 @@ class LibraryActivity : AppCompatActivity() {
         pageShelf = findViewById(R.id.page_shelf)
         pageScroll = findViewById(R.id.page_scroll)
         pageBox = findViewById(R.id.page_box)
-        // ★ 2026-12-05 C-b：page_box 在 XML 里写死 paddingBottom=88dp，
-        //   那是「56dp 底栏 + 24dp 留白 + 8dp 阴影」，只覆盖了 App 自己的底栏。
-        //   横屏时系统导航栏（虚拟按键/手势条）也在底部额外占一段，88dp 就不够了 ——
-        //   实测「在线书更新」右侧的长文案上半截被遮住。
-        //   这里在 88dp 之上再叠加运行时读到的 navigationBars inset，横竖屏都对。
+        // page_box 在 XML 里写死 paddingBottom=88dp，
+        // 那是「56dp 底栏 + 24dp 留白 + 8dp 阴影」，只覆盖了 App 自己的底栏。
+        // 横屏时系统导航栏（虚拟按键/手势条）也在底部额外占一段，88dp 就不够了 ——
+        // 实测「在线书更新」右侧的长文案上半截被遮住。
+        // 这里在 88dp 之上再叠加运行时读到的 navigationBars inset，横竖屏都对。
         UiKit.padBottom(pageBox, this)
         continueRow = findViewById(R.id.continue_row)
 
@@ -557,13 +557,13 @@ class LibraryActivity : AppCompatActivity() {
             },
             selecting = { batchMode == MODE_COMIC },
             selectedKeys = { selectedComics },
-            // ★ 2026-10-31：这四个 lambda 在 `onBindViewHolder` 里**每格各调一次**，
-            //   而它们背后是三个 JSON store，每次读都要 stat 三遍（exists + mtime + size）
-            //   —— 一格 12 次 stat，全在主线程。这里统一传 `revalidate = false`：
-            //   在 400ms 窗口内直接吃缓存。
-            //   安全性：本进程内的写入（put/save/noteFirstSeen/restore…）都是**写完直接
-            //   更新缓存**的，所以用户自己的操作立刻可见；被节流的只有"绕过 API 直接改文件"，
-            //   那种改动晚 400ms 被发现没有任何可观察后果。
+            // 这四个 lambda 在 `onBindViewHolder` 里**每格各调一次**，
+            // 而它们背后是三个 JSON store，每次读都要 stat 三遍（exists + mtime + size）
+            // —— 一格 12 次 stat，全在主线程。这里统一传 `revalidate = false`：
+            // 在 400ms 窗口内直接吃缓存。
+            // 安全性：本进程内的写入（put/save/noteFirstSeen/restore…）都是**写完直接
+            // 更新缓存**的，所以用户自己的操作立刻可见；被节流的只有"绕过 API 直接改文件"，
+            // 那种改动晚 400ms 被发现没有任何可观察后果。
             titleOf = { c -> ShelfMeta.get(this, c.key, revalidate = false).title.ifEmpty { c.title } },
             privateOf = { c -> ShelfMeta.isPrivate(this, c.key, revalidate = false) },
             queryOf = { searchQuery },
@@ -576,14 +576,14 @@ class LibraryActivity : AppCompatActivity() {
             },
         )
         grid.layoutManager = GridLayoutManager(this, Prefs.spanCount(this))
-        // ★ 2026-10-31：关掉条目动画 + 声明固定尺寸。
-        //   为什么关动画：这个列表每次筛选/搜索/换排序都走 `notifyDataSetChanged`，
-        //   而 DefaultItemAnimator 会把它当成"全部条目都变了"，给每个可见格子做一遍
-        //   淡出+淡入 —— 500 本的库里打字搜索，肉眼看到的是"格子一闪一闪"，
-        //   而且每次淡入都要额外 bind 一遍（多一倍工作量）。
-        //   阅读器那边的 pager 早就是这个配置（ReaderActivity:2029），这里对齐。
-        //   代价：新增/删除书时没有淡入淡出。书架是"一屏很多格子"的列表，
-        //   动画本来就看不清，换来的是筛选时的干脆。
+        // 关掉条目动画 + 声明固定尺寸。
+        // 为什么关动画：这个列表每次筛选/搜索/换排序都走 `notifyDataSetChanged`，
+        // 而 DefaultItemAnimator 会把它当成"全部条目都变了"，给每个可见格子做一遍
+        // 淡出+淡入 —— 500 本的库里打字搜索，肉眼看到的是"格子一闪一闪"，
+        // 而且每次淡入都要额外 bind 一遍（多一倍工作量）。
+        // 阅读器那边的 pager 早就是这个配置（ReaderActivity:2029），这里对齐。
+        // 代价：新增/删除书时没有淡入淡出。书架是"一屏很多格子"的列表，
+        // 动画本来就看不清，换来的是筛选时的干脆。
         grid.itemAnimator = null
         // 高度不随内容变（网格撑满屏幕），adapter 变化时可以让 RecyclerView 跳过 requestLayout
         grid.setHasFixedSize(true)
@@ -639,8 +639,8 @@ class LibraryActivity : AppCompatActivity() {
             findViewById(R.id.nav_shelf_icon), findViewById(R.id.nav_discover_icon),
             findViewById(R.id.nav_cache_icon), findViewById(R.id.nav_settings_icon)
         )
-        // ★ 2026-12-05 P1-e：选中指示条。竖排后颜色 + 指示条双通道区分选中态，
-        //   不再只靠颜色（色弱用户分不出）。
+        // 选中指示条。竖排后颜色 + 指示条双通道区分选中态，
+        // 不再只靠颜色（色弱用户分不出）。
         navInds = listOf(
             findViewById(R.id.nav_shelf_ind), findViewById(R.id.nav_discover_ind),
             findViewById(R.id.nav_cache_ind), findViewById(R.id.nav_settings_ind)
@@ -685,26 +685,26 @@ class LibraryActivity : AppCompatActivity() {
         // 黑头图 = 继续阅读
         findViewById<View>(R.id.header).setOnClickListener { continueReading() }
 
-        // ★ 2026-10-31：这两句只负责把标签/导航的选中态摆正 —— 书架数据在**下面几行**
-        //   才到位（快照 → `mergeLibrary` → `applyFilter`）。原来它们各自还会触发一次
-        //   `applyFilter()`，用的是此刻还空着的 `all`：先建一屏空态视图、把横幅收起来、
-        //   把表头压回 168dp，然后立刻被紧接着的那次过滤全部推翻。
-        //   有书架目录的冷启动一共会撞上 **5 次**完整过滤：
-        //     ① 本行 setShelfTab  ② 本行 switchTab  ③ 快照那次（唯一有意义的）
-        //     ④ startScan 里的 switchTab  ⑤ onResume
-        //   其中 ①②④⑤ 用的都是同一份数据。①② 这里静默掉，④ 见 `startScan`，
-        //   ⑤ 见 `onResume` —— 冷启动的完整过滤从 5 次降到 1 次。
+        // 这两句只负责把标签/导航的选中态摆正 —— 书架数据在**下面几行**
+        // 才到位（快照 → `mergeLibrary` → `applyFilter`）。原来它们各自还会触发一次
+        // `applyFilter`，用的是此刻还空着的 `all`：先建一屏空态视图、把横幅收起来、
+        // 把表头压回 168dp，然后立刻被紧接着的那次过滤全部推翻。
+        // 有书架目录的冷启动一共会撞上 **5 次**完整过滤：
+        // ① 本行 setShelfTab ② 本行 switchTab ③ 快照那次（唯一有意义的）
+        // ④ startScan 里的 switchTab ⑤ onResume
+        // 其中 ①②④⑤ 用的都是同一份数据。①② 这里静默掉，④ 见 `startScan`，
+        // ⑤ 见 `onResume` —— 冷启动的完整过滤从 5 次降到 1 次。
         setShelfTab(FILTER_ALL, quiet = true)
         switchTab(TAB_SHELF, quiet = true)
 
         val saved = Prefs.treeUri(this)
         if (saved != null) {
-            // ★ 2026-10-31：先拿**上次扫描的快照**把书架画出来，再让真扫描在后台跑。
-            //   `LibraryScanner.scan` 是整棵 SAF 目录树遍历（每个 DocumentFile 的属性
-            //   访问都是一次 ContentResolver 查询），500 本就是上千次查询 ——
-            //   而原来这段跑完之前首屏是空的，用户看到「空白书架 + 正在扫描的模态框」。
-            //   快照里的封面走 `CoverLoader` 的磁盘缓存，所以这一屏是"立刻有内容"。
-            //   过期条目（书已被删）会在扫描完成后自动消失，最多多显示一两秒。
+            // 先拿**上次扫描的快照**把书架画出来，再让真扫描在后台跑。
+            // `LibraryScanner.scan` 是整棵 SAF 目录树遍历（每个 DocumentFile 的属性
+            // 访问都是一次 ContentResolver 查询），500 本就是上千次查询 ——
+            // 而原来这段跑完之前首屏是空的，用户看到「空白书架 + 正在扫描的模态框」。
+            // 快照里的封面走 `CoverLoader` 的磁盘缓存，所以这一屏是"立刻有内容"。
+            // 过期条目（书已被删）会在扫描完成后自动消失，最多多显示一两秒。
             val snap = ShelfSnapshot.load(this)
             if (snap.isNotEmpty()) {
                 // 必须同时更新 scannedComics：导入/批量等流程会拿它 mergeLibrary，
@@ -761,12 +761,12 @@ class LibraryActivity : AppCompatActivity() {
     /**
      * 诊断：确认拿到「所有文件访问」后，实际能读到哪些公共目录。
      *
-     * ★ 2026-10-30：整段包 `runCatching`。原来这里是一串裸调用 ——
-     *   `Environment.isExternalStorageManager()` 在某些 ROM / 影子环境下会抛
-     *   （Robolectric 里实测抛 `ArrayIndexOutOfBoundsException`），而这是
-     *   `lifecycleScope.launch` 里的**未捕获异常**，会直接冒到线程的
-     *   uncaught handler → **整 App 崩**。
-     *   一段纯诊断代码不该有能力让 App 崩掉，哪怕只在个别设备上。
+     * 整段包 `runCatching`。原来这里是一串裸调用 ——
+     * `Environment.isExternalStorageManager` 在某些 ROM / 影子环境下会抛
+     * （Robolectric 里实测抛 `ArrayIndexOutOfBoundsException`），而这是
+     * `lifecycleScope.launch` 里的**未捕获异常**，会直接冒到线程的
+     * uncaught handler → **整 App 崩**。
+     * 一段纯诊断代码不该有能力让 App 崩掉，哪怕只在个别设备上。
      */
     private fun diagnoseStorageAccess() {
         lifecycleScope.launch(Dispatchers.IO) {
@@ -819,8 +819,8 @@ class LibraryActivity : AppCompatActivity() {
         // 订阅模型状态变更（见 llmStateListener 的注释）。
         com.dsh.comic.llm.LlmRuntime.addStateListener(llmStateListener)
         // ★ 补一次"错过的通知"：`onTrimMemory(UI_HIDDEN)` 是在 `onStop` **之后**才到的，
-        //   那时已经退订，所以「切后台 → 模型被释放」这条最常见路径收不到回调。
-        //   每次回到前台无条件重算一次这行文案（纯字符串拼接，几十微秒）。
+        // 那时已经退订，所以「切后台 → 模型被释放」这条最常见路径收不到回调。
+        // 每次回到前台无条件重算一次这行文案（纯字符串拼接，几十微秒）。
         refreshLlmRow()
     }
 
@@ -833,26 +833,26 @@ class LibraryActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        // 2026-10-17 改：**不再冷启动主动弹 PIN**。
-        // 原来这里是"配了 PIN 且未解锁就 requestPrivateUnlock()"，而 privatePromptShown 是
+        // 改：**不再冷启动主动弹 PIN**。
+        // 原来这里是"配了 PIN 且未解锁就 requestPrivateUnlock"，而 privatePromptShown 是
         // Activity 字段、进程重建即归零 → 每次冷启动都盖一个 PIN 输入框，
         // 哪怕用户这次只想看普通书（MuMu 实测：启动第一屏就是弹窗）。
         // 解锁改为**按需**：点「设置 → 私密库（PIN）」→「解锁私密库」，或打开私密书时提示。
         // 安全上无变化：不输入 PIN，私密书始终是隐藏态。
         //
         // 后台 UI_HIDDEN 时进程解锁态已清空；回来刷新书架，先把私密书从显示/搜索/计数中移走。
-        // ★ 2026-10-25：合集行也要重建 —— 冷启动的首帧加载路径不走 refreshShelf()，
-        //   以前没合集时该行恒隐藏、漏了没人发现；现在行尾常驻「＋ 新建合集」
-        //   与「N 本有新章」，不重建就整行缺席（真机实测踩到）。
+        // 合集行也要重建 —— 冷启动的首帧加载路径不走 refreshShelf，
+        // 以前没合集时该行恒隐藏、漏了没人发现；现在行尾常驻「＋ 新建合集」
+        // 与「N 本有新章」，不重建就整行缺席（真机实测踩到）。
         if (tab == TAB_SHELF && all.isNotEmpty()) {
             val collectionBefore = shelfCollection
             runCatching { rebuildCollectionRow() }
-            // ★ 2026-10-31：冷启动的第一次 onResume 不再重算一遍。
-            //   `onCreate` 刚刚用快照 `mergeLibrary + applyFilter` 建好这一屏，数据与
-            //   现在要算的完全一致。**唯一的例外**是 `rebuildCollectionRow` 发现当前
-            //   选中的合集已经不存在、把它清空了（`shelfCollection` 变了）—— 那过滤
-            //   条件确实变了，必须重算。
-            //   从后台回来（UI_HIDDEN 清掉了解锁态）时这个标志早已为 false，行为不变。
+            // 冷启动的第一次 onResume 不再重算一遍。
+            // `onCreate` 刚刚用快照 `mergeLibrary + applyFilter` 建好这一屏，数据与
+            // 现在要算的完全一致。**唯一的例外**是 `rebuildCollectionRow` 发现当前
+            // 选中的合集已经不存在、把它清空了（`shelfCollection` 变了）—— 那过滤
+            // 条件确实变了，必须重算。
+            // 从后台回来（UI_HIDDEN 清掉了解锁态）时这个标志早已为 false，行为不变。
             val skip = shelfBuiltOnCreate && collectionBefore == shelfCollection
             shelfBuiltOnCreate = false
             if (!skip) {
@@ -882,16 +882,16 @@ class LibraryActivity : AppCompatActivity() {
         pageScroll.visibility = if (isShelf) View.GONE else View.VISIBLE
         tabRow.visibility = if (isShelf) View.VISIBLE else View.GONE
         // 书架专属的「搜索框 + 已保存搜索 + 合集行」整块。原来漏了这一句：
-        // rebuildCollectionRow() 把 collection_scroll 设成常 VISIBLE（行尾常驻「＋ 新建合集」），
+        // rebuildCollectionRow 把 collection_scroll 设成常 VISIBLE（行尾常驻「＋ 新建合集」），
         // 于是切到发现/缓存/设置页时，顶上照样挂着书架的「全部 ＋」筛选条 ——
         // 设置页第一屏就顶着一条跟设置毫无关系的胶囊，真机截图确认过。
         findViewById<View>(R.id.shelf_filter_row).visibility =
             if (isShelf) View.VISIBLE else View.GONE
-        // ★ 2026-10-31：这里原来还会调一次 `lastRead()` —— 那是**全库扫一遍**
-        //   （每本一次 `ShelfMeta.isPrivate` = 3 次 stat + 两次 `Prefs.openedAt`）。
-        //   而紧接着下面 `TAB_SHELF` 分支的 `applyFilter()` 里 `updateContinueHint()`
-        //   又要算一遍，切一次书架标签等于扫两遍全库。
-        //   现在只收起非书架页，书架页交给 `applyFilter → updateContinueHint` 统一决定。
+        // 这里原来还会调一次 `lastRead` —— 那是**全库扫一遍**
+        // （每本一次 `ShelfMeta.isPrivate` = 3 次 stat + 两次 `Prefs.openedAt`）。
+        // 而紧接着下面 `TAB_SHELF` 分支的 `applyFilter` 里 `updateContinueHint`
+        // 又要算一遍，切一次书架标签等于扫两遍全库。
+        // 现在只收起非书架页，书架页交给 `applyFilter → updateContinueHint` 统一决定。
         if (!isShelf) continueRow.visibility = View.GONE
         // 头图高度跟着"有没有继续阅读"走（见 updateContinueHint 的注释）：
         // 这里不能只切 continueRow 的可见性，否则切页回来会出现
@@ -916,8 +916,8 @@ class LibraryActivity : AppCompatActivity() {
                     this, if (on) R.color.accent else R.color.text_value
                 )
             )
-            // ★ 2026-12-05 P1-e：指示条用 INVISIBLE 而不是 GONE ——
-            //   GONE 会让未选中项少 5dp 高度，四项的图标基线就不齐了。
+            // 指示条用 INVISIBLE 而不是 GONE ——
+            // GONE 会让未选中项少 5dp 高度，四项的图标基线就不齐了。
             navInds[i].visibility = if (on) View.VISIBLE else View.INVISIBLE
         }
 
@@ -945,7 +945,7 @@ class LibraryActivity : AppCompatActivity() {
             // 还原该页签的滚动位置。必须 post：刚切过来的内容还没测量，
             // 这时 scrollTo 会被旧的（更矮的）内容高度夹住，直接变成 0。
             // ⚠ post 出去之后要再验一次 `tab == t`：用户可能在回调执行前又切走了，
-            //   否则会把「设置页的 800」滚到刚切过去的「缓存页」上（页面一进来就在半中间）。
+            // 否则会把「设置页的 800」滚到刚切过去的「缓存页」上（页面一进来就在半中间）。
             val y = tabScrollY[t]
             if (y > 0) pageScroll.post { if (tab == t) pageScroll.scrollTo(0, y) }
         }
@@ -1048,9 +1048,9 @@ class LibraryActivity : AppCompatActivity() {
     /** 建立批量子系统并与操作条控件、书架侧能力对接。onCreate 里调用一次。 */
     private fun setupBatch() {
         batch = ShelfBatch(this, lifecycleScope, object : ShelfBatch.Host {
-            // ★ 2026-10-11：这里必须返回**筛选后**的列表（visibleList，applyFilter 里算好的）。
-            //   原来返回的是全库 `all`，于是搜索/合集/「未读」过滤后点「全选」，
-            //   选中数会大于屏幕上的数量，接着的「删缓存」会动到用户看不见的书。
+            // 这里必须返回**筛选后**的列表（visibleList，applyFilter 里算好的）。
+            // 原来返回的是全库 `all`，于是搜索/合集/「未读」过滤后点「全选」，
+            // 选中数会大于屏幕上的数量，接着的「删缓存」会动到用户看不见的书。
             override fun visibleComics(): List<Comic> = visibleList
             override fun discoverUrls(): List<String> = discoverList().map { it.url }
             override fun mergeLibrary() = this@LibraryActivity.mergeLibrary(scannedComics)
@@ -1125,9 +1125,9 @@ class LibraryActivity : AppCompatActivity() {
         val privateCount = keys.count { ShelfMeta.isPrivate(this, it) }
         val willHide = privateCount < keys.size     // 混合状态统一为全私密；全私密则全解除
         val privacyLabel = if (willHide) "移入私密库" else "移出私密库"
-        // ★ 2026-10-25：第一条是「归入合集」——它原来是操作条上的独立按钮，
-        //   但在 1080px 机器上操作条装不下（见 ShelfBatch.configureBar 的注释），
-        //   合集属于低频动作，挪进这里。菜单项顺序变了，下面的 when 分支跟着改。
+        // 第一条是「归入合集」——它原来是操作条上的独立按钮，
+        // 但在 1080px 机器上操作条装不下（见 ShelfBatch.configureBar 的注释），
+        // 合集属于低频动作，挪进这里。菜单项顺序变了，下面的 when 分支跟着改。
         val actions = arrayOf("归入合集", privacyLabel, "刮削元数据", "导出为 CBZ（批量）")
         androidx.appcompat.app.AlertDialog.Builder(this)
             .setTitle("已选 ${keys.size} 本")
@@ -1176,9 +1176,9 @@ class LibraryActivity : AppCompatActivity() {
             return
         }
         // ⚠ 不能用 setItems + setMessage：Android 的 AlertDialog 一旦设了 message，
-        //   items 列表会被整个丢掉——真机实测（2026-10-17 MuMu）只剩说明与「取消」，
-        //   「锁定私密库 / 修改 PIN」两个动作根本没渲染，用户因此**无法上锁**。
-        //   改成正/中/负三个按钮：说明文字与动作都在，而且同一个对话框就能完成全部操作。
+        // items 列表会被整个丢掉——真机实测只剩说明与「取消」，
+        // 「锁定私密库 / 修改 PIN」两个动作根本没渲染，用户因此**无法上锁**。
+        // 改成正/中/负三个按钮：说明文字与动作都在，而且同一个对话框就能完成全部操作。
         val unlocked = PrivateShelfLock.isUnlocked()
         androidx.appcompat.app.AlertDialog.Builder(this)
             .setTitle("私密库")
@@ -1253,7 +1253,7 @@ class LibraryActivity : AppCompatActivity() {
         }
     }
 
-    // 原来的 `shelfTotalVisible()` 已删（2026-10-31）：唯一调用点是 applyFilter，
+    // 原来的 `shelfTotalVisible` 已删：唯一调用点是 applyFilter，
     // 而那里现在用同一份元数据快照就地算（`totalVisible`），不再单独遍历一遍全库
     // —— 500 本的书架上，那一次多余遍历等于 1500 次 stat。
 
@@ -1355,7 +1355,7 @@ class LibraryActivity : AppCompatActivity() {
     }
 
     /**
-     * 「封面缓存」一行的摘要（锁定态口径，私密库审计 2026-10-17 残留②）。
+     * 「封面缓存」一行的摘要（锁定态口径）。
      *
      * 张数若全量统计，锁定态会比可见书架多出来 —— 用户数一数书就知道"还有看不见的书"。
      * 锁定态按**可见书 key** 反查磁盘封面（[CoverLoader.diskStatsFor]）；
@@ -1403,7 +1403,7 @@ class LibraryActivity : AppCompatActivity() {
     }
 
     /**
-     * 空状态的最小高度跟着滚动容器走（C-a）。
+     * 空状态的最小高度跟着滚动容器走。
      *
      * 为什么不用 fillViewport：见 activity_library.xml 里 `empty_scroll` 的注释 ——
      * fillViewport 会在「内容比视口矮」时把子视图重新量成 EXACTLY 视口高，而一旦
@@ -1426,7 +1426,7 @@ class LibraryActivity : AppCompatActivity() {
     private enum class EmptyKind { NO_FOLDER, NOT_FOUND, FAILED, FILTERED }
 
     /**
-     * C-a（横屏）：空状态卡片放不进「顶栏展开时露出的那段可见区」就把顶栏收起来。
+     * （横屏）：空状态卡片放不进「顶栏展开时露出的那段可见区」就把顶栏收起来。
      *
      * 为什么必须做这件事：内容区的实际高度不是屏幕高，而是
      * 「折叠后整屏 - 顶栏最小高」—— `HeaderScrollingViewBehavior` 按
@@ -1445,12 +1445,12 @@ class LibraryActivity : AppCompatActivity() {
      * 竖屏首次启动仍然保留那颗大封面头图，不会被这段逻辑顺手收掉。
      *
      * ★ 为什么监听 [empty] 的 layout 变化、而不是渲染完量一次：
-     *   ① 卡片是后 addView 进去的，加进去那一刻 `empty` 的高度才变；
-     *   ② 横竖屏切换不重建 Activity（manifest 声明了 configChanges），视口高度变了
-     *      但 renderEmpty 不会重跑 —— 只在渲染时量一次的话，转屏后又会被底栏盖住；
-     *   ③ `empty` 被 syncEmptyMinHeight 跟着视口改 minimumHeight，转屏时它自己
-     *      一定会重新布局，正好是这个监听的触发点。
-     *   用 OnPreDraw 只量一次踩过坑（转屏后量到的还是旧坐标，判定失效），所以改成常驻监听。
+     * ① 卡片是后 addView 进去的，加进去那一刻 `empty` 的高度才变；
+     * ② 横竖屏切换不重建 Activity（manifest 声明了 configChanges），视口高度变了
+     * 但 renderEmpty 不会重跑 —— 只在渲染时量一次的话，转屏后又会被底栏盖住；
+     * ③ `empty` 被 syncEmptyMinHeight 跟着视口改 minimumHeight，转屏时它自己
+     * 一定会重新布局，正好是这个监听的触发点。
+     * 用 OnPreDraw 只量一次踩过坑（转屏后量到的还是旧坐标，判定失效），所以改成常驻监听。
      */
     private fun watchEmptyFit() {
         // 空状态可能在 navItems 挂好之前就渲染出来（onCreate 里先铺快照、后绑导航），
@@ -1458,9 +1458,9 @@ class LibraryActivity : AppCompatActivity() {
         if (!::emptyScroll.isInitialized || !::navItems.isInitialized) return
         empty.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
             // ★ 不能在布局回调里直接量：底栏在 XML 里排在内容区**后面**，
-            //   这一帧排到 empty 时底栏还是上一帧的坐标 —— 转屏那一帧直接量，
-            //   算出来的「可见高度」是竖屏的旧值，判定必然错（实测：转横屏后卡片
-            //   依旧被底栏盖着，一点都不收）。post 出去等整趟 layout 跑完再量。
+            // 这一帧排到 empty 时底栏还是上一帧的坐标 —— 转屏那一帧直接量，
+            // 算出来的「可见高度」是竖屏的旧值，判定必然错（实测：转横屏后卡片
+            // 依旧被底栏盖着，一点都不收）。post 出去等整趟 layout 跑完再量。
             empty.post { checkEmptyFit() }
         }
     }
@@ -1468,8 +1468,8 @@ class LibraryActivity : AppCompatActivity() {
     private fun checkEmptyFit() {
         if (emptyScroll.visibility != View.VISIBLE) return
         // ⚠ 量的是**卡片**的自然高度，不是 empty 的高度：
-        //   empty 被 syncEmptyMinHeight 撑到了视口高，拿它跟可见高度比永远约等于
-        //   相等 —— 竖屏首次启动会被判成「放不下」，把顶栏白白收掉（真机踩过）。
+        // empty 被 syncEmptyMinHeight 撑到了视口高，拿它跟可见高度比永远约等于
+        // 相等 —— 竖屏首次启动会被判成「放不下」，把顶栏白白收掉（真机踩过）。
         val cardHeight = empty.getChildAt(0)?.height ?: 0
         if (cardHeight <= 0) return
         val here = IntArray(2)
@@ -1515,28 +1515,28 @@ class LibraryActivity : AppCompatActivity() {
     private fun startScan(tree: Uri) {
         if (scanning) return
         // ★ 授权失效就别扫了。
-        //   实测（Huawei JLN-AL00）：重装 / 清除数据 / 撤销授权之后，`Prefs.treeUri`
-        //   还留着，但系统的持久化 URI 授权已经没了 —— 扫描**不报错**、老老实实返回
-        //   0 本，界面只弹一句「找到 0 本漫画」。而书架此时还摆着 25 本"已收进喵阅"的
-        //   缓存书，用户看到的是"我的书都在啊，为什么扫不出新的" —— 完全无从判断。
-        //   更隐蔽的是：这条路径下**任何**新推进来的文件都不会出现，看起来就像
-        //   "扫描器不认某个文件"（这个误判在交接文档里挂了三轮）。
+        // 实测（Huawei JLN-AL00）：重装 / 清除数据 / 撤销授权之后，`Prefs.treeUri`
+        // 还留着，但系统的持久化 URI 授权已经没了 —— 扫描**不报错**、老老实实返回
+        // 0 本，界面只弹一句「找到 0 本漫画」。而书架此时还摆着 25 本"已收进喵阅"的
+        // 缓存书，用户看到的是"我的书都在啊，为什么扫不出新的" —— 完全无从判断。
+        // 更隐蔽的是：这条路径下**任何**新推进来的文件都不会出现，看起来就像
+        // "扫描器不认某个文件"（这个误判排查了三轮才定位）。
         if (!hasTreeGrant(tree)) {
             askRegrant(tree)
             return
         }
         scanning = true
-        // ★ 2026-10-31：已经停在书架页时，这次 switchTab 只是为了摆正选中态 ——
-        //   它内部的 `applyFilter()` 会把**当前这份**书单再完整过滤一遍，而扫描
-        //   结果回来后（几百毫秒到几秒）马上就要用新书单再过滤一次。冷启动路径上
-        //   更是刚刚由 `onCreate` 用快照铺好，等于同一份数据连算两遍。
-        //   从别的页切过来时才需要它：那时书架的可见性/滚动状态都要重新摆正。
+        // 已经停在书架页时，这次 switchTab 只是为了摆正选中态 ——
+        // 它内部的 `applyFilter` 会把**当前这份**书单再完整过滤一遍，而扫描
+        // 结果回来后（几百毫秒到几秒）马上就要用新书单再过滤一次。冷启动路径上
+        // 更是刚刚由 `onCreate` 用快照铺好，等于同一份数据连算两遍。
+        // 从别的页切过来时才需要它：那时书架的可见性/滚动状态都要重新摆正。
         switchTab(TAB_SHELF, quiet = tab == TAB_SHELF)
-        // ★ 2026-10-31：**屏幕上已经有内容时不弹模态框**。
-        //   启动路径现在会先铺快照（见 onCreate），此时再挡一个"正在扫描漫画…"
-        //   等于让用户盯着一份已经能看、但点不动的书架。改成只把标题栏那行字
-        //   换成「正在扫描…」，扫完自动消失。
-        //   只有"什么都没有"（首次选目录、快照丢了）时才值得用模态框占住屏幕。
+        // **屏幕上已经有内容时不弹模态框**。
+        // 启动路径现在会先铺快照（见 onCreate），此时再挡一个"正在扫描漫画…"
+        // 等于让用户盯着一份已经能看、但点不动的书架。改成只把标题栏那行字
+        // 换成「正在扫描…」，扫完自动消失。
+        // 只有"什么都没有"（首次选目录、快照丢了）时才值得用模态框占住屏幕。
         val blocking = all.isEmpty()
         if (blocking) showEmpty(false)
         subtitle.text = "正在扫描…"
@@ -1586,7 +1586,7 @@ class LibraryActivity : AppCompatActivity() {
      *
      * `Prefs.treeUri` 只记了个字符串，不代表系统还给权限 —— 重装、清除数据、
      * 用户在系统设置里撤销，都会让 URI 留着而授权没了。此时
-     * `DocumentFile.listFiles()` 返回 null，扫描老老实实返回 0 本，
+     * `DocumentFile.listFiles` 返回 null，扫描老老实实返回 0 本，
      * 界面上却只表现为"扫不出书"，和"文件夹是空的"完全分不开。
      *
      * 查不出来（个别 ROM 的 ContentResolver 会抛）时返回 true：宁可多扫一次，
@@ -1607,7 +1607,7 @@ class LibraryActivity : AppCompatActivity() {
      *
      * 为什么值得一个对话框：这条路径下**任何**新推进来的漫画都不会出现在书架上，
      * 而书架因为"已收进喵阅"的缓存副本仍然显示得满满当当 —— 用户只会得出
-     * "这个 App 扫不出新书"的结论。实测这条误判在交接文档里挂了三轮才查清。
+     * "这个 App 扫不出新书"的结论。实测这条误判排查了三轮才查清。
      */
     private fun askRegrant(tree: Uri) {
         val key = tree.toString()
@@ -1664,7 +1664,7 @@ class LibraryActivity : AppCompatActivity() {
         // 收藏位（删了离线副本但保留的书）：活内容（扫描 ∪ 缓存）里都没有才合成 ——
         // 重新缓存/重新扫描后收藏位自动让位给真身，无需手动清理。
         // ⚠ 判"活"必须同时看**键**和**来源 uri**：扫描书的扫描键（SAF id）与
-        //   收藏位键（旧缓存键 <md5>.cbz）不同源，只看键会合成出重复条目。
+        // 收藏位键（旧缓存键 <md5>.cbz）不同源，只看键会合成出重复条目。
         val liveKeys = merged.map { it.key }.toHashSet()
         val liveOrigins = (merged.map { it.uri.toString() } + scanned.map { it.uri.toString() } +
             cached.map { it.originUri }).toHashSet()
@@ -1674,14 +1674,14 @@ class LibraryActivity : AppCompatActivity() {
         }
         all.clear()
         all.addAll(merged)
-        // ★ 2026-10-11：顺手同步一份可见列表。
-        //   setupBatch() 在 applyFilter() 之前调用，「全选」读的就是 visibleList ——
-        //   若这里不更新，mergeLibrary 之后但 applyFilter 之前那段时间点全选会是空的。
-        //   （正常流程紧接着就会 applyFilter，这里只是消掉那个时间窗）
+        // 顺手同步一份可见列表。
+        // setupBatch 在 applyFilter 之前调用，「全选」读的就是 visibleList ——
+        // 若这里不更新，mergeLibrary 之后但 applyFilter 之前那段时间点全选会是空的。
+        // （正常流程紧接着就会 applyFilter，这里只是消掉那个时间窗）
         visibleList = merged
-        // ★ 2026-10-25：书架数据的唯一汇合点 —— 首见时间与合集行都在这里兜底。
-        //   冷启动的加载完成不走 refreshShell/onResume（异步回来时两者都已跑过），
-        //   不挂这里「＋ 新建合集」行在冷启动首帧就是缺席的（真机实测踩到）。
+        // 书架数据的唯一汇合点 —— 首见时间与合集行都在这里兜底。
+        // 冷启动的加载完成不走 refreshShell/onResume（异步回来时两者都已跑过），
+        // 不挂这里「＋ 新建合集」行在冷启动首帧就是缺席的（真机实测踩到）。
         runCatching { ShelfMeta.noteFirstSeen(this, merged.map { it.key }) }
         runCatching { rebuildCollectionRow() }
     }
@@ -1705,15 +1705,15 @@ class LibraryActivity : AppCompatActivity() {
     }
 
     private fun removeOffline(comic: Comic) {
-        // ★ 2026-10-11：这里原来自己算 id（先按 originUri 找、找不到再 idOf(comic)），
-        //   但书架上的缓存书 comic.uri 是 `file://…/<md5>.cbz`，两种算法都**对不上**
-        //   索引里的 Entry.id（= idOf(来源 comic)）→ ComicCache.remove 静默返回，
-        //   书没删掉、提示却照样弹「已删除」。改用 removeFor（内部走 entryFor，
-        //   同时认来源 uri 和本地文件 uri），并**按真实结果给反馈**。
-        // ★ 2026-10-25：删副本 = 默认保留「收藏位」（进度/合集/置顶全保留），
-        //   对话框里可选「删除并取消收藏」（书架也移除）。
-        //   扫描书（来源文件夹还在书架上）只有一个「删除」动作 —— 书反正由
-        //   文件夹继续提供，收藏位会被 mergeLibrary 的来源判重抑制。
+        // 这里原来自己算 id（先按 originUri 找、找不到再 idOf(comic)），
+        // 但书架上的缓存书 comic.uri 是 `file://…/<md5>.cbz`，两种算法都**对不上**
+        // 索引里的 Entry.id（= idOf(来源 comic)）→ ComicCache.remove 静默返回，
+        // 书没删掉、提示却照样弹「已删除」。改用 removeFor（内部走 entryFor，
+        // 同时认来源 uri 和本地文件 uri），并**按真实结果给反馈**。
+        // 删副本 = 默认保留「收藏位」（进度/合集/置顶全保留），
+        // 对话框里可选「删除并取消收藏」（书架也移除）。
+        // 扫描书（来源文件夹还在书架上）只有一个「删除」动作 —— 书反正由
+        // 文件夹继续提供，收藏位会被 mergeLibrary 的来源判重抑制。
         val entry = ComicCache.entryFor(this, comic)
         if (entry == null) {
             Feedback.warn(this, "没找到这本书的离线副本，可能已经被删过了", bottomMarginDp = 78)
@@ -1754,7 +1754,7 @@ class LibraryActivity : AppCompatActivity() {
         dlg.setNegativeButton("取消", null).show()
     }
 
-    // ================= 导出 CBZ（P1-9） =================
+    // ================= 导出 CBZ =================
 
     /** 单本导出入口：PDF 没有"原始页字节"，直接说清原因，别导出个打不开的包 */
     private fun startExportCbz(comic: Comic) {
@@ -1848,10 +1848,10 @@ class LibraryActivity : AppCompatActivity() {
         }
     }
 
-    // ================= 书架搜索 / 合集（2026-10-09 P1） =================
+    // ================= 书架搜索 / 合集（P1） =================
 
     /**
-     * 关键词匹配：书名 / 标签 / 合集名，支持 `"精确短语"` 与 `-排除词`（P1-6）。
+     * 关键词匹配：书名 / 标签 / 合集名，支持 `"精确短语"` 与 `-排除词`。
      *
      * 解析在 [applyFilter] 里做一次（[ShelfSearch.parse]），这里只拿着 [ShelfSearch.Spec] 做匹配；
      * 归一化（大小写/全角空格/空白折叠）由 [ShelfSearch] 统一处理，别在两边各写一套。
@@ -1898,10 +1898,10 @@ class LibraryActivity : AppCompatActivity() {
             override fun afterTextChanged(s: android.text.Editable?) {
                 searchQuery = s?.toString() ?: ""
                 clear.visibility = if (searchQuery.isEmpty()) View.GONE else View.VISIBLE
-                // ★ 2026-10-31：原来这里是 `applyFilter()` —— 每敲一个字符就全量过滤
-                //   + 排序 + notifyDataSetChanged，500 本的库里连着打三四个字就掉帧。
-                //   改成防抖 120ms（见 SEARCH_DEBOUNCE_MS）。输入框本身的回显不受影响，
-                //   只有"下面的书架格子"晚 120ms 刷新。
+                // 原来这里是 `applyFilter` —— 每敲一个字符就全量过滤
+                // + 排序 + notifyDataSetChanged，500 本的库里连着打三四个字就掉帧。
+                // 改成防抖 120ms（见 SEARCH_DEBOUNCE_MS）。输入框本身的回显不受影响，
+                // 只有"下面的书架格子"晚 120ms 刷新。
                 applyFilterDebounced()
             }
         })
@@ -1911,7 +1911,7 @@ class LibraryActivity : AppCompatActivity() {
             clear.visibility = View.GONE
             Feedback.hideKeyboard(this)
         }
-        // 长按放大镜 = 保存当前搜索 / 管理已保存（P1-6）。
+        // 长按放大镜 = 保存当前搜索 / 管理已保存。
         // 不挂在 EditText 上：那儿的长按是系统文本选择，抢了只会让用户没法选词。
         findViewById<View>(R.id.shelf_search_icon).setOnLongClickListener {
             showSearchMenu(box)
@@ -1920,7 +1920,7 @@ class LibraryActivity : AppCompatActivity() {
         rebuildSearchChips()
     }
 
-    // ---- 已保存的搜索（P1-6）----
+    // ---- 已保存的搜索 ----
 
     /** 长按放大镜弹出的菜单：保存当前查询 / 管理已保存。 */
     private fun showSearchMenu(box: android.widget.EditText) {
@@ -2048,12 +2048,12 @@ class LibraryActivity : AppCompatActivity() {
         // 「＋ 新建合集」常驻：空合集（手动建的）与派生合集共用这行，行永远可见
         scroll.visibility = View.VISIBLE
         row.removeAllViews()
-        // ★ 2026-12-05 P1-c：原来 names = listOf("") + cols，第一个是「全部」chip。
-        //   但上面 tab 行已经有一个「全部」（书架分类 = 不限），这里又一个「全部」
-        //   （合集筛选 = 不限）—— 同名同色紧挨着，用户只会当成重复渲染。
-        //   去掉后**退回「不限」的方式改为：再点一次已选中的合集 = 取消筛选**（见 onClick）。
-        //   ⚠ 「＋」按钮必须留着：它是新建合集的唯一入口，tab 行 360dp 屏宽已经装不下
-        //   第四个图标按钮（2026-10-25 注释），所以这行不能整体删掉。
+        // 原来 names = listOf("") + cols，第一个是「全部」chip。
+        // 但上面 tab 行已经有一个「全部」（书架分类 = 不限），这里又一个「全部」
+        // （合集筛选 = 不限）—— 同名同色紧挨着，用户只会当成重复渲染。
+        // 去掉后**退回「不限」的方式改为：再点一次已选中的合集 = 取消筛选**（见 onClick）。
+        // ⚠ 「＋」按钮必须留着：它是新建合集的唯一入口，tab 行 360dp 屏宽已经装不下
+        // 第四个图标按钮（注释），所以这行不能整体删掉。
         for (name in cols) {
             val chip = com.google.android.material.button.MaterialButton(
                 this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle
@@ -2126,7 +2126,7 @@ class LibraryActivity : AppCompatActivity() {
     fun manageCollections() = collections.manage()
 
     /**
-     * 单本书的长按快捷菜单（2026-10-25）。
+     * 单本书的长按快捷菜单。
      *
      * 原来：长按 = 直接进多选 —— 想删一本/标私密/改名，得进多选再找顶部按钮，路径深。
      * 现在：长按弹常用动作；「多选管理」降级为菜单里的一项（批量仍是它的主场）。
@@ -2267,8 +2267,8 @@ class LibraryActivity : AppCompatActivity() {
                 return@launch
             }
             // ⚠ 不能"一键全删"：首图指纹会把**共用封面/扉页的不同书**也判成重复，
-            //   而删掉的是应用私有目录里的**离线副本** —— 原来源不在线时就是永久丢失。
-            //   所以逐个组让用户勾选，且**只默认勾选高置信度**（组内页数都接近）的组。
+            // 而删掉的是应用私有目录里的**离线副本** —— 原来源不在线时就是永久丢失。
+            // 所以逐个组让用户勾选，且**只默认勾选高置信度**（组内页数都接近）的组。
             val labels = groups.map { g ->
                 val sure = Dedup.confidentDups(g).size
                 val unsure = g.dups.size - sure
@@ -2305,8 +2305,8 @@ class LibraryActivity : AppCompatActivity() {
 
     private fun deleteDuplicates(groups: List<Dedup.Group>) {
         // ⚠ 只删**页数接近**的那些：首图指纹会把共用封面/扉页的不同书判成一对，
-        //   而删掉的是应用私有目录里的离线副本 —— 原来源不在线时就是永久丢失。
-        //   低置信度的留给用户自己去书架核对（我们用文案明确告知"不会删"）。
+        // 而删掉的是应用私有目录里的离线副本 —— 原来源不在线时就是永久丢失。
+        // 低置信度的留给用户自己去书架核对（我们用文案明确告知"不会删"）。
         val doomed = groups.flatMap { g -> Dedup.confidentDups(g).map { it.first } }
         if (doomed.isEmpty()) {
             Feedback.info(this, "这些组里没有把握确认的重复（页数差太多）", 26)
@@ -2315,10 +2315,10 @@ class LibraryActivity : AppCompatActivity() {
         val loader = Feedback.loading(this, "正在删除…")
         lifecycleScope.launch {
             val n = withContext(Dispatchers.IO) {
-                // ★ 2026-10-11：原来写的是 `runCatching { remove(...) }.isSuccess`。
-                //   `remove` 失败时是**静默返回**（不抛异常），所以 isSuccess **恒为 true**
-                //   → 弹窗里的「已删除 N 本重复」永远等于"打算删的数量"，即使一本都没删掉。
-                //   现在 remove 返回 Boolean，直接用它计数。
+                // 原来写的是 `runCatching { remove(...) }.isSuccess`。
+                // `remove` 失败时是**静默返回**（不抛异常），所以 isSuccess **恒为 true**
+                // → 弹窗里的「已删除 N 本重复」永远等于"打算删的数量"，即使一本都没删掉。
+                // 现在 remove 返回 Boolean，直接用它计数。
                 doomed.count { e -> ComicCache.remove(this@LibraryActivity, e.id) }
             }
             loader.dismiss()
@@ -2359,7 +2359,7 @@ class LibraryActivity : AppCompatActivity() {
             Feedback.info(this, "队列是空的。在漫画详情页点「批量缓存」就能排进来", 26)
             return
         }
-        // 私密库审计（2026-10-17）：任务现在带**书架同口径的 key**，锁定态按 key 精确过滤；
+        //）：任务现在带**书架同口径的 key**，锁定态按 key 精确过滤；
         // 只有 key 缺失的任务（理论上不该再有）才退回"隐藏书名集合"兜底。
         val hidden = PrivateShelf.hiddenTitles(this)
         val tasks = all.filter { t ->
@@ -2551,21 +2551,21 @@ class LibraryActivity : AppCompatActivity() {
         val q = searchQuery.trim()
         // 查询解析只做一次：过滤循环里每本都 parse 的话，"字 幕" 这种查询会被重复拆几百遍
         val spec = ShelfSearch.parse(q)
-        // ★ 2026-10-31：元数据快照只取一次。
-        //   `ShelfMeta.get/isPrivate` 每次调用都会走 `all()`，而 `all()` 靠
-        //   (mtime,size) 校验缓存 —— **一次 3 个 stat**。原来过滤循环里每本调 1~2 次、
-        //   报数时又遍历一遍全库，500 本的书架一次 applyFilter 要打约 1500 次 stat。
-        //   这里取一份快照给「过滤 + 排序 + 报数」共用，stat 降到 3 次。
-        //   （快照只在本次调用内有效，不跨帧持有 —— 所以不存在"改了元数据书架不刷新"。）
+        // 元数据快照只取一次。
+        // `ShelfMeta.get/isPrivate` 每次调用都会走 `all`，而 `all` 靠
+        // (mtime,size) 校验缓存 —— **一次 3 个 stat**。原来过滤循环里每本调 1~2 次、
+        // 报数时又遍历一遍全库，500 本的书架一次 applyFilter 要打约 1500 次 stat。
+        // 这里取一份快照给「过滤 + 排序 + 报数」共用，stat 降到 3 次。
+        // （快照只在本次调用内有效，不跨帧持有 —— 所以不存在"改了元数据书架不刷新"。）
         val metaMap = ShelfMeta.all(this)
         val unlocked = PrivateShelfLock.isUnlocked()
-        // ★ 2026-10-31：两个高频键（最近打开时间、读到第几页）**一次读完**，
-        //   每本各 1 次 SP 读，之后全是内存查表。共用方有五处：
-        //   ① 「最近」/「未读」标签的过滤；② 排序比较器（n·log₂n 次比较，500 本约 4500 次）；
-        //   ③ 「最近看过自动置顶」的判定；④ 阅读阶段（`stageOf`）；
-        //   ⑤ 「继续阅读」横幅的挑选（它本来就要扫一遍全库）。
-        //   原来这五处各读各的，其中 ②④ 一直漏在缓存外面 ——
-        //   500 本的书架一次 applyFilter 要读 2000+ 次 SharedPreferences。
+        // 两个高频键（最近打开时间、读到第几页）**一次读完**，
+        // 每本各 1 次 SP 读，之后全是内存查表。共用方有五处：
+        // ① 「最近」/「未读」标签的过滤；② 排序比较器（n·log₂n 次比较，500 本约 4500 次）；
+        // ③ 「最近看过自动置顶」的判定；④ 阅读阶段（`stageOf`）；
+        // ⑤ 「继续阅读」横幅的挑选（它本来就要扫一遍全库）。
+        // 原来这五处各读各的，其中 ②④ 一直漏在缓存外面 ——
+        // 500 本的书架一次 applyFilter 要读 2000+ 次 SharedPreferences。
         val openedAtCache = HashMap<String, Long>(all.size * 2)
         val lastPageCache = HashMap<String, Int>(all.size * 2)
         for (c in all) {
@@ -2595,12 +2595,12 @@ class LibraryActivity : AppCompatActivity() {
                 else -> true
             }
         }
-        // ★ 2026-10-31：排序键原来靠 getOrPut 懒加载，只覆盖"真正比较到"的书，
-        //   现在改成上面那次预读，比较器里全是内存查表。
+        // 排序键原来靠 getOrPut 懒加载，只覆盖"真正比较到"的书，
+        // 现在改成上面那次预读，比较器里全是内存查表。
         // 「继续阅读」候选：全库最近打开、且当前可显示的一本。
         // 元数据用上面的快照（0 次 stat）、时间戳用上面的缓存（0 次 SP 读），一次遍历。
         // ⚠ 必须用**全库** `all` 而不是 `filtered`：搜索时横幅仍要显示上次读到哪，
-        //   换成筛选结果会突然跳成"搜索命中的那本"。
+        // 换成筛选结果会突然跳成"搜索命中的那本"。
         val continueComic = ContinueRead.pick(
             all,
             hidden = { c -> !unlocked && metaMap[c.key]?.privateBook == true },
@@ -2609,10 +2609,10 @@ class LibraryActivity : AppCompatActivity() {
         // 首见同样是逐 key 查询（ShelfMeta 有 mtime 缓存，这里再缓存一层引用）
         val firstSeenMap = ShelfMeta.firstSeen(this)
         val addedAt: (String) -> Long = { k -> firstSeenMap[k] ?: 0L }
-        // ★ 2026-10-31：阅读阶段也走 lastPageCache。
-        //   比较器会被调用 n·log₂n 次（500 本 ≈ 4500 次），原来每次比较都
-        //   `Prefs.lastPage` 一次 —— 上面那句"缓存后每本只读一次"其实**不成立**，
-        //   progress 这个键一直漏在外面。
+        // 阅读阶段也走 lastPageCache。
+        // 比较器会被调用 n·log₂n 次（500 本 ≈ 4500 次），原来每次比较都
+        // `Prefs.lastPage` 一次 —— 上面那句"缓存后每本只读一次"其实**不成立**，
+        // progress 这个键一直漏在外面。
         val stageCache = HashMap<String, Int>()
         val stageOf: (Comic) -> Int = { c ->
             stageCache.getOrPut(c.key) {
@@ -2625,12 +2625,12 @@ class LibraryActivity : AppCompatActivity() {
             }
         }
         // ★ 「最近看过自动置顶」的两个输入必须提到排序外，原因有两个：
-        //   ① `Prefs.autoPinRecent` 是 SharedPreferences 读，原来每次比较读一次；
-        //   ② `System.currentTimeMillis()` 原来每次比较都取一次 —— 排序过程中时间在走，
-        //      正好卡在窗口边界的那本书可能"前半段算窗口内、后半段算窗口外"，
-        //      比较器于是**不满足传递性**，TimSort 有概率直接抛
-        //      `IllegalArgumentException: Comparison method violates its general contract!`。
-        //      提到外面同时解决"慢"和"可能崩"（窗口 72 小时，撞上的概率极低但确实存在）。
+        // ① `Prefs.autoPinRecent` 是 SharedPreferences 读，原来每次比较读一次；
+        // ② `System.currentTimeMillis` 原来每次比较都取一次 —— 排序过程中时间在走，
+        // 正好卡在窗口边界的那本书可能"前半段算窗口内、后半段算窗口外"，
+        // 比较器于是**不满足传递性**，TimSort 有概率直接抛
+        // `IllegalArgumentException: Comparison method violates its general contract!`。
+        // 提到外面同时解决"慢"和"可能崩"（窗口 72 小时，撞上的概率极低但确实存在）。
         val autoPin = Prefs.autoPinRecent(this)
         val pinCutoff = System.currentTimeMillis() - AUTO_PIN_WINDOW_MS
         val list = filtered.sortedWith(
@@ -2694,7 +2694,7 @@ class LibraryActivity : AppCompatActivity() {
     /**
      * 全库最近打开的一本（锁定时跳过私密书）。
      *
-     * ⚠ 每调一次都会走 `ShelfMeta.all()` 的 `(mtime, size)` 校验，**不要放进循环或按键路径**。
+     * ⚠ 每调一次都会走 `ShelfMeta.all` 的 `(mtime, size)` 校验，**不要放进循环或按键路径**。
      * 书架筛选那条热路径请用 [ContinueRead.pick] 配合已经算好的快照（见 [applyFilter]）；
      * 这里只服务两个低频入口：点「继续阅读」、以及外部主动刷新头图。
      */
@@ -2712,33 +2712,33 @@ class LibraryActivity : AppCompatActivity() {
      * 渲染「继续阅读」横幅。
      *
      * @param c0 候选（[ContinueRead.pick] 的结果）；null = 没有可显示的阅读记录。
-     *   ★ 2026-10-31：候选改由调用方传入。原来这里自己调 `lastRead()`，
-     *   而 `applyFilter()` 每敲一个字、每切一次标签都会走到这里 ——
-     *   等于每次都在主线程上扫一遍全库（500 本 ≈ 1500 次 stat + 1000 次 SP 读）。
+     * 候选改由调用方传入。原来这里自己调 `lastRead`，
+     * 而 `applyFilter` 每敲一个字、每切一次标签都会走到这里 ——
+     * 等于每次都在主线程上扫一遍全库（500 本 ≈ 1500 次 stat + 1000 次 SP 读）。
      */
     private fun updateContinueHint(c0: Comic?) {
         val placeholder = findViewById<View>(R.id.header_placeholder)
         val c = if (Prefs.showHeaderCover(this)) c0 else null
         if (c == null || tab != TAB_SHELF) {
             continueRow.visibility = View.GONE
-            // ★ 2026-12-05 P1-f：书架为空时整块隐藏头图占位。
-            //   原来这里会写「选一个漫画文件夹，或导入漫画」，而下面空状态卡片
-            //   已经写着「选一个装着漫画的文件夹就能开始了」—— 同一句话说两遍。
-            //   头图里那个 30sp 的 app_name 也一并删了（见 activity_library.xml）。
+            // 书架为空时整块隐藏头图占位。
+            // 原来这里会写「选一个漫画文件夹，或导入漫画」，而下面空状态卡片
+            // 已经写着「选一个装着漫画的文件夹就能开始了」—— 同一句话说两遍。
+            // 头图里那个 30sp 的 app_name 也一并删了（见 activity_library.xml）。
             val noBooks = all.isEmpty()
             placeholder.visibility = if (noBooks) View.GONE else View.VISIBLE
             findViewById<TextView>(R.id.header_hint).text = "点一本书开始读，这里会显示上次看到哪"
-            // ★ 2026-10-31：没有"继续阅读"时把头图**收短**。
-            //   头图本来是给整幅封面用的（250dp），但没有阅读记录时它只是
-            //   一块写着 App 名的色块 —— 在 640dp 高的机器上，它 + 标签行 + 搜索框
-            //   加起来占掉首屏七成，用户打开只看到不到一行书。
-            //   收短后首屏能多露出一行多封面；有阅读记录时仍用原来的 250dp。
+            // 没有"继续阅读"时把头图**收短**。
+            // 头图本来是给整幅封面用的（250dp），但没有阅读记录时它只是
+            // 一块写着 App 名的色块 —— 在 640dp 高的机器上，它 + 标签行 + 搜索框
+            // 加起来占掉首屏七成，用户打开只看到不到一行书。
+            // 收短后首屏能多露出一行多封面；有阅读记录时仍用原来的 250dp。
             //
-            // ★ 2026-12-06：按内容再收一档 —— 头图高度跟着"里面到底放没放东西"走：
-            //   完全空书架（hint 整块隐藏、只剩左上品牌字）→ 124dp，别留一大片空色块；
-            //   有书但没有阅读记录（hint 贴底显示）→ 168dp，和以前一样。
-            //   真机 1080x2388 空书架实测：168dp 时深色带里只有「喵阅」四个字，
-            //   下面 100 多像素纯空；收短后首屏能多露半行空状态卡片。
+            // 按内容再收一档 —— 头图高度跟着"里面到底放没放东西"走：
+            // 完全空书架（hint 整块隐藏、只剩左上品牌字）→ 124dp，别留一大片空色块；
+            // 有书但没有阅读记录（hint 贴底显示）→ 168dp，和以前一样。
+            // 真机 1080x2388 空书架实测：168dp 时深色带里只有「喵阅」四个字，
+            // 下面 100 多像素纯空；收短后首屏能多露半行空状态卡片。
             setHeaderHeight(if (noBooks) 124 else 168)
             return
         }
@@ -2747,8 +2747,8 @@ class LibraryActivity : AppCompatActivity() {
         setHeaderHeight(250)
 
         findViewById<TextView>(R.id.continue_hint).text = c.title
-        // ★ 2026-10-31：`lastPage` 只读一次。原来这里读了两次（页码文案 + 进度百分比），
-        //   每次都是一次 SP 读 + 一次键名拼接，而这段代码每次按键都会重跑。
+        // `lastPage` 只读一次。原来这里读了两次（页码文案 + 进度百分比），
+        // 每次都是一次 SP 读 + 一次键名拼接，而这段代码每次按键都会重跑。
         val lastPage = Prefs.lastPage(this, c.key)
         val page = lastPage + 1
         findViewById<TextView>(R.id.continue_page).text = buildString {
@@ -2769,7 +2769,7 @@ class LibraryActivity : AppCompatActivity() {
         // 整幅封面铺满
         val iv = findViewById<ImageView>(R.id.continue_cover)
         iv.tag = c.key
-        // ★ 2026-10-11：尺寸档必须与下面 load() 的 480 一致（内存键 = "key@sizePx"）。
+        // 尺寸档必须与下面 load 的 480 一致（内存键 = "key@sizePx"）。
         val cached = CoverLoader.cached(c.key, CoverLoader.BANNER_COVER_SIZE)
         if (cached != null) {
             iv.setImageBitmap(cached)

@@ -7,13 +7,13 @@
   搬上了第三方云。
 
   排除的是「可重建 / 体积大 / 敏感」三类：
-    offline/           预增强结果，一本几百 MB，换机重跑即可
-    comics/            在线漫画缓存（章节图）
-    llm/               本地大模型
-    palette/           上色调色板缓存，重跑会重建
-    translate/         译文（含术语表与人工修订）—— 体积小但属于私密内容
-    articles/ feeds/   RSS 正文与列表缓存
-    translate_cache.json / ocr_last.txt / colorize_debug  调试与中间产物
+    offline/ 预增强结果，一本几百 MB，换机重跑即可
+    comics/ 在线漫画缓存（章节图）
+    llm/ 本地大模型
+    palette/ 上色调色板缓存，重跑会重建
+    translate/ 译文（含术语表与人工修订）—— 体积小但属于私密内容
+    articles/ feeds/ RSS 正文与列表缓存
+    translate_cache.json / ocr_last.txt / colorize_debug 调试与中间产物
 
   ★ 凭据不在这里处理：WebDAV 地址 / 用户名 / 密码、彩云 Token 已全部走 SecretStore
     （Keystore 设备绑定密钥）加密，备份出去的也是密文，换机解不开 —— 见 Prefs 里的说明。

@@ -20,9 +20,9 @@ import androidx.core.content.ContextCompat
  * 统一反馈层：底部提示条 + 全屏加载遮罩。
  *
  * 相比裸 Toast：
- *  - 有图标与语义色（成功绿 / 失败红 / 警告黄 / 信息蓝），一眼能分辨结果
- *  - 有进场/退场动画，不打断操作
- *  - 加载遮罩能挡住误触，并显示「正在做什么」，避免用户重复点击
+ * - 有图标与语义色（成功绿 / 失败红 / 警告黄 / 信息蓝），一眼能分辨结果
+ * - 有进场/退场动画，不打断操作
+ * - 加载遮罩能挡住误触，并显示「正在做什么」，避免用户重复点击
  */
 object Feedback {
 
@@ -186,14 +186,14 @@ object Feedback {
     /**
      * 按压缩放反馈：手指按下缩到 0.97，抬起弹回。
      *
-     * ★ 2026-10-31：**幂等**。这个方法在三个 RecyclerView 的 `onBindViewHolder` 里被
+     * **幂等**。这个方法在三个 RecyclerView 的 `onBindViewHolder` 里被
      * 逐格调用（`LibraryAdapter` / `FeedActivity` / `RemoteActivity`），而它内部是
      * `setOnTouchListener { ... }` —— 每次 bind 都 new 一个 lambda 再塞进去，
      * 效果却完全一样（滚动时纯属制造垃圾，一屏 6 格 × 每帧若干次重绑）。
      * 用 `setTag(id, sentinel)` 记住"装过了"，第二次直接返回。
      *
      * ⚠ 用 `setTag(int, Object)` 而不是 `setTag(Object)`：后者会和业务自己用的
-     *   `view.tag` 撞车（`LibraryAdapter` 就把 `comic.key` 存在 `cover.tag` 上）。
+     * `view.tag` 撞车（`LibraryAdapter` 就把 `comic.key` 存在 `cover.tag` 上）。
      */
     fun pressEffect(v: View) {
         if (v.getTag(R.id.tag_press_effect) != null) return
@@ -223,7 +223,7 @@ object Feedback {
      * - 页签切换传 [TAB_SLIDE_DP] / [-TAB_SLIDE_DP]（往右切从右侧进、往左切从左侧进）；
      * - 列表项入场传 0（默认）—— 纵向列表横向动会跟滚动方向打架。
      *
-     * 2026-10-30 改：原来是 `fromRight: Boolean`，只有 true 才横移、false 一律 0，
+     * 改：原来是 `fromRight: Boolean`，只有 true 才横移、false 一律 0，
      * 于是「往左切」没有位移、「往右切」有，不对称。改成带符号的 dp 值之后两个方向
      * 都能表达，默认值 0 仍然保住列表项不横滑。
      *

@@ -11,7 +11,7 @@ object ReadProgress {
 
     /**
      * @param lastPageIndex 上次读到的页下标（0-based；-1 或更小表示没读过）
-     * @param total         总页数
+     * @param total 总页数
      */
     fun isFinished(lastPageIndex: Int, total: Int): Boolean =
         total > 0 && lastPageIndex >= total - 1

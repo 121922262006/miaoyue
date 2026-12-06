@@ -34,23 +34,23 @@ object LlamaCppNative {
      * native 库是否已加载。
      *
      * 调用方用它在 [com.dsh.comic.llm.LlamaCppTranslator.close] 里挡掉
-     * 「没加载就调 free()」——那会抛 UnsatisfiedLinkError，虽然被 runCatching 吞掉，
-     * 但 logcat 里刷一条 "No implementation found for ... free()"，看着像崩了。
+     * 「没加载就调 free」——那会抛 UnsatisfiedLinkError，虽然被 runCatching 吞掉，
+     * 但 logcat 里刷一条 "No implementation found for ... free"，看着像崩了。
      */
     fun isLibLoaded(): Boolean = libLoaded
 
     /**
      * 加载 GGUF 模型。幂等：重复调用且已加载时直接返回 true。
      *
-     * @param modelPath  GGUF 文件绝对路径
+     * @param modelPath GGUF 文件绝对路径
      * @param contextSize 上下文长度（token）。prompt + 译文必须放得下
-     * @param threads    推理线程数
+     * @param threads 推理线程数
      */
     external fun load(modelPath: String, contextSize: Int, threads: Int): Boolean
 
     /**
      * 一次对话式补全：native 侧用模型的 chat template 包 system/user，
-     * 贪心+轻采祥生成到 EOS 或 [maxTokens] 止。
+     * 贪心+轻采样生成到 EOS 或 [maxTokens] 止。
      * @return 生成的文本；native 失败返回 null
      */
     external fun complete(system: String, user: String, maxTokens: Int): String?
@@ -72,13 +72,13 @@ object LlamaCppNative {
  *
  * ## 生命周期
  * - 加载：**只有** [prepare]（幂等、可并发，内部互斥）。触发点是"第一次真的要翻译"——
- *   `MangaOcr` 在每次翻译前会 `takeIf { !it.isReady() }?.prepare()`。
- *   ★ 2026-11-01：**不再有启动预热**。预热一次要常驻 ~1GB 原生内存（真机
- *   `Native Heap 951 MB`），而这个 App 本体只要几十 MB —— 为一个偶尔才用的功能
- *   常驻 1GB，在 4~6 GB 的机器上等于把自己排到 LMK 第一顺位。代价是本次进程里
- *   第一次翻译多等约 1.5 秒。
+ * `MangaOcr` 在每次翻译前会 `takeIf { !it.isReady }?.prepare`。
+ * **不再有启动预热**。预热一次要常驻 ~1GB 原生内存（真机
+ * `Native Heap 951 MB`），而这个 App 本体只要几十 MB —— 为一个偶尔才用的功能
+ * 常驻 1GB，在 4~6 GB 的机器上等于把自己排到 LMK 第一顺位。代价是本次进程里
+ * 第一次翻译多等约 1.5 秒。
  * - 释放：[close]（删/换模型）、[releaseIfIdle]（`App.onTrimMemory` 在
- *   界面不可见或系统吃紧时调用），进程退出由系统回收。
+ * 界面不可见或系统吃紧时调用），进程退出由系统回收。
  */
 object LlamaCppTranslator : LlmTranslator {
 
@@ -87,7 +87,7 @@ object LlamaCppTranslator : LlmTranslator {
     /**
      * 上下文长度。
      *
-     * 2026-10-19 从 4096 降到 2048：一页漫画对白的 prompt（系统提示 + 术语表 +
+     * 从 4096 降到 2048：一页漫画对白的 prompt（系统提示 + 术语表 +
      * 几个气泡）通常只有几百 token，4096 用不满；而 Sakura-1.5B 的 KV cache
      * 约 172 KB/token（2 × 28 层 × 12 头 × 128 维 × 2 B），4096 就是 ~700 MB
      * —— 这正是真机上 native heap 涨到 826 MB 的主因。2048 直接省一半，
@@ -96,7 +96,7 @@ object LlamaCppTranslator : LlmTranslator {
     private const val CONTEXT_SIZE = 2048
 
     /** 单次生成的上限。一页对白译文 ~几十 token；320 是「没吐 EOS 也不会等太久」的止损线。
-     *  真机教训：768 上限 × 没吐 EOS × Kirin 960 ≈ 烧 14 分钟才走降级。 */
+     * 真机教训：768 上限 × 没吐 EOS × Kirin 960 ≈ 烧 14 分钟才走降级。 */
     private const val MAX_TOKENS = 320
 
     private val loadMutex = Mutex()
@@ -104,10 +104,10 @@ object LlamaCppTranslator : LlmTranslator {
     /**
      * 正在进行的推理数。
      *
-     * ★ 2026-11-01：为了 [releaseIfIdle] 能安全地"没人用就把模型还给系统"。
-     *   `close()` 会调 native 的 `free()`，如果这时另一个线程正在 `complete()` 里，
-     *   就是**释放后使用** —— 原生层的 use-after-free，表现为随机崩溃或读到大块垃圾。
-     *   `loadMutex` 管不住这条路径（[translate] 不持锁），所以单独数一个计数。
+     * 为了 [releaseIfIdle] 能安全地"没人用就把模型还给系统"。
+     * `close` 会调 native 的 `free`，如果这时另一个线程正在 `complete` 里，
+     * 就是**释放后使用** —— 原生层的 use-after-free，表现为随机崩溃或读到大块垃圾。
+     * `loadMutex` 管不住这条路径（[translate] 不持锁），所以单独数一个计数。
      */
     private val inFlight = java.util.concurrent.atomic.AtomicInteger(0)
 
@@ -117,11 +117,11 @@ object LlamaCppTranslator : LlmTranslator {
     /**
      * 当前**实际加载**的模型 id（null = 没加载）。
      *
-     * ★ 2026-10-20 补。原来只有一个 `ready` 布尔值，不记录加载的是谁，
-     *   于是"设置页显示已就绪"无法自证 —— 真机测试时因此拿过一组假数据：
-     *   切到 3B 后设置页显示「3B · 已就绪」，实际推理跑的仍是 1.5B，
-     *   测出「1.5B 18 秒 / 3B 18 秒」，差点写出"模型大小不影响耗时"的错结论。
-     *   现在 [isReadyFor] 要求"已加载 **且** 是当前选中的那个"才算就绪。
+     * 。原来只有一个 `ready` 布尔值，不记录加载的是谁，
+     * 于是"设置页显示已就绪"无法自证 —— 真机测试时因此拿过一组假数据：
+     * 切到 3B 后设置页显示「3B · 已就绪」，实际推理跑的仍是 1.5B，
+     * 测出「1.5B 18 秒 / 3B 18 秒」，差点写出"模型大小不影响耗时"的错结论。
+     * 现在 [isReadyFor] 要求"已加载 **且** 是当前选中的那个"才算就绪。
      */
     @Volatile
     private var loadedModelId: String? = null
@@ -141,7 +141,7 @@ object LlamaCppTranslator : LlmTranslator {
         val ctx = LlmRuntime.appContext ?: return@withLock false
         val model = LlmRuntime.selectedModel(ctx) ?: return@withLock false
         // 已加载且就是当前选中的模型 → 直接复用；不匹配则走完整重载。
-        // 这一条是防御：即使调用方忘了 close()，也不会拿旧模型冒充新模型。
+        // 这一条是防御：即使调用方忘了 close，也不会拿旧模型冒充新模型。
         if (ready && loadedModelId == model.id) return@withLock true
         val file = LlmModelManager.file(ctx, model)
         if (!LlmModelManager.isDownloaded(ctx, model)) return@withLock false
@@ -196,14 +196,14 @@ object LlamaCppTranslator : LlmTranslator {
     /**
      * 没有任何推理在跑、也没在加载时，把模型还给系统。返回是否真的释放了。
      *
-     * ★ 2026-11-01：给 `App.onTrimMemory` 用。这是整个进程最大的一块内存
-     *   （真机 ~951 MB），而"界面不可见 / 系统吃紧"时它毫无用处。
+     * 给 `App.onTrimMemory` 用。这是整个进程最大的一块内存
+     * （真机 ~951 MB），而"界面不可见 / 系统吃紧"时它毫无用处。
      *
      * 两道保险：
      * 1. `inFlight != 0` → 正在推理，不能释放（否则 native 层 use-after-free）；
      * 2. `tryLock` 拿不到 `loadMutex` → 正在 [prepare] 加载，等它跑完再说。
      *
-     * 释放后 [isReady] 变 false，下一次翻译由 `MangaOcr` 就地 `prepare()` 补回来。
+     * 释放后 [isReady] 变 false，下一次翻译由 `MangaOcr` 就地 `prepare` 补回来。
      */
     fun releaseIfIdle(): Boolean {
         if (!ready) return false
@@ -221,18 +221,18 @@ object LlamaCppTranslator : LlmTranslator {
     }
 
     override fun close() {
-        // 只在库真的加载过时才调 free()：没加载时调它会抛 UnsatisfiedLinkError
+        // 只在库真的加载过时才调 free：没加载时调它会抛 UnsatisfiedLinkError
         // （logcat 刷一条 "No implementation found"），runCatching 吞得掉但很难看。
         val had = ready || loadedModelId != null
         if (LlamaCppNative.isLibLoaded()) runCatching { LlamaCppNative.free() }
         ready = false
         loadedModelId = null
-        // ★ 2026-11-01：这里要发通知，但**必须在 finally 之外**——调用方
-        //   `releaseIfIdle` 是持着 `loadMutex` 进来的，通知里如果同步回头调
-        //   `prepare()` 会自己等自己（死锁）。订阅方只做「切主线程改一行文案」，
-        //   不回头碰 native，所以安全；这条约束写在 LlmRuntime.stateListeners 上。
-        //   `had` 是为了"本来就没加载"的空 close 不白喊一次（`reload()` 会先
-        //   close 再 prepare，两次通知会被 UI 合成一次刷新，无害但没必要）。
+        // 这里要发通知，但**必须在 finally 之外**——调用方
+        // `releaseIfIdle` 是持着 `loadMutex` 进来的，通知里如果同步回头调
+        // `prepare` 会自己等自己（死锁）。订阅方只做「切主线程改一行文案」，
+        // 不回头碰 native，所以安全；这条约束写在 LlmRuntime.stateListeners 上。
+        // `had` 是为了"本来就没加载"的空 close 不白喊一次（`reload` 会先
+        // close 再 prepare，两次通知会被 UI 合成一次刷新，无害但没必要）。
         if (had) LlmRuntime.notifyStateChanged()
     }
 }
@@ -264,10 +264,10 @@ object LlmRuntime {
     /**
      * 内存紧张 / 界面不可见时把已加载的模型还给系统。返回是否真的释放了。
      *
-     * ★ 2026-11-01：取代了原来的 [warmUp]（启动预热）。
-     *   预热的代价是**常驻 ~1GB**，收益只是"第一次翻译快 1.5 秒"；而按需加载本来就是
-     *   `MangaOcr` 的既有路径。这里补上相反的一半：**该还的时候要还得掉**，
-     *   否则用户翻译过一次之后，那 1GB 就一直挂到进程被杀。
+     * 取代了原来的 [warmUp]（启动预热）。
+     * 预热的代价是**常驻 ~1GB**，收益只是"第一次翻译快 1.5 秒"；而按需加载本来就是
+     * `MangaOcr` 的既有路径。这里补上相反的一半：**该还的时候要还得掉**，
+     * 否则用户翻译过一次之后，那 1GB 就一直挂到进程被杀。
      *
      * 由 `App.onTrimMemory` 在 `UI_HIDDEN` / `RUNNING_LOW` 及以上时调用。
      */
@@ -287,26 +287,26 @@ object LlmRuntime {
         appContext?.let { LlmModelManager.dir(it) } ?: File("/data/local/tmp")
 
     // ==================================================================
-    //  就绪状态变更通知
+    // 就绪状态变更通知
     // ==================================================================
 
     /**
      * 「模型有没有加载」这件事的订阅者。
      *
-     * ★ 2026-11-01：修一个显示滞后 —— `onTrimMemory` 里把模型释放掉之后，设置页
-     *   「本地翻译模型」那行的副标题还写着「已就绪」，要切走再切回来（整页重建）
-     *   才会变成「已下载，待加载」。用户看到的是一个**说谎的界面**：以为 1GB 还在
-     *   内存里，或者反过来以为模型坏了。
+     * 修一个显示滞后 —— `onTrimMemory` 里把模型释放掉之后，设置页
+     * 「本地翻译模型」那行的副标题还写着「已就绪」，要切走再切回来（整页重建）
+     * 才会变成「已下载，待加载」。用户看到的是一个**说谎的界面**：以为 1GB 还在
+     * 内存里，或者反过来以为模型坏了。
      *
      * 为什么不用 `StateFlow`：订阅方是设置页那几个纯 View（`Pages` 是 object、
      * 没有 lifecycleScope 可用），为一行文案在 UI 层引入 Flow 收集器不值当。
      * 这里就是个极简的观察者列表，够用且好测。
      *
      * ⚠ **回调可能在任意线程**：`releaseIfIdle` 由 `App.onTrimMemory` 触发，
-     *   而 trim 回调不保证在主线程。订阅方必须自己切线程（见
-     *   `LibraryActivity.llmStateListener`）。
-     * ⚠ **回调里不要回头同步调 [releaseIfIdle] / [reload]**：`close()` 是在持有
-     *   `loadMutex` 的情况下发通知的，同步回头会自己等自己。
+     * 而 trim 回调不保证在主线程。订阅方必须自己切线程（见
+     * `LibraryActivity.llmStateListener`）。
+     * ⚠ **回调里不要回头同步调 [releaseIfIdle] / [reload]**：`close` 是在持有
+     * `loadMutex` 的情况下发通知的，同步回头会自己等自己。
      */
     private val stateListeners = java.util.concurrent.CopyOnWriteArrayList<() -> Unit>()
 

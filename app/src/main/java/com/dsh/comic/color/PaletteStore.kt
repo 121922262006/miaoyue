@@ -79,8 +79,8 @@ object PaletteStore {
      * 反而不校准"。
      * 4：加了 [BookPalette.refChroma]（作者鲜艳度，彩度校准用）。
      * 5：准则一落地（[RefPage] 真彩页筛选 + 主体裁切，0.13.56）—— **必须作废全部旧基准**：
-     *    旧文件里的 refRgb 是"整页彩度加权平均"算的，红发会被背景/标题中和成中间色；
-     *    不作废的话，升级后的老书永远用错基准（三态缓存不会自动重算）。
+     * 旧文件里的 refRgb 是"整页彩度加权平均"算的，红发会被背景/标题中和成中间色；
+     * 不作废的话，升级后的老书永远用错基准（三态缓存不会自动重算）。
      *
      * 版本一变旧文件 `load` 直接返回 null → 重新提取，不会读出错色的基准。
      * 代价只是每本书重解一次彩页（一次 IO，几毫秒），可以接受。
@@ -99,9 +99,9 @@ object PaletteStore {
     /**
      * 找彩页时最多看前几页（有的本子封面后才是彩页）。两侧调用方必须用同一个数。
      *
-     * ★ 2026-11-08：3 → 8，为准则一兜底。不少单行本的彩页在扉页/目录/广告之后
+     * 3 → 8，为准则一兜底。不少单行本的彩页在扉页/目录/广告之后
      * （第 4~6 页），只扫 3 页会把整本书误判成「没有彩页」而关闭色相校准。
-     * 代价：本书第一次上色时多解 5 张低清 `preview()`，之后走三态缓存，不再解图。
+     * 代价：本书第一次上色时多解 5 张低清 `preview`，之后走三态缓存，不再解图。
      * PC 侧 `auto_ref` 是整本扫，这里是端侧的性能折中，见 [RefPage] 的类注释。
      */
     const val REF_PAGES = 8
@@ -122,7 +122,7 @@ object PaletteStore {
     /**
      * 吸附的彩度阈值（max(r,g,b) - min(r,g,b)）。
      *
-     * 依据：ColorizeBackend.chromaOf() 实测过 —— 灰度 JPEG 经 4:2:0 色度抽样
+     * 依据：ColorizeBackend.chromaOf 实测过 —— 灰度 JPEG 经 4:2:0 色度抽样
      * 解码后，高对比线条处会渗出 ±20 量级的零均值色度噪声。阈值取 24：
      * 高于噪声上限留了余量（灰页的噪声像素不会被拉向主色），而真彩区
      * 平均彩度 ~36，稳稳过线。低于它的一律不动 —— 白气泡、黑描边、灰网点
@@ -183,7 +183,7 @@ object PaletteStore {
             val refTries = root.optInt("refTries", 0)
             // 没有主色也没有参考色、连找都没找过 = 空记录，当作没建过。
             // ★ refTries 也要算"有内容"：只试过 1 次没找到（refTried=false）的记录
-            //   如果被当成空记录丢掉，重试次数永远停在 1，就退化成无限重试了。
+            // 如果被当成空记录丢掉，重试次数永远停在 1，就退化成无限重试了。
             if (colors.isEmpty() && refRgb == null && !refTried && refTries == 0) {
                 return@runCatching null
             }
@@ -286,12 +286,12 @@ object PaletteStore {
      * 只在本书第一次上色时调一次（结果存进 [BookPalette.refRgb]/[BookPalette.refChroma]）。
      * 降采样到长边 384 再统计 —— 主色是统计量，全分辨率纯属白耗。
      *
-     * ★ 2026-11-08 起走 [RefPage]（准则一）：先判「是不是书内真彩页」，再把
+     * 起走 [RefPage]（准则一）：先判「是不是书内真彩页」，再把
      * 高饱和最大连通域（人物主体）裁出来，**只在主体内**统计。整页彩度加权平均会把
      * 红发跟肤色/背景/标题中和成一个中间色 —— 那不是作者设定，不能当全书基准。
      *
      * @return 不是彩页（中位饱和不够 / 高彩像素太少）时返回 null。
-     *         调用方据此继续找下一页，**绝不退回通用参考图**。
+     * 调用方据此继续找下一页，**绝不退回通用参考图**。
      */
     fun refStatsFrom(page: Bitmap): BookRef? {
         val small = halveToLongEdge(page, REF_LONG_EDGE)
@@ -335,7 +335,7 @@ object PaletteStore {
      * 同一本书同一页，先预览再离线 与 先离线再预览 会得到两种颜色。这类 bug
      * 不会报错，只会让用户觉得"颜色不稳定"。
      *
-     * ## 为什么给的是 `preview()`（低清）而不是全清
+     * ## 为什么给的是 `preview`（低清）而不是全清
      * 取基准色只做统计：`refFrom` 会自己降到长边 384 再数。而 `inSampleSize` 是
      * **抽样**（取原图上真实的像素值），比连续折半的**面积平均**更保真 —— 折半会把
      * 发丝和黑线混在一起，彩度被拉低，基准色反而变淡。低清还顺带省掉 3 × 24 MB 的峰值。
@@ -369,7 +369,7 @@ object PaletteStore {
      * 不会有第二种答案 —— 否则会出现"基准色取自第 3 页、参考图取自第 5 页"的错位。
      *
      * @param load 取第 i 页；**返回的位图所有权归 [load] 自己，这里只读不回收**
-     *        （通常是 `PageLoader.preview`，位图归 previewCache 所有）
+     * （通常是 `PageLoader.preview`，位图归 previewCache 所有）
      */
     fun refPageFromPages(count: Int, skip: Int = 0, load: (Int) -> Bitmap?): Bitmap? {
         for (i in skip until skip + count) {
@@ -395,7 +395,7 @@ object PaletteStore {
      * 基准色这一刻就在手上，没有任何理由不用。
      *
      * @param provider 由调用方提供（后端只有一页 Bitmap，不知道这本书有哪些页）；
-     *        收到的 Int 是**跳过的页数**（重试窗口递进，见 [resolveBookRef]）
+     * 收到的 Int 是**跳过的页数**（重试窗口递进，见 [resolveBookRef]）
      */
     fun resolveRef(ctx: Context, bookKey: String, provider: ((Int) -> Int?)?): Int? =
         resolveBookRef(ctx, bookKey, provider?.let { p -> { skip: Int -> BookRef(p(skip), null) } })?.rgb
@@ -404,7 +404,7 @@ object PaletteStore {
      * 决定"这一页能不能拿到彩页基准"，并维护三态 —— [resolveRef] 的双统计版。
      * 招牌色与鲜艳度**同一页、同一次**提取（provider 一次跑完两样都拿回来）。
      *
-     * ## 重试窗口递进（2026-11-08）
+     * ## 重试窗口递进
      * 重试若每次都扫同样的前 [REF_PAGES] 页，结果永远相同 —— 纯浪费。
      * 现在第 1 次扫 0..7、第 2 次扫 8..15、第 3 次扫 16..23：同样的重试预算，
      * 覆盖面 ×3，彩页在第 9 页之后（短篇合集/次卷预告）的书因此能被找到。
@@ -449,7 +449,7 @@ object PaletteStore {
     /**
      * 彩度校准：把本页高彩区的平均彩度对齐 [target]（彩页鲜艳度）。
      *
-     * ## 为什么必须做（2026-11-01 评测结论）
+     * ## 为什么必须做（评测结论）
      * PC 侧脚本 实测模型输出的高彩彩度一致比作者真色低 23~51%，
      * 这是"上色淡/廉价感"的直接来源；色相类方法（[calibrate]）治不了它，
      * 因为彩度缩放是色相中性的 —— 正好各管各的。
@@ -458,8 +458,8 @@ object PaletteStore {
      * [HueRef.gainRow]（内含纸白/黑线保护与防霓虹上限）。
      *
      * ★ 与色相校准的顺序必须**彩度在前**：色相校准会把过闸像素覆写成基准幅值
-     *   （≈0.20），若在其后再增益会冲到 0.30 的妖色；先增益则被覆写回 0.20，
-     *   天然有界。
+     * （≈0.20），若在其后再增益会冲到 0.30 的妖色；先增益则被覆写回 0.20，
+     * 天然有界。
      */
     fun calibrateChroma(ctx: Context, src: Bitmap, target: Float): HueRef.ChromaStats? {
         val w = src.width

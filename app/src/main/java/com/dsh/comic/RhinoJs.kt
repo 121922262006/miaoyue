@@ -98,7 +98,7 @@ object RhinoJs : JsRuntime.Evaluator {
         }
     }
 
-    // ---------- 沙箱 ----------
+    // - ----- ---- 沙箱 - ----- ----
 
     private val forbidden = listOf(
         "Packages", "javax", "org", "com", "edu", "net", "JavaAdapter",
@@ -169,8 +169,8 @@ object RhinoJs : JsRuntime.Evaluator {
             else -> r
         }
         // ⚠ 只有「原始值是 undefined/null/空数组」才当失败；JS 明确返回的字符串
-        //   "null" / "undefined" 是**合法结果**（例如 String(java.getHostObj(...))），
-        //   早期版本把它们一起吞成 null，会把这类源判成取不到图。
+        // "null" / "undefined" 是**合法结果**（例如 String(java.getHostObj(...))），
+        // 早期版本把它们一起吞成 null，会把这类源判成取不到图。
         val s = when (v) {
             null, Undefined.instance -> return null
             // 数组：交给 JSON，调用方（evalJsImages）本来就按 JSON 数组解析

@@ -5,7 +5,7 @@ package com.dsh.comic
  *
  * 为什么要它：
  * - **条漫占位防抖**：连续滚动模式下，item 高度要等位图解码完才知道 → 图片一到就"跳"。
- *   提前拿到宽高就能先把占位尺寸定好，滚动不再抖。
+ * 提前拿到宽高就能先把占位尺寸定好，滚动不再抖。
  * - **自动 webtoon 检测**：按前几页的平均长宽比判断这本是不是条漫。
  *
  * 纯逻辑（只吃 ByteArray），因此可以喂真实文件做单测——这类"按格式抠几个字节"的代码
@@ -23,7 +23,7 @@ object ImageSize {
 
     /**
      * @param bytes 图片开头若干字节即可（JPEG 通常 <4KB，WebP/PNG 更少）；
-     *              给全量也没问题，函数只读头部。
+     * 给全量也没问题，函数只读头部。
      */
     fun read(bytes: ByteArray?): Size? {
         val b = bytes ?: return null
@@ -38,7 +38,7 @@ object ImageSize {
         }
     }
 
-    // ---------------- 格式判定 ----------------
+    // - ----- ----- ----- 格式判定 - ----- ----- -----
 
     private fun u8(b: ByteArray, i: Int) = b[i].toInt() and 0xFF
 
@@ -68,7 +68,7 @@ object ImageSize {
     private fun isWebp(b: ByteArray) = ascii(b, 0, "RIFF") && ascii(b, 8, "WEBP")
     private fun isBmp(b: ByteArray) = ascii(b, 0, "BM")
 
-    // ---------------- 各格式 ----------------
+    // - ----- ----- ----- 各格式 - ----- ----- -----
 
     /**
      * JPEG：顺序扫段，找到 SOFn（C0–CF，除了 C4 霍夫曼表 / C8 保留 / CC 算术编码表）。

@@ -7,7 +7,7 @@ import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.PBEKeySpec
 
 /**
- * 私密库 PIN 与进程内解锁态（P0-4，2026-10-17）。
+ * 私密库 PIN 与进程内解锁态。
  *
  * 安全边界说清楚：
  * - PIN **不明文保存**：随机 salt + PBKDF2-HMAC-SHA1 120,000 轮，保存 256-bit 派生值；

@@ -1,7 +1,7 @@
 package com.dsh.comic
 
 /**
- * 书级「读到哪里」（P0-9 S3 进度双写的第二层）。
+ * 书级「读到哪里」（进度双写的第二层）。
  *
  * 跨章连续滚动之后，一本书的进度不再是"第几页"——用户可能停在第 2 章的第 5 页。
  * [Prefs.lastPage] 记的是"**某一章**读到哪里"（键是章 key），这一层记的是"**这本书**
@@ -24,7 +24,7 @@ data class ReadingPos(val chIndex: Int, val pageIndex: Int, val ratio: Float) {
          * - chIndex 或 pageIndex 为负 → null（不可能是合法进度）
          * - ratio 越界 → **夹回 [0,1]**，比例失点真没关系，把章丢了用户才会真的回到第一页
          * - ratio 是 NaN / Infinity → null：这两种值穿得过 `coerceIn`
-         *   （`NaN < 0f` 为 false，会被原样留下），写进盘里下次读出来还是 NaN
+         * （`NaN < 0f` 为 false，会被原样留下），写进盘里下次读出来还是 NaN
          */
         fun parse(s: String?): ReadingPos? {
             if (s.isNullOrBlank()) return null

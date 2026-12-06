@@ -4,8 +4,8 @@ package com.dsh.comic
  * 书架元数据（合集/标签/显示标题/作者）在两个 key 之间的合并。
  *
  * 背景：`ShelfMeta` 按 `Comic.key` 存，而**同一个书在不同形态下 key 不同**：
- *   · 扫描态 key = SAF documentId（`primary:Comics/x.cbz`）
- *   · 缓存态 key = `ComicCache.toComic` 算出的 `<md5>.cbz`
+ * · 扫描态 key = SAF documentId（`primary:Comics/x.cbz`）
+ * · 缓存态 key = `ComicCache.toComic` 算出的 `<md5>.cbz`
  * 于是「缓存到本地」和「删除离线副本」这两条路径都会让 key 发生切换 ——
  * 不把标签/合集搬过去，用户在切换后就会发现**分组"消失"了**（书还在）。
  *

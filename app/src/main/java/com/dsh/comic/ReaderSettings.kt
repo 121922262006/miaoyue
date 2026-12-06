@@ -98,7 +98,7 @@ object ReaderSettings {
         fun grp(title: String) = box.addView(sectionHeader(ctx, title))
 
         when (cat) {
-            // ---------- 阅读模式与方向 ----------
+            // - ----- ---- 阅读模式与方向 - ----- ----
             CAT_MODE -> {
                 grp("模式")
                 box.addView(rowChoice(ctx, "阅读模式", modeLabel(ctx), arrayOf(
@@ -126,7 +126,7 @@ object ReaderSettings {
                 box.addView(rowSwitch(ctx, "自动识别条漫（长条内容）", Prefs.autoWebtoon(ctx)) { v ->
                     Prefs.setAutoWebtoon(ctx, v); notify()
                 })
-                // 长条两侧留白（P0-7③）：连续滚动时左右各留一点，贴边阅读太累
+                // 长条两侧留白：连续滚动时左右各留一点，贴边阅读太累
                 box.addView(rowChoice(ctx, "长条两侧留白", longStripPadLabel(ctx), LONGSTRIP_PAD_LABELS) { idx ->
                     Prefs.setLongStripPadDp(ctx, LONGSTRIP_PAD_DP[idx])
                     notify()
@@ -139,14 +139,14 @@ object ReaderSettings {
                 box.addView(rowSwitch(ctx, "双页时封面独占一页", Prefs.dualCoverAlone(ctx)) { v ->
                     Prefs.setDualCoverAlone(ctx, v); notify()
                 })
-                // 双页交换左右（P0-2）：扫描顺序与阅读方向相反时对调每对的两页；
+                // 双页交换左右：扫描顺序与阅读方向相反时对调每对的两页；
                 // 只影响一屏内的摆放，不改翻页方向（那是「翻页方向」开关的事）
                 box.addView(rowSwitch(ctx, "双页时交换左右", Prefs.dualSwap(ctx)) { v ->
                     Prefs.setDualSwap(ctx, v); notify()
                 })
             }
 
-            // ---------- 画面与画质 ----------
+            // - ----- ---- 画面与画质 - ----- ----
             CAT_PICTURE -> {
                 grp("缩放与裁切")
                 box.addView(rowChoice(ctx, "默认适配", fitLabel(ctx), arrayOf(
@@ -169,7 +169,7 @@ object ReaderSettings {
                 box.addView(rowSwitch(ctx, "宽页拆分（双页扫描图横拆）", Prefs.wideSplit(ctx)) { v ->
                     Prefs.setWideSplit(ctx, v); notify()
                 })
-                // P1-10：宽图自动放大 + 起始位置对齐阅读起点（见 WideZoom 的类注释）。
+                // 宽图自动放大 + 起始位置对齐阅读起点（见 WideZoom 的类注释）。
                 // 两者配合才是完整体验：只放大不对齐 → 停在两页接缝上，每次还要自己拖。
                 box.addView(rowSwitch(ctx, "宽图自动放大（高度撑满，左右拖动看）", Prefs.autoZoomWide(ctx)) { v ->
                     Prefs.setAutoZoomWide(ctx, v); notify()
@@ -192,7 +192,7 @@ object ReaderSettings {
                     Prefs.setSuperResLevel(ctx, SuperRes.LEVELS[idx])
                     notify()
                 })
-                // AI 档触发倍率（A4）：1.5 会把"中度放大"整档页面挡在 AI 档外（09 文档 §1.2①）。
+                // AI 档触发倍率（A4）：1.5 会把"中度放大"整档页面挡在 AI 档外。
                 // 默认 1.2；选了 1.0 最灵敏（也更耗电），1.5 最省电。
                 box.addView(rowChoice(
                     ctx, "AI 超分触发倍率", gpuMinGainLabel(ctx), GPU_MIN_GAIN_LABELS
@@ -208,7 +208,7 @@ object ReaderSettings {
                 })
             }
 
-            // ---------- 操作与手势 ----------
+            // - ----- ---- 操作与手势 - ----- ----
             CAT_GESTURE -> {
                 grp("点击翻页")
                 box.addView(rowChoice(ctx, "点击翻页区", tapZoneLabel(ctx), TAP_ZONES) { idx ->
@@ -233,7 +233,7 @@ object ReaderSettings {
                 })
             }
 
-            // ---------- 屏幕与系统 ----------
+            // - ----- ---- 屏幕与系统 - ----- ----
             else -> {
                 grp("方向与工具栏")
                 // 屏幕方向锁定：躺着/侧卧看时别让手机跟着重力乱翻（只锁本阅读页，不动系统旋转）
@@ -243,7 +243,7 @@ object ReaderSettings {
                 ) { idx ->
                     Prefs.setReaderOrientation(ctx, idx); notify()
                 })
-                // 菜单自动收起（P0-7 残余「菜单隐藏灵敏度」）：工具栏显示后 N 秒自动隐藏，0=不自动收
+                // 菜单自动收起（残余「菜单隐藏灵敏度」）：工具栏显示后 N 秒自动隐藏，0=不自动收
                 box.addView(rowChoice(
                     ctx, "菜单自动收起",
                     MENU_HIDE_LABELS[menuHideIndex(ctx)], MENU_HIDE_LABELS
@@ -257,11 +257,11 @@ object ReaderSettings {
                 box.addView(rowSwitch(ctx, "显示指示栏", Prefs.showIndicator(ctx)) { v ->
                     Prefs.setShowIndicator(ctx, v); notify()
                 })
-                // ★ 2026-10-11：原来是 rowSwitch —— 开关只有开/关，**丢掉「跟随系统」(-1) 态**：
-                //   读端 `darkMode(ctx) == 1` 在 -1 时显示为「关」，用户一拨就写成 0（强制浅色），
-                //   静默把「跟随系统」改掉了；而且这里普遍不调 setDefaultNightMode，界面也不立刻变。
-                //   改用三态值行（与 设置页「暗黑模式」同一套语义）：
-                //   -1 = 跟随系统 / 0 = 关 / 1 = 开，并同步 AppCompatDelegate 让主题立刻生效。
+                // 原来是 rowSwitch —— 开关只有开/关，**丢掉「跟随系统」(-1) 态**：
+                // 读端 `darkMode(ctx) == 1` 在 -1 时显示为「关」，用户一拨就写成 0（强制浅色），
+                // 静默把「跟随系统」改掉了；而且这里普遍不调 setDefaultNightMode，界面也不立刻变。
+                // 改用三态值行（与 设置页「暗黑模式」同一套语义）：
+                // -1 = 跟随系统 / 0 = 关 / 1 = 开，并同步 AppCompatDelegate 让主题立刻生效。
                 box.addView(rowChoice(
                     ctx, "暗色阅读背景",
                     DARK_MODE_LABELS.getOrElse(Prefs.darkMode(ctx) + 1) { DARK_MODE_LABELS[0] },
@@ -281,7 +281,7 @@ object ReaderSettings {
                 box.addView(rowChoice(ctx, "夜间调光", dimLabel(ctx), DIMS) { idx ->
                     Prefs.setDimLevel(ctx, idx); notify()
                 })
-                // 屏幕常亮（P0-7①）：原来写死常亮、没有开关；默认开保持既有行为
+                // 屏幕常亮：原来写死常亮、没有开关；默认开保持既有行为
                 box.addView(rowSwitch(ctx, "阅读时保持屏幕常亮", Prefs.keepScreenOn(ctx)) { v ->
                     Prefs.setKeepScreenOn(ctx, v); notify()
                 })

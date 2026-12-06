@@ -6,7 +6,7 @@ package com.dsh.comic.source
  * 规则源里大量 `{{...js...}}` / `@js:` 片段其实只做两件事：
  * 1. 按条件挑选一个静态规则串（`var out='$.data.list.*'; ... out`）
  * 2. 用 `result`（前缀规则提取值）做字符串拼接生成 URL/规则
- *    （`'https://x/api@{"id":'+result+'}@PostJson'`）
+ * （`'https://x/api@{"id":'+result+'}@PostJson'`）
  *
  * 本求值器覆盖这两类，**不求值任意 JS**：
  * - `var x='字面量';` 顺序赋值（单/双引号）

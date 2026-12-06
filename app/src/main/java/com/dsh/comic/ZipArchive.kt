@@ -18,9 +18,9 @@ import java.util.zip.Inflater
  * 为什么要随机读取：漫画包动辄几百 MB，整包解压或复制到缓存都太浪费；翻页要能"秒到任意一页"。
  *
  * 做法：通过 ParcelFileDescriptor 拿到可 seek 的 FileChannel →
- *   ① 从尾部找 EOCD（0x06054b50）拿到中央目录位置
- *   ② 解析中央目录，拿到每个条目的 压缩方式/大小/local header 偏移
- *   ③ 取某一页时 seek 到 local header，读压缩数据，按需 inflate
+ * ① 从尾部找 EOCD（0x06054b50）拿到中央目录位置
+ * ② 解析中央目录，拿到每个条目的 压缩方式/大小/local header 偏移
+ * ③ 取某一页时 seek 到 local header，读压缩数据，按需 inflate
  */
 class ZipArchive private constructor(
     private val ch: FileChannel,
@@ -96,14 +96,14 @@ class ZipArchive private constructor(
 
             // DEFLATE：分块喂压缩数据，解到够 [max] 就收工。
             //
-            // ★ 2026-10-11：原实现是「一次只读 minOf(want, 16KB) 压缩数据」。
-            //   但调用方 `ComicSession.headBytes` 传的是 `HEAD_FOR_SIZE = 64 * 1024`，
-            //   注释里明确说要容忍"前面挂着大段 EXIF/ICC 的扫描件"。结果：
-            //     · 单次最多喂 16 KB 压缩数据，deflate 对已压缩的 JPEG 压缩比接近 1:1，
-            //       解压出来也就 ~16–20 KB —— **承诺的 64 KB 根本兑不了**；
-            //     · 若 SOF/IHDR 落在 20 KB 之后，就找不到尺寸、静默退化成"尺寸未知"。
-            //   现在按需循环：`needsInput()` 时再读下一块（同样是 16 KB 粒度，
-            //   所以**成本不是一次付清**，仍是"解到够用为止"）。
+            // 原实现是「一次只读 minOf(want, 16KB) 压缩数据」。
+            // 但调用方 `ComicSession.headBytes` 传的是 `HEAD_FOR_SIZE = 64 * 1024`，
+            // 注释里明确说要容忍"前面挂着大段 EXIF/ICC 的扫描件"。结果：
+            // · 单次最多喂 16 KB 压缩数据，deflate 对已压缩的 JPEG 压缩比接近 1:1，
+            // 解压出来也就 ~16–20 KB —— **承诺的 64 KB 根本兑不了**；
+            // · 若 SOF/IHDR 落在 20 KB 之后，就找不到尺寸、静默退化成"尺寸未知"。
+            // 现在按需循环：`needsInput` 时再读下一块（同样是 16 KB 粒度，
+            // 所以**成本不是一次付清**，仍是"解到够用为止"）。
             val out = ByteArray(minOf(max.toLong(), maxOf(e.size, 1L)).toInt())
             val inf = Inflater(true)
             try {

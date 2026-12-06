@@ -6,11 +6,11 @@ import org.json.JSONObject
  * 规则字符串分析器。
  *
  * 支持（v1 子集，规则源通用语法）：
- * - `@css:selector@attr`   显式 CSS
- * - `selector@attr`        默认按 CSS 处理
- * - `//a/@href`            XPath（以 `//` 或 `.` 开头）
- * - `$.data.list[*]`       JSONPath（以 `$.` 开头）
- * - `id.main@class.content@tag.a@text`  简写
+ * - `@css:selector@attr` 显式 CSS
+ * - `selector@attr` 默认按 CSS 处理
+ * - `//a/@href` XPath（以 `//` 或 `.` 开头）
+ * - `$.data.list[*]` JSONPath（以 `$.` 开头）
+ * - `id.main@class.content@tag.a@text` 简写
  * - `@text` `@html` `@href` `@src` `@attr:xxx` 提取函数
  * - `||` 备选，`&&` 合并
  * - 规则扩展：`{{js}}` / `@js:` 静态子集（js_lite）、`@put:{}` 剥离
@@ -71,11 +71,11 @@ class RuleAnalyzer(private val source: String) {
         }
 
         // ## 正则后处理后缀（规则源语义：对 **所有** 规则形态生效）。
-        // ⚠ 实现坑（2026-10-09 修复）：早期实现外面套了
-        //   `if (!body.startsWith('//') && !body.startsWith('$.'))`，
-        //   与本行注释「先剥离再判断类型」自相矛盾，导致 规则源里最常见的
-        //   `//a/@href##/comic/(\d)##$1` 完全不生效（求值返回空）。
-        //   `splitTop` 已忽略引号/括号内的 `##`，所以对所有形态先剥是安全的。
+        // ⚠ 实现坑（修复）：早期实现外面套了
+        // `if (!body.startsWith('//') && !body.startsWith('$.'))`，
+        // 与本行注释「先剥离再判断类型」自相矛盾，导致 规则源里最常见的
+        // `//a/@href##/comic/(\d)##$1` 完全不生效（求值返回空）。
+        // `splitTop` 已忽略引号/括号内的 `##`，所以对所有形态先剥是安全的。
         var postRegex: String? = null
         var postReplacement: String? = null
         var body = rule
@@ -88,10 +88,10 @@ class RuleAnalyzer(private val source: String) {
 
         // JSONPath
         //
-        // ★ 2026-10-10（钉子）：原来只认 `$.`，于是 **`$..data[*]` 这类"根开始递归下降"的写法
-        //   会掉进 CSS 分支静默取空** —— 真实语料里有 **43 个源**这么写
-        //   （例：动漫之家 `$..data[*]`、有妖气 `@JSon:$..image_list.*`）。
-        //   另外 `@json:`/`@JSon:` 前缀（4 个源）也是"这是 JSON 路径"的显式写法。
+        // 原来只认 `$.`，于是 **`$..data[*]` 这类"根开始递归下降"的写法
+        // 会掉进 CSS 分支静默取空** —— 真实语料里有 **43 个源**这么写
+        // （例：动漫之家 `$..data[*]`、有妖气 `@JSon:$..image_list.*`）。
+        // 另外 `@json:`/`@JSon:` 前缀（4 个源）也是"这是 JSON 路径"的显式写法。
         val jsonBody = when {
             body.startsWith("$") -> body
             body.startsWith("@json:", ignoreCase = true) -> body.substring(6).trim()
@@ -128,8 +128,8 @@ class RuleAnalyzer(private val source: String) {
             )
         }
 
-        // ★ 2026-10-10（钉子）：`url@NoFetch` 这类**修饰符**只是"这已经是完整地址，别再拼/请求"的提示，
-        //   不参与取值。之前它会被当成 CSS 属性名（`@NoFetch`），整条规则取到空 —— 11 个源受影响。
+        // `url@NoFetch` 这类**修饰符**只是"这已经是完整地址，别再拼/请求"的提示，
+        // 不参与取值。之前它会被当成 CSS 属性名（`@NoFetch`），整条规则取到空 —— 11 个源受影响。
         body = stripModifiers(body)
 
         var rest = body
@@ -138,13 +138,13 @@ class RuleAnalyzer(private val source: String) {
             type = "css"
             rest = rest.substring(5)
         } else if (rest.startsWith("@XPath:")) {
-            // ★ 2026-10-11：这里**必须**把 ## 后处理一起带上。
-            //   原来只传 value，`regex`/`replacement` 全丢 —— 于是
-            //   `@XPath://a/@href##/\\d+/##N` 这类「显式 XPath + 正则替换」的规则
-            //   会把后处理**静默吞掉**，直接返回未替换的原始值。
-            //   对照：上面的裸 XPath 分支（第 122 行）和 json 分支都是带上后处理的，
-            //   只有这个显式前缀分支漏了；而它恰恰是最需要后处理的形式
-            //   （用户写 @XPath: 就是明确要用 XPath，再配 ## 做清洗）。
+            // 这里**必须**把 ## 后处理一起带上。
+            // 原来只传 value，`regex`/`replacement` 全丢 —— 于是
+            // `@XPath://a/@href##/\\d+/##N` 这类「显式 XPath + 正则替换」的规则
+            // 会把后处理**静默吞掉**，直接返回未替换的原始值。
+            // 对照：上面的裸 XPath 分支（第 122 行）和 json 分支都是带上后处理的，
+            // 只有这个显式前缀分支漏了；而它恰恰是最需要后处理的形式
+            // （用户写 @XPath: 就是明确要用 XPath，再配 ## 做清洗）。
             return listOf(
                 Seg(
                     type = "xpath",

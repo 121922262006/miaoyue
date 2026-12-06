@@ -38,7 +38,7 @@ class ZoomImageView @JvmOverloads constructor(
         }
 
     /**
-     * 动画页（动画 WebP 等，2026-10-25）：非空时 onDraw 走 Drawable 播放路径，
+     * 动画页（动画 WebP 等）：非空时 onDraw 走 Drawable 播放路径，
      * 几何仍走 resetToFit 的同一套矩阵（尺寸取 Drawable 的内在尺寸）。
      * 位图管线的增强（超分/裁边）与宽页拆分对动画不适用 —— 适配即全部。
      */
@@ -47,10 +47,10 @@ class ZoomImageView @JvmOverloads constructor(
             field?.stop()   // 换页/回收时停掉旧动画，别让它空转耗电
             field = value?.apply {
                 // ⚠ 三件套缺一不可（实测缺任何一件都"停在第一帧"）：
-                //   1. callback —— 自定义 View 直接持有 Drawable 时，没人替它触发重绘；
-                //      View 天然实现了 Drawable.Callback（invalidate/schedule 都对）。
-                //   2. start() —— decodeDrawable 出来的动画不会自动播。
-                //   3. 创建线程必须带 Looper（见 PageLoader.decodeAnimated 的主线程要求）。
+                // 1. callback —— 自定义 View 直接持有 Drawable 时，没人替它触发重绘；
+                // View 天然实现了 Drawable.Callback（invalidate/schedule 都对）。
+                // 2. start —— decodeDrawable 出来的动画不会自动播。
+                // 3. 创建线程必须带 Looper（见 PageLoader.decodeAnimated 的主线程要求）。
                 callback = this@ZoomImageView
                 start()
             }
@@ -86,11 +86,11 @@ class ZoomImageView @JvmOverloads constructor(
     var sliceCount: Int = 0
         set(value) {
             field = value.coerceIn(0, 8)
-            // ★ 2026-10-11：段数变了必须把当前段位也夹回来。
-            //   原来只 `resetToFit()`，不动 sliceIndex —— 用户从「纵切 4 段」调到「不切（1 段）」
-            //   时 sliceIndex 还停在 2/3，绘制时按 segTop = bmp.height/1 偏移，
-            //   画面直接偏出可视区（表现为整页空白 / 只剩一条边）。
-            //   段数**变小时**这一段尤其明显；用 coerceIn 一并覆盖变大的情况（本无害）。
+            // 段数变了必须把当前段位也夹回来。
+            // 原来只 `resetToFit`，不动 sliceIndex —— 用户从「纵切 4 段」调到「不切（1 段）」
+            // 时 sliceIndex 还停在 2/3，绘制时按 segTop = bmp.height/1 偏移，
+            // 画面直接偏出可视区（表现为整页空白 / 只剩一条边）。
+            // 段数**变小时**这一段尤其明显；用 coerceIn 一并覆盖变大的情况（本无害）。
             sliceIndex = sliceIndex.coerceIn(0, (sliceSegments - 1).coerceAtLeast(0))
             resetToFit()
         }
@@ -115,9 +115,9 @@ class ZoomImageView @JvmOverloads constructor(
     private var autoWide = false
 
     /**
-     * 宽图自动放大（P1-10）：宽页在「整页适配」下放大到高度撑满，横向溢出靠拖动看。
+     * 宽图自动放大：宽页在「整页适配」下放大到高度撑满，横向溢出靠拖动看。
      *
-     * 宿主传 `Prefs.autoZoomWide() && !continuous`——连续滚动下 item 高度是按图高撑开的，
+     * 宿主传 `Prefs.autoZoomWide && !continuous`——连续滚动下 item 高度是按图高撑开的，
      * 再放大没有意义（见 [PageAdapter] 里 wideSplit 的同类说明）。
      * 已启用宽页拆分（[wideSplit]）时以拆分为准：半页适配比"放大后拖来拖去"更好读。
      */
@@ -129,7 +129,7 @@ class ZoomImageView @JvmOverloads constructor(
         }
 
     /**
-     * 缩放/溢出时的起始位置是否对齐**阅读起点边缘**（P1-10）。
+     * 缩放/溢出时的起始位置是否对齐**阅读起点边缘**。
      *
      * 居中在宽页上必然停在两页接缝处，等于每次都要多拖一次；对齐起点后
      * 打开即从该读的那半边开始。关掉则恢复居中（旧行为）。
@@ -175,7 +175,7 @@ class ZoomImageView @JvmOverloads constructor(
     var onLongPress: (() -> Unit)? = null
 
     /**
-     * 左/右垂直滑动回调（2026-10-09 新增）：(边, 归一化纵向位移)
+     * 左/右垂直滑动回调（新增）：(边, 归一化纵向位移)
      * side = -1 左缘，+1 右缘；dy 为手指**向上**移动的归一化比例（>0 = 向上 = 变亮）
      */
     var onEdgeVerticalDrag: ((side: Int, dy: Float) -> Unit)? = null
@@ -217,8 +217,8 @@ class ZoomImageView @JvmOverloads constructor(
     //
     // 目标：修掉「放大发虚」——低分辨率页放大后线条糊、边缘起锯齿。
     // 做法：当**画面被放得比原图还大**（显示倍率 ≥ SuperRes.MIN_GAIN）时，
-    //       在后台把这张位图做一次 USM 锐化（见 SuperResFilter），算好缓存住，
-    //       之后一直用增强版绘制；翻回来不重算。
+    // 在后台把这张位图做一次 USM 锐化（见 SuperResFilter），算好缓存住，
+    // 之后一直用增强版绘制；翻回来不重算。
     //
     // ⚠ 为什么不做成 GPU shader：见 SuperResRenderer 的类注释（要重写 GL 渲染循环，不值当）。
 
@@ -230,7 +230,7 @@ class ZoomImageView @JvmOverloads constructor(
             suppressedStatus = null   // 档位变了，缓存的状态对象失效
             invalidateEnhanced()
             // A1：改档的瞬间就把"这一页现在能不能超分"讲清楚 ——
-            // 用户开完没效果时最想看的就是这句话（09 文档 §1.2③）
+            // 用户开完没效果时最想看的就是这句话
             publishStatus()
             invalidate()
         }
@@ -281,12 +281,12 @@ class ZoomImageView @JvmOverloads constructor(
     /**
      * 「离线预增强页」的状态对象（缓存）。
      *
-     * ★ 2026-10-31：`onDraw → ensureEnhanced` 对这类页**每帧**都会走
-     * `publishStatus(SuperRes.applied(...))`，而 `applied()` 每次都 new 一个
+     * `onDraw → ensureEnhanced` 对这类页**每帧**都会走
+     * `publishStatus(SuperRes.applied(...))`，而 `applied` 每次都 new 一个
      * `EnhanceStatus`（data class，还带一次 `minGainFor` 计算），然后立刻拿去和
      * `lastStatus` 比相等、丢掉。同一档位下这个对象是**常量**，建一次就够。
      *
-     * 注：缓存里的 `gain` 是第一次建它时的倍率。对"已增强"状态，`SuperRes.describe()`
+     * 注：缓存里的 `gain` 是第一次建它时的倍率。对"已增强"状态，`SuperRes.describe`
      * 用的是 `scale` / `appliedLevel`，不读 `gain`，所以倍率变化不会让文案出错。
      */
     private var suppressedStatus: SuperRes.EnhanceStatus? = null
@@ -333,13 +333,13 @@ class ZoomImageView @JvmOverloads constructor(
     /**
      * 读矩阵用的临时数组（复用）。
      *
-     * ★ 2026-10-31：`isZoomed` / `currentScale` / `canPanVertically` / `canPanHorizontally`
-     *   原来各自 `FloatArray(9).also { matrix.getValues(it) }` —— 一次 `ACTION_MOVE`
-     *   会经过 `onTouchEvent → isZoomed`、`handleEdgeDrag → isZoomed`、
-     *   `onScroll → isZoomed + canPanVertically + canPanHorizontally`，
-     *   累计 **7~9 个 `FloatArray(9)`**（每个 56 字节 + 对象头）。按住拖一秒就是几十 KB 纯垃圾，
-     *   而且全部发生在「手指 → 画面」这条最敏感的路径上。
-     *   这四个函数都是"读一下就走"的叶子函数、彼此不嵌套，共用两个 scratch 数组是安全的。
+     * `isZoomed` / `currentScale` / `canPanVertically` / `canPanHorizontally`
+     * 原来各自 `FloatArray(9).also { matrix.getValues(it) }` —— 一次 `ACTION_MOVE`
+     * 会经过 `onTouchEvent → isZoomed`、`handleEdgeDrag → isZoomed`、
+     * `onScroll → isZoomed + canPanVertically + canPanHorizontally`，
+     * 累计 **7~9 个 `FloatArray(9)`**（每个 56 字节 + 对象头）。按住拖一秒就是几十 KB 纯垃圾，
+     * 而且全部发生在「手指 → 画面」这条最敏感的路径上。
+     * 这四个函数都是"读一下就走"的叶子函数、彼此不嵌套，共用两个 scratch 数组是安全的。
      */
     private val valsM = FloatArray(9)
     private val valsFit = FloatArray(9)
@@ -374,7 +374,7 @@ class ZoomImageView @JvmOverloads constructor(
      * A1：发布一次状态（内容没变就别打扰宿主）。
      *
      * @param status 直接给状态；null = 按"当前档位 + 当前倍率"现算一个
-     *   （用于改档瞬间的解释：这一页现在会不会触发、为什么）
+     * （用于改档瞬间的解释：这一页现在会不会触发、为什么）
      */
     private fun publishStatus(status: SuperRes.EnhanceStatus? = null) {
         val s = status ?: SuperRes.notTriggered(superResLevel, curScale, gpuMinGain)
@@ -460,7 +460,7 @@ class ZoomImageView @JvmOverloads constructor(
         val lvl = superResLevel
         val gain = curScale
         // A3：只在确实放大时裁剪（捏到 2~3× 时屏幕只看得见图的一小块，
-        // 整幅放大的 2/3 算力花在屏幕外 —— 09 文档 §1.3）
+        // 整幅放大的 2/3 算力花在屏幕外）
         val crop = if (gain > 1.02f) visibleSrcRect() else null
         pendingCrop = crop
         android.util.Log.i(
@@ -493,7 +493,7 @@ class ZoomImageView @JvmOverloads constructor(
                     // 键里的档位用**用户选的** lvl（而不是回落后的 appliedLevel），
                     // 这样下次同档位查询才命中。
                     // ⚠ 先显式复位：上一张可能是"缓存命中"采用来的（flagged true），
-                    //   不复位的话这张**新算出来**的图会被误当成缓存所有 → 永不回收。
+                    // 不复位的话这张**新算出来**的图会被误当成缓存所有 → 永不回收。
                     enhancedFromCache = false
                     val ns = contentKey
                     if (crop == null && ns != null && lvl != SuperRes.LEVEL_OFF) {
@@ -612,8 +612,8 @@ class ZoomImageView @JvmOverloads constructor(
             /**
              * 长按：交给阅读器弹"这一页能做什么"（保存图片 / 跳到第 N 页）。
              *
-             * ★ 2026-10-10：阅读器此前**没有任何长按入口** —— 用户想存一张图
-             *   只能截图（还带着工具栏），想翻到第 200 页只能一页页划。
+             * 阅读器此前**没有任何长按入口** —— 用户想存一张图
+             * 只能截图（还带着工具栏），想翻到第 200 页只能一页页划。
              */
             override fun onLongPress(e: MotionEvent) {
                 onLongPress?.invoke()
@@ -628,16 +628,16 @@ class ZoomImageView @JvmOverloads constructor(
             override fun onScroll(e1: MotionEvent?, e2: MotionEvent, dx: Float, dy: Float): Boolean {
                 if (scaleDetector.isInProgress) return false
                 if (!isZoomed) {
-                    // ★ 2026-10-16：适宽（以及任何"图比视口高"的适配）下，页面上下会超出屏幕，
-                    //   顶部/底部的对话框就永远看不见（用户报的"适宽下对话框跳出屏幕"）。
-                    //   这里让**未缩放**时也能纵向拖动查看，但只在「纵向确实可动」且
-                    //   「纵向位移占主导」时消费手势 —— 横向为主的滑动仍然留给 ViewPager 翻页，
-                    //   左右缘的上下滑（调亮度/音量）也仍然优先（见 [handleEdgeDrag]）。
+                    // 适宽（以及任何"图比视口高"的适配）下，页面上下会超出屏幕，
+                    // 顶部/底部的对话框就永远看不见（用户报的"适宽下对话框跳出屏幕"）。
+                    // 这里让**未缩放**时也能纵向拖动查看，但只在「纵向确实可动」且
+                    // 「纵向位移占主导」时消费手势 —— 横向为主的滑动仍然留给 ViewPager 翻页，
+                    // 左右缘的上下滑（调亮度/音量）也仍然优先（见 [handleEdgeDrag]）。
                     if (dragging) return false                 // 边缘拖动中，不平移
                     val canV = canPanVertically()
                     val canH = canPanHorizontally()
                     if (!canV && !canH) return false
-                    // P1-10：宽图自动放大后横向溢出——横向滑动是"看另一半"，不是翻页
+                    // 宽图自动放大后横向溢出——横向滑动是"看另一半"，不是翻页
                     if (abs(dx) > abs(dy)) {
                         if (!canH) return false
                     } else {
@@ -656,7 +656,7 @@ class ZoomImageView @JvmOverloads constructor(
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        // P1-10：宽图自动放大后 isZoomed 仍是 false（fit 本身就是放大后的比例），
+        // 宽图自动放大后 isZoomed 仍是 false（fit 本身就是放大后的比例），
         // 但横向已溢出——此时的横拖是"看另一半"。必须**在移动早期**就把事件从
         // ViewPager 手里扣下，否则手指一横移就被判成翻页（拖不动画面）。
         val holdForPan = !isZoomed && event.actionMasked == MotionEvent.ACTION_MOVE && canPanHorizontally()
@@ -669,8 +669,8 @@ class ZoomImageView @JvmOverloads constructor(
 
     /**
      * 左/右缘上下滑动手势（亮度/音量）。只在**未缩放**时生效：
-     *  - 只有按下点落在屏幕左右各 1/4 区域，且纵向位移明显大于横向，才判定为边缘拖动
-     *  - 判定为拖动后立刻拦截事件，不让 ViewPager 拿去翻页
+     * - 只有按下点落在屏幕左右各 1/4 区域，且纵向位移明显大于横向，才判定为边缘拖动
+     * - 判定为拖动后立刻拦截事件，不让 ViewPager 拿去翻页
      */
     private fun handleEdgeDrag(e: MotionEvent): Boolean {
         if (!edgeDragEnabled || isZoomed || onEdgeVerticalDrag == null) return false
@@ -743,7 +743,7 @@ class ZoomImageView @JvmOverloads constructor(
         val sx = width.toFloat() / segW
         val sy = height.toFloat() / segH
         val s = when (fitMode) {
-            // P1-10：宽页在整页适配下自动放大到「高度撑满」（横向溢出，靠拖动看两半）。
+            // 宽页在整页适配下自动放大到「高度撑满」（横向溢出，靠拖动看两半）。
             // 已拆分（autoWide）/已纵切（sliceCount>1）/动画页 时以段适配为准，不再放大。
             FitMode.FIT_SCREEN -> {
                 val autoWideZoom = autoZoomWide && !autoWide && sliceCount <= 1 && anim == null &&
@@ -774,7 +774,7 @@ class ZoomImageView @JvmOverloads constructor(
         val dx = if (autoWide) {
             (width - segLeft) / 2f - drawSeg * segLeft
         } else {
-            // P1-10：横向溢出（适高 / 宽图自动放大）时对齐阅读起点边缘；
+            // 横向溢出（适高 / 宽图自动放大）时对齐阅读起点边缘；
             // 不溢出时 startLeft 退化为居中，与原行为一致。
             WideZoom.startLeft(width.toFloat(), srcW * s, zoomStartAtEdge, startAtRight)
         }
@@ -914,19 +914,19 @@ class ZoomImageView @JvmOverloads constructor(
         // 直接用同一个矩阵画会**放大 k 倍**（画面尺寸跳变），所以要反向补偿。
         //
         // ★ 必须用 preScale 而不是 postScale —— 这里踩过一次，记下来：
-        //   Android 的 `postConcat(S)` 是 `M' = S · M`（**S 后作用**），
-        //   而 `preConcat(S)` 才是 `M' = M · S`（**S 先作用**）。
-        //   我们要的是「把"位图坐标"先除以 k，再走原来的矩阵」，
-        //   即 `M' = M · S(1/k)` → **preScale**。
-        //   用成 postScale 会得到 `screen = coord'/k + t/k`（t 也被除了 k），
-        //   画面整体**向上偏**一大截 —— 实测 gain=3.2 时页面被上移了约 600px，
-        //   看到的已经不是同一个区域了。这个 bug 只在"真的在放大"时才显形。
+        // Android 的 `postConcat(S)` 是 `M' = S · M`（**S 后作用**），
+        // 而 `preConcat(S)` 才是 `M' = M · S`（**S 先作用**）。
+        // 我们要的是「把"位图坐标"先除以 k，再走原来的矩阵」，
+        // 即 `M' = M · S(1/k)` → **preScale**。
+        // 用成 postScale 会得到 `screen = coord'/k + t/k`（t 也被除了 k），
+        // 画面整体**向上偏**一大截 —— 实测 gain=3.2 时页面被上移了约 600px，
+        // 看到的已经不是同一个区域了。这个 bug 只在"真的在放大"时才显形。
         //
-        // ★ A3 裁剪版（2026-10-16）：增强图只是源图子区域 (cx,cy,cw,ch) 放大 k 倍的产物时，
-        //   增强图坐标 p 对应的源图坐标是 `c + p/k`。推导：
-        //     M' = matrix · T(c·k) · S(1/k)  →  p ↦ matrix( (p + c·k)/k ) = matrix( c + p/k ) ✓
-        //   所以先 preScale(1/k)、再 preTranslate(c·k)（乘积里 T 在 S 右侧）。
-        //   k=1 的裁剪（同尺寸只锐化）同理：M' = matrix · T(c)。
+        // ★ A3 裁剪版：增强图只是源图子区域 (cx,cy,cw,ch) 放大 k 倍的产物时，
+        // 增强图坐标 p 对应的源图坐标是 `c + p/k`。推导：
+        // M' = matrix · T(c·k) · S(1/k) → p ↦ matrix( (p + c·k)/k ) = matrix( c + p/k ) ✓
+        // 所以先 preScale(1/k)、再 preTranslate(c·k)（乘积里 T 在 S 右侧）。
+        // k=1 的裁剪（同尺寸只锐化）同理：M' = matrix · T(c)。
         val cropped = enhanceCropX != 0 || enhanceCropY != 0
         val m = if (draw !== bmp && (enhanceScale > 1f || cropped)) {
             tmpMatrix.set(matrix)

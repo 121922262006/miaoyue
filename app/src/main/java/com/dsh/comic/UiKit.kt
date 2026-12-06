@@ -18,7 +18,7 @@ import androidx.core.content.ContextCompat
  * 组与组之间用浅灰间隔条分开。
  *
  * ⚠️ 颜色一律从资源取（`values/colors.xml` + `values-night/colors.xml`），
- *    否则暗黑模式下文字会看不见。
+ * 否则暗黑模式下文字会看不见。
  */
 object UiKit {
 
@@ -30,19 +30,19 @@ object UiKit {
 
     /**
      * 菜单/对话框内容的底部避让：边到边（沉浸）窗口下，AlertDialog 的最后
-     * 一两项会被手势条盖住、又滚不到（长按菜单实测）。在 show() 之后对
+     * 一两项会被手势条盖住、又滚不到（长按菜单实测）。在 show 之后对
      * 内容视图补一次 navigationBars 高度的底 padding。
      *
-     * ★ 2026-10-25（真机 P0）：`show()` 返回时对话框还没走第一次布局，
-     *   `view.rootWindowInsets` 是 **null**；而
-     *   `WindowInsetsCompat.toWindowInsetsCompat(null)` 内部是
-     *   `Preconditions.checkNotNull` → **直接 NPE**。
-     *   表现：**长按书架上任何一本书 100% 崩**（栈：padBottom ← showBookMenu ←
-     *   LibraryAdapter.onLongClick）。三处调用点（书架长按菜单、已保存搜索、
-     *   阅读器目录菜单）全踩同一个坑。
+     * （真机 P0）：`show` 返回时对话框还没走第一次布局，
+     * `view.rootWindowInsets` 是 **null**；而
+     * `WindowInsetsCompat.toWindowInsetsCompat(null)` 内部是
+     * `Preconditions.checkNotNull` → **直接 NPE**。
+     * 表现：**长按书架上任何一本书 100% 崩**（栈：padBottom ← showBookMenu ←
+     * LibraryAdapter.onLongClick）。三处调用点（书架长按菜单、已保存搜索、
+     * 阅读器目录菜单）全踩同一个坑。
      *
-     *   修法：insets 还取不到就等第一次布局完成再补，补一次即摘监听。
-     *   不能简单 `?: return` —— 那样对话框底部仍然会被手势条盖住。
+     * 修法：insets 还取不到就等第一次布局完成再补，补一次即摘监听。
+     * 不能简单 `?: return` —— 那样对话框底部仍然会被手势条盖住。
      */
     fun padBottom(view: View?, ctx: Context) {
         view ?: return
@@ -92,9 +92,9 @@ object UiKit {
     /**
      * 组标题（小灰字）。
      *
-     * ★ 2026-12-05 P1-d：原来 12sp 常规体，日间 #9C9490 / 夜间 #9A908A，
-     *   日夜都要凑近看才认得出这是分组。提到 13sp + 加粗 + 字距 0.04，
-     *   跟正文行标题（16sp 常规）拉开层级、跟 [pageHeader]（20sp 加粗）也不混淆。
+     * 原来 12sp 常规体，日间 #9C9490 / 夜间 #9A908A，
+     * 日夜都要凑近看才认得出这是分组。提到 13sp + 加粗 + 字距 0.04，
+     * 跟正文行标题（16sp 常规）拉开层级、跟 [pageHeader]（20sp 加粗）也不混淆。
      */
     fun groupTitle(ctx: Context, text: String): View = TextView(ctx).apply {
         this.text = text
@@ -109,7 +109,7 @@ object UiKit {
     }
 
     /**
-     * 页面标题（2026-12-05，真机 P1-b）。
+     * 页面标题（真机）。
      *
      * ## 为什么需要
      * 设置页和缓存页原来一进来第一行就是 12sp 灰字的 [groupTitle]（「阅读偏好」）
@@ -118,7 +118,7 @@ object UiKit {
      *
      * ## 与 groupTitle 的分工（两层，别混用）
      * - `pageHeader` = 「你在哪个页面」，20sp 加粗 + title 色，整页只放一个
-     * - `groupTitle`  = 「下面这几行属于哪一组」，12sp + value 色，可重复
+     * - `groupTitle` = 「下面这几行属于哪一组」，12sp + value 色，可重复
      *
      * ## 为什么底色用 bg_page 而不是 bg_row
      * 它不是一行可点的设置，底色跟页面一致才不会看着像「一行没有图标和箭头的怪设置」。
@@ -171,12 +171,12 @@ object UiKit {
         isClickable = true
         val tv = TypedValue()
         ctx.theme.resolveAttribute(android.R.attr.selectableItemBackground, tv, true)
-        // ★ 2026-12-06 P2-a：原来这里直接挂 selectableItemBackground（涟漪），
-        //   行本体是**透明的**，铺在 bg_page 上 —— 日间 #FAF7F3 上根本看不出行边界
-        //   （夜间碰巧能看出，是因为 bg_row 与 bg_page 差了一档）。
-        //   本文件头注释写的「白底行 + 浅灰间隔条」在实现里从没存在过。
-        //   现在改用三层卡片底：实底 bg_row + 行底 1dp divider + 涟漪在最上（见 bg_row_card.xml）。
-        //   组与组之间仍由 [gap]（bg_page 色的间隔条）负责，天然分开。
+        // 原来这里直接挂 selectableItemBackground（涟漪），
+        // 行本体是**透明的**，铺在 bg_page 上 —— 日间 #FAF7F3 上根本看不出行边界
+        // （夜间碰巧能看出，是因为 bg_row 与 bg_page 差了一档）。
+        // 本文件头注释写的「白底行 + 浅灰间隔条」在实现里从没存在过。
+        // 现在改用三层卡片底：实底 bg_row + 行底 1dp divider + 涟漪在最上（见 bg_row_card.xml）。
+        // 组与组之间仍由 [gap]（bg_page 色的间隔条）负责，天然分开。
         background = runCatching { ContextCompat.getDrawable(ctx, R.drawable.bg_row_card) }
             .getOrNull() ?: ColorDrawable(cRow(ctx))
     }
@@ -185,8 +185,8 @@ object UiKit {
         setImageResource(res)
         setColorFilter(cIcon(ctx))
         layoutParams = LinearLayout.LayoutParams(dp(ctx, 22), dp(ctx, 22))
-        // ★ 2026-12-06 无障碍：行前导图标是装饰 —— 行的可读内容在 title/value 里，
-        //   TalkBack 聚焦图标只会念出"未加标签的图片"，纯噪音。
+        // 无障碍：行前导图标是装饰 —— 行的可读内容在 title/value 里，
+        // TalkBack 聚焦图标只会念出"未加标签的图片"，纯噪音。
         importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO
     }
 
@@ -237,7 +237,7 @@ object UiKit {
     }
 
     /**
-     * 把开关染成项目色板（2026-12-05，真机 P1-i）。
+     * 把开关染成项目色板（真机）。
      *
      * ## 为什么需要
      * `SwitchCompat` 不设 tint 时用的是 Material 默认派生色，跟这套暖色板对不上。
@@ -279,7 +279,7 @@ object UiKit {
      * 返回 `(整行, 副标题 TextView)` —— 调用方拿副标题去更新动态文案（进度、状态）。
      *
      * ## 为什么不复用 [rowValue] 的右侧 value
-     * `value()` 的 `maxWidth` 是半屏、`maxLines=2`，而进度文案是
+     * `value` 的 `maxWidth` 是半屏、`maxLines=2`，而进度文案是
      * 「正在处理 12/200 页，已存 9 页（还有 3 本排队）」这种长度 ——
      * 塞右侧会把标题挤成省略号。副标题占的是标题列，宽度够、还能折两行。
      */
@@ -365,10 +365,10 @@ object UiKit {
     /**
      * 带图标的动作行，返回 `(整行, 右侧副标题)`。
      *
-     * ★ 2026-11-11：返回类型从 `Pair<View, TextView>` 收窄成 `Pair<LinearLayout, TextView>`。
-     *   原因：调用方（云端配置列表的就地刷新）要 `getChildAt(0/1)` 去改图标和标题，
-     *   而 `View` 上没有 `getChildAt` —— 上一版就是在这里编译不过（写完没编译过）。
-     *   [baseRow] 本来就返回 `LinearLayout`，收窄类型对其它调用方无影响。
+     * 返回类型从 `Pair<View, TextView>` 收窄成 `Pair<LinearLayout, TextView>`。
+     * 原因：调用方（云端配置列表的就地刷新）要 `getChildAt(0/1)` 去改图标和标题，
+     * 而 `View` 上没有 `getChildAt` —— 上一版就是在这里编译不过（写完没编译过）。
+     * [baseRow] 本来就返回 `LinearLayout`，收窄类型对其它调用方无影响。
      */
     fun rowActionPair(
         ctx: Context,

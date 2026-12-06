@@ -10,7 +10,7 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 
 /**
- * 批量翻译队列的**充电时调度器**（P2-8，2026-11-17）。
+ * 批量翻译队列的**充电时调度器**。
  *
  * ## 这个 Worker 只做"什么时候开始"，不做"怎么跑完"
  *
@@ -20,18 +20,18 @@ import androidx.work.WorkerParameters
  *
  * 为什么不把执行搬进 Worker：
  * - WorkManager 对单个 Worker 有 **10 分钟硬超时**，而一本 200 页按真机 20 s/页要 67 分钟。
- *   搬进来就得按页分片 + `Result.retry()` 拼接，每轮重新 open session、重新探活 OCR，
- *   还要处理"跑到一半被取消时本本状态怎么标"——现在 `task.json` 已经把这件事做完了；
+ * 搬进来就得按页分片 + `Result.retry` 拼接，每轮重新 open session、重新探活 OCR，
+ * 还要处理"跑到一半被取消时本本状态怎么标"——现在 `task.json` 已经把这件事做完了；
  * - Runner 跑在 `AppScope.io` + 前台 Service，**不受那 10 分钟限制**；
  * - Worker 里没有 Activity，Runner 的通知/进度全走 `TranslateKeepAliveService`，
- *   本来就不依赖 UI。
+ * 本来就不依赖 UI。
  *
  * 所以这里的职责是：**在充电窗口确认条件 → 触发 Runner → 立即 success**。
  * 中途拔电不会打断已经启动的翻译（前台 Service 继续），这是对的：翻到一半停下来更糟。
  *
  * ## 进程被杀后的恢复
  *
- * 原实现有个缺口：`TranslateQueueRunner.start()` 只在用户手动点击时调用，注释里说的
+ * 原实现有个缺口：`TranslateQueueRunner.start` 只在用户手动点击时调用，注释里说的
  * "下次进 App 重新 start 会从断点续"**没有任何调用点**。现在 `StartupTasks` 每次启动
  * 都会 [enqueue]（幂等 KEEP），充电窗口一到就触发 Runner 从断点续。
  *
@@ -48,7 +48,7 @@ import androidx.work.WorkerParameters
  * 1. 用户在设置页开了"夜间自动翻译"（默认关：翻译会走云端 OCR/LLM，不能默认打开）；
  * 2. 队列里还有未完成条目；
  * 3. 队列没有正在跑 —— 已在跑时重复 start 虽然幂等，但会重置 `stopRequested`，
- *    把用户刚点的"停止"撤销掉。
+ * 把用户刚点的"停止"撤销掉。
  */
 class TranslateNightWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
 
@@ -61,7 +61,7 @@ class TranslateNightWorker(ctx: Context, params: WorkerParameters) : CoroutineWo
             return Result.success()
         }
         android.util.Log.i(LOG_TAG, "充电窗口触发：待翻 $pending 本")
-        // 只触发、不 await —— 见类注释。start() 内部会重排前台 Service。
+        // 只触发、不 await —— 见类注释。start 内部会重排前台 Service。
         runCatching { TranslateQueueRunner.start(app) }
             .onFailure { android.util.Log.w(LOG_TAG, "触发队列失败：${it.message}", it) }
         return Result.success()
@@ -82,7 +82,7 @@ class TranslateNightWorker(ctx: Context, params: WorkerParameters) : CoroutineWo
          * 用 `enqueueUniqueWork` + KEEP：已有排期就不顶掉（它还在等充电，重排没有收益）；
          * 任务 success 之后 KEEP 才允许排新的——那时正是新书入队的时机。
          *
-         * 约束只有**充电**：翻译的 OCR/LLM 可以走网络，但 P2-8 的语义是"插电后夜里跑"，
+         * 约束只有**充电**：翻译的 OCR/LLM 可以走网络，但 的语义是"插电后夜里跑"，
          * 加 Wi-Fi 约束会把"插着电但没连 Wi-Fi"的常见场景挡掉（用户会用流量，这是他的选择）。
          */
         fun enqueue(ctx: Context) {

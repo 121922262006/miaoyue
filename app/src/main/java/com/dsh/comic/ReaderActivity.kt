@@ -54,7 +54,7 @@ class ReaderActivity : AppCompatActivity() {
         const val EXTRA_TITLE = "title"
         const val EXTRA_KIND = "kind"
 
-        // ---- P1-8：章节过渡卡上下文 ----
+        // ---- ：章节过渡卡上下文 ----
         // 只有从在线详情页点进来的章节才带；从书架打开的书不带（没有"上一章"这回事）。
         const val EXTRA_CH_JSON = "ch_json"
         const val EXTRA_CH_INDEX = "ch_index"
@@ -65,12 +65,12 @@ class ReaderActivity : AppCompatActivity() {
         private const val STATS_TICK_MS = 10_000L
 
         /**
-         * 进度落盘的最小间隔（2026-10-31）。
+         * 进度落盘的最小间隔。
          *
          * [onPositionChanged] 挂在 `RecyclerView.onScrolled` 上，**每帧都会调**。
-         * 原来那里每次都写两条 SharedPreferences，而 `apply()` 每次都要把
+         * 原来那里每次都写两条 SharedPreferences，而 `apply` 每次都要把
          * **整份 prefs XML** 重写一遍 —— 连续滚动 10 秒 ≈ 600 帧 ≈ 1200 次整文件写。
-         * 后果不只是耗电：离开页面时系统会 `QueuedWork.waitToFinish()` 等这些写落盘，
+         * 后果不只是耗电：离开页面时系统会 `QueuedWork.waitToFinish` 等这些写落盘，
          * 积压多时主线程直接卡住（表现为"退出阅读器时顿一下"）。
          *
          * 500ms 的依据：人手滚动时一屏停留远大于 0.5 秒，进度精度足够；
@@ -82,7 +82,7 @@ class ReaderActivity : AppCompatActivity() {
         private val DIM_ALPHAS = floatArrayOf(0f, 0.20f, 0.35f, 0.50f, 0.65f, 0.80f)
     }
 
-    // ---- 进度写入节流（2026-10-31，规则与不变量见 ProgressThrottle 的 KDoc）----
+    // ---- 进度写入节流（规则与不变量见 ProgressThrottle 的 KDoc） ----
     private val progressThrottle = ProgressThrottle(PROGRESS_SAVE_MS)
     // 用独立 Handler 而不是 `view.postDelayed`：后者在 View 未 attach 时会走
     // `HandlerActionQueue` 排队等 attach，时序不直观；这里只关心"到点执行一次"。
@@ -99,7 +99,7 @@ class ReaderActivity : AppCompatActivity() {
     private val notifPermLauncher =
         registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { }
 
-    // P2-5：本章译文导出/导入。用 SAF，不需要存储权限。
+    // 本章译文导出/导入。用 SAF，不需要存储权限。
     // 导出记住目标章 key（用户挑文件时可能已经翻页），导入同理。
     private var manifestIoKey: String? = null
 
@@ -150,9 +150,9 @@ class ReaderActivity : AppCompatActivity() {
                 if (!ok) return@withContext null to "写入失败"
 
                 // ★ 关键：PC 可能改了气泡位置/字号，必须按新 manifest **重渲 jpg**。
-                //   阅读器只读 jpg 是否存在（translatedFileAt），不读 manifest 的 rendered 字段 ——
-                //   光写 manifest + 删旧图，用户看到的是原图（译文全没了），比不改还糟。
-                //   坐标口径：manifest 的气泡基于 getForOcr（2000 长边），重渲也必须用同一尺寸。
+                // 阅读器只读 jpg 是否存在（translatedFileAt），不读 manifest 的 rendered 字段 ——
+                // 光写 manifest + 删旧图，用户看到的是原图（译文全没了），比不改还糟。
+                // 坐标口径：manifest 的气泡基于 getForOcr（2000 长边），重渲也必须用同一尺寸。
                 val loader = chapterLoaders[currentChapter] ?: loader
                 var renderedCount = 0
                 var failed = 0
@@ -166,8 +166,8 @@ class ReaderActivity : AppCompatActivity() {
                     try {
                         val bmp = BubbleRenderer.renderPage(src, page.bubbles, page.zh)
                         if (bmp == null) { failed++; continue }
-                        // ★ 审核修正（2026-11-17）：原来 `renderedCount++` 写在 runCatching 外面，
-                        //   落盘抛异常也会被算成"重渲成功"，最终那句提示的数字是假的。
+                        // ★ 审核修正：原来 `renderedCount++` 写在 runCatching 外面，
+                        // 落盘抛异常也会被算成"重渲成功"，最终那句提示的数字是假的。
                         val saved = runCatching {
                             TranslateStore.savePage(
                                 this@ReaderActivity, key, idx,
@@ -210,12 +210,12 @@ class ReaderActivity : AppCompatActivity() {
     private lateinit var btnFit: TextView
     private lateinit var btnDir: TextView
     private lateinit var btnMode: TextView
-    // ★ 2026-10-24：底栏「单页/双页」换成了「目录」（双页用得少且设置页可调）。
-    //   多章书才显示；点击弹章节目录（showChapterList）。
+    // 底栏「单页/双页」换成了「目录」（双页用得少且设置页可调）。
+    // 多章书才显示；点击弹章节目录（showChapterList）。
     private lateinit var btnChapters: LinearLayout
-    // ★ 2026-10-24：「设置」从底栏文字按钮改为顶栏图标（竖屏窄屏底栏溢出），
-    //   控件类型随之从 MaterialButton 换成 ImageButton —— 声明不改就是
-    //   onCreate 即 ClassCastException、任何漫画都打不开（实测踩到）。
+    // 「设置」从底栏文字按钮改为顶栏图标（竖屏窄屏底栏溢出），
+    // 控件类型随之从 MaterialButton 换成 ImageButton —— 声明不改就是
+    // onCreate 即 ClassCastException、任何漫画都打不开（实测踩到）。
     private lateinit var btnSettings: ImageButton
     // 右侧三个图标动作（17 号板）：容器是 LinearLayout，图标与文字分开持有 ——
     // 「自动」运行中要换成暂停图标，「书签」已加时要变实心并染色。
@@ -230,9 +230,9 @@ class ReaderActivity : AppCompatActivity() {
     /** 副行的缓存键：连续滚动下 onPositionChanged 每帧都跑，文案没变就别重建 */
     private var subChapter = Int.MIN_VALUE
     private var subTotal = -1
-    // ★ 2026-10-24：「翻译本页」从底栏文字按钮改为顶栏图标（竖屏底栏溢出），
-    //   控件类型随之从 MaterialButton 换成 ImageButton —— 声明必须同步
-    //   （0.13.6 的 ClassCastException 教训，见 HANDOFF 坑 76 追记）。
+    // 「翻译本页」从底栏文字按钮改为顶栏图标（竖屏底栏溢出），
+    // 控件类型随之从 MaterialButton 换成 ImageButton —— 声明必须同步
+    // （0.13.6 的 ClassCastException 教训）。
     private lateinit var btnTranslate: ImageButton
 
     /** 顶栏标题（章名/书名）：跨章滚动时换新章名（见 onScrolled） */
@@ -245,7 +245,7 @@ class ReaderActivity : AppCompatActivity() {
     private var session: ComicSession? = null
     private var loader: PageLoader? = null
 
-    // ---- 跨章连续滚动（P0-9 S3）----
+    // ---- 跨章连续滚动 ----
     /**
      * 槽位空间。**只在「连续滚动 + 单列 + 目录有多章」时非 null**，
      * 其余情况为 null → `PageAdapter` 完全走旧行为（槽位 = 页号）。
@@ -268,7 +268,7 @@ class ReaderActivity : AppCompatActivity() {
     private var currentChapter = -1
 
     /**
-     * 上一次写书级进度的章（P0-9 S3 2.6）。
+     * 上一次写书级进度的章（2.6）。
      *
      * 只为"要不要写盘"去重：连续滚动下 [onPositionChanged] 每帧都跑，
      * 而同章内翻页时 `changed` 已经能兜住，这里补上"换了章但页号没变"的情况
@@ -281,7 +281,7 @@ class ReaderActivity : AppCompatActivity() {
     private var barsShown = false
 
     /**
-     * 菜单自动收起（P0-7 残余「菜单隐藏灵敏度」，2026-10-17）。
+     * 菜单自动收起（残余「菜单隐藏灵敏度」）。
      *
      * [updateBarVisibility] 是所有"会刷新工具栏"路径的汇合点（显示、翻页、跳页都过它），
      * 在那里统一重置计时。用户翻了一页/调了位置后通常还要继续用工具栏，
@@ -306,12 +306,12 @@ class ReaderActivity : AppCompatActivity() {
 
     private lateinit var adapter: PageAdapter
 
-    // ---- 章节过渡卡（P1-8）----
+    // ---- 章节过渡卡 ----
     private var chList: List<ChapterNav.Ch> = emptyList()
     private var chIndex = -1
     private var chSourceId: String? = null
 
-    /** ★ 2026-11-15：译文 key 取证日志的节流计数（见 [translatedFileAt]）。 */
+    /** 译文 key 取证日志的节流计数（见 [translatedFileAt]）。 */
     private var probeLogged = 0
     private var chBookName = ""
     private var chapterCard: View? = null
@@ -321,7 +321,7 @@ class ReaderActivity : AppCompatActivity() {
     /** 用户手动收起过渡卡；离开末尾页后再到末尾会重新出现。 */
     private var chapterCardDismissed = false
 
-    // ---- 2026-10-09 增强 ----
+    // ---- 增强 ----
     private var volKeyPage = false
     private var dualPage = false
     private var slideBrightness = true
@@ -367,8 +367,8 @@ class ReaderActivity : AppCompatActivity() {
         btnFit = findViewById(R.id.btn_fit)
         btnDir = findViewById(R.id.btn_dir)
         btnMode = findViewById(R.id.btn_mode)
-        // ★ 2026-10-24：底栏「单页/双页」换成了「目录」（双页用得少且设置页可调，
-        //   目录是高频入口）。控件仍按 MaterialButton 声明 —— 类型没变，只换了 id。
+        // 底栏「单页/双页」换成了「目录」（双页用得少且设置页可调，
+        // 目录是高频入口）。控件仍按 MaterialButton 声明 —— 类型没变，只换了 id。
         btnChapters = findViewById(R.id.btn_chapters)
         btnSettings = findViewById(R.id.btn_settings)
         btnAuto = findViewById(R.id.btn_auto)
@@ -386,7 +386,7 @@ class ReaderActivity : AppCompatActivity() {
         titleView.text = intent.getStringExtra(EXTRA_TITLE) ?: ""
         findViewById<ImageButton>(R.id.btn_back).setOnClickListener { finish() }
 
-        // P1-8：目录 + 位置（没有就从书架来的，过渡卡不出现）
+        // 目录 + 位置（没有就从书架来的，过渡卡不出现）
         chList = ChapterNav.parse(intent.getStringExtra(EXTRA_CH_JSON))
         chIndex = intent.getIntExtra(EXTRA_CH_INDEX, -1)
         chSourceId = intent.getStringExtra(EXTRA_SOURCE_ID)
@@ -421,15 +421,15 @@ class ReaderActivity : AppCompatActivity() {
             { if (UiKit.isLowRam(this)) 1 else 2 },
             // F2：滚动中先上低清预览（见 fastScrolling）
             { fastScrolling },
-            // P0-9 S3：跨章槽位空间。只有「连续滚动 + 单列 + 目录里有多章」时才非 null，
+            // 跨章槽位空间。只有「连续滚动 + 单列 + 目录里有多章」时才非 null，
             // 其余情况 adapter 完全走旧行为（槽位 = 页号）。
             { pageWindow },
             { ch -> chapterLoaders[ch] },
             { ch -> chList.getOrNull(ch)?.title ?: "" },
-            // ★ 2026-11-10：这一页有没有已烧录译文的成品图。
-            //   跑批把图存好了却没人读，是「整本翻译完还是生肉」的真正根因。
-            //   槽位 → (章 key, 章内页号) 的换算必须与 savePage 时一致：
-            //   跑批写的是**章级 key + 章内下标**，不是全书页号。
+            // 这一页有没有已烧录译文的成品图。
+            // 跑批把图存好了却没人读，是「整本翻译完还是生肉」的真正根因。
+            // 槽位 → (章 key, 章内页号) 的换算必须与 savePage 时一致：
+            // 跑批写的是**章级 key + 章内下标**，不是全书页号。
             { slot -> translatedFileAt(slot) },
         )
         pager.adapter = adapter
@@ -451,7 +451,7 @@ class ReaderActivity : AppCompatActivity() {
         vscroll.addOnScrollListener(object : RecyclerView.OnScrollListener() {
             override fun onScrolled(rv: RecyclerView, dx: Int, dy: Int) {
                 val lm = rv.layoutManager as LinearLayoutManager
-                // P0-9 S3：窗口模式下槽位 ≠ 页号（每章前面多一个分隔条槽位），必须反解。
+                // 窗口模式下槽位 ≠ 页号（每章前面多一个分隔条槽位），必须反解。
                 // 同时记下"视口现在落在哪一章"——页码分母与进度写入都要用它，
                 // 否则跨章后会把第 2 章的页号写进第 1 章的进度里（进度串章）。
                 val slot = lm.findFirstVisibleItemPosition().coerceAtLeast(0)
@@ -524,7 +524,7 @@ class ReaderActivity : AppCompatActivity() {
             false
         }
         btnFit.setOnClickListener {
-            // 保留 2026-10-11 那个教训：取值前必须钳位，
+            // 保留 那个教训：取值前必须钳位，
             // Prefs 里存了越界值（旧版本残留 / 恢复的备份）时下标取不出东西。
             val cur = Prefs.fitMode(this).coerceIn(0, fitModes.size - 1)
             pickFromMenu(btnFit, fitLabels, cur) { next ->
@@ -564,8 +564,8 @@ class ReaderActivity : AppCompatActivity() {
         applyDirection()
         applyMode()
         applyDual()
-        // ★ 2026-10-11：这里原先没钳位（同文件 124/406/581 都钳了，只有这处漏了）。
-        //   Prefs 里存了越界值（旧版本残留 / 恢复的备份）时，一进阅读器就 AIOOBE 闪退。
+        // 这里原先没钳位（同文件 124/406/581 都钳了，只有这处漏了）。
+        // Prefs 里存了越界值（旧版本残留 / 恢复的备份）时，一进阅读器就 AIOOBE 闪退。
         btnFit.text = fitLabels[Prefs.fitMode(this).coerceIn(0, fitLabels.size - 1)]
         setupOverlays()
         setupChapterCard()
@@ -634,7 +634,7 @@ class ReaderActivity : AppCompatActivity() {
             val resumeOffset = Prefs.pageOffset(this@ReaderActivity, s.comic.key)
             goTo(resume, resumeOffset)
             onPositionChanged()
-            // P0-7②：进入时短暂显示当前阅读模式/方向。
+            // 进入时短暂显示当前阅读模式/方向。
             // Feedback 条 2.2s 自消、且同一时刻只有一条（不会跟后面的"识别为条漫"提示叠成一堆）。
             // 用户已经碰过屏幕就别显摆 —— 他在自己滑，别打扰。
             if (!userTouched) {
@@ -656,9 +656,9 @@ class ReaderActivity : AppCompatActivity() {
                     WebtoonDetector.sampleIndexes(pageCount).map { s.pageSizeCached(it) }
                 }
                 // ⚠ 页内偏移必须在**尺寸预热之后**再定位一次：
-                //   打开那一刻页尺寸还没读到，itemHeightOf 只能退回"一屏"，算出的偏移会小一个数量级
-                //   （实测：0.32 的进度只跳了 230px，而应该是 3072px）。
-                //   用户在这之前已经碰过屏幕就不再动他（他在自己滑）。
+                // 打开那一刻页尺寸还没读到，itemHeightOf 只能退回"一屏"，算出的偏移会小一个数量级
+                // （实测：0.32 的进度只跳了 230px，而应该是 3072px）。
+                // 用户在这之前已经碰过屏幕就不再动他（他在自己滑）。
                 if (!userTouched) {
                     goTo(current, resumeOffset)
                     // 定位完把"修正后的位置"写回：否则存储里留着第一次（高度还没预热时）算出的错值
@@ -704,7 +704,7 @@ class ReaderActivity : AppCompatActivity() {
     private val TICK_MS = 16L
 
     /**
-     * 页号 → 槽位（P0-9 S3）。
+     * 页号 → 槽位。
      *
      * 窗口模式下每章前面有一个分隔条槽位，所以 `槽位 = 章起始 + 1 + 页号`。
      * 非窗口模式恒等 —— 所有滚动定位都必须走这里，直接用页号当槽位会整体差一页。
@@ -719,7 +719,7 @@ class ReaderActivity : AppCompatActivity() {
     }
 
     /**
-     * ★ 2026-11-10：槽位 → 该页**已烧录译文**的成品图（没有则 null）。
+     * 槽位 → 该页**已烧录译文**的成品图（没有则 null）。
      *
      * 这是「整本翻译完还是生肉」的修复点：跑批把渲染好的中文图存进 TranslateStore，
      * 但显示路径从来不读它，翻回来只显示原图。现在取原图前先问一次。
@@ -744,17 +744,17 @@ class ReaderActivity : AppCompatActivity() {
         }
         val f = TranslateStore.renderedFile(this, key, idx)
         val hit = f.isFile
-        // ★ 2026-11-15【「整本翻译完还是不覆盖」取证】
+        // 【「整本翻译完还是不覆盖」取证】
         //
-        //   跑批与阅读器取到的 key 到底是不是同一个，靠读代码推不出来（同一本书
-        //   有「书架打开 / 带目录打开 / 缓存副本」三条路径，`comic.key` 各不相同），
-        //   所以把实际用到的 key、页号、以及 translate 目录里**真实存在**的目录名
-        //   一起打到 logcat，由真机数据判定，而不是继续猜。
+        // 跑批与阅读器取到的 key 到底是不是同一个，靠读代码推不出来（同一本书
+        // 有「书架打开 / 带目录打开 / 缓存副本」三条路径，`comic.key` 各不相同），
+        // 所以把实际用到的 key、页号、以及 translate 目录里**真实存在**的目录名
+        // 一起打到 logcat，由真机数据判定，而不是继续猜。
         //
-        //   logcat 不需要 debuggable 包 —— 这也是选日志而不是 run-as 的原因
-        //   （手机装的是 release 签名包，`/data/data` 进不去）。
+        // logcat 不需要 debuggable 包 —— 这也是选日志而不是 run-as 的原因
+        // （手机装的是 release 签名包，`/data/data` 进不去）。
         //
-        //   只在前 24 次探测里打，避免一次翻几百页把 logcat 刷满。
+        // 只在前 24 次探测里打，避免一次翻几百页把 logcat 刷满。
         if (probeLogged < 24) {
             probeLogged++
             runCatching {
@@ -810,7 +810,7 @@ class ReaderActivity : AppCompatActivity() {
     }
 
     /**
-     * **这本书**的键（P0-9 S3 进度双写的书级那一层）。
+     * **这本书**的键（进度双写的书级那一层）。
      *
      * 在线书用 `源id|书名`（两者 intent 里都带了）；本地单文件用 comic key
      * —— 那种书一个文件就是"一本书"，没有章目录（窗口模式也不启用）。
@@ -822,7 +822,7 @@ class ReaderActivity : AppCompatActivity() {
         return session?.comic?.key
     }
 
-    // ================= 跨章预取（P0-9 S3 第 2 步）=================
+    // ================= 跨章预取（第 2 步）=================
 
     /** 当前正在跑的预取任务；非 null 且 active 时不重复触发（并发抓章最耗内存）。 */
     private var prefetchJob: Job? = null
@@ -854,10 +854,10 @@ class ReaderActivity : AppCompatActivity() {
     /**
      * 预取一章：先找缓存，没有就抓，成功后**追加到槽位空间**。
      *
-     * 关键约束（见设计文档 §3.3）：
+     * 关键约束：
      * - 只往末尾追加（[ChapterWindow.append]）或开头前插（[ChapterWindow.prepend]）；
      * - 前插必须 `notifyItemRangeInserted(0, n)`，让 RecyclerView 自动补偿滚动位置，
-     *   否则用户眼前的画面会跳；
+     * 否则用户眼前的画面会跳；
      * - 槽位只增不减 —— 关 session 不删槽位（删了列表长度会缩，位置同样会跳）。
      */
     private fun prefetchChapter(forward: Boolean) {
@@ -913,7 +913,7 @@ class ReaderActivity : AppCompatActivity() {
                 return@launch
             }
             // 2) 没缓存 → 抓。只在**连续滚动且确实快到底**时才会走到这里，
-            //    所以这一次网络请求是用户预期内的（他要往下读）。
+            // 所以这一次网络请求是用户预期内的（他要往下读）。
             val tip = Feedback.loading(
                 this@ReaderActivity,
                 "正在加载${if (forward) "下一" else "上一"}章：${ChapterNav.ellipsis(target.title, 10)}…"
@@ -943,11 +943,11 @@ class ReaderActivity : AppCompatActivity() {
     /**
      * 把一章接进槽位空间（追加或前插），并登记 session/loader。
      *
-     * ★ 2026-10-31：改成 `suspend`，把 [ComicSession.open] 挪到 IO。
-     *   它原来是同步调用，而三个调用点全在 `lifecycleScope.launch`（= Main）里 ——
-     *   而这段代码**正好在"快滚到章节边界"时触发**，也就是用户手指正在滑的那一刻。
-     *   开 session 是实打实的 IO：ZIP 要建条目索引、文件夹要 `listFiles` + 自然序排序、
-     *   PDF 要开 `PdfRenderer`。几百页的章在慢设备上足够掉一帧。
+     * 改成 `suspend`，把 [ComicSession.open] 挪到 IO。
+     * 它原来是同步调用，而三个调用点全在 `lifecycleScope.launch`（= Main）里 ——
+     * 而这段代码**正好在"快滚到章节边界"时触发**，也就是用户手指正在滑的那一刻。
+     * 开 session 是实打实的 IO：ZIP 要建条目索引、文件夹要 `listFiles` + 自然序排序、
+     * PDF 要开 `PdfRenderer`。几百页的章在慢设备上足够掉一帧。
      */
     private suspend fun attachChapter(entry: ComicCache.Entry, idx: Int, forward: Boolean) {
         val w = pageWindow ?: return
@@ -1039,8 +1039,8 @@ class ReaderActivity : AppCompatActivity() {
      */
     private fun savePageOffset(lm: LinearLayoutManager) {
         // 页内比例属于**视口所在那一章**：跨章后仍写进第 1 章的键，
-        // 下次打开第 1 章就会莫名落在页中间（P0-9 S3 边界：进度与比例同源）。
-        // chapterKeyOf() 内部已兜住"书还没打开"（返回 null），这里不必再判 session。
+        // 下次打开第 1 章就会莫名落在页中间（边界：进度与比例同源）。
+        // chapterKeyOf 内部已兜住"书还没打开"（返回 null），这里不必再判 session。
         val offsetKey = chapterKeyOf() ?: return
         if (!continuous) {
             // 翻页模式下一页就是一屏：清掉旧的页内比例，
@@ -1203,7 +1203,7 @@ class ReaderActivity : AppCompatActivity() {
      * 该页当前的 item 高度（连续+适宽+长条页才撑开；开了页间贴合则所有页都撑开）。
      *
      * ⚠ 可用宽度要按"这一项实际占多宽"算：双页连续模式每项只有半屏宽，
-     *   用整屏宽算出的高度会翻倍（与 [PageAdapter.onBindViewHolder] 的算法保持一致）。
+     * 用整屏宽算出的高度会翻倍（与 [PageAdapter.onBindViewHolder] 的算法保持一致）。
      */
     private fun itemHeightOf(pos: Int): Int {
         val sz = session?.pageSizeCached(pos)
@@ -1220,14 +1220,14 @@ class ReaderActivity : AppCompatActivity() {
         return if (PageSizing.isSeamless(h)) h else resources.displayMetrics.heightPixels
     }
 
-    /** 长条两侧留白的像素值（P0-7③）。 */
+    /** 长条两侧留白的像素值。 */
     private fun longStripPadPx(): Int {
         val dp = Prefs.longStripPadDp(this)
         return (dp * resources.displayMetrics.density).toInt()
     }
 
     /**
-     * 节流写"读到哪里"（2026-10-31）。
+     * 节流写"读到哪里"。
      *
      * 判据本身在 [ProgressThrottle]（纯逻辑，有单测）；这里只负责
      * 「现在写」还是「安排一次延迟写」。
@@ -1248,7 +1248,7 @@ class ReaderActivity : AppCompatActivity() {
     }
 
     private fun writeProgress(key: String, page: Int) {
-        // 一次 edit 写两个键：原来两连 `apply()` 会让整份 prefs 被序列化两遍
+        // 一次 edit 写两个键：原来两连 `apply` 会让整份 prefs 被序列化两遍
         // （见 Prefs.setProgress 的 KDoc）。节流后这条路径每 500ms 最多一次，
         // 合并后就是每 500ms 一次序列化而不是两次。
         Prefs.setProgress(this, key, page, System.currentTimeMillis())
@@ -1266,10 +1266,10 @@ class ReaderActivity : AppCompatActivity() {
         lastCountedPage = current
         // 页码分母：窗口模式下要用**视口所在章**的页数，否则跨章后显示 "6/12"（其实是 6/6）
         val displayTotal = chapterPagesOf().let { if (it > 0) it else pageCount }
-        // ★ 2026-10-31：只在页码文字**真的变了**才 setText。
-        //   本函数每帧都跑，而 `TextView.setText` 即使内容一模一样也会重建 Spannable、
-        //   走一遍文本测量并 `invalidate()` —— `pageOverlay` 还是盖在整页上的浮层，
-        //   每帧让它全屏重绘纯属浪费。下面 `subtitle` 早就是这个写法，这里补齐。
+        // 只在页码文字**真的变了**才 setText。
+        // 本函数每帧都跑，而 `TextView.setText` 即使内容一模一样也会重建 Spannable、
+        // 走一遍文本测量并 `invalidate` —— `pageOverlay` 还是盖在整页上的浮层，
+        // 每帧让它全屏重绘纯属浪费。下面 `subtitle` 早就是这个写法，这里补齐。
         val pageLabel = "${current + 1} / $displayTotal"
         if (pageLabel != lastPageLabel) {
             lastPageLabel = pageLabel
@@ -1294,11 +1294,11 @@ class ReaderActivity : AppCompatActivity() {
         // 翻页即"最后阅读时间"：跨设备同步按这个时间戳比谁新，
         // 只在打开书时写的话，"在 A 机读到 50 页"会被"在 B 机刚打开"比下去（P2-⑯）
         //
-        // P0-9 S3：**按视口所在章**的 key 写，不能用 session.comic.key ——
+        // **按视口所在章**的 key 写，不能用 session.comic.key ——
         // 跨章滚到第 2 章时 session 仍指向第 1 章，写下去就是"第 1 章的进度变成第 2 章的页号"。
         val progressKey = chapterKeyOf()
-        // ★ 2026-10-31：这里原来是直接 `Prefs.setLastPage/setOpenedAt` 两连写。
-        //   本函数每帧都会跑（见 PROGRESS_SAVE_MS 的说明），改成节流写。
+        // 这里原来是直接 `Prefs.setLastPage/setOpenedAt` 两连写。
+        // 本函数每帧都会跑（见 PROGRESS_SAVE_MS 的说明），改成节流写。
         progressKey?.let { saveProgressThrottled(it, current) }
         // 书级双写（S3 2.6）：章级记的是"某一章读到哪里"，这一条记"这本书读到哪里"。
         // 跨章后退出再进，「继续阅读」靠它直接落到对的章；没有它就只能记住页码，
@@ -1367,11 +1367,11 @@ class ReaderActivity : AppCompatActivity() {
     private fun toggleCurrentBookmark() {
         val s = session ?: return
         if (s.pageCount <= 0) return
-        // 按视口所在章取键（P0-9 S3 边界 2）：跨章后用 session 的章 key，
+        // 按视口所在章取键（边界 2）：跨章后用 session 的章 key，
         // 会把第 2 章的书签加到第 1 章上去（PageBookmarks 的键就是章 key，天然分章）
         val key = chapterKeyOf() ?: return
         val nowBookmarked = PageBookmarks.toggle(this, key, current)
-        // 页号没变 → updateBookmarkLabel() 会被"同页直接返回"挡掉，这里直接刷状态
+        // 页号没变 → updateBookmarkLabel 会被"同页直接返回"挡掉，这里直接刷状态
         applyBookmarkState(nowBookmarked)
         Feedback.ok(
             this,
@@ -1398,7 +1398,7 @@ class ReaderActivity : AppCompatActivity() {
         }
         lifecycleScope.launch {
             val dlg = Feedback.loading(this@ReaderActivity, "正在识别这一页的文字…")
-            // getForOcr 返回新建位图（不进缓存），必须自己回收；get() 返回缓存位图，绝不能回收。
+            // getForOcr 返回新建位图（不进缓存），必须自己回收；get 返回缓存位图，绝不能回收。
             // hiRes 只记"我们自己拥有的那张"，finally 里按需释放。
             var hiRes: Bitmap? = null
             try {
@@ -1662,7 +1662,7 @@ class ReaderActivity : AppCompatActivity() {
     }
 
     /**
-     * P2-4：改完一句译文后重渲并当场生效。
+     * 改完一句译文后重渲并当场生效。
      *
      * 写回走 `TranslateStore.updateTranslation`（章级 key + 章内页号），它会把渲染图
      * 文件删掉；这里重新按 bubbles+新 zh 画一张，通过 `setOverride` 覆盖当前页 ——
@@ -1697,8 +1697,8 @@ class ReaderActivity : AppCompatActivity() {
             val rendered = withContext(Dispatchers.IO) {
                 runCatching {
                     // 与"翻译本页"同口径：getForOcr 返回**新建**位图（自己拥有、要回收），
-                    // get() 返回缓存位图（绝不能回收）。用布尔标记而不是比较对象引用 ——
-                    // 后者要再调一次 get()，既浪费又可能拿到不同对象。
+                    // get 返回缓存位图（绝不能回收）。用布尔标记而不是比较对象引用 ——
+                    // 后者要再调一次 get，既浪费又可能拿到不同对象。
                     var ownsBmp = false
                     val bmp = (chapterLoaders[currentChapter]?.getForOcr(current)
                         ?: loader?.getForOcr(current))?.also { ownsBmp = true }
@@ -1745,12 +1745,12 @@ class ReaderActivity : AppCompatActivity() {
             orientation = LinearLayout.VERTICAL
             setPadding(UiKit.dp(this@ReaderActivity, 18), UiKit.dp(this@ReaderActivity, 14), UiKit.dp(this@ReaderActivity, 18), UiKit.dp(this@ReaderActivity, 10))
         }
-        // ★ 2026-10-30：这一整块的文字颜色原来**全是写死的浅色**
-        //   （`0xFF80CBC4` / `0xFFFFCC80` / `0xFF9E9E9E` / `0xFFFFFFFF`），
-        //   而它挂在一个普通 `AlertDialog` 上 —— 日间模式下对话框底是 `bg_row`（浅色），
-        //   于是「译文」那一行是**白字压浅底，等于看不见**。
-        //   这个面板只能从长按菜单进（「本页译文对照 / 术语」），所以一直没人撞见。
-        //   全部换成主题色，日夜两套各自成立。
+        // 这一整块的文字颜色原来**全是写死的浅色**
+        // （`0xFF80CBC4` / `0xFFFFCC80` / `0xFF9E9E9E` / `0xFFFFFFFF`），
+        // 而它挂在一个普通 `AlertDialog` 上 —— 日间模式下对话框底是 `bg_row`（浅色），
+        // 于是「译文」那一行是**白字压浅底，等于看不见**。
+        // 这个面板只能从长按菜单进（「本页译文对照 / 术语」），所以一直没人撞见。
+        // 全部换成主题色，日夜两套各自成立。
         fun color(id: Int) = androidx.core.content.ContextCompat.getColor(this@ReaderActivity, id)
         // 术语命中清单：用户据此判断该往书级术语表补哪些词（内置表看不到就算了，
         // 能看到「这一页实际用上了哪几条」才知道是缺词还是模型没译好）。
@@ -1792,7 +1792,7 @@ class ReaderActivity : AppCompatActivity() {
             })
         }
         val missed = pairs.count { it.second.isEmpty() }
-        // P2-4：用可变副本，编辑后当场更新这一行，不用关掉对话框重开。
+        // 用可变副本，编辑后当场更新这一行，不用关掉对话框重开。
         val editable = pairs.toMutableList()
         for ((pos, pair) in editable.withIndex()) {
             val ja = pair.first
@@ -1965,7 +1965,7 @@ class ReaderActivity : AppCompatActivity() {
     }
 
     /** 按钮文案跟随当前页是否已加书签（翻页时刷新），让状态一眼可见。 */
-    // ---- 书签按钮状态缓存（2026-10-31）----
+    // ---- 书签按钮状态缓存 ----
     private var bmKey: String? = null
     private var bmPage = -1
     /** null = 还没设过（第一次必须真的刷一遍 View） */
@@ -1975,7 +1975,7 @@ class ReaderActivity : AppCompatActivity() {
      * 刷新工具栏「书签」按钮。
      *
      * 本函数挂在 [onPositionChanged] 上 —— **每帧都会跑**。原来每帧都调
-     * `PageBookmarks.contains()`：它要 `getString` + 把整串页号 `split` + 逐个
+     * `PageBookmarks.contains`：它要 `getString` + 把整串页号 `split` + 逐个
      * `toIntOrNull` + `distinct` + `sorted`（12 个书签 ≈ 12 次解析 + 4 个集合分配），
      * 之后还要 `setText` + `setImageResource` + `setImageTintList`（三者都会 invalidate）。
      * 页号没变时这些全是白烧的：**同一页的书签状态不可能自己变**。
@@ -2009,14 +2009,14 @@ class ReaderActivity : AppCompatActivity() {
     /**
      * 今天（`yyyyMMdd`，本地时区）。
      *
-     * ★ 2026-10-31：原来是 `SimpleDateFormat(...).format(Date())` **每次新建**一个
-     *   formatter —— 光解析 pattern 再建 `Calendar` 就要几十微秒，而本方法
-     *   **每翻一页**都会被 [countPageRead] 调一次。现在复用同一个 formatter，
-     *   并把结果缓存 1 秒（翻页最快也就一秒十几次）。
+     * 原来是 `SimpleDateFormat(...).format(Date)` **每次新建**一个
+     * formatter —— 光解析 pattern 再建 `Calendar` 就要几十微秒，而本方法
+     * **每翻一页**都会被 [countPageRead] 调一次。现在复用同一个 formatter，
+     * 并把结果缓存 1 秒（翻页最快也就一秒十几次）。
      *
-     *   跨零点时最多晚 1 秒换日 —— 对「今天读了几页」这个统计没有意义。
-     *   只在主线程调用（[countPageRead] / [flushReading] 都从主线程来），
-     *   所以复用非线程安全的 `SimpleDateFormat` 是安全的。
+     * 跨零点时最多晚 1 秒换日 —— 对「今天读了几页」这个统计没有意义。
+     * 只在主线程调用（[countPageRead] / [flushReading] 都从主线程来），
+     * 所以复用非线程安全的 `SimpleDateFormat` 是安全的。
      */
     private val dayFmt = java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.US)
     private var dayKeyCache = ""
@@ -2087,7 +2087,7 @@ class ReaderActivity : AppCompatActivity() {
         )
     }
 
-    // ================= 章节过渡卡（P1-8，2026-10-17）=================
+    // ================= 章节过渡卡=================
 
     /**
      * 末尾过渡卡：读到本章最后一页时浮出一张卡，「上一章/下一章」一键切换。
@@ -2266,16 +2266,16 @@ class ReaderActivity : AppCompatActivity() {
      * 且除了点之外**什么都不能做** —— 不能搜、不能跳、看不到哪几话已离线。
      *
      * 这一版补上三件原来缺失的能力：
-     *  1. **搜 / 跳**：输入数字直接滚到第几话，输入文字按标题过滤；
-     *  2. **每一话的状态都能看出来**：已缓存标出体积（离线能看哪几话、补章还差多少流量），
-     *     当前话标页码而不是只画一个圆点；
-     *  3. **方向可切**：追更看最新、补看从第一话，两个方向都是高频需求。
+     * 1. **搜 / 跳**：输入数字直接滚到第几话，输入文字按标题过滤；
+     * 2. **每一话的状态都能看出来**：已缓存标出体积（离线能看哪几话、补章还差多少流量），
+     * 当前话标页码而不是只画一个圆点；
+     * 3. **方向可切**：追更看最新、补看从第一话，两个方向都是高频需求。
      *
      * 数据口径（宁可少显示，也不给错数字）：
-     *  - 「已缓存」与 [goChapterAt] 用同一套 `originOf` 匹配，避免"列表说缓存了、点进去还要联网"；
-     *  - 页码只在**单章会话**时显示。连续滚动下 `pageCount` 是整本的页数和，
-     *    拿它当本章总页数会给出一个错得很难看的数字；
-     *  - 本地书（无书源）没有缓存概念：缓存列与筛选 chip 整块不出现，而不是显示一排「未缓存」。
+     * - 「已缓存」与 [goChapterAt] 用同一套 `originOf` 匹配，避免"列表说缓存了、点进去还要联网"；
+     * - 页码只在**单章会话**时显示。连续滚动下 `pageCount` 是整本的页数和，
+     * 拿它当本章总页数会给出一个错得很难看的数字；
+     * - 本地书（无书源）没有缓存概念：缓存列与筛选 chip 整块不出现，而不是显示一排「未缓存」。
      */
     private fun showChapterList() {
         if (chList.isEmpty()) return
@@ -2313,7 +2313,7 @@ class ReaderActivity : AppCompatActivity() {
         val cSel = c(R.color.sheet_sel)
         val cDiv = c(R.color.divider)
 
-        // ---------- 面板骨架 ----------
+        // - ----- ---- 面板骨架 - ----- ----
         val shell = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             background = androidx.core.content.ContextCompat.getDrawable(ctx, R.drawable.bg_sheet)
@@ -2336,7 +2336,7 @@ class ReaderActivity : AppCompatActivity() {
 
         var dlgRef: Dialog? = null
 
-        // ---------- 标题行 ----------
+        // - ----- ---- 标题行 - ----- ----
         shell.addView(LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -2371,7 +2371,7 @@ class ReaderActivity : AppCompatActivity() {
             })
         })
 
-        // ---------- 搜索 / 跳转行 ----------
+        // - ----- ---- 搜索 / 跳转行 - ----- ----
         val input = android.widget.EditText(ctx).apply {
             hint = "跳到第几话，或搜标题"
             textSize = 14f
@@ -2412,7 +2412,7 @@ class ReaderActivity : AppCompatActivity() {
             ).apply { marginStart = dp(8) })
         })
 
-        // ---------- 筛选 chip + 方向 ----------
+        // - ----- ---- 筛选 chip + 方向 - ----- ----
         var filter = 0    // 0=全部 1=已缓存 2=未缓存
         var desc = true   // true=最新在上（追更默认）
 
@@ -2432,7 +2432,7 @@ class ReaderActivity : AppCompatActivity() {
             tv.paint.isFakeBoldText = on
         }
 
-        // ---------- 列表 ----------
+        // - ----- ---- 列表 - ----- ----
         // 高度跟着章数走：3 话的短目录就该是一块矮面板，不该空出半屏。
         // 超过 55% 屏高再封顶滚动（再高手指够不到顶部搜索框）。
         val listH = minOf(chList.size * dp(56) + dp(12), (resources.displayMetrics.heightPixels * 0.55f).toInt())
@@ -2603,7 +2603,7 @@ class ReaderActivity : AppCompatActivity() {
         shell.addView(chipRow)
         shell.addView(listRv)
 
-        // ---------- 底栏 ----------
+        // - ----- ---- 底栏 - ----- ----
         shell.addView(View(ctx).apply {
             setBackgroundColor(cDiv)
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1)
@@ -2645,7 +2645,7 @@ class ReaderActivity : AppCompatActivity() {
             })
         })
 
-        // ---------- 交互 ----------
+        // - ----- ---- 交互 - ----- ----
         val lm = listRv.layoutManager as LinearLayoutManager
         curBtn.setOnClickListener {
             val pos = vis.indexOf(cur)
@@ -2690,7 +2690,7 @@ class ReaderActivity : AppCompatActivity() {
         shell.requestApplyInsets()
 
         // 打开就落在"我正在看的这一话"附近，而不是列表顶端。
-        // 必须等一帧再滚：show() 时列表还没量过高度，scrollToPositionWithOffset 会被丢掉。
+        // 必须等一帧再滚：show 时列表还没量过高度，scrollToPositionWithOffset 会被丢掉。
         render()
         listRv.post {
             val pos = vis.indexOf(cur)
@@ -2772,15 +2772,15 @@ class ReaderActivity : AppCompatActivity() {
         btnMode.text = if (continuous) "滚动" else "翻页"
         // 预载：横向翻页用 offscreenPageLimit 预取相邻页；纵向连续由列表自带预取
         pager.offscreenPageLimit = 1
-        // ★ 2026-10-11：两种模式各自维护「当前位置」，切模式时必须**双向**回写。
-        //   原来只写了连续那一侧，于是「连续滚到第 50 页 → 切翻页」会显示第 1 页，
-        //   而页码标签仍是 51 —— 再滑一下 onPageSelected(1) 就把 current 拉回 1，进度被覆盖。
+        // 两种模式各自维护「当前位置」，切模式时必须**双向**回写。
+        // 原来只写了连续那一侧，于是「连续滚到第 50 页 → 切翻页」会显示第 1 页，
+        // 而页码标签仍是 51 —— 再滑一下 onPageSelected(1) 就把 current 拉回 1，进度被覆盖。
         if (continuous) vscroll.scrollToPosition(current)
         else pager.setCurrentItem(current, false)
     }
 
     /**
-     * 双页模式（2026-10-09）：横向翻页时一屏并排两页（GridLayoutManager span=2）。
+     * 双页模式：横向翻页时一屏并排两页（GridLayoutManager span=2）。
      * 用 ViewPager2 的 offscreenPageLimit 兼顾预加载；页数为奇数时最后一页单独显示。
      */
     private fun applyDual() {
@@ -2831,7 +2831,7 @@ class ReaderActivity : AppCompatActivity() {
         }
         applyDim()
 
-        // 屏幕方向锁定（2026-10-17 用户体验轮）：只作用本阅读页的活动窗口，
+        // 屏幕方向锁定（用户体验轮）：只作用本阅读页的活动窗口，
         // 不动系统旋转锁定（否则会影响别的 App）。用 SENSOR_* 变体：
         // 锁"竖/横"但仍允许在该方向内翻转 180°（躺另一侧也能看）。
         requestedOrientation = when (Prefs.readerOrientation(this)) {
@@ -2858,7 +2858,7 @@ class ReaderActivity : AppCompatActivity() {
     }
 
     /**
-     * 建立/撤销跨章槽位空间（P0-9 S3）。
+     * 建立/撤销跨章槽位空间。
      *
      * 启用条件：**连续滚动 + 单列 + 目录里有多章**。
      * 任一不满足就把 `pageWindow` 置 null，`PageAdapter` 退回"槽位 = 页号"的旧行为 ——
@@ -2913,7 +2913,7 @@ class ReaderActivity : AppCompatActivity() {
      * - 仅边缘：同上但窄一些（12%），中间区连工具栏都不弹（纯阅读，防误触）；
      * - 左右各半：屏幕对半分，没有中间区（工具栏走长按/返回键）；
      * - 上下半区：竖切且**与阅读方向无关**（上=上一页、下=下一页），中间窄带唤工具栏——
-     *   给「左手勾不到右半区」的用户一个不用反转的单手方案；
+     * 给「左手勾不到右半区」的用户一个不用反转的单手方案；
      * - 关闭：点击不做任何事。
      *
      * [invertH] 水平反转（左右互换），[invertV] 垂直反转（上下互换）——给左撇子/特殊握持。
@@ -2928,8 +2928,8 @@ class ReaderActivity : AppCompatActivity() {
         val y = if (Prefs.tapInvertV(this)) 1f - fy else fy
 
         // 左右两侧各自代表什么，只由阅读方向决定（映射在 TapZones，有单测锁着）：
-        //   右→左（日漫，rtl=true）：左侧 = 下一页，右侧 = 上一页
-        //   左→右（国漫/美漫）：      右侧 = 下一页，左侧 = 上一页
+        // 右→左（日漫，rtl=true）：左侧 = 下一页，右侧 = 上一页
+        // 左→右（国漫/美漫）： 右侧 = 下一页，左侧 = 上一页
         when (TapZones.resolve(Prefs.tapZone(this), rtl, x, y)) {
             TapZones.Action.NEXT -> tapNext()
             TapZones.Action.PREV -> tapPrev()
@@ -2949,7 +2949,7 @@ class ReaderActivity : AppCompatActivity() {
      *
      * 以前长按没有任何反应；想存一张图只能截图（还带着工具栏），想翻到第 200 页只能一页页划。
      */
-    // ================= 画质增强状态反馈（A1，2026-10-16） =================
+    // ================= 画质增强状态反馈（A1） =================
 
     /**
      * 把「这一页有没有超分、为什么」 toast 给用户。
@@ -2962,7 +2962,7 @@ class ReaderActivity : AppCompatActivity() {
         Feedback.info(this, "画质增强：${SuperRes.describe(s)}", 48)
     }
 
-    // ================= 屏幕常亮开关（P0-7①，2026-10-16） =================
+    // ================= 屏幕常亮开关 =================
 
     /**
      * 阅读时保持屏幕常亮。
@@ -2979,7 +2979,7 @@ class ReaderActivity : AppCompatActivity() {
     }
 
     private fun onPageLongPress() {
-        // 跨章后"第几页"和"这本书的页数"都得按视口所在章算（P0-9 S3 边界 2）：
+        // 跨章后"第几页"和"这本书的页数"都得按视口所在章算（边界 2）：
         // 用 session 的章会把别章的页数显示出来、书签也会加到别章去。
         val total = chapterPagesOf()
         if (total <= 0) return
@@ -2987,9 +2987,9 @@ class ReaderActivity : AppCompatActivity() {
         // 本页是否已有译文要读 manifest（文件 IO），不能在主线程做；
         // 有译文才加「本页译文对照」——没翻过的页点进去只会看到空面板。
         lifecycleScope.launch {
-            // ★ 审核修正（2026-11-17）：这里原来用 `bookKeyOf()`（书级，`源id|书名`）读，
-            //   而译文一律按**章级** key 落盘（见 TranslateRunner.storeKey）。在线多章书上
-            //   两者指向不同的目录 → 永远读到 null → 「本页译文对照」入口根本不出现。
+            // ★ 审核修正：这里原来用 `bookKeyOf`（书级，`源id|书名`）读，
+            // 而译文一律按**章级** key 落盘（见 TranslateRunner.storeKey）。在线多章书上
+            // 两者指向不同的目录 → 永远读到 null → 「本页译文对照」入口根本不出现。
             val translated = withContext(Dispatchers.IO) {
                 runCatching { TranslateStore.load(this@ReaderActivity, key)[current] }
                     .getOrNull()
@@ -2999,8 +2999,8 @@ class ReaderActivity : AppCompatActivity() {
             val items = ArrayList<Pair<String, () -> Unit>>()
             items += (if (isBookmarked) "取消本页书签" else "加入页级书签") to {
                 val nowBookmarked = PageBookmarks.toggle(this@ReaderActivity, key, current)
-                // ★ 2026-10-31：这里原来**没有**刷新工具栏按钮 —— 从长按菜单加书签后，
-                //   顶栏图标要等翻页才变（看着像"没加上"）。补上。
+                // 这里原来**没有**刷新工具栏按钮 —— 从长按菜单加书签后，
+                // 顶栏图标要等翻页才变（看着像"没加上"）。补上。
                 applyBookmarkState(nowBookmarked)
                 Feedback.ok(
                     this@ReaderActivity,
@@ -3010,7 +3010,7 @@ class ReaderActivity : AppCompatActivity() {
             }
             items += "书签列表（${bookmarks.size}）" to { showPageBookmarks(key, total) }
             items += "保存这一页" to { saveCurrentPage() }
-            // AI 上色预览（2026-10-31）：AI 上色挂在「离线预增强」上、约束是充电，
+            // AI 上色预览：AI 上色挂在「离线预增强」上、约束是充电，
             // 切完选项不插电什么都不会发生 —— 用户无从判断它能不能用。这里给个
             // 几十秒就能看到答案的入口，顺带把"为什么跳过"说清楚。
             // （原话是"4~5 秒"，那是桌面 CPU 的数字；真机 20~30 秒。）
@@ -3018,14 +3018,14 @@ class ReaderActivity : AppCompatActivity() {
             items += "跳到第 N 页（共 $total 页）" to { askJumpToPage(total) }
             // 章节目录已是底栏一级按钮（多章书），长按菜单不再重复挂入口
             items += "检查重复页" to { checkDuplicatePages() }
-            // ★ 2026-10-20：整章翻译原来只藏在「长按翻译本页」里，而且是从**当前页**
-            //   往后翻 —— 想翻整本得先手动回第 1 页，用户根本找不到（真机实测：
-            //   问「整本翻译在哪点」）。这里补一个从第 1 页起的入口，
-            //   放长按菜单里是因为工具栏已经排满 8 个按钮、加不下第九个。
+            // 整章翻译原来只藏在「长按翻译本页」里，而且是从**当前页**
+            // 往后翻 —— 想翻整本得先手动回第 1 页，用户根本找不到（真机实测：
+            // 问「整本翻译在哪点」）。这里补一个从第 1 页起的入口，
+            // 放长按菜单里是因为工具栏已经排满 8 个按钮、加不下第九个。
             items += "翻译整本（第 1 页起）" to { confirmTranslateChapter(fromPage = 0) }
-            // ★ 2026-11-16 P2-5：本章译文导出/导入（PC 精修回传）。
-            //   粒度是**章**——TranslateStore 本来就按章级 key 存，导整本书要拼多个 manifest，
-            //   多一套拼装逻辑就多一处漂移。先做单章闭环，够 PC 精修一章回传一章。
+            // 本章译文导出/导入（PC 精修回传）。
+            // 粒度是**章**——TranslateStore 本来就按章级 key 存，导整本书要拼多个 manifest，
+            // 多一套拼装逻辑就多一处漂移。先做单章闭环，够 PC 精修一章回传一章。
             run {
                 val ck = chapterKeyOf()
                 if (ck != null) {
@@ -3039,19 +3039,19 @@ class ReaderActivity : AppCompatActivity() {
                     }
                 }
             }
-            // ★ 2026-11-11：**清除本书译文**。
+            // **清除本书译文**。
             //
-            //   加它的直接原因：同一页被反复重翻（实测第 17 页翻了 22 次），
-            //   OCR 每次的框有偏移，旧版合并只按位置判重 → 气泡从 13 涨到 30，
-            //   页面上同一句中文叠了两三遍。光修合并逻辑清不掉**已经存进去**的脏数据，
-            //   必须有个「重来一次」的入口。
+            // 加它的直接原因：同一页被反复重翻（实测第 17 页翻了 22 次），
+            // OCR 每次的框有偏移，旧版合并只按位置判重 → 气泡从 13 涨到 30，
+            // 页面上同一句中文叠了两三遍。光修合并逻辑清不掉**已经存进去**的脏数据，
+            // 必须有个「重来一次」的入口。
             //
-            //   同时删掉 task.json 断点，否则「清除后重翻」会被断点直接跳过。
+            // 同时删掉 task.json 断点，否则「清除后重翻」会被断点直接跳过。
             //
-            //   ★ 审核修正（2026-11-17）：原来只按**书级** key（`bookKeyOf()` = `源id|书名`）清，
-            //   而译文一律落在**章级** key 下（`TranslateRunner.storeKey`）。在线多章书上
-            //   删的是个根本不存在的目录 → 提示「已清除 0 页」，脏数据一点没清、断点也没删。
-            //   现在先把书级 key 反解成「这本书已落盘的各章 key」，再逐章清。
+            // ★ 审核修正：原来只按**书级** key（`bookKeyOf` = `源id|书名`）清，
+            // 而译文一律落在**章级** key 下（`TranslateRunner.storeKey`）。在线多章书上
+            // 删的是个根本不存在的目录 → 提示「已清除 0 页」，脏数据一点没清、断点也没删。
+            // 现在先把书级 key 反解成「这本书已落盘的各章 key」，再逐章清。
             run {
                 val bk = bookKeyOf()
                 if (bk != null) {
@@ -3059,11 +3059,11 @@ class ReaderActivity : AppCompatActivity() {
                         androidx.appcompat.app.AlertDialog.Builder(this@ReaderActivity)
                             .setTitle("清除本书译文")
                             .setMessage(
-                                // ★ 2026-11-17 真机：原来用 `session?.comic?.title`，
-                                //   窗口模式下 session 指向**当前章**的缓存条目，标题是
-                                //   「书名 · 第6话 终章」—— 用户在"清除本书译文"的确认框里
-                                //   看到的是一个章名，会怀疑自己清错了范围。
-                                //   书级 key 旁边的 `chBookName` 才是书名，取它。
+                                // 实测坑：原来用 `session?.comic?.title`，
+                                // 窗口模式下 session 指向**当前章**的缓存条目，标题是
+                                // 「书名 · 第6话 终章」—— 用户在"清除本书译文"的确认框里
+                                // 看到的是一个章名，会怀疑自己清错了范围。
+                                // 书级 key 旁边的 `chBookName` 才是书名，取它。
                                 "会删除《${chBookName.ifEmpty { session?.comic?.title ?: "" }}》全书已存的译文与渲染图，" +
                                     "并重置整本翻译的断点。\n\n原始漫画文件不受影响。"
                             )
@@ -3103,11 +3103,11 @@ class ReaderActivity : AppCompatActivity() {
                     }
                 }
             }
-            // ★ 2026-11-10：切换云端配置。
+            // 切换云端配置。
             //
-            //   典型用法是「在家用 Sakura，出门用 DeepSeek」—— 原来必须退出阅读器、
-            //   进设置、改配置再回来，翻页中途根本不想这么折腾。挂到长按菜单后
-            //   就地切，不动阅读位置。
+            // 典型用法是「在家用 Sakura，出门用 DeepSeek」—— 原来必须退出阅读器、
+            // 进设置、改配置再回来，翻页中途根本不想这么折腾。挂到长按菜单后
+            // 就地切，不动阅读位置。
             run {
                 val list = Prefs.cloudProfiles(this@ReaderActivity)
                 val curName = Prefs.activeCloudProfile(this@ReaderActivity)?.name
@@ -3160,7 +3160,7 @@ class ReaderActivity : AppCompatActivity() {
         }
     }
 
-    // ================= AI 上色预览（2026-10-31） =================
+    // ================= AI 上色预览 =================
 
     /**
      * 长按菜单「AI 上色预览（这一页）」：当场跑一页，把结果贴给用户看。
@@ -3198,8 +3198,8 @@ class ReaderActivity : AppCompatActivity() {
         }
 
         // 用哪个上色后端：默认端侧 `color`；用户在设置里选了 `server` 就走 PC。
-        // ★ 不直接用 EnhanceBackends.current()：那个在"没选过"时会兜底成 `cpu`（放大后端），
-        //   而这个按钮的语义明确是"上色"，兜底成放大就完全不是一回事了。
+        // ★ 不直接用 EnhanceBackends.current：那个在"没选过"时会兜底成 `cpu`（放大后端），
+        // 而这个按钮的语义明确是"上色"，兜底成放大就完全不是一回事了。
         val cBackend: EnhanceBackend =
             if (Prefs.enhanceBackend(this) == ServerColorizeBackend.id) ServerColorizeBackend
             else ColorizeBackend
@@ -3212,9 +3212,9 @@ class ReaderActivity : AppCompatActivity() {
             .setTitle("AI 上色预览")
             .setMessage(
                 "正在上色第 ${page + 1} 页…\n\n" +
-                    // ★ 2026-11-01：原来写「之后每页约 4~5 秒」—— 那是**桌面 CPU**
-                    //   的数字，被当成手机上的承诺了。真机（Kirin 960）实测 20~30 秒，
-                    //   而且这页如果是彩图，模型会重画一遍颜色（见 ColorizeBackend 的彩度闸）。
+                    // 原来写「之后每页约 4~5 秒」—— 那是**桌面 CPU**
+                    // 的数字，被当成手机上的承诺了。真机（Kirin 960）实测 20~30 秒，
+                    // 而且这页如果是彩图，模型会重画一遍颜色（见 ColorizeBackend 的彩度闸）。
                     if (cBackend === ServerColorizeBackend)
                         "走 PC 服务端上色（1.7 GB 扩散模型 + 书内彩页参考条件）。\n" +
                             "PC 首次请求要加载模型，可能要 1~2 分钟；之后每页约 5 秒（看局域网）。"
@@ -3245,16 +3245,16 @@ class ReaderActivity : AppCompatActivity() {
                                 visible = null,
                                 bookKey = bk,
                                 // ★ 用户在阅读器里**专门为这一页**点的预览：彩度落在
-                                //   模糊区（见 ColorizeBackend.GATE_MONO）时照样上色，
-                                //   而不是像批量预增强那样保守跳过。
+                                // 模糊区（见 ColorizeBackend.GATE_MONO）时照样上色，
+                                // 而不是像批量预增强那样保守跳过。
                                 userAsked = true,
                                 // 彩页基准色：漫画的封面（第 0 页）通常就是彩页。
                                 // 只在本书第一次上色时被调用一次，之后走缓存。
-                                // ★ 用 preview()（低清抽样）而不是 getForOcr()：
-                                //   取基准色只做统计，低清够用；且与离线批量路径**同一口径**，
-                                //   否则"谁先跑"会决定这本书用哪个基准色。
+                                // ★ 用 preview（低清抽样）而不是 getForOcr：
+                                // 取基准色只做统计，低清够用；且与离线批量路径**同一口径**，
+                                // 否则"谁先跑"会决定这本书用哪个基准色。
                                 // ★ skip = 重试窗口递进（0 → 8 → 16…）：load 回调拿到的是
-                                //   **绝对页号**，直接传给 preview 即可。
+                                // **绝对页号**，直接传给 preview 即可。
                                 refProvider = { skip ->
                                     com.dsh.comic.color.PaletteStore.refStatsFromPages(
                                         com.dsh.comic.color.PaletteStore.REF_PAGES,
@@ -3304,8 +3304,8 @@ class ReaderActivity : AppCompatActivity() {
      * 预览成功：把上色后的整页贴出来，标题带耗时。
      *
      * @param unsure 这页的彩度落在模糊区（可能是淡彩页，也可能是黑白页夹着彩色小字）。
-     *   此时照样上色了，但必须**说一句** —— 否则用户会以为原页本来就是黑的，
-     *   而实际可能是模型把一页淡彩重画了一遍。
+     * 此时照样上色了，但必须**说一句** —— 否则用户会以为原页本来就是黑的，
+     * 而实际可能是模型把一页淡彩重画了一遍。
      */
     private fun showColorizeResult(bmp: Bitmap, ms: Long, unsure: Boolean) {
         val dm = resources.displayMetrics
@@ -3395,7 +3395,7 @@ class ReaderActivity : AppCompatActivity() {
      * 不该让每次翻书都付这个代价。
      *
      * 也**刻意不做"自动跳过重复页"**：页号被进度/书签/预加载/双页配对依赖
-     * （见 HANDOFF「宽页拆分为什么复用切段而不加虚拟页」），在阅读链路上偷跳页
+     * 在阅读链路上偷跳页
      * 会让页码与用户认知错位。这里只报告，处理与否交给用户。
      */
     private fun checkDuplicatePages() {
@@ -3504,7 +3504,7 @@ class ReaderActivity : AppCompatActivity() {
         val i = index.coerceIn(0, (chapterPagesOf() - 1).coerceAtLeast(0))
         current = i
         if (continuous) {
-            // 窗口模式下槽位 ≠ 页号：直接拿页号当位置会整体差一页（P0-9 S3）
+            // 窗口模式下槽位 ≠ 页号：直接拿页号当位置会整体差一页
             vscroll.scrollToPosition(slotOfPage(i))
         } else {
             pager.setCurrentItem(i, false)
@@ -3529,7 +3529,7 @@ class ReaderActivity : AppCompatActivity() {
     }
 
     /**
-     * 左/右缘上下滑动（2026-10-09）：左边调**屏幕亮度**，右边给一句提示。
+     * 左/右缘上下滑动：左边调**屏幕亮度**，右边给一句提示。
      * brightnessOverride 只作用于本 Activity 的窗口，退出自动还原，不动系统设置。
      */
     private fun onEdgeDrag(side: Int, dy: Float) {
@@ -3547,7 +3547,7 @@ class ReaderActivity : AppCompatActivity() {
     }
 
     /**
-     * 音量键翻页（2026-10-09）。开启后音量键不再调音量，改成上一页/下一页。
+     * 音量键翻页。开启后音量键不再调音量，改成上一页/下一页。
      * 关闭时返回 false，走系统默认音量行为。
      */
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
@@ -3595,8 +3595,8 @@ class ReaderActivity : AppCompatActivity() {
 
     /**
      * 纵切时，一「页」内部还能分几段。翻页前先看当前页的段位：
-     *  - 还有下一段 → 只切段（不翻页），返回 true
-     *  - 已在末段 / 没开纵切 → 返回 false，交给正常翻页
+     * - 还有下一段 → 只切段（不翻页），返回 true
+     * - 已在末段 / 没开纵切 → 返回 false，交给正常翻页
      * 这样条漫那种超长图就能一段段看，而不是整页缩成细线。
      */
     private fun advanceSlice(forward: Boolean): Boolean {
@@ -3682,12 +3682,12 @@ class ReaderActivity : AppCompatActivity() {
         // 翻页即"最后阅读时间"：跨设备同步按这个时间戳比谁新，
         // 只在打开书时写的话，"在 A 机读到 50 页"会被"在 B 机刚打开"比下去（P2-⑯）
         //
-        // P0-9 S3：同样按**视口所在章**写。用 session.comic.key 的话，
+        // 同样按**视口所在章**写。用 session.comic.key 的话，
         // 跨章后切后台会把第 2 章的页号记到第 1 章账上（onPositionChanged 已在对的
         // 键上写过，这里再按错键覆盖一次，等于把对的擦掉）。
-        // ★ 2026-10-31：走节流器记账 + 直接写。`onPause` 是"确定要离开"的时刻，
-        //   这一次必须落盘（不受节流限制），同时把内部状态同步过去 ——
-        //   否则回到前台后 onPositionChanged 会为**同一页**再重写一遍。
+        // 走节流器记账 + 直接写。`onPause` 是"确定要离开"的时刻，
+        // 这一次必须落盘（不受节流限制），同时把内部状态同步过去 ——
+        // 否则回到前台后 onPositionChanged 会为**同一页**再重写一遍。
         chapterKeyOf()?.let {
             progressThrottle.markWritten(it, current, SystemClock.elapsedRealtime())
             writeProgress(it, current)

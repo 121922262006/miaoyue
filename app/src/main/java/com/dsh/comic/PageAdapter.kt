@@ -33,18 +33,18 @@ class PageAdapter(
     /**
      * 是否启用宽页自动拆分。
      *
-     * 宿主传 `Prefs.wideSplit() && !continuous`：**连续滚动模式下不拆**——
+     * 宿主传 `Prefs.wideSplit && !continuous`：**连续滚动模式下不拆**——
      * 那里的交互是滚动而不是点击，而「按段高适配」会把半页横向撑出屏幕
      * （实测：适高 + 连续滚动下宽页看起来像被切掉了），交给滚动反而更自然。
      */
     private val wideSplitEnabled: () -> Boolean = { false },
     /**
-     * 宽图自动放大（P1-10）：宽页在整页适配下放大到高度撑满、横向拖动看两半。
-     * 宿主传 `Prefs.autoZoomWide() && !continuous`——连续滚动下 item 高度本就按图高撑开，
+     * 宽图自动放大：宽页在整页适配下放大到高度撑满、横向拖动看两半。
+     * 宿主传 `Prefs.autoZoomWide && !continuous`——连续滚动下 item 高度本就按图高撑开，
      * 再放大只会把横向溢出变成新的麻烦（同 [wideSplitEnabled] 的说明）。
      */
     private val autoZoomWideEnabled: () -> Boolean = { false },
-    /** 缩放/溢出时对齐阅读起点边缘（P1-10）；宿主从 Prefs 读 */
+    /** 缩放/溢出时对齐阅读起点边缘；宿主从 Prefs 读 */
     private val zoomStartAtEdge: () -> Boolean = { true },
     /** 是否连续滚动模式（决定长条页要不要撑开到整页高） */
     private val continuous: () -> Boolean = { false },
@@ -65,10 +65,10 @@ class PageAdapter(
     private val gpuMinGain: () -> Float = { SuperRes.GPU_MIN_GAIN_DEFAULT },
     /** A1：增强状态回调（这一页有没有超分、为什么）；宿主用它 toast 给用户 */
     private val onEnhanceStatus: (SuperRes.EnhanceStatus) -> Unit = {},
-    /** 长条两侧留白（P0-7③）的像素值；宿主从 Prefs 读（连续模式才用） */
+    /** 长条两侧留白的像素值；宿主从 Prefs 读（连续模式才用） */
     private val longStripPadPx: () -> Int = { 0 },
     /**
-     * 双页「左右交换」（P0-2）：扫描顺序与阅读方向相反时对调配对内的两页。
+     * 双页「左右交换」：扫描顺序与阅读方向相反时对调配对内的两页。
      * 只在双页网格（[columns] ≥ 2）里生效；映射规则见 [DualPair]。
      */
     private val dualSwap: () -> Boolean = { false },
@@ -85,7 +85,7 @@ class PageAdapter(
      */
     private val scrolling: () -> Boolean = { false },
     /**
-     * 跨章连续滚动的槽位空间（P0-9 S3）。
+     * 跨章连续滚动的槽位空间。
      *
      * 为 null 时**完全走旧行为**（槽位 = 页号，单章），所以翻页模式与单章书零影响。
      * 宿主只在「连续滚动 + 单列 + 目录有多章」时才传。
@@ -98,7 +98,7 @@ class PageAdapter(
     /** 章标题（分隔条上显示）；只在跨章模式用。 */
     private val chapterTitle: (Int) -> String = { "" },
     /**
-     * ★ 2026-11-10：**已烧录译文的页**解析器 —— 「整本翻译完还是生肉」的真正修复点。
+     * **已烧录译文的页**解析器 —— 「整本翻译完还是生肉」的真正修复点。
      *
      * 背景：跑批（[com.dsh.comic.tasks.TranslateRunner]）会把渲染好中文的图存进
      * [com.dsh.comic.translate.TranslateStore]，但**显示路径从来不读它**：
@@ -140,9 +140,9 @@ class PageAdapter(
         }
         val v = LayoutInflater.from(parent.context).inflate(R.layout.item_page, parent, false)
         val h = VH(v)
-        // ★ 2026-10-31：这三个回调**不依赖页号**（只捕获 adapter 自己的字段），
-        //   原来每次 bind 都重新 new 一遍 —— 连续滚动时每屏 1~2 页、每帧都在重绑。
-        //   挪到建 VH 时装一次即可。`onSliceChanged` 捕获的是 position，仍留在 bindPage。
+        // 这三个回调**不依赖页号**（只捕获 adapter 自己的字段），
+        // 原来每次 bind 都重新 new 一遍 —— 连续滚动时每屏 1~2 页、每帧都在重绑。
+        // 挪到建 VH 时装一次即可。`onSliceChanged` 捕获的是 position，仍留在 bindPage。
         h.iv.onLongPress = { onLongPress() }
         h.iv.onEdgeVerticalDrag = { side, dy -> onEdgeDrag(side, dy) }
         // 传归一化坐标（0..1），避免依赖 displayMetrics 与控件实际尺寸不一致
@@ -254,7 +254,7 @@ class PageAdapter(
         // 宽页拆分：宽高比 ≥1.25 的双页扫描图自动横拆（判定在 ZoomImageView 拿到位图后做）
         iv.wideSplit = wideSplitEnabled()
         iv.wideSplitReversed = rtlReading()
-        // P1-10：宽图自动放大 + 起始位置（宽页拆分启用时以拆分为准，见 ZoomImageView）
+        // 宽图自动放大 + 起始位置（宽页拆分启用时以拆分为准，见 ZoomImageView）
         iv.autoZoomWide = autoZoomWideEnabled()
         iv.zoomStartAtEdge = zoomStartAtEdge()
         iv.startAtRight = rtlReading()
@@ -262,9 +262,9 @@ class PageAdapter(
         iv.colorFilter = if (Prefs.einkGray(activity)) GRAY_FILTER else null
         // 画质增强（超分）：放大到超过原图分辨率时后台锐化（见 SuperRes / ZoomImageView）
         //
-        // ★ 2026-10-31：这一次读的值直接透传给 [loadInto]，别让它再读一遍 ——
-        //   同一次绑定里同一个设置读两遍没有意义，而且两遍之间理论上可能被改
-        //   （`iv.superResLevel` 用的是第一遍的值、落盘查找用的是第二遍的，会打架）。
+        // 这一次读的值直接透传给 [loadInto]，别让它再读一遍 ——
+        // 同一次绑定里同一个设置读两遍没有意义，而且两遍之间理论上可能被改
+        // （`iv.superResLevel` 用的是第一遍的值、落盘查找用的是第二遍的，会打架）。
         val srLevel = Prefs.superResLevel(activity)
         iv.superResLevel = srLevel
         iv.gpuMinGain = gpuMinGain()
@@ -289,12 +289,12 @@ class PageAdapter(
         // 尺寸未知（还没读到）就退回原来的一屏一项，绝不让占位本身成为新问题。
         //
         // ⚠ 必须改 **item 根容器（itemView）** 的高度，不能只改里面 ImageView 的：
-        //   item 的 layout_height 是 match_parent，RecyclerView 按父容器把每一项都量成一屏，
-        //   只把子 View 撑高的话会被裁掉、看起来毫无变化（实测踩到）。
+        // item 的 layout_height 是 match_parent，RecyclerView 按父容器把每一项都量成一屏，
+        // 只把子 View 撑高的话会被裁掉、看起来毫无变化（实测踩到）。
         // ⚠ 可用宽度要按"这一项实际占多宽"算：双页连续模式下每项只有半屏宽，
-        //   用整屏宽算出来的长条页高度会**翻倍**（画面被拉伸/只看到一半）。
+        // 用整屏宽算出来的长条页高度会**翻倍**（画面被拉伸/只看到一半）。
         //
-        // 2026-10-16 长条两侧留白（P0-7③）：连续滚动时给 item 加左右内边距，
+        // 长条两侧留白：连续滚动时给 item 加左右内边距，
         // ZoomImageView 是 match_parent 子 view，拿到的就是"扣掉留白后的宽"。
         applyItemHeight(holder, l, shown)
 
@@ -376,8 +376,8 @@ class PageAdapter(
             val token = holder.loadToken.next()
             val job = activity.lifecycleScope.launch {
                 // ⚠ 必须在**主线程**解码：AnimatedImageDrawable 的帧调度需要创建
-                //   线程带 Looper，放 IO 线程会抛异常 → 静默回退静态第一帧（实测踩到）。
-                //   decodeDrawable 只解析容器+首帧，主线程开销可接受。
+                // 线程带 Looper，放 IO 线程会抛异常 → 静默回退静态第一帧（实测踩到）。
+                // decodeDrawable 只解析容器+首帧，主线程开销可接受。
                 val d = runCatching { l.decodeAnimated(shown) }
                     .onFailure { android.util.Log.w("MiaoYue", "动画页解码失败 index=$shown", it) }
                     .getOrNull()
@@ -404,9 +404,9 @@ class PageAdapter(
         // LruCache 查找 + 重拟合，主线程安全。预览/全清的异步路径对缓存未命中照旧。
         // C1 离线预增强用户不走这条：落盘结果可能比缓存里的全清更好，交给下面的完整路径。
         //
-        // ★ 2026-11-10：**有译文的页也不走这条**。快路径直接上原图，
-        //   会把已经翻好的页显示成生肉 —— 这正是「整本翻译完还是生肉」在
-        //   连读/回看时最容易被撞到的情形。有译文就让下面的异步路径去读译文图。
+        // **有译文的页也不走这条**。快路径直接上原图，
+        // 会把已经翻好的页显示成生肉 —— 这正是「整本翻译完还是生肉」在
+        // 连读/回看时最容易被撞到的情形。有译文就让下面的异步路径去读译文图。
         val hasTranslation = runCatching { translatedPageFile(position) != null }.getOrDefault(false)
         if (srLevel == SuperRes.LEVEL_OFF && !hasTranslation) {
             val cached = l.getIfCached(shown)
@@ -438,14 +438,14 @@ class PageAdapter(
         holder.decodeJob?.cancel()
         val token = holder.loadToken.next()
         val job = activity.lifecycleScope.launch {
-            // ★ 2026-11-10：**已翻译页优先**。
+            // **已翻译页优先**。
             //
-            //   跑批把渲染好中文的图存进了 TranslateStore，但显示路径原来只认原图，
-            //   所以「整本翻译完还是生肉」。这里在取原图之前先问宿主要一次译文图，
-            //   有就直接上屏（它已经是烧录了中文的成品图，不需要再叠任何东西）。
+            // 跑批把渲染好中文的图存进了 TranslateStore，但显示路径原来只认原图，
+            // 所以「整本翻译完还是生肉」。这里在取原图之前先问宿主要一次译文图，
+            // 有就直接上屏（它已经是烧录了中文的成品图，不需要再叠任何东西）。
             //
-            //   放在离线增强之前：译文页是用户最想看到的最终形态，
-            //   再叠一层超分/增强没有意义（而且增强结果会盖掉中文）。
+            // 放在离线增强之前：译文页是用户最想看到的最终形态，
+            // 再叠一层超分/增强没有意义（而且增强结果会盖掉中文）。
             val trFile = runCatching { translatedPageFile(position) }.getOrNull()
             if (trFile != null) {
                 val tb = withContext(DECODE_DISPATCHER) {
@@ -536,7 +536,7 @@ class PageAdapter(
             // 看着"下一屏"其实还没解码。跨度覆盖到下一对的开头（默认 2），
             // 低内存设备由宿主收窄到 1（R8）。
             // ⚠ 作为本次任务的**子协程**：本 VH 被重绑/回收时预取随之取消，
-            //   否则快速滑动会留下大量"已翻过去"的页还在排队解码。
+            // 否则快速滑动会留下大量"已翻过去"的页还在排队解码。
             launch(DECODE_DISPATCHER) {
                 val span = prefetchSpan().coerceIn(1, 3)
                 for (d in 1..span) {
@@ -552,7 +552,7 @@ class PageAdapter(
     }
 
     /**
-     * B2：为「下一页」预热超分结果（见 09 文档 B2）。
+     * B2：为「下一页」预热超分结果。
      *
      * 只在**没在滚动**、档位非关、且该页值得超分时做；倍率用**本页的** [ZoomImageView.currentScale]
      * 估算（同章相邻页尺寸接近，同桶即命中；不同桶只是没命中，不会算错）。
@@ -622,7 +622,7 @@ class PageAdapter(
     }
 
     /**
-     * 章节分隔条（跨章连续滚动，P0-9 S3）。
+     * 章节分隔条（跨章连续滚动）。
      *
      * 单独一个 ViewHolder 而不是复用 [VH]：`item_page` 里没有 `page` 控件，
      * 复用会 `findViewById` 返回 null 直接崩。

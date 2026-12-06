@@ -15,13 +15,13 @@ import kotlinx.coroutines.launch
  * |---|---|
  * | 追更重排 | `Follow.list(ctx)` → **读整个 follow.json + 手写 JSON 解析** |
  * | 自动备份重排 | `WorkManager.getInstance` + 写 WorkManager 的 SQLite；首次还要 enqueue |
- * | 离线预增强 | `ComicCache.comics(ctx)` → **列全库 + 每本一次 `exists()`**，再**逐本** `enqueueUniqueWork`（每本一次数据库写） |
+ * | 离线预增强 | `ComicCache.comics(ctx)` → **列全库 + 每本一次 `exists`**，再**逐本** `enqueueUniqueWork`（每本一次数据库写） |
  * | 在线更新重排 | `OnlineBooks.list(ctx)` → 再读一个 JSON + 解析 |
  *
- * ★ 本地 LLM 预热曾经也在这里（2026-10-31 从 `App.onCreate` 搬来，2026-11-01 又整体
- *   撤掉）。撤掉的不是"放在哪儿"，而是**这件事本身**：一次预热要常驻 ~1GB 原生内存
- *   （真机 `Native Heap 951 MB`），而按需加载是既有设计 —— `MangaOcr` 每次翻译前
- *   都会 `prepare()`。详见 `App.onCreate` 里的注释。
+ * ★ 本地 LLM 预热曾经也在这里（从 `App.onCreate` 搬来， 又整体
+ * 撤掉）。撤掉的不是"放在哪儿"，而是**这件事本身**：一次预热要常驻 ~1GB 原生内存
+ * （真机 `Native Heap 951 MB`），而按需加载是既有设计 —— `MangaOcr` 每次翻译前
+ * 都会 `prepare`。详见 `App.onCreate` 里的注释。
  *
  * 这四件都是**幂等**的（每次启动重做一遍最稳妥，见各自的 KDoc），
  * 但代价随书库规模线性增长：50 本离线副本 = 50 次 stat + 50 次 WorkManager 写，
@@ -58,8 +58,8 @@ object StartupTasks {
      * 组装任务清单。
      *
      * ★ 注意这里**只组装不执行**：`run` 是 lambda，`Follow.list` / `ComicCache.comics`
-     *   都在真正跑的时候才读盘。所以调用 [jobs] 本身是零成本的
-     *   （这一点有测试守着，否则"搬出主线程"就白搬了）。
+     * 都在真正跑的时候才读盘。所以调用 [jobs] 本身是零成本的
+     * （这一点有测试守着，否则"搬出主线程"就白搬了）。
      */
     fun jobs(ctx: Context): List<Job> = listOf(
         Job("follow-reschedule") {
@@ -71,7 +71,7 @@ object StartupTasks {
         Job("offline-enhance-enqueue") {
             OfflineEnhanceWorker.enqueueForLibrary(ctx)
         },
-        // P2-8：翻译队列的充电窗口恢复。进程被杀后 start() 没有调用点，
+        // 翻译队列的充电窗口恢复。进程被杀后 start 没有调用点，
         // 这里每次启动幂等重排（KEEP），补上"下次进 App 从断点续"的链路。
         Job("translate-night-enqueue") {
             com.dsh.comic.tasks.TranslateNightWorker.enqueue(ctx)
@@ -108,7 +108,7 @@ object StartupTasks {
     /**
      * 生产入口：延迟 [delayMs] 后在后台跑完整清单。
      *
-     * @return 协程 [Job]，测试用它 `join()` 等结束（生产代码不需要）
+     * @return 协程 [Job]，测试用它 `join` 等结束（生产代码不需要）
      */
     fun schedule(
         ctx: Context,

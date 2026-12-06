@@ -46,7 +46,7 @@ object AutoBackup {
     /**
      * 该删掉哪些文件（保留最新 [keep] 份）。
      *
-     * @param files (文件名, 最后修改时间) 列表，通常来自 `dir.listFiles()`
+     * @param files (文件名, 最后修改时间) 列表，通常来自 `dir.listFiles`
      * @return 要删除的文件名；解析不出时间的旧文件**不删**（保守，宁可攒着）
      */
     fun selectPrune(files: List<Pair<String, Long>>, keep: Int = KEEP): List<String> {

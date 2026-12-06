@@ -22,12 +22,12 @@ import java.util.Collections
  * 内置 ONNX 模型随包放在 `assets/models/manga-colorize-fp16.onnx`（61 MB）。
  *
  * 效果边界已实测过，**这里必须遵守那两条硬结论**：
- *  1. 它是"自动上色滤镜"，**不是色彩还原** —— 有彩色真值的样本上，色差比"干脆留灰"的基线还大。
- *     所以对外只能承诺"看着像上了色"，不能承诺还原原作配色。
- *  2. **已经彩色的页必须跳过**：模型会在原本有彩色的页上**二次上色**（实测源彩度 20~29 的
- *     条漫被显著改色，饱和比 >1）。因此 [enhance] 先过彩度闸（[gateOf]）：
- *     确定彩页直接返回 null（= 跳过这一页）；**拿不准**的页由调用方按
- *     [EnhanceRequest.userAsked] 决定 —— 批量预增强跳过、用户主动预览才动手。
+ * 1. 它是"自动上色滤镜"，**不是色彩还原** —— 有彩色真值的样本上，色差比"干脆留灰"的基线还大。
+ * 所以对外只能承诺"看着像上了色"，不能承诺还原原作配色。
+ * 2. **已经彩色的页必须跳过**：模型会在原本有彩色的页上**二次上色**（实测源彩度 20~29 的
+ * 条漫被显著改色，饱和比 >1）。因此 [enhance] 先过彩度闸（[gateOf]）：
+ * 确定彩页直接返回 null（= 跳过这一页）；**拿不准**的页由调用方按
+ * [EnhanceRequest.userAsked] 决定 —— 批量预增强跳过、用户主动预览才动手。
  *
  * ## 为什么 id 是 `color`
  * 后端 id 会**编进离线结果的落盘路径**（见 [OfflineEnhance.levelDir]），
@@ -57,9 +57,9 @@ object ColorizeBackend : EnhanceBackend {
      * 模型（assets 路径 → 私有目录文件名）。
      *
      * ★ 试过量化，没成：这模型是 fp16 图，内有残留 fp16 算子（`Slice` 一路没被转），
-     *   `quantize_dynamic` 直接报 `DynamicQuantizeLinear` 不接受 fp16；
-     *   强转 fp32 又会撞上"节点输出类型与下游期望不符"（图内部还有 Cast 对不上）。
-     *   → 不为此改模型结构，性能改从别处拿（见 [CAP] 与 [MIN_CONTENT_STD]）。
+     * `quantize_dynamic` 直接报 `DynamicQuantizeLinear` 不接受 fp16；
+     * 强转 fp32 又会撞上"节点输出类型与下游期望不符"（图内部还有 Cast 对不上）。
+     * → 不为此改模型结构，性能改从别处拿（见 [CAP] 与 [MIN_CONTENT_STD]）。
      */
     private val CANDIDATES = listOf(
         "models/manga-colorize-fp16.onnx" to "manga-colorize-fp16.onnx",
@@ -83,7 +83,7 @@ object ColorizeBackend : EnhanceBackend {
      *
      * ## 为什么是**两个**数，而不是一个阈值
      *
-     * 2026-11-01 在 PC 上把 15 张页（8 张真扫描 + 7 张本机 ComfyUI 生成，含粉彩）
+     * 在 PC 上把 15 张页（8 张真扫描 + 7 张本机 ComfyUI 生成，含粉彩）
      * 按 [chromaOf] 的同一套算法量了一遍，**叠加夜间暖色滤镜**（白底 (255,246,215)）：
      *
      * | 页 | 彩度 | 该不该上色 |
@@ -104,7 +104,7 @@ object ColorizeBackend : EnhanceBackend {
      * - `< GATE_MONO`（3.0）→ 确定黑白，直接上色；
      * - `> GATE_COLORED`（10.0）→ 确定彩页，直接跳过；
      * - 中间 → **模糊区**：`EnhanceRequest.userAsked` 为 true（用户在阅读器里
-     *   主动点「AI 上色预览」）就照做，批量预增强则保守跳过。
+     * 主动点「AI 上色预览」）就照做，批量预增强则保守跳过。
      *
      * 取舍理由：**两个方向的错误代价不对称**。
      * 把彩页当黑白页上色 = 用户的彩漫被 AI 涂花，不可逆地难看；
@@ -168,8 +168,8 @@ object ColorizeBackend : EnhanceBackend {
      * 暗部抑制的上下界（亮度 0~1 口径）。见 [composeKeepLuma] 的注释。
      *
      * `k = smoothstep(0.06, 0.35, Y/255)`：
-     *  - `Y < 15`（0.06×255）→ k=0，**完全不加色度**，黑线保持纯黑；
-     *  - `Y > 89`（0.35×255）→ k=1，全额加色，中间调与亮部的颜色一点不少。
+     * - `Y < 15`（0.06×255）→ k=0，**完全不加色度**，黑线保持纯黑；
+     * - `Y > 89`（0.35×255）→ k=1，全额加色，中间调与亮部的颜色一点不少。
      *
      * 为什么必须有这一段：YCbCr 重组里 `R = Y + 1.402·Cr`，Y 再小色度也照加，
      * 双线性放大渗到黑线上的色度会把线染成暗红/发紫。实测（8 张真黑白页，
@@ -199,7 +199,7 @@ object ColorizeBackend : EnhanceBackend {
      * 亮度 → 色度抑制系数，预计算成 256 项查表。
      *
      * 每页要算 100 万~200 万像素，逐像素做一次除法 + smoothstep 太浪费；
-     * 亮度本来就是 0~255 的整数，查表结果完全等价（只差 `toInt()` 的截断）。
+     * 亮度本来就是 0~255 的整数，查表结果完全等价（只差 `toInt` 的截断）。
      */
     private val GUARD = FloatArray(256) { i ->
         val t = ((i / 255f - GUARD_LO) / (GUARD_HI - GUARD_LO)).coerceIn(0f, 1f)
@@ -212,9 +212,9 @@ object ColorizeBackend : EnhanceBackend {
     /**
      * 亮度（0~255）→ **纸白保护**系数（0..1）：`1 − smoothstep(0.95, 1.0, y)`。
      *
-     * ★ 2026-11-01 起从 [CHROMA_K] 里**拆出来**：纯白页上「纸」和「皮肤」亮度相同，
-     *   这一维分不开，要靠 [com.dsh.comic.color.PaperMask] 的空间信息在逐像素时覆盖。
-     *   不启用掩膜的页（真扫描页、绝大多数真实漫画）仍然直接用这张表。
+     * 起从 [CHROMA_K] 里**拆出来**：纯白页上「纸」和「皮肤」亮度相同，
+     * 这一维分不开，要靠 [com.dsh.comic.color.PaperMask] 的空间信息在逐像素时覆盖。
+     * 不启用掩膜的页（真扫描页、绝大多数真实漫画）仍然直接用这张表。
      */
     private val PAPER_K = FloatArray(256) { i ->
         val y = i / 255f
@@ -233,7 +233,7 @@ object ColorizeBackend : EnhanceBackend {
      * 中灰为 1（中间调全额染色）。
      *
      * ★ 纯白页启用 [com.dsh.comic.color.PaperMask] 时，主循环**不再**用这张表，
-     *   而是拆成 `GUARD[lum] × paperK` 逐像素组合。
+     * 而是拆成 `GUARD[lum] × paperK` 逐像素组合。
      */
     private val CHROMA_K = FloatArray(256) { GUARD[it] * PAPER_K[it] }
 
@@ -254,7 +254,7 @@ object ColorizeBackend : EnhanceBackend {
      *
      * `composeKeepLuma` 里算 `detail`（局部均值 − 本像素亮度）与重组 YCbCr 都走它，
      * **必须是同一份公式**：两边各写一遍，将来改系数时只改一处，`detail` 会悄悄偏 1~2 级。
-     * 不用 `toInt()` 截断：`detail` 的两个操作数都要同一口径，否则截断误差会变成系统性偏移。
+     * 不用 `toInt` 截断：`detail` 的两个操作数都要同一口径，否则截断误差会变成系统性偏移。
      */
     private fun lumOf(c: Int): Float =
         0.299f * ((c shr 16) and 0xFF) + 0.587f * ((c shr 8) and 0xFF) +
@@ -341,7 +341,7 @@ object ColorizeBackend : EnhanceBackend {
             if (USE_XNNPACK) {
                 // 先试 XNNPACK EP（ARM 优化内核，固定形状 CNN 通常快一截）。
                 // ★ 失败必须退回默认 CPU EP：XNNPACK 对个别算子/驱动不可用时，
-                //   一个 EP 不能把整个上色功能打死 —— 退回后性能与旧版完全一致。
+                // 一个 EP 不能把整个上色功能打死 —— 退回后性能与旧版完全一致。
                 val x = runCatching { e.createSession(f.absolutePath, options(xnnpack = true)) }
                 if (x.isSuccess) {
                     epDesc = "XNNPACK"
@@ -374,32 +374,32 @@ object ColorizeBackend : EnhanceBackend {
      *
      * 线程数：**按核数取，钳到 4**（与 `LlamaCppTranslator` 同一口径）。
      *
-     * ★ 2026-11-01 改：原来写死 2，注释写着「再多也不会更快」—— 那条从来没测过，
-     *   而且**是错的**。真机实测（Huawei JLN-AL00 / Kirin 960 / 512x352 / 同一页同一构建）：
+     * 改：原来写死 2，注释写着「再多也不会更快」—— 那条从来没测过，
+     * 而且**是错的**。真机实测（Huawei JLN-AL00 / Kirin 960 / 512x352 / 同一页同一构建）：
      *
-     *   | 线程 | 推理耗时 |
-     *   |---|---|
-     *   | 2（原值） | **65.7 s / 66.9 s**（两次） |
-     *   | 4（现） | **30.0 / 26.2 / 20.2 s**（三次） |
+     * | 线程 | 推理耗时 |
+     * |---|---|
+     * | 2（原值） | **65.7 s / 66.9 s**（两次） |
+     * | 4（现） | **30.0 / 26.2 / 20.2 s**（三次） |
      *
-     *   → 2.3 倍以上。这台 SoC 是 4×A73 + 4×A53，只用 2 个线程等于把大核空着。
-     *   没有继续加到 8：小核（A53）算力和带宽都弱，混进来通常只多出同步开销。
+     * → 2.3 倍以上。这台 SoC 是 4×A73 + 4×A53，只用 2 个线程等于把大核空着。
+     * 没有继续加到 8：小核（A53）算力和带宽都弱，混进来通常只多出同步开销。
      *
      * ⚠ 电池温度 42.5℃ 下测得（未降频），不是"跑热了才这么快"。
      *
- * ✅ **2026-11-08 已落地**：`USE_XNNPACK` + 建会话两级尝试（失败退回默认 CPU EP，
- *   最坏情况与不开完全一致），[session] 会打日志标明用了哪个 EP 与建会话耗时 ——
- *   真机预览一页对比 `logcat -s Colorize` 里的逐页耗时即可验收益。
- *   （当时没进包是因为 /data 只剩 724 MB 装不下新包；0.13.56 起已能正常装机。）
+ * ✅ ** 已落地**：`USE_XNNPACK` + 建会话两级尝试（失败退回默认 CPU EP，
+ * 最坏情况与不开完全一致），[session] 会打日志标明用了哪个 EP 与建会话耗时 ——
+ * 真机预览一页对比 `logcat -s Colorize` 里的逐页耗时即可验收益。
+ * （当时没进包是因为 /data 只剩 724 MB 装不下新包；0.13.56 起已能正常装机。）
  */
     /**
-     * XNNPACK EP 开关（📌 待验项 2026-11-08 实测落地，见 [session] 与下方注释）。
+     * XNNPACK EP 开关（📌 待验项 实测落地，见 [session] 与下方注释）。
      * 建会话失败自动退回默认 CPU EP —— 最坏情况与不开 XNNPACK 完全一致。
      *
      * ★ **JLN-AL00（Kirin 960）实测失败**：`xnn_create_convolution2d_nhwc_fp16
-     *   returned 5` —— 这代 SoC/驱动建不了 fp16 卷积核，回退路径正确兜住（建会话
-     *   总耗时 2188ms，其中 XNNPACK 白试约 0.9s，冷启动一次性代价，可接受）。
-     *   开关保留 true：换 8 Gen 2 之类的新机后大概率直接生效，无需改代码。
+     * returned 5` —— 这代 SoC/驱动建不了 fp16 卷积核，回退路径正确兜住（建会话
+     * 总耗时 2188ms，其中 XNNPACK 白试约 0.9s，冷启动一次性代价，可接受）。
+     * 开关保留 true：换 8 Gen 2 之类的新机后大概率直接生效，无需改代码。
      */
     private const val USE_XNNPACK = true
 
@@ -451,19 +451,19 @@ object ColorizeBackend : EnhanceBackend {
      * 这台设备能不能用。
      *
      * ★ 必须**廉价**：这个方法会在 **UI 线程**被反复调用 ——
-     *   `EnhanceBackends.current()` 会对每个注册后端都问一遍，而设置页
-     *   （`Pages.buildSettings`）与翻页路径（`PageAdapter` 查离线落盘文件）
-     *   都在主线程调 `EnhanceBackends.currentId()`。
+     * `EnhanceBackends.current` 会对每个注册后端都问一遍，而设置页
+     * （`Pages.buildSettings`）与翻页路径（`PageAdapter` 查离线落盘文件）
+     * 都在主线程调 `EnhanceBackends.currentId`。
      *
-     *   早期实现是 `session(ctx) != null`：第一次会在主线程**拷贝 61 MB 模型 + 建 ORT 会话**
-     *   （实测几百毫秒~2 秒，低端机更久）→ 点开设置页/首次翻页直接卡死，属 ANR 级缺陷。
+     * 早期实现是 `session(ctx) != null`：第一次会在主线程**拷贝 61 MB 模型 + 建 ORT 会话**
+     * （实测几百毫秒~2 秒，低端机更久）→ 点开设置页/首次翻页直接卡死，属 ANR 级缺陷。
      *
-     *   现在只判「模型文件能拿到」：已落盘，或 assets 里有（打开即关，不解压）。
-     *   真正的拷贝与建会话留到 [enhance] —— 它只在离线任务的后台线程里被调。
+     * 现在只判「模型文件能拿到」：已落盘，或 assets 里有（打开即关，不解压）。
+     * 真正的拷贝与建会话留到 [enhance] —— 它只在离线任务的后台线程里被调。
      *
-     *   代价：模型在、但 ORT 建会话失败时这里仍报 true，表现为「任务跑了却一页没落盘」。
-     *   为此 [session] 失败会置 [loadFailed]，之后这里立刻返回 false —— 下一次就能正确降级，
-     *   而不是永远选一个用不了的后端。
+     * 代价：模型在、但 ORT 建会话失败时这里仍报 true，表现为「任务跑了却一页没落盘」。
+     * 为此 [session] 失败会置 [loadFailed]，之后这里立刻返回 false —— 下一次就能正确降级，
+     * 而不是永远选一个用不了的后端。
      */
     override fun available(ctx: Context): Boolean {
         if (loadFailed) return false
@@ -473,7 +473,7 @@ object ColorizeBackend : EnhanceBackend {
     /**
      * 廉价探测：**不拷贝、不建会话**。
      *
-     * `assets.open()` 只是从 APK zip 里取一个 entry 的流，几十微秒；`File.length()` 是一次 stat。
+     * `assets.open` 只是从 APK zip 里取一个 entry 的流，几十微秒；`File.length` 是一次 stat。
      * 两者都可以在 UI 线程跑，与「解压 61 MB」完全是两回事。
      */
     private fun modelAvailable(ctx: Context): Boolean {
@@ -503,9 +503,9 @@ object ColorizeBackend : EnhanceBackend {
         if (level == SuperRes.LEVEL_OFF) return false
         if (pageW <= 0 || pageH <= 0) return false
         // ★ 刻意**不沿用**入参的 maxPixels：那是给"放大"后端用的（峰值内存随输出尺寸平方增长），
-        //   上色的峰值由 [CAP] 定死，与源页尺寸无关，只多占一份源位图。
-        //   实测后果：沿用它会把 1200×1800 的页整批挡掉（12 页只跑了 4 页）。
-        //   这里用自己的上限兜住"离谱尺寸"（如超长条漫），避免 OOM。
+        // 上色的峰值由 [CAP] 定死，与源页尺寸无关，只多占一份源位图。
+        // 实测后果：沿用它会把 1200×1800 的页整批挡掉（12 页只跑了 4 页）。
+        // 这里用自己的上限兜住"离谱尺寸"（如超长条漫），避免 OOM。
         if (pageW.toLong() * pageH.toLong() > MAX_SOURCE_PIXELS) return false
         return true
     }
@@ -524,8 +524,8 @@ object ColorizeBackend : EnhanceBackend {
         // ① 彩度闸（见 GATE_MONO 的注释）：三态，不是"过/不过"。
         val ch0 = chromaOf(src)
         // ★ 这一行**不放在 debug 开关里**：阈值是实测标定的，而 release 包上
-        //   `run-as` 不可用（package not debuggable），没法创建 colorize_debug 标记，
-        //   于是真机上根本看不到标定所依赖的那个数。每页一行，代价可以忽略。
+        // `run-as` 不可用（package not debuggable），没法创建 colorize_debug 标记，
+        // 于是真机上根本看不到标定所依赖的那个数。每页一行，代价可以忽略。
         android.util.Log.i(
             "Colorize",
             "src ${src.width}x${src.height} 彩度=%.2f 闸=%s".format(ch0, gateOf(ch0))
@@ -566,20 +566,20 @@ object ColorizeBackend : EnhanceBackend {
         }
 
         // ② 先找"有内容"的矩形：阅读端给的是"适配屏幕后的位图"，实测四周留白会把
-        //    灰度均值从 0.68 抬到 0.935、标准差从 0.33 压到 0.14 ——
-        //    带大白边喂进去，模型看到的是"一张几乎全白的图"，上色结果会淡到看不见。
+        // 灰度均值从 0.68 抬到 0.935、标准差从 0.33 压到 0.14 ——
+        // 带大白边喂进去，模型看到的是"一张几乎全白的图"，上色结果会淡到看不见。
         //
-        //    ★ 只取矩形、**不裁位图**：上色后必须按这个矩形**贴回原位**。
-        //    早期实现是裁出新位图、上色后再整张拉回 src 尺寸 —— 那等于把内容
-        //    按另一个宽高比拉伸一遍（内容区比例与整页不同），线条和色块对不上，
-        //    被裁掉的白边位置还会被拉伸的内容填满。这个错位在"只看推理小图"的
-        //    验证里发现不了（`dumpDebug` 存的就是小图），只有真看落盘页才看得出来。
+        // ★ 只取矩形、**不裁位图**：上色后必须按这个矩形**贴回原位**。
+        // 早期实现是裁出新位图、上色后再整张拉回 src 尺寸 —— 那等于把内容
+        // 按另一个宽高比拉伸一遍（内容区比例与整页不同），线条和色块对不上，
+        // 被裁掉的白边位置还会被拉伸的内容填满。这个错位在"只看推理小图"的
+        // 验证里发现不了（`dumpDebug` 存的就是小图），只有真看落盘页才看得出来。
         val trim = findContentRect(src)
         val workW = trim?.width() ?: src.width
         val workH = trim?.height() ?: src.height
 
         // ③ 灰度化 + 缩到 32 的倍数、长边 ≤ CAP（Python 端 `prep` 同口径）
-        //    ★ 尺寸按**内容区**算，不是整页 —— 否则内容被缩成另一个宽高比，贴回时必变形。
+        // ★ 尺寸按**内容区**算，不是整页 —— 否则内容被缩成另一个宽高比，贴回时必变形。
         val work = if (trim == null) src
         else Bitmap.createBitmap(src, trim.left, trim.top, workW, workH)
         val gray = toGray(work)
@@ -588,15 +588,15 @@ object ColorizeBackend : EnhanceBackend {
         val grayF = grayPixels(smallW)
         if (smallW !== gray) smallW.recycle()
         // ★ 自动色阶：应用自己存的页是"增强后"的（线条被修细，实测灰度均值 0.68→0.92、
-        //   反差 std 0.33→0.20），直接喂模型会得到很淡的结果。
-        //   按 1%/99% 分位把黑白拉回 0..1，等于把页恢复到"模型训练时见过的那种对比度"。
+        // 反差 std 0.33→0.20），直接喂模型会得到很淡的结果。
+        // 按 1%/99% 分位把黑白拉回 0..1，等于把页恢复到"模型训练时见过的那种对比度"。
         autoLevels(grayF)
         if (gray !== work) gray.recycle()
         if (work !== src) work.recycle()
 
         // ①′ 近乎空白的页（纯白/纯黑/整页网点底）直接跳过：
-        //   这类页在真实书里不少（封面内页、分部页、纯色页），
-        //   跑一次推理要几秒而结果仍然是"没东西可上色"，纯属浪费电。
+        // 这类页在真实书里不少（封面内页、分部页、纯色页），
+        // 跑一次推理要几秒而结果仍然是"没东西可上色"，纯属浪费电。
         val std = contrastOf(grayF)
         if (std < MIN_CONTENT_STD) {
             return skip("这页几乎是空白的（对比度 %.3f），没有可上色的内容".format(std))
@@ -635,14 +635,14 @@ object ColorizeBackend : EnhanceBackend {
         val full = composed.bmp
 
         // ⑥ 跨页色彩一致性：用**这本书的彩页**当基准做两级校准 ——
-        //    ①彩度（把"上色淡"提上来，色相中性）→ ②色相（发色往彩页靠）。
-        //    模型逐页独立推理、没见过彩页，对同一角色会自己"编"发色/猜淡彩度。
-        //    bookKey 为 null（单页临时上色）时跳过，不引入额外开销。
+        // ①彩度（把"上色淡"提上来，色相中性）→ ②色相（发色往彩页靠）。
+        // 模型逐页独立推理、没见过彩页，对同一角色会自己"编"发色/猜淡彩度。
+        // bookKey 为 null（单页临时上色）时跳过，不引入额外开销。
         val out = if (req.bookKey != null) bookCalibrate(ctx, req, full) else null
         val res = out ?: full
-        // ⑦ 纸白 / 高光洗白（2026-11-03）—— **必须**在校准之后执行。
-        //   PC 那边叫 defer_kill：洗白把色度压到 20%，若先洗后归一，k(≤1.6) 又把它放大回去，
-        //   纸白重新泛黄、整页的"暖滤镜"观感原样回来。顺序反了等于白做。
+        // ⑦ 纸白 / 高光洗白—— **必须**在校准之后执行。
+        // PC 那边叫 defer_kill：洗白把色度压到 20%，若先洗后归一，k(≤1.6) 又把它放大回去，
+        // 纸白重新泛黄、整页的"暖滤镜"观感原样回来。顺序反了等于白做。
         composed.kill?.let {
             com.dsh.comic.color.PaperWash.applyKill(res, it, src.width, src.height)
         }
@@ -655,16 +655,16 @@ object ColorizeBackend : EnhanceBackend {
      * @param colored 上色小图（tw×th）。**本方法接管它的所有权并负责回收**。
      * @param trim 内容区矩形；null = 整页都是内容（不裁）
      * @return 贴好的新位图；造画布失败（OOM）时返回 null —— 调用方应当跳过这一页，
-     *         **不能**退回"拿 src 顶替"：那会让上层把黑白原图当上色结果，更糟的是
-     *         `src` 归 `PageLoader` 的 LruCache 所有，谁 recycle 它谁就把翻页搞崩。
+     * **不能**退回"拿 src 顶替"：那会让上层把黑白原图当上色结果，更糟的是
+     * `src` 归 `PageLoader` 的 LruCache 所有，谁 recycle 它谁就把翻页搞崩。
      *
      * 为什么要单独一步：上色是在「裁掉白边后的小图」上做的，直接 `createScaledBitmap`
      * 拉回 `src` 尺寸会把内容按整页的宽高比拉伸（两者比例不同）→ 线条与色块错位。
      * 正确做法是把色度铺到**内容区**、其余位置保留原图像素。
      *
-     * ★ 2026-11-01：从"整张缩放"改成 [composeKeepLuma]（亮度取原图、色度取模型）。
-     *   原来的写法会把 512 的推理结果整张放大，线稿跟着糊 —— 这是用户反馈
-     *   "上色质量有些差"的主因，不是模型本身的问题。详见 [composeKeepLuma] 的注释。
+     * 从"整张缩放"改成 [composeKeepLuma]（亮度取原图、色度取模型）。
+     * 原来的写法会把 512 的推理结果整张放大，线稿跟着糊 —— 这是用户反馈
+     * "上色质量有些差"的主因，不是模型本身的问题。详见 [composeKeepLuma] 的注释。
      */
     fun composeBack(src: Bitmap, colored: Bitmap, trim: Rect?): Bitmap? =
         composeBackWithKill(src, colored, trim)?.bmp
@@ -697,7 +697,7 @@ object ColorizeBackend : EnhanceBackend {
     /**
      * 贴回：**亮度取原图、色度取模型**（YCbCr 重组），而不是把上色小图整张放大。
      *
-     * ## 为什么必须这样（2026-11-01，用户反馈"上色质量有些差"）
+     * ## 为什么必须这样（用户反馈"上色质量有些差"）
      *
      * 原来是 `drawBitmap(colored, null, rect, null)` —— 把 512 长边的上色结果
      * **整张双线性放大**到全页。线稿是黑线（高频），一放大就糊成灰边、字发虚、
@@ -739,31 +739,31 @@ object ColorizeBackend : EnhanceBackend {
      * 原有颜色会被模型的色度整个替换，而且因为亮度还是浅的，看起来比旧做法更"艳"。
      * 所以模糊区在批量路径上一律跳过，预览路径上会明确提示用户。
      *
-     * ## ★ 2026-11-01 第二轮：用户说"上色廉价"，又加了两步
+     * ## 第二轮：用户说"上色廉价"，又加了两步
      *
      * 上一轮的「保亮度 + 暗部抑制」解决了"线糊"，但用户在真机上看完说**廉价**。
      * PC 上把 7 倍放大图逐块看过，真正的原因不是边缘对齐，而是两件事：
      *
-     *  **(a) 色块是"雾状渐变"** —— 同一块皮肤从艳粉渐变到淡粉，真值（人画的）是干净平涂。
-     *      根因是色度被纯双线性放大了 3~4 倍，边界是云状的。
-     *      → 换成 [com.dsh.comic.color.ChromaFilter] 的**导向滤波**（`q = a·Y + b`）：
-     *      色度边界被吸附到线稿上。PC 实测 `edgeAlign`（色度梯度与亮度梯度的相关）
-     *      0.538 → **0.683**（+27%），而整页平均彩度一位不变（0.0606 → 0.0606），
-     *      说明不是靠"洗淡颜色"换来的。
+     * **(a) 色块是"雾状渐变"** —— 同一块皮肤从艳粉渐变到淡粉，真值（人画的）是干净平涂。
+     * 根因是色度被纯双线性放大了 3~4 倍，边界是云状的。
+     * → 换成 [com.dsh.comic.color.ChromaFilter] 的**导向滤波**（`q = a·Y + b`）：
+     * 色度边界被吸附到线稿上。PC 实测 `edgeAlign`（色度梯度与亮度梯度的相关）
+     * 0.538 → **0.683**（+27%），而整页平均彩度一位不变（0.0606 → 0.0606），
+     * 说明不是靠"洗淡颜色"换来的。
      *
-     *  **(b) 纸白被染色** —— 对话框变奶黄、白衬衫变淡粉、脸上的白变成黄晕。
-     *      根因是模型自己在纯白区域也涂了色度，而真实上色里纸就是白的。
-     *      → **纸白保护** `k = 1 - smoothstep(0.95, 1.0, Y)`，与暗部抑制合并成一张
-     *      256 项查表（[chromaScale]）。PC 实测 `paper` 指标 0.050 → **0.015**（3.3 倍），
-     *      `bw_face` 上那层"脸上的黄晕"完全消失。阈值 0.95 是量出来的，见 [PAPER_LO]。
+     * **(b) 纸白被染色** —— 对话框变奶黄、白衬衫变淡粉、脸上的白变成黄晕。
+     * 根因是模型自己在纯白区域也涂了色度，而真实上色里纸就是白的。
+     * → **纸白保护** `k = 1 - smoothstep(0.95, 1.0, Y)`，与暗部抑制合并成一张
+     * 256 项查表（[chromaScale]）。PC 实测 `paper` 指标 0.050 → **0.015**（3.3 倍），
+     * `bw_face` 上那层"脸上的黄晕"完全消失。阈值 0.95 是量出来的，见 [PAPER_LO]。
      *
      * 试过但**放弃**的两条（都有实测数据，别再捡回来）：
-     *  - **色度量化到 8/12/24 色**：调色板名额被大量"接近白"的颜色占掉，饱和色被挤出去，
-     *    整页发白。比现状更差。
-     *  - **饱和增益 1.15**：能把整体彩度拉回来，但没有证据支持"更艳=更好"，
-     *    而且会让过饱和更明显。审美判断不进包。
+     * - **色度量化到 8/12/24 色**：调色板名额被大量"接近白"的颜色占掉，饱和色被挤出去，
+     * 整页发白。比现状更差。
+     * - **饱和增益 1.15**：能把整体彩度拉回来，但没有证据支持"更艳=更好"，
+     * 而且会让过饱和更明显。审美判断不进包。
      *
-     * ## ★ 2026-11-01 第三轮：白脸上只剩一圈橙色轮廓线
+     * ## 第三轮：白脸上只剩一圈橙色轮廓线
      *
      * (a)(b) 落地后再看图，`bw_face` 上出现一个反效果：纸白保护把**皮肤漂成纯白**，
      * 而模型涂在轮廓线上的肤色没被削掉 → **橙色线条成了脸上唯一的颜色**，比之前更扎眼。
@@ -774,10 +774,10 @@ object ColorizeBackend : EnhanceBackend {
      *
      * 改用**局部对比度**：`detail = 局部亮度均值 − 本像素亮度`（正数 = 比邻域暗 = 线），
      * `k_line = 1 - smoothstep(20, 60, detail)`。它天然满足三条：
-     *  - 平涂区即使亮度不高，局部也是平的 → `detail ≈ 0`，颜色一点不少；
-     *  - 网点：黑点 `detail` 大（本来就被暗部抑制归零），白点 `detail` 为负，
-     *    中间调 `detail ≈ 0` → **网点区照常上色**（这一点专门看过图）；
-     *  - 整体偏暗的区域（纯黑西装）内部 `detail ≈ 0`，不会被误判成线。
+     * - 平涂区即使亮度不高，局部也是平的 → `detail ≈ 0`，颜色一点不少；
+     * - 网点：黑点 `detail` 大（本来就被暗部抑制归零），白点 `detail` 为负，
+     * 中间调 `detail ≈ 0` → **网点区照常上色**（这一点专门看过图）；
+     * - 整体偏暗的区域（纯黑西装）内部 `detail ≈ 0`，不会被误判成线。
      *
      * PC 实测分两条轨（PC 侧脚本）：
      *
@@ -799,13 +799,13 @@ object ColorizeBackend : EnhanceBackend {
      * 只要 `13 × 内容区宽 × 4 B ≈ 43 KB`，**与页高无关**（见 ⑤ 的注释）。
      *
      * 不变量（`ColorizeComposeTest` 钉着）：
-     *  1. **色度全中性时，输出必须与原图逐像素一致** —— YCbCr 往返不能带任何色偏/亮度偏移
-     *     （踩过：`toInt()` 截断会让 128 灰变 127，整页悄悄变暗一级）。
-     *     导向滤波在引导平坦处 `a=0, b=mean(P)=0`，所以这条仍然成立；
-     *  2. `rect` 外的像素原样保留（被裁掉的是白边，不能被"白底 + 色度"染成彩色）；
-     *  3. **纯白区域不能被染色**（纸白保护），且**中灰必须拿到全额颜色**（不能矫枉过正）；
-     *  4. **比邻域暗的像素（线）必须去色**，而**同样亮度但平坦的区域必须保住颜色**
-     *     —— 这一条是"局部对比度"这个判据的全部意义，测它必须两个方向一起测。
+     * 1. **色度全中性时，输出必须与原图逐像素一致** —— YCbCr 往返不能带任何色偏/亮度偏移
+     * （踩过：`toInt` 截断会让 128 灰变 127，整页悄悄变暗一级）。
+     * 导向滤波在引导平坦处 `a=0, b=mean(P)=0`，所以这条仍然成立；
+     * 2. `rect` 外的像素原样保留（被裁掉的是白边，不能被"白底 + 色度"染成彩色）；
+     * 3. **纯白区域不能被染色**（纸白保护），且**中灰必须拿到全额颜色**（不能矫枉过正）；
+     * 4. **比邻域暗的像素（线）必须去色**，而**同样亮度但平坦的区域必须保住颜色**
+     * —— 这一条是"局部对比度"这个判据的全部意义，测它必须两个方向一起测。
      *
      * @param rect 内容区（`trim` 为 null 时就是整页）
      */
@@ -833,14 +833,14 @@ object ColorizeBackend : EnhanceBackend {
         }
 
         // ① 纸白保护的空间掩膜（纯白页专用，见 PaperMask 的类注释）。
-        //   ★ 放在这里而不是主循环里：它要独立读一遍 src，混进逐行重组会让
-        //     `getPixels` 的偏移计算互相干扰。真扫描页在这里直接返回 null
-        //     （只花了「统计白占比」那一次扫描），后面逐位退回现状。
+        // ★ 放在这里而不是主循环里：它要独立读一遍 src，混进逐行重组会让
+        // `getPixels` 的偏移计算互相干扰。真扫描页在这里直接返回 null
+        // （只花了「统计白占比」那一次扫描），后面逐位退回现状。
         val pm = com.dsh.comic.color.PaperMask.build(src, rect)
         // ① 上色小图 → 低分辨率色度（±0.5 归一化口径，与导向滤波的引导同一量纲）。
-        //   ★ 不再用"R 存 Cb / G 存 Cr 的中间位图 + Canvas 放大"那套：
-        //     放大出来的色度边界是云状的（用户说的"廉价感"来源之一）。
-        //     现在色度只在这里取一次，放大由 ④ 的导向滤波完成。
+        // ★ 不再用"R 存 Cb / G 存 Cr 的中间位图 + Canvas 放大"那套：
+        // 放大出来的色度边界是云状的（用户说的"廉价感"来源之一）。
+        // 现在色度只在这里取一次，放大由 ④ 的导向滤波完成。
         val n = cw * chh
         val cbLow = FloatArray(n)
         val crLow = FloatArray(n)
@@ -859,9 +859,9 @@ object ColorizeBackend : EnhanceBackend {
         }
 
         // ② 低分辨率引导：内容区 → (cw×chh) 的亮度（0..1）。
-        //   ★ 必须是**同一内容区**的亮度，不能拿整页缩略图：两者宽高比不同，方差/协方差对不上。
-        //   ★ 逐行取样而不是 createBitmap + createScaledBitmap：后者要多开一张内容区大小
-        //     的位图（大页 8~16 MB），只为取 18 万个样本不值。
+        // ★ 必须是**同一内容区**的亮度，不能拿整页缩略图：两者宽高比不同，方差/协方差对不上。
+        // ★ 逐行取样而不是 createBitmap + createScaledBitmap：后者要多开一张内容区大小
+        // 的位图（大页 8~16 MB），只为取 18 万个样本不值。
         val guide = FloatArray(n)
         val srcRow = IntArray(rw)
         for (j in 0 until chh) {
@@ -878,7 +878,7 @@ object ColorizeBackend : EnhanceBackend {
         }
 
         // ③ 导向滤波的线性系数（低分辨率算）。见 ChromaFilter 的类注释：
-        //   低分辨率算不只是省内存（150 MB → 4 MB），实测 edgeAlign 还更高。
+        // 低分辨率算不只是省内存（150 MB → 4 MB），实测 edgeAlign 还更高。
         val aCb = FloatArray(n)
         val bCb = FloatArray(n)
         val aCr = FloatArray(n)
@@ -894,8 +894,8 @@ object ColorizeBackend : EnhanceBackend {
         val rowBC = FloatArray(cw)
 
         // ④ 横向采样索引（每页算一次）。中心对齐的双线性：
-        //   `u = (i + 0.5) * cw / rw - 0.5` —— 这是"像素中心对像素中心"的口径，
-        //   与 PIL 的 resize 一致，也是 PC 端验证时用的。
+        // `u = (i + 0.5) * cw / rw - 0.5` —— 这是"像素中心对像素中心"的口径，
+        // 与 PIL 的 resize 一致，也是 PC 端验证时用的。
         val x0 = IntArray(rw)
         val x1 = IntArray(rw)
         val fx = FloatArray(rw)
@@ -908,10 +908,10 @@ object ColorizeBackend : EnhanceBackend {
         }
 
         // ⑤ 线条去色要用的「局部亮度均值」。
-        //   ★ 为什么是环形缓冲而不是"整页一张局部均值图"：后者大页要多 8~16 MB
-        //     （1080×2388 就是 10 MB），而这里只要 `(2·DET_R+1) × 内容区宽 × 4 B`
-        //     （832 宽的页约 43 KB），**与页高无关**。算法细节与两个坑见
-        //     [com.dsh.comic.color.ChromaFilter.LocalMeanBuffer] 的注释。
+        // ★ 为什么是环形缓冲而不是"整页一张局部均值图"：后者大页要多 8~16 MB
+        // （1080×2388 就是 10 MB），而这里只要 `(2·DET_R+1) × 内容区宽 × 4 B`
+        // （832 宽的页约 43 KB），**与页高无关**。算法细节与两个坑见
+        // [com.dsh.comic.color.ChromaFilter.LocalMeanBuffer] 的注释。
         val detRow = IntArray(rw)
         val localMean = FloatArray(rw)
         val lm = com.dsh.comic.color.ChromaFilter.LocalMeanBuffer(rw, cf.DET_R, top, bottom - 1)
@@ -921,10 +921,10 @@ object ColorizeBackend : EnhanceBackend {
         }
         lm.start(rowLum)
 
-        // ⑤′ 纸白洗白 / 高光洗白要的掩膜（2026-11-03，机制见 [com.dsh.comic.color.PaperWash]）。
-        //   ★ 这里只**收集**，不执行 —— 洗白必须放在跨页色度归一之后，否则被 k(≤1.6) 拉回黄。
-        //   ★ 肤色掩膜在**低分辨率**算：肤色是成片连通区，缩到 352×512 再放回来形状不变，
-        //     而全页做两次形态学要多扫 2.6 M 像素 × 2。
+        // ⑤′ 纸白洗白 / 高光洗白要的掩膜（机制见 [com.dsh.comic.color.PaperWash]）。
+        // ★ 这里只**收集**，不执行 —— 洗白必须放在跨页色度归一之后，否则被 k(≤1.6) 拉回黄。
+        // ★ 肤色掩膜在**低分辨率**算：肤色是成片连通区，缩到 352×512 再放回来形状不变，
+        // 而全页做两次形态学要多扫 2.6 M 像素 × 2。
         val pw = com.dsh.comic.color.PaperWash
         val wt = pw.paperThreshold(guide)
         val skinLow = pw.skinMask(cbLow, crLow, cw, chh)
@@ -975,8 +975,8 @@ object ColorizeBackend : EnhanceBackend {
                 val crv = (rowAC[i0] + (rowAC[i1] - rowAC[i0]) * t) * g +
                     (rowBC[i0] + (rowBC[i1] - rowBC[i0]) * t)
                 // 两个抑制系数：亮度（暗部 + 纸白）× 局部对比度（线条）
-                //   ★ 纯白页（`pm != null`）时纸白这一维由空间掩膜决定：
-                //     PAPER 削干净、CONTENT 一点都不削、其余仍按亮度表。
+                // ★ 纯白页（`pm != null`）时纸白这一维由空间掩膜决定：
+                // PAPER 削干净、CONTENT 一点都不削、其余仍按亮度表。
                 val li = lum.toInt()
                 val paperK = if (pm != null) {
                     when (pm.state[(y - top) * rw + i]) {
@@ -992,12 +992,12 @@ object ColorizeBackend : EnhanceBackend {
                 // 色度从 ±0.5 归一化口径换回 ±127.5 的 YCbCr 单位
                 var cb = cbv * 255f * k
                 var cr = crv * 255f * k
-                // ★ 网点分档（2026-11-08，PC 侧实现）：网点是阴影不是色块，旧实现
-                //   没有专门处理，模型把灰底刷成的暖褐整片留下来。掩膜 = 高频能量 +
-                //   局部极差双高、不在墨线膨胀带内、灰度 (70,232)；掩膜内按模型色度
-                //   分档 —— 低色度（灰底被刷暖的褐）归零，高色度（彩页里本来的衣服
-                //   阴影）留 HT_ALPHA。放在暗部中性化**之前**：PC 同序，且暗部中性化
-                //   的 cm 要用压完网点后的值才不会二次误伤。
+                // ★ 网点分档（PC 侧实现）：网点是阴影不是色块，旧实现
+                // 没有专门处理，模型把灰底刷成的暖褐整片留下来。掩膜 = 高频能量 +
+                // 局部极差双高、不在墨线膨胀带内、灰度 (70,232)；掩膜内按模型色度
+                // 分档 —— 低色度（灰底被刷暖的褐）归零，高色度（彩页里本来的衣服
+                // 阴影）留 HT_ALPHA。放在暗部中性化**之前**：PC 同序，且暗部中性化
+                // 的 cm 要用压完网点后的值才不会二次误伤。
                 if (com.dsh.comic.color.PaperWash.HALFTONE_TIER &&
                     pw.htMask(
                         kotlin.math.abs(localMean[i] - lum),
@@ -1010,10 +1010,10 @@ object ColorizeBackend : EnhanceBackend {
                         cr *= kh
                     }
                 }
-                // ★ 暗部中性化（2026-11-03）：原页画成黑/深灰的地方，模型倾向刷成褐色
-                //   "有颜色的黑"。按色度分档 —— 真·高彩暗部（红发、彩色衣服）保留，
-                //   中等色度一律退回中性。放在 k 之后：k 是"该不该有这个色"，
-                //   fd 是"这个色是不是模型编的"，先筛后判才不会被暗部抑制漏掉。
+                // ★ 暗部中性化：原页画成黑/深灰的地方，模型倾向刷成褐色
+                // "有颜色的黑"。按色度分档 —— 真·高彩暗部（红发、彩色衣服）保留，
+                // 中等色度一律退回中性。放在 k 之后：k 是"该不该有这个色"，
+                // fd 是"这个色是不是模型编的"，先筛后判才不会被暗部抑制漏掉。
                 if (com.dsh.comic.color.PaperWash.DARK_NEUTRAL > 0f) {
                     val fd = pw.darkNeutralFactor(lum, kotlin.math.hypot(cb, cr))
                     if (fd < 1f) {
@@ -1050,7 +1050,7 @@ object ColorizeBackend : EnhanceBackend {
         return Composed(out, if (killCount > 0) killArr else null)
     }
 
-    /** 四舍五入到 0..255（**不能**用 `toInt()`：截断会让灰 128 变成 127）。 */
+    /** 四舍五入到 0..255（**不能**用 `toInt`：截断会让灰 128 变成 127）。 */
     private fun to255(v: Float): Int = (v + 0.5f).toInt().coerceIn(0, 255)
 
     /**
@@ -1099,11 +1099,11 @@ object ColorizeBackend : EnhanceBackend {
             bmp
         }.getOrNull()
 
-    // ------------------------------------------------------------------
-    //  排障：touch filesDir/colorize_debug 后会把「输入灰度 / 输入张量首通道 /
-    //  推理结果」写成 PNG + 通道统计日志，与 PC 侧脚本 逐像素对照。
-    //  默认关（文件不存在），常驻路径不影响正常使用。
-    // ------------------------------------------------------------------
+    // - ----- ----- ----- ----- ----- ----- ----- ----- ----- ----- ----- ----- -----
+    // 排障：touch filesDir/colorize_debug 后会把「输入灰度 / 输入张量首通道 /
+    // 推理结果」写成 PNG + 通道统计日志，与 PC 侧脚本 逐像素对照。
+    // 默认关（文件不存在），常驻路径不影响正常使用。
+    // - ----- ----- ----- ----- ----- ----- ----- ----- ----- ----- ----- ----- -----
     private fun debugOn(ctx: Context) = File(ctx.filesDir, "colorize_debug").exists()
 
     private fun dumpDebug(
@@ -1120,7 +1120,7 @@ object ColorizeBackend : EnhanceBackend {
             val s = stats(chw, c * hw, hw)
             android.util.Log.i("Colorize", "out ch$c min=${s[0]} max=${s[1]} mean=${s[2]}")
         }
-        // 输入灰度图（与 Python 的 prep() 输出可比）
+        // 输入灰度图（与 Python 的 prep 输出可比）
         val g = FloatArray(hw)
         System.arraycopy(planar, 0, g, 0, hw)
         saveGray(ctx, "colorize_in.png", g, tw, th)
@@ -1144,9 +1144,9 @@ object ColorizeBackend : EnhanceBackend {
      * 逐级折半缩到缩略图。
      *
      * ★ 不能一步缩到位：`createScaledBitmap` 在**大比例缩小**时是抽样而不是面积平均
-     *   （一次从 1200 缩到 64 ≈ 19×，双线性只取邻近 4 个像素），解码色度噪声会原样留下
-     *   ——实测黑白页仍被判成彩度 ~20。每次减半后相邻像素真正参与平均，噪声才会抵消
-     *   （等效于 PIL `resize` 的降采样口径，也是 [chromaOf] 判据成立的前提）。
+     * （一次从 1200 缩到 64 ≈ 19×，双线性只取邻近 4 个像素），解码色度噪声会原样留下
+     * ——实测黑白页仍被判成彩度 ~20。每次减半后相邻像素真正参与平均，噪声才会抵消
+     * （等效于 PIL `resize` 的降采样口径，也是 [chromaOf] 判据成立的前提）。
      */
     private fun progressiveThumb(src: Bitmap, targetW: Int): Bitmap {
         var cur = src
@@ -1255,8 +1255,8 @@ object ColorizeBackend : EnhanceBackend {
      * 漫画底色的网点/浅灰一般在 0.75 以下，不会被当成白边裁掉。
      *
      * ★ 返回矩形而不是裁好的位图 —— 调用方上色后必须按这个矩形贴回原位
-     *   （见 [composeBack]）。返回位图的旧实现会丢掉"从哪裁的"这个信息，
-     *   于是只能整张拉伸回去，内容就错位了。
+     * （见 [composeBack]）。返回位图的旧实现会丢掉"从哪裁的"这个信息，
+     * 于是只能整张拉伸回去，内容就错位了。
      *
      * 只在缩略图上扫（几千个像素），不在原图上逐像素扫 —— 原图 200 万像素扫一遍太亏。
      */
@@ -1361,15 +1361,15 @@ object ColorizeBackend : EnhanceBackend {
      * 平均彩度（0~255，越大越"有颜色"）。
      *
      * ★ 必须**先缩到缩略图再测**，不能在原图上逐像素取样：
-     *   真实踩过的坑 —— 页面是灰度 JPEG，但 Android 解码走的是
-     *   **4:2:0 色度抽样 + 放大**，高对比线条处会渗出 ±20 量级的**零均值色度噪声**
-     *   （实测纯黑白页被判成"彩度 18.6~38"，于是几乎每一页都被当成彩页跳过）。
-     *   噪声是高频的，面积平均能抵消；缩到 64px 后同一页降到 ~2.5，
-     *   而真正的彩页仍有 ~36 —— 判据一下就分开了。
+     * 真实踩过的坑 —— 页面是灰度 JPEG，但 Android 解码走的是
+     * **4:2:0 色度抽样 + 放大**，高对比线条处会渗出 ±20 量级的**零均值色度噪声**
+     * （实测纯黑白页被判成"彩度 18.6~38"，于是几乎每一页都被当成彩页跳过）。
+     * 噪声是高频的，面积平均能抵消；缩到 64px 后同一页降到 ~2.5，
+     * 而真正的彩页仍有 ~36 —— 判据一下就分开了。
      *
      * 附带好处：缩略图只有几千个像素，比整页取样**更快**，也不吃大图内存。
      *
-     * ## ★ 2026-11-01：归一化从「灰世界」改成「白点」
+     * ## 归一化从「灰世界」改成「白点」
      *
      * 归一化本身是必需的：阅读端会给位图上一层**夜间暖色滤镜**（实测白底是
      * `(255,246,215)` 而不是纯白），不消掉这层色偏，黑白页会量出 25~31。
@@ -1403,15 +1403,15 @@ object ColorizeBackend : EnhanceBackend {
         val th = small.height
         val px = IntArray(tw * th)
         // ★ 页宽已经 ≤ 缩略图宽时 progressiveThumb 返回 **src 本身**，
-        //   recycle 它会毁掉调用方还要用的位图（后续 findContentRect/toGray 全部对
-        //   已回收位图操作 → 这一页永远失败）。所有权只在"它确实是自己造的那张"时才接管。
+        // recycle 它会毁掉调用方还要用的位图（后续 findContentRect/toGray 全部对
+        // 已回收位图操作 → 这一页永远失败）。所有权只在"它确实是自己造的那张"时才接管。
         runCatching { small.getPixels(px, 0, tw, 0, 0, tw, th) }
             .getOrElse { if (small !== src) small.recycle(); return 0f }
         if (small !== src) small.recycle()
         if (px.isEmpty()) return 0f
 
         // ★ 白点归一（见上面的长注释）：找最亮 3% 的像素，用它们的平均色当"纸的白"。
-        //   用 256 桶亮度直方图找分位，避免对几千个像素排序。
+        // 用 256 桶亮度直方图找分位，避免对几千个像素排序。
         val lums = IntArray(px.size)
         val hist = IntArray(256)
         for (i in px.indices) {
@@ -1451,9 +1451,9 @@ object ColorizeBackend : EnhanceBackend {
         val gray = (refR + refG + refB) / 3f
         if (gray < WHITE_POINT_MIN_LUM) return 0f
         // ★ 缩放系数要夹住，不能"某通道接近 0 就放弃归一"：
-        //   整页饱和黄（最亮 3% 是纯黄，B≈0）是最典型的反例 —— 放弃归一等于
-        //   把一页**最该跳过**的彩页算成彩度 0，反而送去上色。
-        //   夹在 [0.5, 2] 之间：最坏情况只把参考色的色度减半/加倍，不会失控。
+        // 整页饱和黄（最亮 3% 是纯黄，B≈0）是最典型的反例 —— 放弃归一等于
+        // 把一页**最该跳过**的彩页算成彩度 0，反而送去上色。
+        // 夹在 [0.5, 2] 之间：最坏情况只把参考色的色度减半/加倍，不会失控。
         val sr = (gray / refR.coerceAtLeast(1f)).coerceIn(0.5f, 2f)
         val sg = (gray / refG.coerceAtLeast(1f)).coerceIn(0.5f, 2f)
         val sb = (gray / refB.coerceAtLeast(1f)).coerceIn(0.5f, 2f)

@@ -149,7 +149,7 @@ class HttpFetcher(
         }
         builder.method(method, requestBody)
         // ⚠ noFollow 必须真的生效：OkHttp 默认自动跟随重定向，
-        // 若这里仍用 client，exchange() 永远看不到 3xx，逐跳策略（域名黑名单）形同虚设。
+        // 若这里仍用 client，exchange 永远看不到 3xx，逐跳策略（域名黑名单）形同虚设。
         val call = (if (noFollow) noFollowClient else client).newCall(builder.build())
         try {
             call.execute().use { resp ->
@@ -169,17 +169,17 @@ class HttpFetcher(
         /**
          * 默认客户端 —— **进程级单例**。
          *
-         * ★ 2026-10-11：原来是每次调用都 `OkHttpClient.Builder()...build()` 新建一个。
-         *   而 OkHttp 官方明确要求「共享一个实例」：每个 `OkHttpClient` 都自带
-         *   **连接池**（默认 5 个空闲连接 / 5 分钟）和 **Dispatcher 的线程池**，
-         *   新建一个就等于开一堆线程 + 丢掉所有已建立的 TLS 连接。
-         *   现有调用点全在热路径上：`SourceEngine` 每次开书都建（第 34/77/191 行）、
-         *   `OnlineActivity` 每次拉订阅/仓库/图片都建（第 489/819/1369 行）、
-         *   `SourceRepoCheck` 每轮检查都建（第 57 行）。
-         *   刷十来本书就是十几个客户端 → 几十个空闲线程 + 每次重做 TLS 握手。
+         * 原来是每次调用都 `OkHttpClient.Builder...build` 新建一个。
+         * 而 OkHttp 官方明确要求「共享一个实例」：每个 `OkHttpClient` 都自带
+         * **连接池**（默认 5 个空闲连接 / 5 分钟）和 **Dispatcher 的线程池**，
+         * 新建一个就等于开一堆线程 + 丢掉所有已建立的 TLS 连接。
+         * 现有调用点全在热路径上：`SourceEngine` 每次开书都建（第 34/77/191 行）、
+         * `OnlineActivity` 每次拉订阅/仓库/图片都建（第 489/819/1369 行）、
+         * `SourceRepoCheck` 每轮检查都建（第 57 行）。
+         * 刷十来本书就是十几个客户端 → 几十个空闲线程 + 每次重做 TLS 握手。
          *
          * 需要不同行为（如不跟随重定向）的地方应走 [HttpFetcher.noFollowClient]
-         * 那种 `client.newBuilder()` 派生 —— 派生实例**共享**底层连接池，不会泄漏。
+         * 那种 `client.newBuilder` 派生 —— 派生实例**共享**底层连接池，不会泄漏。
          */
         private val sharedClient: OkHttpClient by lazy {
             OkHttpClient.Builder()

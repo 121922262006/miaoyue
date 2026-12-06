@@ -28,14 +28,14 @@ import okhttp3.RequestBody.Companion.toRequestBody
  *
  * | 请求 | 含义 |
  * |---|---|
- * | `GET  /status` | 探活，返回模型是否已加载、已缓存参考的书 |
+ * | `GET /status` | 探活，返回模型是否已加载、已缓存参考的书 |
  * | `POST /set_ref?book=KEY` | body = 彩页图片字节；重复上传同一本会重建条件 |
  * | `POST /colorize?book=KEY` | body = 原页字节 → **200** 成图 PNG |
  *
  * `/colorize` 的三个特殊状态码是本后端的**控制流**，不是错误：
- *  - **428** = 服务端还没收到这本书的参考页 → 上传彩页后**重试一次**；
- *  - **204** = 这页本身是彩页（服务端判定）→ 原样保留，`enhance` 返回 null；
- *  - **400** = body 不是有效图片（编码问题，重试无意义）。
+ * - **428** = 服务端还没收到这本书的参考页 → 上传彩页后**重试一次**；
+ * - **204** = 这页本身是彩页（服务端判定）→ 原样保留，`enhance` 返回 null；
+ * - **400** = body 不是有效图片（编码问题，重试无意义）。
  *
  * ## 准则一：没有参考页就**绝不**上色
  * 不退回"通用参考图"。理由与端侧 `PaletteStore` 的注释同源：用错参考比不校准更糟，
@@ -65,11 +65,11 @@ object ServerColorizeBackend : EnhanceBackend {
      * ## 为什么是这两个维度
      * 四档全部有**真值实测**（4 本书，把书内彩页去饱和再上色回去、拿原图当真值量 ΔE76），
      * 不是拍脑袋的档位表。实测结论有两条，方向相反：
-     *  - **步数无效**：8 / 16 / 32 步的单 seed ΔE 是 17.42 / 17.64 / 17.42，完全平的。
-     *    所以**别再往这里加「多跑几步」的档位**，那是纯浪费。
-     *  - **分辨率与 seed 集成都有效，且所有指标同时变好**（ΔE / 色度还原比 / 亮度 / 色相
-     *    四个指标没有任何权衡）。576 是 8 GB 显存的甜点：640 会溢出到系统内存
-     *    （68 秒/页），704 直接不可用。
+     * - **步数无效**：8 / 16 / 32 步的单 seed ΔE 是 17.42 / 17.64 / 17.42，完全平的。
+     * 所以**别再往这里加「多跑几步」的档位**，那是纯浪费。
+     * - **分辨率与 seed 集成都有效，且所有指标同时变好**（ΔE / 色度还原比 / 亮度 / 色相
+     * 四个指标没有任何权衡）。576 是 8 GB 显存的甜点：640 会溢出到系统内存
+     * （68 秒/页），704 直接不可用。
      *
      * 集成有效的原因：模型对「哪一块该是什么颜色」的**逐页方差**很大（同一线稿不同 seed
      * 会给腿加粉红斑、给头发换色相），这些是随机误差而非信息，对 raw 输出取平均正好抵消。
@@ -77,9 +77,9 @@ object ServerColorizeBackend : EnhanceBackend {
      * 拿回 7%），所以只能靠真的多跑几遍 —— 这也解释了为什么 LoRA 学不到它。
      *
      * @param res 服务端扩散分辨率。会改变 PC 侧 context 缓存键（参考图按 SIZE 缩放），
-     *   但**不需要重新上传彩页**——服务端按 `(book, res)` 分桶建 ctx。
+     * 但**不需要重新上传彩页**——服务端按 `(book, res)` 分桶建 ctx。
      * @param ensemble 同页跑的 seed 数，对 raw 输出取平均后再走后处理
-     *   （顺序不能反：后处理有非线性）。
+     * （顺序不能反：后处理有非线性）。
      */
     enum class Quality(
         val label: String,
@@ -171,10 +171,10 @@ object ServerColorizeBackend : EnhanceBackend {
     /**
      * 能不能用。
      *
-     * ★ 必须**廉价**：`EnhanceBackends.current()` 会对每个注册后端都问一遍，
-     *   而设置页与翻页路径都在**主线程**调它（见 [ColorizeBackend.available] 的注释）。
-     *   所以这里只读一个 SharedPreferences 字符串，**不做任何网络探测** ——
-     *   探活留到 [enhance]（后台线程）里做，失败也只影响那一页。
+     * ★ 必须**廉价**：`EnhanceBackends.current` 会对每个注册后端都问一遍，
+     * 而设置页与翻页路径都在**主线程**调它（见 [ColorizeBackend.available] 的注释）。
+     * 所以这里只读一个 SharedPreferences 字符串，**不做任何网络探测** ——
+     * 探活留到 [enhance]（后台线程）里做，失败也只影响那一页。
      *
      * 代价：配了地址但 PC 没开时这里仍报 true，表现为"选了服务端后端但一页都没落盘"。
      * 这是可接受的：真正的错因会写进 [lastSkipReason]，UI 能显示出来。
@@ -238,7 +238,7 @@ object ServerColorizeBackend : EnhanceBackend {
         if (base.isEmpty()) return skip("没有配置服务端地址（设置 → 离线预增强 → 服务端上色）")
 
         // ① 彩度闸：与端侧**同一套判据**（ColorizeBackend.chromaOf / gateOf），
-        //    免得同一页在两条路径上得到相反的判断（端侧跳过、服务端上色）。
+        // 免得同一页在两条路径上得到相反的判断（端侧跳过、服务端上色）。
         val ch = ColorizeBackend.chromaOf(src)
         when (ColorizeBackend.gateOf(ch)) {
             ColorizeBackend.ColorGate.COLORED -> return skip(

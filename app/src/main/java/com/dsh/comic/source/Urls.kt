@@ -8,9 +8,9 @@ package com.dsh.comic.source
  *
  * ```
  * base = https://m.example.com/comic/1/1
- * ref  = ?part=2
- * 期望结果            → https://m.example.com/comic/1/1?part=2   ✅
- * Java  URI.resolve  → https://m.example.com/comic/1/?part=2    ❌（实测踩到）
+ * ref = ?part=2
+ * 期望结果 → https://m.example.com/comic/1/1?part=2 ✅
+ * Java URI.resolve → https://m.example.com/comic/1/?part=2 ❌（实测踩到）
  * ```
  *
  * 漫画站里 `<a href="?page=2">下一页</a>` 是极常见写法，砍掉末段会直接 404。

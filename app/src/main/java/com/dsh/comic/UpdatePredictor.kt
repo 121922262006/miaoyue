@@ -1,7 +1,7 @@
 package com.dsh.comic
 
 /**
- * 智能更新调度（P1-4）。
+ * 智能更新调度。
  *
  * 现状：在线书更新检查是"死间隔"——每 N 小时把名单里的书挨个请求一遍。
  * 但漫画的更新节奏其实很固定（日更书一天一章、周更书七天一章），死间隔要么
@@ -13,9 +13,9 @@ package com.dsh.comic
  *
  * 两个兜底（防"预测把人坑了"）：
  * - [MIN_INTERVAL_MS]：中位数再小也不能小于 12 小时——有些源一次放好几章，
- *   相邻时间戳会挨得很近，按原始值算会退化成"每小时都查"；
+ * 相邻时间戳会挨得很近，按原始值算会退化成"每小时都查"；
  * - [MAX_INTERVAL_MS]：无论如何最长 30 天至少查一次。书突然改变更新节奏、
- *   预测停在半年后时，不能真的半年不看（[shouldCheck] 的 overdue 分支）。
+ * 预测停在半年后时，不能真的半年不看（[shouldCheck] 的 overdue 分支）。
  *
  * 纯函数，无 Context，可直接单测。
  */
@@ -61,7 +61,7 @@ object UpdatePredictor {
      * 这一轮该不该请求源站。
      *
      * @param minIntervalMs 用户设置的检查间隔：无论预测多近，两次检查之间至少隔这么久
-     *                      （这是"地板"，不是"节奏"——节奏由历史决定）。
+     * （这是"地板"，不是"节奏"——节奏由历史决定）。
      */
     fun shouldCheck(now: Long, lastCheckAt: Long, log: List<Long>, minIntervalMs: Long): Boolean {
         if (lastCheckAt <= 0) return true                 // 从没查过：必查（记基线）

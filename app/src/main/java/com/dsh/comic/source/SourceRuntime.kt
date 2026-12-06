@@ -29,7 +29,7 @@ class SourceRuntime(
             return h
         }
 
-    // ---------- 搜索 ----------
+    // - ----- ---- 搜索 - ----- ----
 
     /**
      * 搜索。返回分页结果（含源规则给的下一页链接，若有）。
@@ -74,7 +74,7 @@ class SourceRuntime(
         )
     }
 
-    // ---------- 发现 ----------
+    // - ----- ---- 发现 - ----- ----
 
     /** 发现页入口（`findUrl` / `exploreUrl`；支持多入口 `名称::url\n` 行格式）。 */
     fun exploreEntries(): List<Pair<String, String>> {
@@ -124,7 +124,7 @@ class SourceRuntime(
         )
     }
 
-    // ---------- 详情 + 章节 ----------
+    // - ----- ---- 详情 + 章节 - ----- ----
 
     /** 详情 + 章节列表（`chapterUrlNext` 逐页追加并按链接去重，最多 20 页）。 */
     suspend fun detail(bookUrl: String): Pair<Book, List<Chapter>> {
@@ -185,7 +185,7 @@ class SourceRuntime(
         return book to chapters
     }
 
-    // ---------- 章节图片 ----------
+    // - ----- ---- 章节图片 - ----- ----
 
     /**
      * 章节图片列表（跟随 `contentUrlNext` 翻页）。
@@ -216,7 +216,7 @@ class SourceRuntime(
         return out
     }
 
-    // ---------- 内容规则的 JS 回退 ----------
+    // - ----- ---- 内容规则的 JS 回退 - ----- ----
 
     /** 内容规则是否为 JS 形态（`$` 前缀、getImgList、@js: 尾缀）。 */
     private fun looksLikeJs(rule: String): Boolean {
@@ -281,7 +281,7 @@ class SourceRuntime(
             return h
         }
 
-    // ---------- 内部工具 ----------
+    // - ----- ---- 内部工具 - ----- ----
 
     private fun request(ruleUrl: String): SourceRequest {
         val req = SourceRequest.parse(ruleUrl, headers)

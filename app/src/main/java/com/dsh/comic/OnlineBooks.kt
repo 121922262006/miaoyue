@@ -12,12 +12,12 @@ import java.io.File
  * 与 [Follow] 的区别：
  * - [Follow] 是用户**主动**点「追更」的名单，管的是"我关心的书"；
  * - 这里记的是用户**已经动手抓过章节**的书 —— 他显然在意这本书，于是自动替他盯着新章。
- *   不需要额外操作，下载过一次就在册了。
+ * 不需要额外操作，下载过一次就在册了。
  *
  * 两个名单**共用同一套检查/通知机制**（[UpdateWorker]），但各有各的开关与间隔：
  * 在线书的更新检查可以比追更更省（默认 24h），也可以整体关掉。
  *
- * 存储沿用「JSON + [AtomicWrite] + 对象级锁」的惯例（见 HANDOFF 坑 45 / 0.11.10 并发审计）。
+ * 存储沿用「JSON + [AtomicWrite] + 对象级锁」的惯例。
  */
 object OnlineBooks {
 
@@ -40,7 +40,7 @@ object OnlineBooks {
         /** 累计发现过多少新章 */
         val totalNew: Int = 0,
         /**
-         * 每次"发现新章"的时间点（P1-4，最多 [UpdatePredictor.MAX_LOG] 个）。
+         * 每次"发现新章"的时间点（最多 [UpdatePredictor.MAX_LOG] 个）。
          * 智能调度据此学出这本书的更新节奏，没到预测时间就不白跑源站。
          */
         val updateLog: List<Long> = emptyList(),
@@ -103,7 +103,7 @@ object OnlineBooks {
                     put("lastCount", i.lastCount); put("cachedCount", i.cachedCount)
                     put("lastCheckAt", i.lastCheckAt); put("lastNewAt", i.lastNewAt)
                     put("totalNew", i.totalNew)
-                    // 更新日志（P1-4）：JSONArray，空时不写，兼容旧文件读取
+                    // 更新日志：JSONArray，空时不写，兼容旧文件读取
                     if (i.updateLog.isNotEmpty()) {
                         put("updateLog", JSONArray().also { a -> i.updateLog.forEach { a.put(it) } })
                     }
@@ -189,7 +189,7 @@ object OnlineBooks {
                     lastCheckAt = now,
                     lastNewAt = if (newCount > 0) now else it.lastNewAt,
                     totalNew = it.totalNew + newCount,
-                    // P1-4：只有"真的发现新章"才进更新日志——这是学习节奏的样本
+                    // 只有"真的发现新章"才进更新日志——这是学习节奏的样本
                     updateLog = if (newCount > 0) UpdatePredictor.append(it.updateLog, now) else it.updateLog,
                 )
             }
@@ -217,7 +217,7 @@ object OnlineBooks {
     }
 
     /**
-     * 智能调度版（P1-4）：在 [select] 的地板之上，再用 [UpdatePredictor] 的书本节奏筛一遍 ——
+     * 智能调度版：在 [select] 的地板之上，再用 [UpdatePredictor] 的书本节奏筛一遍 ——
      * 没到"预测下次更新时间"的书这轮不发请求。
      *
      * 只有"省请求"一个方向的收紧：地板（minIntervalMs）与兜底（30 天）都在

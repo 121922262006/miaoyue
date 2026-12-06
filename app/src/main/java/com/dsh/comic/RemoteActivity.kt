@@ -126,7 +126,7 @@ class RemoteActivity : AppCompatActivity() {
 
     // 与 OnlineActivity.goBack 同一套写法：Android 13 起 onBackPressed 已废弃，
     // 但本项目**不引 androidx.activity**（引了就要把全部 Activity 改成 OnBackPressedDispatcher），
-    // 所以继续覆写它，只做转发；顶栏的「返回」按钮直接调 onBack()。
+    // 所以继续覆写它，只做转发；顶栏的「返回」按钮直接调 onBack。
     // 告警名是 OVERRIDE_DEPRECATION（管"覆写"），不是 DEPRECATION（管"调用"）。
     @Suppress("OVERRIDE_DEPRECATION")
     override fun onBackPressed() {
@@ -198,7 +198,7 @@ class RemoteActivity : AppCompatActivity() {
     private fun load(showLoader: Boolean = true) {
         // 守卫必须在函数开头就把非空实例取出来：函数体里的 RemoteClient.list(s, …)
         // 用的是这个 `s`，写成 `if (source == null) return` 编译器会报 unresolved reference。
-        // （renderCrumbs() 里自己也有一份 null 分支，不需要这里替它判空。）
+        // （renderCrumbs 里自己也有一份 null 分支，不需要这里替它判空。）
         val s = source ?: return
         renderCrumbs()
         renderSort()
@@ -429,7 +429,7 @@ class RemoteActivity : AppCompatActivity() {
             if (gen != probeGen) continue
             val info = dirSummary(r) ?: continue
             dirInfo[url] = info
-            // 只刷那一行。notifyDataSetChanged() 会把正在滑的列表整片重绑，
+            // 只刷那一行。notifyDataSetChanged 会把正在滑的列表整片重绑，
             // 探测结果是"边滑边补"的，抖一下很明显。
             val idx = adapter.indexOfUrl(url)
             if (idx >= 0) adapter.notifyItemChanged(idx)

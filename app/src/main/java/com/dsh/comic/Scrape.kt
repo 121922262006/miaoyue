@@ -23,13 +23,13 @@ object Scrape {
     /**
      * 直接应用一个候选。
      *
-     * ★ 2026-10-11：改成 `suspend`。原来它是普通函数、内部用 `runBlocking` 同步等封面下载，
+     * 改成 `suspend`。原来它是普通函数、内部用 `runBlocking` 同步等封面下载，
      * 靠**注释**要求"调用方需在 IO 线程"——一旦谁在主线程直接调，就会静默阻塞 UI。
      * 现在整条链路（缓存写入 + 网络下载 + 落盘）都跑在 `Dispatchers.IO` 上，
      * 由编译器保证不会在主线程执行，不需要调用方记得包 `withContext`。
      *
      * @return 本可以返回 null 表示这本书**没有离线副本**——那种情况下只能改显示标题
-     *         （缓存索引与 ComicInfo 都无处可写）。当前实现恒返回非 null，保留语义以备将来。
+     * （缓存索引与 ComicInfo 都无处可写）。当前实现恒返回非 null，保留语义以备将来。
      */
     suspend fun apply(ctx: Context, comic: Comic, c: Metadata.Candidate): Applied = withContext(Dispatchers.IO) {
         // 1) 显示标题

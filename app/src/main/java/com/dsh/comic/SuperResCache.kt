@@ -4,7 +4,7 @@ import android.util.LruCache
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * 超分增强结果的 LRU 缓存（B1，2026-10-17）。
+ * 超分增强结果的 LRU 缓存（B1）。
  *
  * ## 解决什么
  * `09-超分与翻译` 文档 B1：翻回去（或回收后重绑）同一页要**重算**一遍超分，
@@ -13,11 +13,11 @@ import java.util.concurrent.atomic.AtomicLong
  *
  * ## 所有权约定（★ 关键，别绕开）
  * - **缓存持有位图**：凡进入本缓存的位图，`ZoomImageView` **不得 recycle**。
- *   用一个对象可能同时被缓存与某个视图引用；视图回收它会让缓存里的那份变成"已回收"。
- * - **逐出不 recycle**：LRU 淘汰时只丢引用，不调 `recycle()`。
- *   Android 8.0+ 位图的像素在 native 堆，随 Bitmap 被 GC 时释放；
- *   而"淘汰瞬间正好还在被某个视图绘制"是真实发生的（翻页过程中），
- *   回收它就会画出已回收位图/崩溃。宁可让 GC 晚一点收，也不冒 use-after-recycle。
+ * 用一个对象可能同时被缓存与某个视图引用；视图回收它会让缓存里的那份变成"已回收"。
+ * - **逐出不 recycle**：LRU 淘汰时只丢引用，不调 `recycle`。
+ * Android 8.0+ 位图的像素在 native 堆，随 Bitmap 被 GC 时释放；
+ * 而"淘汰瞬间正好还在被某个视图绘制"是真实发生的（翻页过程中），
+ * 回收它就会画出已回收位图/崩溃。宁可让 GC 晚一点收，也不冒 use-after-recycle。
  *
  * ## 键
  * 由 [SuperRes.cacheKey] 构造（纯函数、有单测）：`命名空间#页号|档位|倍率分桶`。

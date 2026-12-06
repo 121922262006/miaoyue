@@ -49,10 +49,10 @@ object ComicInfoFile {
         // jsoup 会把 BOM 留成根节点前的一个文本节点；先剥掉，保持子节点干净
         val src = xml.removePrefix("\uFEFF")
         // 空 / 全空白（含「只剩一个 BOM」）当没有元数据，省得白跑一次解析
-        // BOM 是格式字符不是空白，`"\uFEFF".isBlank()` 为 false，所以必须先剥再判
+        // BOM 是格式字符不是空白，`"\uFEFF".isBlank` 为 false，所以必须先剥再判
         if (src.isBlank()) return null
         val doc = try {
-            // xmlParser()：不补 <html>/<body>、不改标签大小写，否则 XML 会被 HTML 规则改形
+            // xmlParser：不补 <html>/<body>、不改标签大小写，否则 XML 会被 HTML 规则改形
             Jsoup.parse(src, "", Parser.xmlParser())
         } catch (e: Exception) {
             // 正常畸形输入 jsoup 自己会兜；真出异常也不能让「读元数据」把调用方拖崩
@@ -134,8 +134,8 @@ object ComicInfoFile {
      * 依赖 jsoup 内部规则，把「`<Title>` / `<title>` / `<c:Title>` 都认」写死在这里更可控。
      * 先找直接子节点（schema 的正常形态），找不到再找后代——有工具会多包一层容器。
      *
-     * `Element.text()` 已做 trim + 空白折叠（换行会变成单个空格），
-     * 于是带缩进的 `<Summary>\n  a\n  b\n</Summary>` 得到 `"a b"`：
+     * `Element.text` 已做 trim + 空白折叠（换行会变成单个空格），
+     * 于是带缩进的 `<Summary>\n a\n b\n</Summary>` 得到 `"a b"`：
      * 元数据都是单行展示，保留缩进反而会把 XML 的排版空白读进内容里。
      */
     private fun text(root: Element, name: String): String {

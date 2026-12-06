@@ -3,9 +3,9 @@ package com.dsh.comic.llm
 /**
  * 云端通道的**多端点候选排序 + 熔断**（纯逻辑，无 Android / 无网络，单测直接跑）。
  *
- * ## 为什么需要（`HANDOFF-20261111-云端网关与多配置.md` §7）
+ * ## 为什么需要（`）
  *
- * 改造前 `cloudLlm()` 只认**当前选中的那一条**配置：它一失败，整条云端级就判死刑，
+ * 改造前 `cloudLlm` 只认**当前选中的那一条**配置：它一失败，整条云端级就判死刑，
  * 直接降到彩云机翻。于是「保证完成」是假的 —— 商业 API 对成人向拒译时，
  * 用户拿到的是机翻质量，而不是「换一个好模型重试」。
  *
@@ -15,11 +15,11 @@ package com.dsh.comic.llm
  * ## 两条规则，别混在一起
  *
  * 1. **排序**（[order]）：从当前选中的配置起，**轮转**遍历其余所有配置，
- *    当前这个放最前 —— 用户选它是有理由的（在家选 Sakura 因为快），
- *    不该因为「另一个端点理论上更强」就擅自换掉首选。
+ * 当前这个放最前 —— 用户选它是有理由的（在家选 Sakura 因为快），
+ * 不该因为「另一个端点理论上更强」就擅自换掉首选。
  * 2. **熔断**（[onTransportFailure] / [isOpen]）：某个端点连续失败后，在一段冷却期内
- *    排到最后。**刻意不剔除** —— 掉到彩云机翻比多试一次差得多，
- *    全端点都在冷却时也应该再撞一遍，只是排在后面。
+ * 排到最后。**刻意不剔除** —— 掉到彩云机翻比多试一次差得多，
+ * 全端点都在冷却时也应该再撞一遍，只是排在后面。
  *
  * ## 为什么需要 sticky（[lastGoodKey]）
  *
@@ -39,13 +39,13 @@ object CloudFailover {
 
     /**
      * 一个可尝试的端点。**不含 API Key** —— 这个对象会进日志和测试断言，
-     * 密钥由调用方按 [index] 另行取出，保证 `toString()` 里不会漏。
+     * 密钥由调用方按 [index] 另行取出，保证 `toString` 里不会漏。
      */
     data class Endpoint(
         val name: String,
         val url: String,
         val model: String,
-        /** 在 `Prefs.cloudProfiles()` 里的原始下标，用于与 [Prefs.cloudProfileIndex] 对齐。 */
+        /** 在 `Prefs.cloudProfiles` 里的原始下标，用于与 [Prefs.cloudProfileIndex] 对齐。 */
         val index: Int,
     ) {
         /** 身份标识：同一 URL + 同一模型算同一个端点（名字可以随便改，不影响熔断计数）。 */
@@ -80,13 +80,13 @@ object CloudFailover {
     /**
      * 按优先级排序候选端点。
      *
-     * @param all          全部配置（顺序即用户在设置页看到的顺序）
-     * @param activeIndex  当前选中的下标（[Prefs.cloudProfileIndex]），越界按 0 处理
-     * @param now          当前时刻，注入而非内部取，方便单测钉死时间
+     * @param all 全部配置（顺序即用户在设置页看到的顺序）
+     * @param activeIndex 当前选中的下标（[Prefs.cloudProfileIndex]），越界按 0 处理
+     * @param now 当前时刻，注入而非内部取，方便单测钉死时间
      */
     fun order(all: List<Endpoint>, activeIndex: Int, now: Long = System.currentTimeMillis()): List<Endpoint> {
         // ① 去掉空 URL（用户新建配置时字段是留空的，见 0.13.76）与重复端点。
-        //    重复会让同一个 key 被连撞两次，白白翻倍衰减。
+        // 重复会让同一个 key 被连撞两次，白白翻倍衰减。
         val seen = HashSet<String>(all.size)
         val uniq = ArrayList<Endpoint>(all.size)
         for (e in all) {
@@ -97,7 +97,7 @@ object CloudFailover {
         if (uniq.size == 1) return uniq
 
         // ② 轮转：从选中项开始。用原始下标算偏移（不是 uniq 下标），否则中间过滤掉
-        //    空配置后，起点的位置会整体错位一格。
+        // 空配置后，起点的位置会整体错位一格。
         val span = all.size
         val base = if (activeIndex in all.indices) activeIndex else 0
         val rotated = uniq.sortedBy { ((it.index - base) % span + span) % span }

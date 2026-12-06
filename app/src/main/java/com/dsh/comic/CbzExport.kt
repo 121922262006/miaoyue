@@ -6,16 +6,16 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 /**
- * 导出 CBZ（P1-9，2026-10-17）。
+ * 导出 CBZ。
  *
  * 与「离线副本」方向相反：那边是本地 → 私有目录"为了自己读"，
  * 这边是本地 → 归档文件"为了带走/交给别的阅读器/Komga 建库"。
  *
  * 两个刻意的工程取舍：
  * 1. **页用 STORED（不压缩）**：漫画页本身已是 JPEG/WebP，deflate 基本 1:1，
- *    白费 CPU 还可能让别的工具误判；只有 [ComicInfoFile.FILE_NAME] 走 DEFLATE（它是文本）。
+ * 白费 CPU 还可能让别的工具误判；只有 [ComicInfoFile.FILE_NAME] 走 DEFLATE（它是文本）。
  * 2. **页名零填充**（`0001.jpg`）：不少阅读器/系统按字典序排文件名，
- *    不补零时 `10.jpg < 2.jpg` 会把页序打乱（NaturalOrder 能救自己，救不了别人）。
+ * 不补零时 `10.jpg < 2.jpg` 会把页序打乱（NaturalOrder 能救自己，救不了别人）。
  *
  * 纯 JVM：不碰 Android SDK，可直接单测（写出的包能用自家 [ZipArchive] 读回）。
  */
@@ -60,7 +60,7 @@ object CbzExport {
      * 写出一个 CBZ。
      *
      * @param readPage 取第 index 页（0-based）的**原始图片字节**；按需一页一页读，
-     *   不整包进内存（几百 MB 的扫描件整包读会 OOM）。
+     * 不整包进内存（几百 MB 的扫描件整包读会 OOM）。
      * @param comicInfoXml 可选：写成包内 `ComicInfo.xml`（Komga/Kavita/Calibre 认它）
      * @param onPage 每页写完回调（给进度提示用）
      * @return 实际写出的页数

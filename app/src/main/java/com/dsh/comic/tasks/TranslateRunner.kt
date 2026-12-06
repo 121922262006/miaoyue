@@ -113,15 +113,15 @@ class TranslateProgress(task: TranslateTask) {
  *
  * ## 两个 key 必须分开（传反会互相污染）
  * - [glossaryBookKey]：**书级**，给 `PageTranslator.translateBubbles` 查术语表 ——
- *   译法统一是全书维度的需求；
+ * 译法统一是全书维度的需求；
  * - [storeKey]：**章级**，给 `TranslateStore.savePage` 落盘 —— savePage 的 index 是
- *   章内页号，用书级 key 会让不同章的同号页互相覆盖。
+ * 章内页号，用书级 key 会让不同章的同号页互相覆盖。
  *
  * ## 生命周期
  * ```
  * val runner = TranslateRunner(ctx, loader, storeKey = "book/ch03", glossaryBookKey = "book")
  * val deferred = scope.launch { runner.run(savedTask ?: newTask) { updateUi(it) } }
- * runner.pause() / runner.resume() / runner.cancel()
+ * runner.pause / runner.resume / runner.cancel
  * ```
  * 断点档在 `<files>/translate/<storeKey>/task.json`，每页结束立刻原子写；
  * 启动时用 [loadSaved] 恢复。
@@ -130,11 +130,11 @@ class TranslateProgress(task: TranslateTask) {
  * [PageLoader.get] 返回的位图在 LruCache 里，**本类绝不 recycle**（回收了后续翻页直接崩）；
  * 渲染产物由 [TranslateStore.savePage] 落盘后交给 GC。
  */
-/** 单页处理预算：超过就按失败处理并前进游标（见 run() 里的说明）。 */
+/** 单页处理预算：超过就按失败处理并前进游标（见 run 里的说明）。 */
 private const val PAGE_BUDGET_MS = 120_000L
 
 /**
- * 单页「空结果」重试前的等待（2026-11-15）。
+ * 单页「空结果」重试前的等待。
  *
  * 云端 OCR 刚被唤醒/换端点/移动网络切换时，第一发经常返回空或直接超时，
  * 隔几百毫秒再打一次就正常 —— 真机现象正是「第一次跑完整本还是日文，
@@ -155,7 +155,7 @@ class TranslateRunner(
     @Volatile private var paused = false
     @Volatile private var cancelRequested = false
 
-    /** run() 执行期间持有，用于外部作用域取消时协作检查（见 run 的 KDoc）。 */
+    /** run 执行期间持有，用于外部作用域取消时协作检查（见 run 的 KDoc）。 */
     @Volatile private var job: Job? = null
 
     /** 请求暂停：当前页处理完即暂停并落盘，线程不空转（轮询 delay 等待）。 */
@@ -166,7 +166,7 @@ class TranslateRunner(
 
     /**
      * 请求取消：协作式 —— 当前页处理完即停，置 CANCELLED 落盘后**正常返回**。
-     * 刻意不调 `job.cancel()` 去打断页内挂起调用：那会让取消路径也抛
+     * 刻意不调 `job.cancel` 去打断页内挂起调用：那会让取消路径也抛
      * CancellationException，与「单页异常不拖垮任务」的语义搅在一起。
      */
     fun cancel() { cancelRequested = true }
@@ -202,18 +202,18 @@ class TranslateRunner(
 
                 // 译文已在 store 里的页直接快进：task.json 丢了也能不重复 OCR
                 //
-                // ★ 2026-11-11：只认「真有气泡」的页。
-                //   以前 `keys` 一视同仁，而 0 气泡的页也会被写一条空记录
-                //   （见 processPage 里 res.first.isEmpty() 分支）—— 于是那些页
-                //   在下一轮被快进跳过，**永远不再重翻**。真机事故就是这么来的：
-                //   云端 OCR 断链期间跑过的页全是空记录，之后重跑一本都补不回来。
-                //   空记录本身留着（有诊断价值），但不再当作"已处理"。
+                // 只认「真有气泡」的页。
+                // 以前 `keys` 一视同仁，而 0 气泡的页也会被写一条空记录
+                // （见 processPage 里 res.first.isEmpty 分支）—— 于是那些页
+                // 在下一轮被快进跳过，**永远不再重翻**。真机事故就是这么来的：
+                // 云端 OCR 断链期间跑过的页全是空记录，之后重跑一本都补不回来。
+                // 空记录本身留着（有诊断价值），但不再当作"已处理"。
                 //
-                // ★ 2026-11-16（P2-2）：光有气泡还不够，**必须真有一句译文**。
-                //   反例：OCR 认出了 5 个气泡，但本地/云端/彩云/gtx 四级通道全挂，
-                //   zh 是空 map。这种页 `bubbles.isNotEmpty()` 成立 → 被判「已处理」→
-                //   重跑也跳过，于是「重跑一遍还是生肉」永远修不好。
-                //   这正是 P2-1 让失败可见之后，第一次翻旧账就翻出来的那一类。
+                // 光有气泡还不够，**必须真有一句译文**。
+                // 反例：OCR 认出了 5 个气泡，但本地/云端/彩云/gtx 四级通道全挂，
+                // zh 是空 map。这种页 `bubbles.isNotEmpty` 成立 → 被判「已处理」→
+                // 重跑也跳过，于是「重跑一遍还是生肉」永远修不好。
+                // 这正是 让失败可见之后，第一次翻旧账就翻出来的那一类。
                 val stored = TranslateStore.load(ctx, storeKey)
                     .filterValues { isTranslated(it) }
                     .keys
@@ -244,18 +244,18 @@ class TranslateRunner(
                         listener?.onUpdate(progress.state)
                     }
 
-                    // ★ 2026-11-09【真机 P0 修复】单页必须有超时预算。
+                    // 单页必须有超时预算。
                     //
-                    //   原来这里是 `history = processPage(...)` 裸调用。而本执行器的取消是
-                    //   **协作式**的（只在每页开始前检查 `cancelRequested`），于是当前页一旦
-                    //   卡在网络调用里（在线翻译的 connect/read 超时叠加重试），
-                    //   就会：① 界面永远停在「正在停止…（当前页处理完就停）」；
-                    //   ② 返回键也让不开，阅读器被整页对话框堵死。
-                    //   真机实测：第 11 页挂起 **>10 分钟**仍未退出，只能 force-stop。
+                    // 原来这里是 `history = processPage(...)` 裸调用。而本执行器的取消是
+                    // **协作式**的（只在每页开始前检查 `cancelRequested`），于是当前页一旦
+                    // 卡在网络调用里（在线翻译的 connect/read 超时叠加重试），
+                    // 就会：① 界面永远停在「正在停止…（当前页处理完就停）」；
+                    // ② 返回键也让不开，阅读器被整页对话框堵死。
+                    // 真机实测：第 11 页挂起 **>10 分钟**仍未退出，只能 force-stop。
                     //
-                    //   加预算后：单页最多等 [PAGE_BUDGET_MS]，超时按一次 failed 处理
-                    //   （`onPageFailed` 会推进游标，不会原地重试同一页），
-                    //   取消请求也能在这个预算内真正落地。
+                    // 加预算后：单页最多等 [PAGE_BUDGET_MS]，超时按一次 failed 处理
+                    // （`onPageFailed` 会推进游标，不会原地重试同一页），
+                    // 取消请求也能在这个预算内真正落地。
                     val budgetResult = withTimeoutOrNull(PAGE_BUDGET_MS) {
                         processPage(progress.state.cursor, progress, history)
                     }
@@ -289,12 +289,12 @@ class TranslateRunner(
     /**
      * 单页处理：取图 → OCR+翻译 → 渲染 → 落盘 → 计数。
      *
-     * 五种结果与计数（skipped 和 failed 必须分清，见任务卡 §5）：
+     * 五种结果与计数（skipped 和 failed 必须分清）：
      * | 情况 | 判据 | 计数 |
      * | 位图取不到 | loader.get == null | failed |
      * | OCR 失败 | translateBubbles == null | failed（message 取 MangaOcr.lastError） |
      * | 没认到日文 | bubbles.isEmpty | skipped |
-     * | 有日文但一句没译出来 | bubbles 非空 且 zh 无有效值 | **failed**（P2-2 改，原为 skipped） |
+     * | 有日文但一句没译出来 | bubbles 非空 且 zh 无有效值 | **failed**（改，原为 skipped） |
      * | 渲染无产出 | renderPage == null | 仍 done，savePage(bitmap=null) 只落文本 |
      *
      * 任何单页异常都不拖垮整个任务：异常计入 failed，继续下一页。
@@ -306,7 +306,7 @@ class TranslateRunner(
         history: List<String>,
     ): List<String> {
         // getForOcr 返回的是**新建位图**（不进缓存），整章循环里必须自己回收；
-        // get() 返回的是缓存位图，回收了会让翻页直接崩 —— 用 hiRes 只记住"我们自己拥有的那张"。
+        // get 返回的是缓存位图，回收了会让翻页直接崩 —— 用 hiRes 只记住"我们自己拥有的那张"。
         // 高清图按 2000 长边算，一页 ARGB_8888 就是 12~24 MB，不回收等于每页漏一张。
         var hiRes: Bitmap? = null
         var nextHistory = history
@@ -320,18 +320,18 @@ class TranslateRunner(
             } else {
                 // 跨页上下文：把上一页末两句「原文→译文」带进本页 prompt（开关在 translateBubbles 里判）
                 //
-                // ★ 2026-11-15【「第一次跑完还是日文、再点一次就好了」】
+                // 【「第一次跑完还是日文、再点一次就好了」】
                 //
-                //   真机反馈：一本从手机导入的书，第一次整本跑完翻回去还是日文，
-                //   再跑一次就全好了。这不是 key 对不上（那会一直失败），而是
-                //   **首轮的空/失败结果被当成这页的最终结论**：
-                //   - OCR 返回 null（端点刚唤醒、超时、网络切换）→ 记一次 failed 就往前走了
-                //   - OCR 返回 0 气泡（云端抖动 / 缩图那一发糊了）→ 落一条空记录就往前走了
-                //   两者都不会在本轮自动再试，而第二轮因为空记录不算「已处理」
-                //   （见下面 fastForward 的说明）才会重翻 —— 于是「重试一次就好了」。
+                // 真机反馈：一本从手机导入的书，第一次整本跑完翻回去还是日文，
+                // 再跑一次就全好了。这不是 key 对不上（那会一直失败），而是
+                // **首轮的空/失败结果被当成这页的最终结论**：
+                // - OCR 返回 null（端点刚唤醒、超时、网络切换）→ 记一次 failed 就往前走了
+                // - OCR 返回 0 气泡（云端抖动 / 缩图那一发糊了）→ 落一条空记录就往前走了
+                // 两者都不会在本轮自动再试，而第二轮因为空记录不算「已处理」
+                // （见下面 fastForward 的说明）才会重翻 —— 于是「重试一次就好了」。
                 //
-                //   这里补一次页内重试，把那个人工动作吃掉。代价只有多一次 OCR 调用，
-                //   而且只在**本来就要算失败/跳过**的页上发生。
+                // 这里补一次页内重试，把那个人工动作吃掉。代价只有多一次 OCR 调用，
+                // 而且只在**本来就要算失败/跳过**的页上发生。
                 var res = PageTranslator.translateBubbles(ctx, bmp, glossaryBookKey, history, index)
                 var attempts = 1
                 if (res == null || res.first.isEmpty()) {
@@ -354,13 +354,13 @@ class TranslateRunner(
                 }
                 // 只读快照：下面的 when 分支依赖智能转换，而 `res` 是可变局部量，转不了
                 val ocr = res
-                // ★ 2026-11-10（整本翻译「跑完仍是生肉」排查）：每页落一行诊断。
+                // （整本翻译「跑完仍是生肉」排查）：每页落一行诊断。
                 //
-                //   现象：整本跑完 133/160、云端确实被调用了 138 次，但把书翻回去看
-                //   大部分页仍是纯日文；而同一页用「翻译本页」立刻就好。
-                //   已有线索：整本跑的时候 OCR 记录能达到 68~101 页/分钟（真实 OCR 一页
-                //   要 200~350ms，这个量级不可能），且大量页气泡数只有 0~2（正常页 5~10）。
-                //   所以要看**每页进来的位图到底是什么**：尺寸对不对、识别出几块。
+                // 现象：整本跑完 133/160、云端确实被调用了 138 次，但把书翻回去看
+                // 大部分页仍是纯日文；而同一页用「翻译本页」立刻就好。
+                // 已有线索：整本跑的时候 OCR 记录能达到 68~101 页/分钟（真实 OCR 一页
+                // 要 200~350ms，这个量级不可能），且大量页气泡数只有 0~2（正常页 5~10）。
+                // 所以要看**每页进来的位图到底是什么**：尺寸对不对、识别出几块。
                 runCatching {
                     val dir = ctx.getExternalFilesDir(null) ?: ctx.filesDir
                     if (!dir.exists()) dir.mkdirs()
@@ -392,14 +392,14 @@ class TranslateRunner(
                         // 之后想重渲可从 manifest 的 bubbles + zh 重来
                         val rendered = BubbleRenderer.renderPage(bmp, bubbles, zh)
                         TranslateStore.savePage(ctx, storeKey, index, bubbles, zh, rendered)
-                        // ★ 2026-11-16（P2-2）：「一句都没翻出来」不是「跳过」。
+                        // 「一句都没翻出来」不是「跳过」。
                         //
-                        //   原来这里判 `zh.values.all { it.isBlank() }` 就记 skipped。
-                        //   但 zh 是**空 map** 时 `all` 恒为 true —— 于是「OCR 认出 5 个
-                        //   气泡、四级通道全挂」的页被算成「这页没字」，用户看到跳过数
-                        //   在涨，实际是彻底失败。两个后果：① 失败率永远是 0，看不见问题；
-                        //   ② 配合 fastForward 的旧判据，这页下一轮直接跳过，重跑也补不回来。
-                        //   现在：有气泡但没译文 → failed（会被记录、会被重试）。
+                        // 原来这里判 `zh.values.all { it.isBlank }` 就记 skipped。
+                        // 但 zh 是**空 map** 时 `all` 恒为 true —— 于是「OCR 认出 5 个
+                        // 气泡、四级通道全挂」的页被算成「这页没字」，用户看到跳过数
+                        // 在涨，实际是彻底失败。两个后果：① 失败率永远是 0，看不见问题；
+                        // ② 配合 fastForward 的旧判据，这页下一轮直接跳过，重跑也补不回来。
+                        // 现在：有气泡但没译文 → failed（会被记录、会被重试）。
                         if (zh.values.any { it.isNotBlank() }) progress.onPageDone()
                         else fail(
                             progress, index,
@@ -431,10 +431,10 @@ class TranslateRunner(
      * 记一次页失败：状态机 + 失败留痕，**两件事必须一起做**。
      *
      * 只调 `onPageFailed` 的话，跑完一本只知道「挂了 30 页」，不知道哪 30 页、
-     * 各自为什么 —— 那是 P2-1「失败可见化」要解决的原始症状。
+     * 各自为什么 —— 那是 「失败可见化」要解决的原始症状。
      *
      * @param index 章内页号（0 基）。必须在 `onPageFailed` **之前**取值：
-     *   它会推进游标，之后再读 `state.cursor` 拿到的是下一页。
+     * 它会推进游标，之后再读 `state.cursor` 拿到的是下一页。
      */
     private fun fail(progress: TranslateProgress, index: Int, msg: String) {
         progress.onPageFailed(msg)
@@ -456,12 +456,12 @@ class TranslateRunner(
          * 这页算不算「已经翻译过」——决定重跑时能不能快进跳过。
          *
          * 两个条件缺一不可：
-         * 1. **有气泡**：0 气泡 = 这页没字，重跑也不会有（2026-11-11 的真机事故）；
+         * 1. **有气泡**：0 气泡 = 这页没字，重跑也不会有（的真机事故）；
          * 2. **至少一句有译文**：有气泡但一句都没翻出来 = 四级通道全挂，
-         *    这种页必须重试，否则「重跑一遍还是生肉」永远修不好（2026-11-16）。
+         * 这种页必须重试，否则「重跑一遍还是生肉」永远修不好。
          *
-         * 注意 `zh` 是空 map 时 `values.all { it.isBlank() }` **恒为 true** ——
-         * 用 `all` 判「有没有译文」是错的，必须用 `any { it.isNotBlank() }`。
+         * 注意 `zh` 是空 map 时 `values.all { it.isBlank }` **恒为 true** ——
+         * 用 `all` 判「有没有译文」是错的，必须用 `any { it.isNotBlank }`。
          */
         internal fun isTranslated(p: PageTranslation): Boolean =
             p.bubbles.isNotEmpty() && p.zh.values.any { it.isNotBlank() }

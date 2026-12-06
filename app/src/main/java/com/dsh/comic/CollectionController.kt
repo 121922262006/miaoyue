@@ -5,7 +5,7 @@ import android.app.AlertDialog
 import android.widget.EditText
 
 /**
- * 书架「合集编辑」子系统（2026-10-20 从 LibraryActivity 拆出，#6 工程债切片）。
+ * 书架「合集编辑」子系统（从 LibraryActivity 拆出）。
  *
  * 这里只收**对话框流程**：归入/新建/移出（[assign]）与重命名/解散（[manage]）。
  * 两条流程的边界条件都不算少 —— 空名静默失败会被当成「点了没反应」、
@@ -33,7 +33,7 @@ class CollectionController(
     }
 
     /**
-     * 手动新建**空合集**（2026-10-25）：用户"先把分类建好，再慢慢往里放书"。
+     * 手动新建**空合集**：用户"先把分类建好，再慢慢往里放书"。
      * 原来合集只能从"把书归入"这个动作里派生 —— 没有书就没有合集，先规划分类不可能。
      */
     fun createEmpty() {

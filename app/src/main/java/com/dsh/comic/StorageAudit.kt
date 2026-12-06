@@ -6,7 +6,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * 存储账的**后台对账调度器**（2026-10-30，A4）。
+ * 存储账的**后台对账调度器**（A4）。
  *
  * 背景：[ComicCache.Entry.bytes] 是「写入那一刻的快照」，不是实时值。
  * 压缩（[ComicCompress]）、离线预增强（[OfflineEnhanceStore]）之后都要靠
@@ -22,12 +22,12 @@ import kotlinx.coroutines.withContext
  * 3. 书架条目超过 [MAX_AUDIT_ENTRIES] 时**整轮跳过**：见 [shouldAudit]；
  * 4. 真正回写了才回调 —— 绝大多数情况账是准的，那就什么都不该发生。
  *
- * ★ 2026-11-15【崩溃修复】：[ComicCache.verifyBytes] 是 `@Synchronized`，每本都要
- *   `walkTopDown` 逐页 stat。486 本 / 60 G 的库在鸿蒙 ANCO 容器 + bindfs 桥上
- *   （大量文件同时搬运时）会把对象锁占住几分钟：主线程任何 `ComicCache`
- *   同步方法全部排队 → ANR → 进程被系统杀掉，表现为「一点缓存/设置就崩」。
- *   重装后进程重启、节流归零，首次进页必触发，所以是必现的。
- *   对账只是「让数字更准」的锦上添花，绝不能拿整个 App 的响应性去换。
+ * 【崩溃修复】：[ComicCache.verifyBytes] 是 `@Synchronized`，每本都要
+ * `walkTopDown` 逐页 stat。486 本 / 60 G 的库在鸿蒙 ANCO 容器 + bindfs 桥上
+ * （大量文件同时搬运时）会把对象锁占住几分钟：主线程任何 `ComicCache`
+ * 同步方法全部排队 → ANR → 进程被系统杀掉，表现为「一点缓存/设置就崩」。
+ * 重装后进程重启、节流归零，首次进页必触发，所以是必现的。
+ * 对账只是「让数字更准」的锦上添花，绝不能拿整个 App 的响应性去换。
  */
 object StorageAudit {
 
@@ -69,7 +69,7 @@ object StorageAudit {
      * 后台对账一次。
      *
      * @param onFixed 只有**真的改写了索引**才回调，参数是改写的条数；在**主线程**调用。
-     *   调用方必须自己检查 Activity 是否还活着 —— 这个回调可能落在切页之后。
+     * 调用方必须自己检查 Activity 是否还活着 —— 这个回调可能落在切页之后。
      */
     fun maybeRun(ctx: Context, onFixed: (Int) -> Unit) {
         val now = System.currentTimeMillis()
@@ -85,7 +85,7 @@ object StorageAudit {
             var fixed = 0
             try {
                 // ★ 读索引是轻量 IO（一个 JSON）；但 `verifyBytes` 内部对每本做
-                //   walkTopDown，必须先按规模拦下来，大库绝不进去。
+                // walkTopDown，必须先按规模拦下来，大库绝不进去。
                 val n = runCatching { ComicCache.list(app).size }.getOrDefault(0)
                 if (shouldAudit(n)) {
                     fixed = runCatching { ComicCache.verifyBytes(app) }.getOrDefault(0)

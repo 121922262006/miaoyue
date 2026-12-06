@@ -34,7 +34,7 @@ object DownloadQueue {
         @Volatile var note: String = "",
         @Volatile var error: String = "",
         /**
-         * 这一章的**未来书架 key**（2026-10-17 私密库审计补齐）。
+         * 这一章的**未来书架 key**。
          *
          * 口径与下载落点严格一致：`SourceEngine.fetchChapter` 用 `id = ComicCache.remoteId(origin)`
          * 建**目录副本**，而目录副本的 `Comic.key` 就是 `remoteId(origin)`（见 [ComicCache.localFile]）。
@@ -59,9 +59,9 @@ object DownloadQueue {
     /**
      * 队列自己的作用域：**与任何 Activity 无关**，进程活多久它活多久。
      *
-     * ★ 2026-10-10（钉子）：原来用的是调用方传进来的 **Activity lifecycleScope**，
-     *   于是"返回键退出书架 / 屏幕旋转"销毁 Activity 时，**正在下载的任务会被一起取消** ——
-     *   用户看到的是"我的下载怎么全变已取消了"。下载是后台任务，生命周期不该绑在界面上。
+     * 原来用的是调用方传进来的 **Activity lifecycleScope**，
+     * 于是"返回键退出书架 / 屏幕旋转"销毁 Activity 时，**正在下载的任务会被一起取消** ——
+     * 用户看到的是"我的下载怎么全变已取消了"。下载是后台任务，生命周期不该绑在界面上。
      */
     private val appScope: CoroutineScope get() = QueueScope.app
 
@@ -130,8 +130,8 @@ object DownloadQueue {
     /**
      * 只取消**某个源**的任务；返回取消条数。
      *
-     * ★ 2026-10-11：详情页的「停止」原来调的是 [cancelAll]，会把队列里**别的书**也停掉。
-     *   用户点的是"停这一本"，语义必须按源收窄。
+     * 详情页的「停止」原来调的是 [cancelAll]，会把队列里**别的书**也停掉。
+     * 用户点的是"停这一本"，语义必须按源收窄。
      */
     @Synchronized
     fun cancelBySource(sourceId: String): Int {
@@ -179,11 +179,11 @@ object DownloadQueue {
     /**
      * 把 QUEUED 的任务真正跑起来（已经跑着的不重复启动）。
      *
-     * ⚠ 锁语义（2026-10-11 修正）：必须与 [enqueue]/[cancel]/[cancelAll] 的 `@Synchronized`
-     *   用**同一把锁**（即 `DownloadQueue` 这个对象监视器）。启动协程的 lambda 带
-     *   `CoroutineScope` receiver，块内写 `synchronized(this)` 锁到的是 **CoroutineScope**，
-     *   两把锁互不相干 ⇒ 收尾时的 `jobs.remove` 与 `tasks` 遍历会和 UI 线程的入队真并发，
-     *   表现为 `ConcurrentModificationException`、丢任务或留下永远 RUNNING 的僵尸条目。
+     * ⚠ 锁语义（修正）：必须与 [enqueue]/[cancel]/[cancelAll] 的 `@Synchronized`
+     * 用**同一把锁**（即 `DownloadQueue` 这个对象监视器）。启动协程的 lambda 带
+     * `CoroutineScope` receiver，块内写 `synchronized(this)` 锁到的是 **CoroutineScope**，
+     * 两把锁互不相干 ⇒ 收尾时的 `jobs.remove` 与 `tasks` 遍历会和 UI 线程的入队真并发，
+     * 表现为 `ConcurrentModificationException`、丢任务或留下永远 RUNNING 的僵尸条目。
      */
     @Synchronized
     private fun pump() {
@@ -214,7 +214,7 @@ object DownloadQueue {
                     t.note = "失败"
                 } finally {
                     // ★ 必须锁 `DownloadQueue` 本身（不是块内 receiver 的 CoroutineScope），
-                    //   否则与 enqueue/cancel 的 @Synchronized 不是同一把锁 —— 见 pump() 的说明。
+                    // 否则与 enqueue/cancel 的 @Synchronized 不是同一把锁 —— 见 pump 的说明。
                     synchronized(DownloadQueue) { jobs.remove(t.id) }
                     // 下载是离线缓存增长的主要来源：收尾时按用户开关做一次自动清理
                     runCatching { OfflineTrim.autoTrimIfEnabled(ctx) }

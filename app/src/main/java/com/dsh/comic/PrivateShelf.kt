@@ -4,7 +4,7 @@ import android.content.Context
 import android.net.Uri
 
 /**
- * 私密书在「锁定态」下的统一可见性判定（2026-10-17 P0 审计）。
+ * 私密书在「锁定态」下的统一可见性判定（P0 审计）。
  *
  * 与 [PrivateShelfLock] 的分工：那边管 PIN 与进程内解锁态，这边只回答一个问题——
  * **这一条记录现在该不该出现在界面上**（书名 / 封面 / 数量 / 最近阅读都算）。
@@ -62,9 +62,9 @@ object PrivateShelf {
      * 为什么不复用 [visibleEntries]：那个是"锁态相关"的（解锁时私密书也算可见），
      * 而自动清理有两个硬要求——
      * 1. **确定性**：它跑在下载结束后的后台，用户没在看。若按锁态过滤，删哪些副本
-     *    取决于用户当时有没有解锁（同一本公开书可能这次被删、下次不被删）；
+     * 取决于用户当时有没有解锁（同一本公开书可能这次被删、下次不被删）；
      * 2. **宁可少删**：私密副本是用户刻意藏起来的，源不在线的书删了就永久没了，
-     *    而用户甚至看不到"它被删了"（书架里没有它）。多占点空间远比静默丢数据轻。
+     * 而用户甚至看不到"它被删了"（书架里没有它）。多占点空间远比静默丢数据轻。
      *
      * 用户想清理私密副本时，解锁后在缓存页手动清理——那里有清单、看得见、可撤销认知。
      */
@@ -78,9 +78,9 @@ object PrivateShelf {
      * 而合集名往往就是书名的缩写（用户建合集时图省事）。
      */
     fun visibleCollections(ctx: Context): List<String> {
-        // ★ 2026-10-31：`declaredCollections(ctx)` 是**读文件 + 解析**，原来写在
-        //   filter 里 —— 每个合集名都读一遍同一个 shelf_collections.json。
-        //   提到循环外只读一次（合集通常十几个，文件小，但这是纯浪费）。
+        // `declaredCollections(ctx)` 是**读文件 + 解析**，原来写在
+        // filter 里 —— 每个合集名都读一遍同一个 shelf_collections.json。
+        // 提到循环外只读一次（合集通常十几个，文件小，但这是纯浪费）。
         val declared = ShelfMeta.declaredCollections(ctx).toSet()
         return ShelfMeta.collections(ctx).filter { name ->
             // 声明式合集（可能一本都没有）始终显示；派生合集只要有任一非私密书就显示
@@ -116,7 +116,7 @@ object PrivateShelf {
      *
      * 给「只有书名、拿不到 key」的入口兜底用——典型是**下载队列**：那里的任务只存了
      * `bookTitle`（在线书的书名），没有书架 key，没法按 key 过滤；而队列对话框会把书名
-     * 直接印出来（2026-10-17 P0 审计发现）。解锁态返回空集（解锁后不藏任何东西）。
+     * 直接印出来（P0 审计发现）。解锁态返回空集（解锁后不藏任何东西）。
      */
     fun hiddenTitles(ctx: Context): Set<String> =
         if (PrivateShelfLock.isUnlocked()) emptySet()

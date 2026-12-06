@@ -4,7 +4,7 @@ package com.dsh.comic
  * 明文（http）流量策略的**纯逻辑**部分（可单测，不碰 Context）。
  *
  * 背景：`AndroidManifest.xml` 原来写的是 `usesCleartextTraffic="true"` ——
- * 它对所有域名放行明文。2026-10-11 改成 `network_security_config` 白名单：
+ * 它对所有域名放行明文。 改成 `network_security_config` 白名单：
  * **只有内网段 / 回环允许 http，公网一律强制 HTTPS**（见
  * `res/xml/network_security_config.xml`）。
  *
@@ -14,14 +14,14 @@ package com.dsh.comic
  * 用户看到的是"连不上"三个字 —— 完全猜不到是"被安全策略拦了、请改用 https"。
  *
  * 所以这里做一个分类器：把 URL 分成
- *   · [Plain.Ok]      可以安全用（https，或 http + 白名单内的内网/回环）
- *   · [Plain.Blocked] 用了 http 但不在白名单 → **提前**告诉用户换成 https
+ * · [Plain.Ok] 可以安全用（https，或 http + 白名单内的内网/回环）
+ * · [Plain.Blocked] 用了 http 但不在白名单 → **提前**告诉用户换成 https
  * 调用方在输入框旁边就能给出准确提示，不必等请求失败。
  *
  * ⚠ 与 XML 白名单**必须保持一致**：改一处就要同步另一处。
- *   XML 的 `<domain>` 是"字面量 / 后缀"，本文件是等价的逻辑判定
- *   （私有 IPv4 用 [isPrivateIpv4] 精确解析，绝不前缀匹配）。
- *   `CleartextPolicyTest.xmlAllowlistAgreesWithPolicy` 会读 XML 逐个校验，防止漂移。
+ * XML 的 `<domain>` 是"字面量 / 后缀"，本文件是等价的逻辑判定
+ * （私有 IPv4 用 [isPrivateIpv4] 精确解析，绝不前缀匹配）。
+ * `CleartextPolicyTest.xmlAllowlistAgreesWithPolicy` 会读 XML 逐个校验，防止漂移。
  */
 object CleartextPolicy {
 
@@ -32,9 +32,9 @@ object CleartextPolicy {
      * 是否是「私有 / 回环」IPv4 字面量。
      *
      * ⚠ **必须先把字符串解析成四段数字再判，不能用「前缀匹配」**。
-     *   踩过的坑：早先写成 `host.startsWith("10.0.")`，于是
-     *   `10.0.0.1.evil.com` 这种**公网域名**也满足前缀 —— 而域名是攻击者能注册的，
-     *   等于给明开放了个口子（本文件的 `lookalikePublicHostsAreBlocked` 就是这条的回归）。
+     * 踩过的坑：早先写成 `host.startsWith("10.0.")`，于是
+     * `10.0.0.1.evil.com` 这种**公网域名**也满足前缀 —— 而域名是攻击者能注册的，
+     * 等于给明开放了个口子（本文件的 `lookalikePublicHostsAreBlocked` 就是这条的回归）。
      */
     private fun isPrivateIpv4(host: String): Boolean {
         val parts = host.split('.')
@@ -46,16 +46,16 @@ object CleartextPolicy {
             n[0] == 192 && n[1] == 168 -> true                    // 192.168.0.0/16
             n[0] == 172 && n[1] in 16..31 -> true                 // 172.16.0.0/12
             n[0] == 169 && n[1] == 254 -> true                    // 链路本地 169.254.0.0/16
-            // ★ 2026-11-10：100.64.0.0/10（RFC 6598 CGNAT）。
+            // 100.64.0.0/10（RFC 6598 CGNAT）。
             //
-            //   为什么算「局域网」：这个段**不可公网路由**，实际几乎只被组网 overlay
-            //   使用 —— **Tailscale 默认就给 100.x**，ZeroTier 也常用。
-            //   对用户而言它就是「我自己的内网」，和 192.168 没区别。
+            // 为什么算「局域网」：这个段**不可公网路由**，实际几乎只被组网 overlay
+            // 使用 —— **Tailscale 默认就给 100.x**，ZeroTier 也常用。
+            // 对用户而言它就是「我自己的内网」，和 192.168 没区别。
             //
-            //   不补这条的后果：用户装好 Tailscale、把云端 LLM 端点填成
-            //   `http://100.x.y.z:11434/...`，设置页会弹「公网 http 会被系统拒绝」
-            //   的假警告（系统其实允许，见 network_security_config 的 base-config），
-            //   用户被自己的 App 劝退。
+            // 不补这条的后果：用户装好 Tailscale、把云端 LLM 端点填成
+            // `http://100.x.y.z:11434/...`，设置页会弹「公网 http 会被系统拒绝」
+            // 的假警告（系统其实允许，见 network_security_config 的 base-config），
+            // 用户被自己的 App 劝退。
             n[0] == 100 && n[1] in 64..127 -> true                // 100.64.0.0/10 CGNAT
             else -> false
         }
@@ -114,7 +114,7 @@ object CleartextPolicy {
     /**
      * 把「公网 http://」静默升级成 https:// 再返回；内网/回环/非 http(s) 原样返回。
      *
-     * 背景（2026-10-18 诊断用户设备上的 483 条书源）：
+     * 背景（诊断用户设备上的 483 条书源）：
      * 一大批社区书源只写了 `http://`（483 条里 151 条，启用的 159 条里 50 条），
      * 而 `network_security_config` 对公网一律禁明文 —— 这些源**连都连不上**，
      * OkHttp 抛 `UnknownServiceException: CLEARTEXT … not permitted`，

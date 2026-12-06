@@ -45,7 +45,7 @@ object SuperRes {
      * 实测同一张漫画线稿 2× 放大：本档 26.57 dB，比双线性高 4.3 dB，
      * 也反超 8 MB 的通用 transformer（24.96 dB）—— 详见早期评测记录。
      *
-     * **档内还有两档 CNN**（2026-10-10 加入 M 档，见 [Anime4kUpscaler]）：
+     * **档内还有两档 CNN**（加入 M 档，见 [Anime4kUpscaler]）：
      * `M` 27.84 dB（更清晰，但稠密层要同时吃 7 张中间纹理）与 `S` 26.57 dB（省显存）。
      * 按 [gpuTextureBudget] 自动选：装得下就 M，装不下退 S。用户不必、也无法选错。
      *
@@ -57,7 +57,7 @@ object SuperRes {
     val LEVELS = intArrayOf(LEVEL_OFF, LEVEL_SHARPEN, LEVEL_ENHANCE, LEVEL_GPU)
 
     /**
-     * 默认档位：**锐化**（2026-10-16 从「关」改，A2）。
+     * 默认档位：**锐化**（从「关」改，A2）。
      *
      * 原来是关，实测这是"超分感觉不明显"的直接原因之一：
      * 新用户/重装后等于没有这个功能。锐化档门槛 0.95（见 [MIN_GAIN]）几乎总触发、
@@ -78,7 +78,7 @@ object SuperRes {
      * 各档触发超分所需的**最小显示倍率**。
      *
      * [LEVEL_GPU] 默认用 [GPU_MIN_GAIN_DEFAULT]（1.2）而不是 1.5：Anime4K 的 CNN 是
-     * **固定 2× 放大器**，但 1.5 这个门槛实测把"中度放大"（0.9~1.35，见 09 文档 §1.2①）
+     * **固定 2× 放大器**，但 1.5 这个门槛实测把"中度放大"（0.9~1.35）
      * 整档页面挡在 AI 档之外——用户的原话是"开了没感觉"。1.2 救回那一档，
      * 且 1.2× 放大跑一轮 2× 仍然划算。用户还可在设置里选 1.0（最灵敏）~1.5（最省电）。
      *
@@ -156,10 +156,10 @@ object SuperRes {
      * @return true 表示"画面正在被放大（或接近 1:1），上锐化有收益"
      *
      * 规则：
-     *  - 档位为关 → 永不启用（省电优先）。
-     *  - 画面被**缩小**显示（显示倍率 < [MIN_GAIN]）→ 不做：缩小时 bilinear 已经平滑，
-     *    再锐化只会让缩小后的图看着脏，纯耗电。
-     *  - 画面被放大或接近 1:1（倍率 ≥ [MIN_GAIN]）→ 做。
+     * - 档位为关 → 永不启用（省电优先）。
+     * - 画面被**缩小**显示（显示倍率 < [MIN_GAIN]）→ 不做：缩小时 bilinear 已经平滑，
+     * 再锐化只会让缩小后的图看着脏，纯耗电。
+     * - 画面被放大或接近 1:1（倍率 ≥ [MIN_GAIN]）→ 做。
      *
      * 倍率取**两个轴的较小者**：漫画页常是"适应宽度"，横向放大但纵向缩小，
      * 用较小者能避免"纵向明明是缩小状态却按放大处理"。取较小者偏保守，宁可不做也不白耗。
@@ -214,14 +214,14 @@ object SuperRes {
      * （当时是靠"设备上 super-res 线程存在、但前后截图逐像素完全相同"定位到的。）
      *
      * 正确的算法是**跟着解码预算走**，而不是拍一个数字：
-     *  - 增强期间同时活着的是「输入像素数组 px」+「输出像素数组 outPx」，各 4 B/px；
-     *  - px 在创建结果位图**之前**就被置空（见 [SuperResRenderer.enhance]），
-     *    所以位图与 px 不叠加；
-     *  - 源位图的内存由解码预算（[DecodeSizing.budget]）另行保证。
+     * - 增强期间同时活着的是「输入像素数组 px」+「输出像素数组 outPx」，各 4 B/px；
+     * - px 在创建结果位图**之前**就被置空（见 [SuperResRenderer.enhance]），
+     * 所以位图与 px 不叠加；
+     * - 源位图的内存由解码预算（[DecodeSizing.budget]）另行保证。
      * 于是取「解码预算 ÷ 8」——**增强的开销不超过"解码这一页"本身**，这是安全且自然的边界。
      *
      * @return 像素数上限。64 MB 预算 → 800 万像素（覆盖 2000×3000 这类常见扫描页）；
-     *         24 MB 的小内存机 → 300 万像素（宁可少增强，不可 OOM）
+     * 24 MB 的小内存机 → 300 万像素（宁可少增强，不可 OOM）
      */
     fun maxPixels(heapMaxBytes: Long): Int {
         val budget = DecodeSizing.budget(heapMaxBytes)
@@ -305,17 +305,17 @@ object SuperRes {
         if (!gain.isFinite() || gain <= 1f) return 1f
         val srcPixels = srcW.toLong() * srcH.toLong()
         if (srcPixels <= 0L) return 1f
-        // 输出像素 = srcPixels * k² ≤ maxPixels  →  k ≤ sqrt(maxPixels / srcPixels)
+        // 输出像素 = srcPixels * k² ≤ maxPixels → k ≤ sqrt(maxPixels / srcPixels)
         val capByMemory = kotlin.math.sqrt(maxPixels.toDouble() / srcPixels).toFloat()
         val k = minOf(gain, capByMemory, MAX_UPSCALE)
         // 只放大 2% 以内就别折腾了（重采样开销大于收益）
         return if (k <= 1.02f) 1f else k
     }
 
-    // ================= A1：增强状态反馈（2026-10-16） =================
+    // ================= A1：增强状态反馈 =================
     //
-    // 起因（09 文档 §1.2③）：用户无法知道「这一页到底有没有超分、为什么没有」——
-    // HANDOFF 坑 69 的教训（"功能有没有真的跑要看输出差异"）在这里又踩了一遍。
+    // 起因：用户无法知道「这一页到底有没有超分、为什么没有」——
+    //）在这里又踩了一遍。
     // 所以判定/结果都落成一个可展示的状态对象。纯数据 + 纯文案函数，可单测。
 
     /**
@@ -371,9 +371,9 @@ object SuperRes {
         else -> "未增强"
     }
 
-    // ================= A3：只增强看得见的区域（2026-10-16） =================
+    // ================= A3：只增强看得见的区域 =================
     //
-    // 起因（09 文档 §1.3）：`upscaleFor` 按**整图**横向倍率放大，但捏到 3× 时
+    // 起因：`upscaleFor` 按**整图**横向倍率放大，但捏到 3× 时
     // 屏幕只看得见图的一小块 —— 2/3 的算力与显存花在看不见的区域
     // （实测 400×600 → 1600×2400，峰值显存 62.3 MB）。
     // 做法：渲染前把源图**裁到可见矩形**再放大。纯判据在这里，可单测。
@@ -400,9 +400,9 @@ object SuperRes {
         return visW >= CROP_MIN_SIDE && visH >= CROP_MIN_SIDE
     }
 
-    // ================= B1：增强结果缓存（2026-10-17） =================
+    // ================= B1：增强结果缓存 =================
     //
-    // 起因（09 文档 B1）：翻回去要**重算**一遍超分，白烧算力/显存。
+    // 起因：翻回去要**重算**一遍超分，白烧算力/显存。
     // 做法：按「内容 key + 档位 + 倍率分桶」把算好的增强图缓存住。
     // 键的构造是纯函数（下），缓存的 LRU 与所有权在 [SuperResCache] / ZoomImageView。
 
@@ -444,11 +444,11 @@ object SuperRes {
  * 用法：
  * ```
  * if (gate.canSubmit(level, gain, hasResult, gpuMinGain)) {
- *     gate.markSubmitted()
- *     ...异步算...
- *     post { gate.markFinished(sameLevel = 档位没变) }
+ * gate.markSubmitted
+ * ...异步算...
+ * post { gate.markFinished(sameLevel = 档位没变) }
  * }
- * // 换页 / 改档时：gate.reset()
+ * // 换页 / 改档时：gate.reset
  * ```
  */
 class SuperResGate {
@@ -483,7 +483,7 @@ class SuperResGate {
      * 后台任务结束（结果采用与否都算结束）。
      *
      * @param sameLevel 期间档位没变。**只有没变时才记「已尝试」** ——
-     *   变了说明这次结果是给旧档位算的、已作废，新档位还得重新试。
+     * 变了说明这次结果是给旧档位算的、已作废，新档位还得重新试。
      */
     fun markFinished(sameLevel: Boolean) {
         pending = false

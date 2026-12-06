@@ -11,7 +11,7 @@ import java.io.IOException
 import java.io.InputStream
 
 /**
- * .cbr / .rar 漫画包读取器（2026-10-09 新增）。
+ * .cbr / .rar 漫画包读取器（新增）。
  *
  * junrar 只接受 File / InputStream，SAF 的 content:// 没有真实路径，
  * 所以这里统一先「落到本地临时文件」再交给 junrar。

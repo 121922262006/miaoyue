@@ -13,7 +13,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * 书架「导入」子系统（2026-10-11 从 LibraryActivity 拆出）。
+ * 书架「导入」子系统（从 LibraryActivity 拆出）。
  *
  * 拆出来之前 `LibraryActivity` 有 1920 行、7+ 项互不相关的职责，其中**导入**
  * 这块（扫本机 / 扫 SAF 文件夹 / 一键离线缓存订阅正文）
@@ -89,9 +89,9 @@ class ImportController(
                 return@launch
             }
 
-            // ★ 2026-11-09：原来这里把**所有**结果塞进一个 MultiChoiceItems 对话框。
-            //   实测用户库 927 本命中 —— 近千条目的复选框列表既卡死又没法勾选，
-            //   而且真正要收的通常只有"还没入库"的那部分。改成：先看汇总 + 按位置挑。
+            // 原来这里把**所有**结果塞进一个 MultiChoiceItems 对话框。
+            // 实测用户库 927 本命中 —— 近千条目的复选框列表既卡死又没法勾选，
+            // 而且真正要收的通常只有"还没入库"的那部分。改成：先看汇总 + 按位置挑。
             val groups = todo.groupBy { it.file.parentFile?.name ?: "（根目录）" }
                 .toList().sortedByDescending { it.second.size }
             val msg = buildString {
@@ -99,8 +99,8 @@ class ImportController(
                 append("按位置分布：\n")
                 groups.take(8).forEach { (g, v) -> append("  · $g：${v.size} 本\n") }
                 if (groups.size > 8) append("  · …另有 ${groups.size - 8} 个位置\n")
-                // ★ 2026-11-11：单文件导入改成**移动**，文案必须跟着改，
-                //   否则用户以为原文件还在，回头发现下载目录空了会以为丢数据。
+                // 单文件导入改成**移动**，文案必须跟着改，
+                // 否则用户以为原文件还在，回头发现下载目录空了会以为丢数据。
                 val single = todo.count { it.kind != Comic.Kind.FOLDER }
                 val dirs = todo.size - single
                 append("\n收进书架的方式：\n")
@@ -229,9 +229,9 @@ class ImportController(
      * 逐本导入 + 进度提示 + 汇总反馈。
      *
      * 两条导入路径（本机 / SAF）的差异只有三处：
-     *   1. 怎么拿到候选（调用方已扫好，传 [items]）；
-     *   2. 单本怎么导（[importer]）；
-     *   3. 反馈措辞（[summaryOf] / [emptyErr]）。
+     * 1. 怎么拿到候选（调用方已扫好，传 [items]）；
+     * 2. 单本怎么导（[importer]）；
+     * 3. 反馈措辞（[summaryOf] / [emptyErr]）。
      * 其余（循环、进度文案 `(i/n) msg`、失败清单弹窗、收尾刷新）完全一致，
      * 抽到这里避免两份实现各自漂移 —— 之前「换源」「删副本」就吃过这种亏。
      *
@@ -259,8 +259,8 @@ class ImportController(
                 val r = withContext(Dispatchers.IO) {
                     runCatching {
                         // ★ 必须传对象本身、不能传它的 title/下标 ——
-                        //   原来本机那条路的进度回调里写的是 `${i + 1}/${picked.size}`，
-                        //   在这里由通用层补给，语义一致。
+                        // 原来本机那条路的进度回调里写的是 `${i + 1}/${picked.size}`，
+                        // 在这里由通用层补给，语义一致。
                         importer(x) { msg -> ctx.runOnUiThread { loader.setText("(${i + 1}/${st.total})  $msg") } }
                     }.getOrNull()
                 }

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  开关轨道（track）配色 —— 2026-12-05 真机 P1-i。理由见 switch_thumb.xml。
+  开关轨道（track）配色。理由见 switch_thumb.xml。
 
   ## 为什么关态用 hairline 而不是 divider
   第一版关态轨道用了 divider，夜间 #2E2925 压在行底 #221E1A 上**几乎看不见**，

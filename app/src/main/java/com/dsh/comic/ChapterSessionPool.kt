@@ -1,7 +1,7 @@
 package com.dsh.comic
 
 /**
- * 跨章阅读时「哪些章的 session 该活着」（P0-9 S2，纯逻辑、无 Android 依赖）。
+ * 跨章阅读时「哪些章的 session 该活着」（纯逻辑、无 Android 依赖）。
  *
  * ## 为什么需要单独的池
  * 一章一个 `ComicSession`，而每个 session 都握着文件句柄、页尺寸缓存与解码器状态。
@@ -10,10 +10,10 @@ package com.dsh.comic
  *
  * ## 设计取舍
  * - **池只管"谁活着"，不负责打开/关闭**。真正的 `ComicSession.open/close` 是 IO + 要 Context，
- *   由宿主执行；池只回答"该关谁"（[evictCandidates]），宿主拿到结果再关。
- *   这样池可以完全脱离 Android 测试，也不会出现"池以为关了、实际没关"的假一致。
+ * 由宿主执行；池只回答"该关谁"（[evictCandidates]），宿主拿到结果再关。
+ * 这样池可以完全脱离 Android 测试，也不会出现"池以为关了、实际没关"的假一致。
  * - **当前章与预取目标受保护**（[evictCandidates] 时传 `keep`）：容量不够时宁可暂时超编，
- *   也不关用户正在看的那一章 —— 关掉它等于让画面黑一下再重开，比多占一点内存糟得多。
+ * 也不关用户正在看的那一章 —— 关掉它等于让画面黑一下再重开，比多占一点内存糟得多。
  * - 淘汰顺序按**最近一次使用**（LRU）：用户往回翻时上一章刚被 touch 过，不会立刻被淘汰。
  */
 class ChapterSessionPool(private val capacity: Int) {
@@ -54,8 +54,8 @@ class ChapterSessionPool(private val capacity: Int) {
      * 超出容量时，返回**应当关闭**的章（按最久未用优先），直到回到容量内。
      *
      * @param keep 必须保留的章（当前章 + 预取目标）。`keep` 里的章**永远不会**出现在返回值里，
-     *   哪怕它是最久未用的那个。若 `keep` 本身就超过容量，则只淘汰 keep 之外的章
-     *   （宁可超编，也不关用户正在看的那一章）。
+     * 哪怕它是最久未用的那个。若 `keep` 本身就超过容量，则只淘汰 keep 之外的章
+     * （宁可超编，也不关用户正在看的那一章）。
      */
     fun evictCandidates(keep: Set<Int> = emptySet()): List<Int> {
         val excess = alive.size - capacity

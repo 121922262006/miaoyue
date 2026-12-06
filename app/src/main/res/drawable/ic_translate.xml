@@ -1,5 +1,5 @@
 <!-- 翻译（Material translate 图标）：阅读器顶栏的「翻译本页」入口。
-     2026-10-24 从底栏迁来 —— 竖屏 1080 宽下底栏 7 个按钮放不下，
+     从底栏迁来 —— 竖屏 1080 宽下底栏 7 个按钮放不下，
      「翻译本页」被截到 60px、页码被挤成 0 宽（uiautomator 实测）；
      收进顶栏后底栏剩 6 键刚好放下。长按仍触发「翻译整章」。 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"

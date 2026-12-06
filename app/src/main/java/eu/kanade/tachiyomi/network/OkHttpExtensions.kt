@@ -1,3 +1,4 @@
+// 来自 Mihon/Tachiyomi extensions-lib 1.6（Apache License 2.0）。
 @file:Suppress("Unused", "UnusedReceiverParameter", "RedundantSuspendModifier")
 
 package eu.kanade.tachiyomi.network

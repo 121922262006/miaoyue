@@ -11,16 +11,16 @@ import java.io.File
 import java.util.concurrent.TimeUnit
 
 /**
- * 自动备份执行体（P0-8，2026-10-16）。
+ * 自动备份执行体。
  *
  * 设计取舍：
  * - **WorkManager 周期任务**（默认 24h），不用前台服务/闹钟：系统会在合适的时间
- *   （充电、Wi-Fi、不卡 UI）批量执行，Doze 下也有窗口；杀进程也不丢排期。
+ * （充电、Wi-Fi、不卡 UI）批量执行，Doze 下也有窗口；杀进程也不丢排期。
  * - **不弹通知**：备份成功是"应该发生的事"，天天弹一次只会训练用户忽略通知。
- *   结果落在设置页「立即备份」那一行的副标题（上次：x 前），失败则时间戳不动，
- *   用户一看"上次：3 天前"就知道有问题。
+ * 结果落在设置页「立即备份」那一行的副标题（上次：x 前），失败则时间戳不动，
+ * 用户一看"上次：3 天前"就知道有问题。
  * - **写 App 内部目录**（见 [AutoBackup] 的说明）：永远可写、零权限。
- * - 失败返回 [Result.retry()]：WorkManager 会按退避策略重试，不需要自己做重试循环。
+ * - 失败返回 [Result.retry]：WorkManager 会按退避策略重试，不需要自己做重试循环。
  */
 class AutoBackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
 

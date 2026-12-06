@@ -36,7 +36,7 @@ import kotlin.math.abs
 /**
  * 「生肉翻译」的文字侧：OCR 出日文 → 译中文 → 落缓存。
  *
- * ## OCR 引擎：ML Kit **bundled** 日文识别（2026-10-18 接入）
+ * ## OCR 引擎：ML Kit **bundled** 日文识别（接入）
  * 依赖 `com.google.mlkit:text-recognition-japanese:16.0.1`。
  *
  * **为什么推翻了「ML Kit 不能用」的旧判断**：那条结论只对
@@ -44,11 +44,11 @@ import kotlin.math.abs
  * 成立 —— 它走 Google Play 服务按需下载模型。**bundled 变体**则是：
  * - 识别模型（taser/gocr/aksara 系列）打在 AAR 的 assets 里，随 APK 安装；
  * - native 库 `libmlkit_google_ocr_pipeline.so` 在
- *   `text-recognition-bundled-common:17.0.0`，实测**四 ABI 齐全（含 x86_64）**
- *   → 无 GMS 的机器照样跑。
+ * `text-recognition-bundled-common:17.0.0`，实测**四 ABI 齐全（含 x86_64）**
+ * → 无 GMS 的机器照样跑。
  *
  * 试过并放弃的：`com.rmtheis:tess-two:9.1.0`（Tesseract 4.1.1）—— 在 mumu
- * （houdini 转译）上 `TessBaseAPI.init()` 在 **native 层直接崩进程**，
+ * （houdini 转译）上 `TessBaseAPI.init` 在 **native 层直接崩进程**，
  * Java 层 try/catch 抓不到；换 datapath、换 tessdata_fast / 标准版均无效。
  *
  * ## 输出粒度
@@ -78,7 +78,7 @@ object MangaOcr {
     /** 第二遍的放大倍数（1.6 倍：小字检出明显改善，再大则慢且易爆内存）。 */
     private const val SECOND_PASS_UPSCALE = 1.6f
 
-    // ---- 气泡合并阈值（2026-11-10 收紧）----
+    // ---- 气泡合并阈值（收紧） ----
     //
     // 真机量化：132 页里 ML Kit 共认出 1186 个文本块，最终只剩 591 个气泡（**保留 50%**），
     // 50/132 页保留不到一半，最极端的第 35 页 9 块 → 2 个气泡、第 115 页 10 块 → 3 个。
@@ -106,18 +106,18 @@ object MangaOcr {
     /**
      * 最近一次 [recognize] 实际走的是哪条路：`cloud` / `local` / `none`。
      *
-     * ★ 2026-11-11：加它的原因是**埋点踩过一次坑** —— 原先只在 `dumpOcr`
-     *   （本机 ML Kit 那条路）里写 book/index，但云端 OCR 成功时 `recognize`
-     *   会**提前 return**，`dumpOcr` 根本执行不到。于是批量翻译（默认走云端）
-     *   一页都不落盘，`ocr_dump.jsonl` 的 mtime 一直停在旧时间，看起来像
-     *   「埋点没生效」。真相是埋点放错了分支。
+     * 加它的原因是**埋点踩过一次坑** —— 原先只在 `dumpOcr`
+     * （本机 ML Kit 那条路）里写 book/index，但云端 OCR 成功时 `recognize`
+     * 会**提前 return**，`dumpOcr` 根本执行不到。于是批量翻译（默认走云端）
+     * 一页都不落盘，`ocr_dump.jsonl` 的 mtime 一直停在旧时间，看起来像
+     * 「埋点没生效」。真相是埋点放错了分支。
      */
     @Volatile
     var lastSource: String = "none"
         private set
 
     /**
-     * ★ 2026-11-11：最近一页**实际用的识别通道**，给通知栏显示。
+     * 最近一页**实际用的识别通道**，给通知栏显示。
      *
      * 起因：三级 OCR 自动切换后，第②条（公网隧道）失败会静默退回本机 ML Kit ——
      * 队列照跑、页数照涨，但每页气泡从 5~12 掉到 2~4，用户完全看不出来。
@@ -181,10 +181,10 @@ object MangaOcr {
      * 识别一页日文，返回按气泡结构化后的结果。
      * 失败返回 null（上层提示 [lastErr]）；没认到文字返回空 list。
      *
-     * ★ 2026-11-11：新增 [bookKey] / [pageIndex] 两个**只用于埋点**的参数。
-     *   起因：`ocr_dump.jsonl` 原来只有页面尺寸，没有书 id 和页号 ——
-     *   于是「174 页降级了」这种结论只能靠时间窗口反推，精确到页做不到，
-     *   重翻时只能整本重跑，无法定点补。默认值让所有旧调用点不受影响。
+     * 新增 [bookKey] / [pageIndex] 两个**只用于埋点**的参数。
+     * 起因：`ocr_dump.jsonl` 原来只有页面尺寸，没有书 id 和页号 ——
+     * 于是「174 页降级了」这种结论只能靠时间窗口反推，精确到页做不到，
+     * 重翻时只能整本重跑，无法定点补。默认值让所有旧调用点不受影响。
      */
     suspend fun recognize(
         ctx: Context,
@@ -197,21 +197,21 @@ object MangaOcr {
             lastErr = "页面位图已回收"
             return@withContext null
         }
-        // ★ 2026-11-10【云 OCR 优先】：端侧 ML Kit 的检测是天花板 —— 真机量化
-        //   1186 个文本块里只保住 591 个气泡，翻车页甚至「整页 0 个」，而拟声字、
-        //   竖排小字基本认不到。PC 侧 `comic-text-detector + manga-ocr` 实测同批页
-        //   0~1 个 → 8~11 个，且认字更准（送げ→逃げ、都こすか上よ→起こすかよ）。
+        // 【云 OCR 优先】：端侧 ML Kit 的检测是天花板 —— 真机量化
+        // 1186 个文本块里只保住 591 个气泡，翻车页甚至「整页 0 个」，而拟声字、
+        // 竖排小字基本认不到。PC 侧 `comic-text-detector + manga-ocr` 实测同批页
+        // 0~1 个 → 8~11 个，且认字更准（送げ→逃げ、都こすか上よ→起こすかよ）。
         //
-        //   这里只做**加法**：云端拿到结果就用，拿不到（没配/断网/超时/异常）
-        //   无条件回退本机，行为与改造前一致。
+        // 这里只做**加法**：云端拿到结果就用，拿不到（没配/断网/超时/异常）
+        // 无条件回退本机，行为与改造前一致。
         val cloud = runCatching { cloudOcr(ctx, page) }.getOrNull()
         if (!cloud.isNullOrEmpty()) {
             lastSource = "cloud"
             return@withContext cloud
         }
         lastSource = "local"
-        // ★ 2026-11-11：配了云端端点却退回本机 → 明确记下来（通知栏会显示）。
-        //   否则用户只看到「页数在涨」，不知道每页气泡已经从 5~12 掉到 2~4。
+        // 配了云端端点却退回本机 → 明确记下来（通知栏会显示）。
+        // 否则用户只看到「页数在涨」，不知道每页气泡已经从 5~12 掉到 2~4。
         lastOcrMode = if (Prefs.cloudOcrEndpoints(ctx).isEmpty()) "本机" else "本机(云端不可达)"
         // 整体兜底：downscaleIfHuge / InputImage.fromBitmap 原先都在 try 之外，而
         // 低内存时 createScaledBitmap 抛 OutOfMemoryError 并不罕见；调用方是
@@ -224,19 +224,19 @@ object MangaOcr {
                 // 识别在缩小图上做，但下游按原页擦除排字，坐标得换回原图。
                 val scale = bmp.width.toFloat() / page.width
                 val image = InputImage.fromBitmap(bmp, 0)
-                // ★ OCR 计时（2026-10-20）：整条链路的耗时一直混在一起算，看不出
-                //   OCR 和 LLM 各占多少。真机实测一页要 21 秒，而 LLM 只占 3 秒 ——
-                //   说明瓶颈在识别，不在推理。落盘量化，别再靠猜。
+                // ★ OCR 计时：整条链路的耗时一直混在一起算，看不出
+                // OCR 和 LLM 各占多少。真机实测一页要 21 秒，而 LLM 只占 3 秒 ——
+                // 说明瓶颈在识别，不在推理。落盘量化，别再靠猜。
                 val tOcr = android.os.SystemClock.elapsedRealtime()
-                // ★ 2026-11-10【整本翻译卡死真凶】：`Tasks.await(task)` 是**无超时**的
-                //   阻塞等待。ML Kit 的 task 一旦不返回（真机复现：整本跑到第 160 页
-                //   时永久挂住，取消按钮无效、TranslateRunner 的 120 秒预算也不触发），
-                //   线程就永远停在这行 —— 因为这是阻塞调用，协程的 withTimeoutOrNull
-                //   要等到下一个挂起点才有机会检查，而它永远等不到。
+                // 【整本翻译卡死真凶】：`Tasks.await(task)` 是**无超时**的
+                // 阻塞等待。ML Kit 的 task 一旦不返回（真机复现：整本跑到第 160 页
+                // 时永久挂住，取消按钮无效、TranslateRunner 的 120 秒预算也不触发），
+                // 线程就永远停在这行 —— 因为这是阻塞调用，协程的 withTimeoutOrNull
+                // 要等到下一个挂起点才有机会检查，而它永远等不到。
                 //
-                //   改用具名超时的重载：超时抛 TimeoutException，按「本页 OCR 失败」
-                //   处理（返回 null），至少能让整本继续往下跑、能取消。
-                //   底层 task 会在后台自然结束，不需要（也无法）强杀。
+                // 改用具名超时的重载：超时抛 TimeoutException，按「本页 OCR 失败」
+                // 处理（返回 null），至少能让整本继续往下跑、能取消。
+                // 底层 task 会在后台自然结束，不需要（也无法）强杀。
                 val text: Text = try {
                     Tasks.await(
                         client().process(image),
@@ -258,12 +258,12 @@ object MangaOcr {
                 }
 
                 val out = ArrayList<Bubble>(text.textBlocks.size)
-                // ★ 2026-11-10（OCR 覆盖率排查）：把**被丢弃的块**也记下来。
+                // （OCR 覆盖率排查）：把**被丢弃的块**也记下来。
                 //
-                //   起因：真机上出现过「rawBlocks=5 但气泡数=0」的页 —— ML Kit 明明认出了
-                //   5 个块，却一个都没进译文，而这页看起来是有对白的。旧 dump 只写活下来的
-                //   气泡，被丢弃的块（以及为什么丢）完全不可见，于是只能猜是"OCR 不行"还是
-                //   "过滤太狠"。埋点补上这一半，才能用数据回答。
+                // 起因：真机上出现过「rawBlocks=5 但气泡数=0」的页 —— ML Kit 明明认出了
+                // 5 个块，却一个都没进译文，而这页看起来是有对白的。旧 dump 只写活下来的
+                // 气泡，被丢弃的块（以及为什么丢）完全不可见，于是只能猜是"OCR 不行"还是
+                // "过滤太狠"。埋点补上这一半，才能用数据回答。
                 val rejected = ArrayList<org.json.JSONObject>()
                 for (block in text.textBlocks) {
                     val box = block.boundingBox
@@ -290,35 +290,35 @@ object MangaOcr {
                     } else {
                         block.text
                     }.trim().replace(WHITESPACE, " ")
-                    // ★ 2026-11-10：先删 OCR 噪声再判日文。实测 20.6% 的块带 `>` 之类
-                    //   装饰符（ML Kit 把收笔笔画认成尖括号），会一路进译文变成「勃起吧>」。
-                    //   只删不改字 —— 小假名误认（やつと→やっと）不在这里修，理由见 OcrText。
+                    // 先删 OCR 噪声再判日文。实测 20.6% 的块带 `>` 之类
+                    // 装饰符（ML Kit 把收笔笔画认成尖括号），会一路进译文变成「勃起吧>」。
+                    // 只删不改字 —— 小假名误认（やつと→やっと）不在这里修，理由见 OcrText。
                     val all = OcrText.clean(raw)
                     if (all.isEmpty() || !OcrText.hasContent(all)) { rejected.add(reject("empty", raw, rect)); continue }
                     // 关键：只认含假名的文本。纯汉字块多半是中文（双语页的译文层），
                     // 送去日→中翻译只会得到音译式乱码。
                     if (!isJapanese(all)) { rejected.add(reject("notJapanese", all, rect)); continue }
-                    // ★ 2026-11-10 试过并已回退：局部放大二次识别（裁块 ×2 再认一遍）。
-                    //   5 页实测改动 25 处 / 18 个气泡，其中改好 5、改坏 11 —— 净负。
-                    //   典型坏法：`俺が → が俺`、`ねえだろ! → えなろねだ`（字符顺序倒置）、
-                    //   `あれ2年の東雲さんだろ... → あれ2年の`（截断）、
-                    //   `かんけい → けヨか!こい3ん.`（新乱码）。放大不解决字符级误认
-                    //   （`ちっと → ちょつと`，っ 仍是 つ），却破坏了竖排的列序重排。
-                    //   结论：这条路要重开必须换判据（confidence 选优），不是调倍数。
+                    // 试过并已回退：局部放大二次识别（裁块 ×2 再认一遍）。
+                    // 5 页实测改动 25 处 / 18 个气泡，其中改好 5、改坏 11 —— 净负。
+                    // 典型坏法：`俺が → が俺`、`ねえだろ! → えなろねだ`（字符顺序倒置）、
+                    // `あれ2年の東雲さんだろ... → あれ2年の`（截断）、
+                    // `かんけい → けヨか!こい3ん.`（新乱码）。放大不解决字符级误认
+                    // （`ちっと → ちょつと`，っ 仍是 つ），却破坏了竖排的列序重排。
+                    // 结论：这条路要重开必须换判据（confidence 选优），不是调倍数。
                     val lines = ordered.mapNotNull { ln -> ln.text.trim().takeIf { s -> s.isNotEmpty() } }
                     out += Bubble(rect = toPageRect(rect, scale), text = all, lines = lines, vertical = vertical)
                 }
                 val merged = mergeFragments(out)
-                // ★ 2026-11-10【OCR 覆盖率实验，纯测量不改行为】：
+                // 【OCR 覆盖率实验，纯测量不改行为】：
                 //
-                //   背景：真机整本跑批里约 7% 的页一个气泡都认不出、13% 只认出 1~2 个，
-                //   那几页无论翻译多好都还是生肉。ML Kit 一页要 200~350ms，整本里却是
-                //   0.49 秒/页 —— 说明瓶颈不在算力，在**检测**。
+                // 背景：真机整本跑批里约 7% 的页一个气泡都认不出、13% 只认出 1~2 个，
+                // 那几页无论翻译多好都还是生肉。ML Kit 一页要 200~350ms，整本里却是
+                // 0.49 秒/页 —— 说明瓶颈不在算力，在**检测**。
                 //
-                //   假设：把整页**放大**再认一遍，能捞回漏掉的小字/竖排。
-                //   这里只统计「第二遍能新增多少不重叠的气泡」，**不参与渲染**：
-                //   先量化救回率，够本才改真逻辑（历史上「局部放大二次识别」因为
-                //   **替换**旧结果而净负：改好 5 / 改坏 11，见下方注释）。
+                // 假设：把整页**放大**再认一遍，能捞回漏掉的小字/竖排。
+                // 这里只统计「第二遍能新增多少不重叠的气泡」，**不参与渲染**：
+                // 先量化救回率，够本才改真逻辑（历史上「局部放大二次识别」因为
+                // **替换**旧结果而净负：改好 5 / 改坏 11，见下方注释）。
                 val pass2 = measureSecondPass(bmp, scale, merged)
                 dumpOcr(ctx, page, bmp, ocrMs, text.textBlocks.size, merged, rejected, pass2,
                     bookKey = bookKey, pageIndex = pageIndex)
@@ -375,30 +375,30 @@ object MangaOcr {
     /**
      * 云端 OCR 是否**真的连得上**（探活）。
      *
-     * 为什么需要它：`cloudOcr()` 的失败是**静默**的 —— 连不上就返回 null，
+     * 为什么需要它：`cloudOcr` 的失败是**静默**的 —— 连不上就返回 null，
      * 上层无条件回退手机端 ML Kit。单页手动翻译时这没问题（用户就在旁边，
      * 看得出生肉没翻）。但**批量跑整本**时它是灾难：手机端 ML Kit 只能保住一半气泡、
      * 翻车页整页 0 个，于是整本书被"跑完"却全是生肉，而且 0 气泡的页会被写成
      * 空记录、之后重跑还会被断点快进跳过 —— 等于永久废掉。
      *
-     * 真机证据（2026-11-11）：PC 服务没起的那 3 分半里跑的 5 段，零气泡率
+     * 真机证据：PC 服务没起的那 3 分半里跑的 5 段，零气泡率
      * 61% / 78% / 73% / 50% / 84%；服务起来之后的段只有 10% / 41%。
      * 所以「断了还硬跑」比「干脆别跑」糟得多。
      *
      * @return null = 用户没配云端 OCR（那就该用手机端，不算故障）；
-     *         true = 配了且连得上；false = 配了但连不上（**该中止批量任务**）
+     * true = 配了且连得上；false = 配了但连不上（**该中止批量任务**）
      */
-        // ★ 2026-11-11：超时 3s → 10s。
+        // 超时 3s → 10s。
     //
-    //   真机实测：手机 → PC 的同一个局域网 GET，耗时在 **0.26~1.77 秒**之间抖动
-    //   （PC 本机只要 2 毫秒），WiFi 省电/邻居占用都会把首包顶到 1 秒以上。
-    //   3 秒的探测超时余量太薄，抖一次就判「连不上」→ 整本任务直接中止，
-    //   而实际服务是好的（用户看到「还是连不上」但 curl 明明 200）。
+    // 真机实测：手机 → PC 的同一个局域网 GET，耗时在 **0.26~1.77 秒**之间抖动
+    // （PC 本机只要 2 毫秒），WiFi 省电/邻居占用都会把首包顶到 1 秒以上。
+    // 3 秒的探测超时余量太薄，抖一次就判「连不上」→ 整本任务直接中止，
+    // 而实际服务是好的（用户看到「还是连不上」但 curl 明明 200）。
     suspend fun probeCloudOcr(ctx: Context, timeoutMs: Int = 10_000): Boolean? =
         withContext(Dispatchers.IO) {
-            // ★ 2026-11-11：三级端点下「连不上」不再等于「该中止」。
-            //   任一端点可达 → true；全不可达且允许回退本机 → true（用 ML Kit 继续跑）；
-            //   全不可达且不允许回退 → false（中止，沿用旧语义）。
+            // 三级端点下「连不上」不再等于「该中止」。
+            // 任一端点可达 → true；全不可达且允许回退本机 → true（用 ML Kit 继续跑）；
+            // 全不可达且不允许回退 → false（中止，沿用旧语义）。
             val endpoints = Prefs.cloudOcrEndpoints(ctx)
             if (endpoints.isEmpty()) return@withContext null
             var anyOk = false
@@ -429,22 +429,22 @@ object MangaOcr {
         }
 
     private suspend fun cloudOcr(ctx: Context, page: Bitmap): List<Bubble>? {
-        // ★ 2026-11-11：**三级端点**（在家 LAN → 短暂外出 WAN → 都不行就回退本机）。
-        //   顺序由 Prefs.cloudOcrEndpoints 给；任意一个返回非空就用它。
+        // **三级端点**（在家 LAN → 短暂外出 WAN → 都不行就回退本机）。
+        // 顺序由 Prefs.cloudOcrEndpoints 给；任意一个返回非空就用它。
         val endpoints = Prefs.cloudOcrEndpoints(ctx)
         if (endpoints.isEmpty()) return null
 
-        // ★ 2026-11-11：**上传前缩图**。
+        // **上传前缩图**。
         //
-        //   服务端检测时本来就把整页缩到 1024×1024（comic-text-detector 的固定输入），
-        //   所以传 1280×1816 的 q85 原图是纯浪费 —— 真机在移动数据下实测
-        //   **20 秒/页**，瓶颈就是那 500KB 的上传。
+        // 服务端检测时本来就把整页缩到 1024×1024（comic-text-detector 的固定输入），
+        // 所以传 1280×1816 的 q85 原图是纯浪费 —— 真机在移动数据下实测
+        // **20 秒/页**，瓶颈就是那 500KB 的上传。
         //
-        //   缩到最长边 1024、q80 后体积约 1/3，检测精度几乎不变（它最终都要缩到 1024）。
-        //   返回的坐标是**缩放空间**的，解析时再乘回去。
-        // ★ 2026-11-11 回滚：1024/q80 把 0 区域率显著推高了（真机连着 3 页 0 个文字区域），
-        //   因为服务端检测前还要再缩一次，双向缩放把小字糊掉。改回 1280/q85：
-        //   在家 WiFi 不在乎多传 200KB；出门要用小图时可再调。
+        // 缩到最长边 1024、q80 后体积约 1/3，检测精度几乎不变（它最终都要缩到 1024）。
+        // 返回的坐标是**缩放空间**的，解析时再乘回去。
+        // 回滚：1024/q80 把 0 区域率显著推高了（真机连着 3 页 0 个文字区域），
+        // 因为服务端检测前还要再缩一次，双向缩放把小字糊掉。改回 1280/q85：
+        // 在家 WiFi 不在乎多传 200KB；出门要用小图时可再调。
         val maxSide = 1280
         val longSide = maxOf(page.width, page.height)
         val scaleDown = if (longSide > maxSide) maxSide.toFloat() / longSide else 1f
@@ -556,7 +556,7 @@ object MangaOcr {
             val dir = ctx.getExternalFilesDir(null) ?: ctx.filesDir
             // 目录必须自己建：getExternalFilesDir 只返回路径，不会创建；缺 mkdirs 时
             // appendText 抛 FileNotFoundException，被 runCatching 吞掉后表现为「文件不存在」，
-            // 排查时会误以为是 dump 没被调用（2026-11-10 实际踩过）。
+            // 排查时会误以为是 dump 没被调用（实际踩过）。
             if (!dir.exists()) dir.mkdirs()
             val f = File(dir, OCR_DUMP_NAME)
             if (f.length() > 2_000_000) f.delete()
@@ -573,8 +573,8 @@ object MangaOcr {
             }
             val o = org.json.JSONObject().apply {
                 put("ts", System.currentTimeMillis())
-                // ★ 2026-11-11：书 id + 页号。缺了这两项，「哪些页降级了」只能靠时间窗口反推，
-                //   重翻时无法定点补，只能整本重跑。空值也照写，便于区分「没传」和「传了空」。
+                // 书 id + 页号。缺了这两项，「哪些页降级了」只能靠时间窗口反推，
+                // 重翻时无法定点补，只能整本重跑。空值也照写，便于区分「没传」和「传了空」。
                 put("book", bookKey ?: "")
                 put("index", pageIndex)
                 put("page", "${page.width}x${page.height}")
@@ -598,22 +598,22 @@ object MangaOcr {
     /**
      * 把被 ML Kit 拆散的、**属于同一个气泡**的多个 block 合并回一个语义单元。
      *
-     * ## 为什么需要这一步（2026-10-20 真机实测）
+     * ## 为什么需要这一步（真机实测）
      * ML Kit 的 `TextBlock` 不是"气泡"级分组，而是它自己的段落判定。气泡里两行
      * 文字只要行距稍大，就会被判成两个 block —— 实测 `jp_fit.cbz` 第 1 页：
      * 3 个气泡返回了 **6 个 Bubble**，于是：
      * ```
      * "佐藤さん、 ちょっと" → "佐藤同学，可以"
-     * "来てくれないか。"     → "来一下吗？"      ← 一句被劈成两半
+     * "来てくれないか。" → "来一下吗？" ← 一句被劈成两半
      * ```
      * 译文本身没译错，但读起来是断的。这一步把它们粘回一句再送去翻译。
      *
      * ## 判据（保守优先，宁可漏合并也不要错合并）
      * - 方向一致（同横排或同竖排）
      * - **间距**：`gap` 落在 `[-h/2, 0.9h]`（h = 前一块高度）。上限 0.9h 是"行距"
-     *   与"气泡间距"的分界线 —— 行距通常 < 0.5h，气泡间距通常 > 1.5h。
+     * 与"气泡间距"的分界线 —— 行距通常 < 0.5h，气泡间距通常 > 1.5h。
      * - **重叠**：垂直于排布方向的重叠长度 / 较窄块尺寸 ≥ 0.6。同一气泡内的行
-     *   几乎完全重叠；不同气泡通常水平错开，这条能挡掉大部分误合并。
+     * 几乎完全重叠；不同气泡通常水平错开，这条能挡掉大部分误合并。
      *
      * 竖排（`vertical=true`）按"列从右往左"处理，方向相反但逻辑对称。
      */
@@ -632,16 +632,16 @@ object MangaOcr {
     /**
      * 反复合并到块数不再变化（最多 [MAX_MERGE_ROUNDS] 轮）。
      *
-     * ★ 2026-11-10 真机量化（5 页 / 34 块）：合并后**仍有 8 对块满足 [sameBubble] 判据**，
-     *   也就是「同一气泡被切开却没合上」。真机表现就是「嗯，/ 已经开…/ 来了…」这种
-     *   一句被拆成三行短句。
+     * 真机量化（5 页 / 34 块）：合并后**仍有 8 对块满足 [sameBubble] 判据**，
+     * 也就是「同一气泡被切开却没合上」。真机表现就是「嗯，/ 已经开…/ 来了…」这种
+     * 一句被拆成三行短句。
      *
-     *   根因是旧实现只跟 `out.last()` 比**一次**：排序里只要中间插进一个无关块
-     *   （竖排两列之间夹着别的气泡的块很常见），后面那个本该合并的块就永远轮不到比较。
+     * 根因是旧实现只跟 `out.last` 比**一次**：排序里只要中间插进一个无关块
+     * （竖排两列之间夹着别的气泡的块很常见），后面那个本该合并的块就永远轮不到比较。
      *
-     *   现在每轮把每个块与 `out` 里**最近 [MERGE_LOOKBACK] 个**比较，并重新排序，直到收敛。
-     *   参数取保守值：`sameBubble` 的 gap 上限用 `a.rect.height()`，合并后 rect 变高会让判据
-     *   略微放宽，轮数/回看都限制住，避免把相邻气泡粘成一片。
+     * 现在每轮把每个块与 `out` 里**最近 [MERGE_LOOKBACK] 个**比较，并重新排序，直到收敛。
+     * 参数取保守值：`sameBubble` 的 gap 上限用 `a.rect.height`，合并后 rect 变高会让判据
+     * 略微放宽，轮数/回看都限制住，避免把相邻气泡粘成一片。
      */
     private fun mergeToStable(blocks: List<Bubble>, sortKey: (Bubble) -> Int): List<Bubble> {
         if (blocks.size < 2) return blocks
@@ -716,7 +716,7 @@ object MangaOcr {
             maxOf(a.rect.bottom, b.rect.bottom),
         )
         // 日文没有词间空格，直接拼就是正确的句子；只在接缝处去掉多余空白，
-        // 免得出现 "佐藤さん、 ちょっと  来てくれないか。" 这种双空格。
+        // 免得出现 "佐藤さん、 ちょっと 来てくれないか。" 这种双空格。
         return a.copy(
             rect = r,
             text = a.text.trimEnd() + b.text.trimStart(),
@@ -793,7 +793,7 @@ object MangaOcr {
      * 为什么要放大：真机数据里整本跑批 0.49 秒/页，远快于 ML Kit 单页 200~350ms 的
      * 正常耗时 —— 说明大量页是「快速判空」，小字/竖排在原始尺寸下没被检出。
      *
-     * 为什么不做成替换：2026-11-10 已证否过局部放大二次识别（5 页改动 25 处、
+     * 为什么不做成替换： 已证否过局部放大二次识别（5 页改动 25 处、
      * 改好 5 坏 11，净负）。那次的破坏全部来自**用新结果覆盖旧结果**；
      * 这里只统计"能新增多少"，若救回率够高，正式实现也必须**只补不换**。
      *
@@ -882,10 +882,10 @@ object MangaOcr {
  *
  * ## 后端与一致性
  * 1. **彩云小译**（主）：国内直连可用；`source` 收**数组**，一页气泡一次请求翻完。
- *    方向用 `auto2zh` + `detect`。
+ * 方向用 `auto2zh` + `detect`。
  * 2. **Google gtx**（兜底）：海外网络可用；国内超时即失败，不无脑重试。
  * 3. **术语一致性**：翻译前把术语表里的日文形式替换成**私用区占位符**，
- *    译完再换回规范译法 —— 引擎"看不到"这些词，也就没机会乱翻。
+ * 译完再换回规范译法 —— 引擎"看不到"这些词，也就没机会乱翻。
  *
  * 失败一律降级（返回空译文由上层显示原文），**不弹错误框、不崩**。
  */
@@ -909,7 +909,7 @@ object PageTranslator {
     private const val GOOGLE_ENDPOINT = "https://translate.googleapis.com/translate_a/single"
 
     /**
-     * ★ 2026-11-11：云端 LLM 这一轮是不是**配置类硬错误**（401/403/404）。
+     * 云端 LLM 这一轮是不是**配置类硬错误**（401/403/404）。
      *
      * 用于「失败快速跳过」：模型名填错/端点错时，后面接的彩云和 gtx 只会把整页
      * 预算（120 秒）烧光 —— 真机实测第 6 页 **108 秒、0 条译文**，整本卡住。
@@ -926,7 +926,7 @@ object PageTranslator {
     @Volatile private var lastOkProfileUrl: String = ""
 
     /**
-     * ★ 2026-11-11：最近一页**实际用的识别通道**，给通知栏/日志显示。
+     * 最近一页**实际用的识别通道**，给通知栏/日志显示。
      *
      * 起因：三级 OCR 自动切换后，第②条（公网隧道）失败会静默退回本机 ML Kit ——
      * 队列照跑、页数照涨，但每页气泡从 5~12 掉到 2~4，用户完全看不出来。
@@ -992,7 +992,7 @@ object PageTranslator {
     private fun cacheFile(ctx: Context) = File(ctx.filesDir, "translate_cache.json")
 
     /**
-     * A/B 度量落盘（交接文档 §8#1）：每批翻译追加一条 JSONL 元数据，不记原文/译文。
+     * A/B 度量落盘：每批翻译追加一条 JSONL 元数据，不记原文/译文。
      * 停用 / 启用内置表各翻同一页 → 按 `hash`（输入行哈希）对齐即可对比。
      * 文件超过 1MB 就重建，避免长期使用无限增长。
      */
@@ -1073,8 +1073,8 @@ object PageTranslator {
         // 单句路径 bookKey 传 null → 版本恒为 0，前缀固定 "v0|"。
         // 前缀形式必须与 translateBatch 的写回一致，否则这条快速路径
         // 会"存了但查不到"，永远落到网络重翻。
-        // ★ 2026-11-10：单句快速路径同样要过质量闸门，否则它会绕过 translateBatch
-        //   的校验、直接把旧版本落盘的噪声译文交出去。
+        // 单句快速路径同样要过质量闸门，否则它会绕过 translateBatch
+        // 的校验、直接把旧版本落盘的噪声译文交出去。
         synchronized(cacheLock) { load(ctx)["v0|$key"] }
             ?.let { TranslationQuality.usable(key, it) }
             ?.let { return it }
@@ -1098,7 +1098,7 @@ object PageTranslator {
     ): Map<String, String> {
         // 版本号每批次只取一次：它要读术语表文件，逐句读就太浪费了。
         // bookKey 为 null 时按版本 0 处理，与单句路径行为一致。
-        // A/B（交接文档 §8#1）：临时停用内置术语表时版本取 -1，缓存前缀与正常态分开，
+        // A/B：临时停用内置术语表时版本取 -1，缓存前缀与正常态分开，
         // 否则「停用后」和「启用时」的译文会互相命中，对比直接失效。
         val abOff = Prefs.glossaryAbOff(ctx)
         val ver = if (abOff) -1 else (bookKey?.let { GlossaryStore.version(ctx, it) } ?: 0)
@@ -1116,11 +1116,11 @@ object PageTranslator {
             hits = LinkedHashMap()
             val ms = ArrayList<String>()
             for (line in lines) {
-                // ★ 2026-11-10：缓存值也要过闸门。旧版本已经把带 `>` /「，5 」的
-                //   坏译文写进盘了，只防「写」不防「读」的话，用户升级后重翻那一页
-                //   依旧命中老噪声，闸门等于没生效。
-                //   - 能无损修好的（首尾装饰符）直接用，不必联网重译；
-                //   - 修不好的当 miss，重新走通道，新译文会覆盖同 key 的旧值。
+                // 缓存值也要过闸门。旧版本已经把带 `>` /「，5 」的
+                // 坏译文写进盘了，只防「写」不防「读」的话，用户升级后重翻那一页
+                // 依旧命中老噪声，闸门等于没生效。
+                // - 能无损修好的（首尾装饰符）直接用，不必联网重译；
+                // - 修不好的当 miss，重新走通道，新译文会覆盖同 key 的旧值。
                 val v = cached[keyOf(line)]?.let { TranslationQuality.usable(line, it) }
                 if (v != null) hits[line] = v
                 else if (line !in ms) ms.add(line)
@@ -1133,12 +1133,12 @@ object PageTranslator {
         }
 
         // ★ effective 而不是 load：内置通用术语表也要参与（书级同名词条优先）。
-        //   A/B 停用内置表时直接给空表，等价于「完全不用术语表」。
+        // A/B 停用内置表时直接给空表，等价于「完全不用术语表」。
         val glossary = if (abOff) emptyList<GlossaryEntry>()
         else bookKey?.let { GlossaryStore.effective(ctx, it) }.orEmpty()
         val (maskedRaw, legend) = TermMasker.mask(missing, glossary)
         // ★ 敬称必须在掩码**之后**剥：`奥さん`/`神様`/`彼氏` 这类已词汇化的条目
-        //   已经变成占位符，不会被当成「名字 + さん」切掉（详见 stripHonorifics 注释）。
+        // 已经变成占位符，不会被当成「名字 + さん」切掉（详见 stripHonorifics 注释）。
         val masked = TermMasker.stripHonorifics(maskedRaw)
         // ★ prompt 只带本批真正用到的条目：内置表几百条，整表进 prompt 会顶爆提示词预算。
         val usedGlossary = TermMasker.entriesUsed(missing, glossary)
@@ -1150,7 +1150,7 @@ object PageTranslator {
         logAbMeasure(ctx, bookKey, lines, hits.size, usedGlossary.size, abOff)
 
         // 通道优先级：本地 LLM（完全离线）→ 彩云 → gtx 兜底。
-        // LlmBackends.active() 在 native 后端没装时恒为 null，行为与之前完全一致；
+        // LlmBackends.active 在 native 后端没装时恒为 null，行为与之前完全一致；
         // 装上之后这里就是零成本生效的第一入口。
         // 兜底加载：App 启动预热失败/被杀后，第一次翻译就地补加载（幂等，几秒）；
         // 没下载模型时 prepare 内部 selectedModel 为 null 直接 false，无额外开销。
@@ -1164,13 +1164,13 @@ object PageTranslator {
         }?.let { sanitize(it) }
         // 云端 LLM 插在本地之后、彩云之前：本地模型没启用/没就绪时由它接管，
         // 彩云与 gtx 退化成兜底。**顺序理由**：本地离线零成本仍是首选；
-        // 云通道能用大模型 + 同一套 prompt/术语表，质量高于通用机翻（见 §3）。
+        // 云通道能用大模型 + 同一套 prompt/术语表，质量高于通用机翻。
         val fromCloud = if (fromLocal == null) {
             runCatching { cloudLlm(ctx, usedGlossary, masked, missing, legend, history) }
                 .getOrNull()?.let { sanitize(it) }
         } else null
         // 配置类硬错误（401/403/404）不降级：彩云/gtx 只会把这页的时间预算烧光
-        // （真机：108 秒 / 0 条译文），而问题在配置上，降级拿不到好结果。
+        // （实测：108 秒 / 0 条译文），而问题在配置上，降级拿不到好结果。
         val allowDegrade = !cloudFatal
         val fromCaiyun = if (fromLocal == null && fromCloud == null && allowDegrade) caiyun(ctx, masked, missing, legend)?.let { sanitize(it) } else null
         val fromGoogle = if (fromLocal == null && fromCloud == null && fromCaiyun == null && allowDegrade) googleGtx(missing)?.let { sanitize(it) } else null
@@ -1179,7 +1179,7 @@ object PageTranslator {
         if (fresh.isNotEmpty()) {
             // 写回必须在锁内（cached 是共享裸 map）；fresh 的 key 是原句，
             // 落缓存时换成带版本前缀的内部 key。锁内只做内存写，
-            // 磁盘落盘由 save() 在锁外完成。
+            // 磁盘落盘由 save 在锁外完成。
             synchronized(cacheLock) {
                 val cached = load(ctx)
                 for ((orig, zh) in fresh) cached[keyOf(orig)] = zh
@@ -1212,10 +1212,10 @@ object PageTranslator {
      * 为什么必须在这里做：缓存键只看原句 + 术语表版本，坏译文一旦落盘就永久命中，
      * 用户重翻也拿不到正确结果（详见 [TranslationQuality] 的类注释）。
      *
-     * ★ 2026-11-10：三个通道（本地 LLM / 彩云 / gtx）都过这一道，所以修复也必须放
-     *   在这里而不是只在 LlmPrompt.parseOutput —— 在线译文同样会带 `>` 之类的噪声。
-     *   顺序不能反：先 repair 再 mostlyBroken，否则「每句结尾都挂一个 >」会被当成
-     *   系统性坏掉整页退回在线，而它其实只是首尾装饰符、剥掉就是好译文。
+     * 三个通道（本地 LLM / 彩云 / gtx）都过这一道，所以修复也必须放
+     * 在这里而不是只在 LlmPrompt.parseOutput —— 在线译文同样会带 `>` 之类的噪声。
+     * 顺序不能反：先 repair 再 mostlyBroken，否则「每句结尾都挂一个 >」会被当成
+     * 系统性坏掉整页退回在线，而它其实只是首尾装饰符、剥掉就是好译文。
      */
     private fun sanitize(m: Map<String, String>): Map<String, String>? {
         if (m.isEmpty()) return null
@@ -1233,10 +1233,10 @@ object PageTranslator {
      * 与 [caiyun]/[googleGtx] 那两级「通用机翻」的本质区别：这一级**复用本地 LLM
      * 那一整套** —— 同样的 `LlmPrompt.build`（术语表 / 跨页上下文 / 占位符对照）、
      * 同样的 `TermMasker.unmask`、同样的 `sanitize` 质量闸门。只有模型规模与推理
-     * 位置不同（见 `HANDOFF-20261110-云端LLM通道.md`）。
+     * 位置不同（见 `）。
      *
      * 失败一律返回 null → 调用方降级到彩云/gtx。**绝不返回空 map**：
-     * 空 map 会让上层以为「这页没文字」，和「通道失败」在日志上分不开（§4.6 第 4 条）。
+     * 空 map 会让上层以为「这页没文字」，和「通道失败」在日志上分不开。
      *
      * 超时：连接 8s / 读取 60s。单页总预算是 `TranslateRunner.PAGE_BUDGET_MS = 120s`，
      * 60s 已经吃了一半，所以**重试只对 429/5xx 做 1 次**，不用彩云那套 3 次退避。
@@ -1251,15 +1251,15 @@ object PageTranslator {
     ): Map<String, String>? = withContext(Dispatchers.IO) {
         if (!Prefs.cloudLlmOn(ctx)) return@withContext null
 
-        // ★ 2026-11-11：**多端点保底**。
+        // **多端点保底**。
         //
-        //   原来只打「当前配置」这一个端点。一旦它坏了（模型名填错 → Ollama 404、
-        //   电脑关机、网关挂了），整页就废了 —— 而且配置类错误会跳过彩云，
-        //   于是那一页 0 条译文（真机：第 6 页烧 108 秒、译文 0）。
+        // 原来只打「当前配置」这一个端点。一旦它坏了（模型名填错 → Ollama 404、
+        // 电脑关机、网关挂了），整页就废了 —— 而且配置类错误会跳过彩云，
+        // 于是那一页 0 条译文（实测：第 6 页烧 108 秒、译文 0）。
         //
-        //   现在按「当前端点 → 其余已配置端点」的顺序依次试，任意一个成功就用它。
-        //   典型组合：家里 Sakura（快）→ VPS 网关（出门可用）→ DeepSeek（兜底）。
-        //   只有全部端点都失败才返回 null，交给上层决定要不要降级彩云。
+        // 现在按「当前端点 → 其余已配置端点」的顺序依次试，任意一个成功就用它。
+        // 典型组合：家里 Sakura（快）→ VPS 网关（出门可用）→ DeepSeek（兜底）。
+        // 只有全部端点都失败才返回 null，交给上层决定要不要降级彩云。
         val profiles = Prefs.cloudProfiles(ctx)
         if (profiles.isEmpty()) return@withContext null
         val activeIdx = Prefs.cloudProfileIndex(ctx).coerceIn(0, profiles.size - 1)
@@ -1269,10 +1269,10 @@ object PageTranslator {
         }.filter { it.url.isNotBlank() }
         if (ordered.isEmpty()) return@withContext null
 
-        // ★ 2026-11-11：**上次成功的端点优先**。
-        //   出门在移动数据下时，第一条（家里 Sakura）必然连不上，每次都要等
-        //   连接超时（8 秒）才轮到 VPS 网关 —— 一页白等 8 秒，实测每页 35 秒。
-        //   记住上次成功的那条，下次直接用它，把这次等待压到 0。
+        // **上次成功的端点优先**。
+        // 出门在移动数据下时，第一条（家里 Sakura）必然连不上，每次都要等
+        // 连接超时（8 秒）才轮到 VPS 网关 —— 一页白等 8 秒，实测每页 35 秒。
+        // 记住上次成功的那条，下次直接用它，把这次等待压到 0。
         val preferred = lastOkProfileUrl
         val tryOrder = ordered.sortedBy { if (it.url == preferred) 0 else 1 }
 

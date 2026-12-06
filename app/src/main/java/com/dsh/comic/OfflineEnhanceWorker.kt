@@ -11,7 +11,7 @@ import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 
 /**
- * C1「整本离线预增强」执行体（2026-10-17）。
+ * C1「整本离线预增强」执行体。
  *
  * ## 做什么
  * 把一本书里**阅读时会被超分**的页，提前算好并落盘（见 [OfflineEnhance] / [OfflineEnhanceStore]）。
@@ -20,9 +20,9 @@ import androidx.work.workDataOf
  * ## 为什么用 WorkManager + **充电约束**
  * - WorkManager：系统在合适窗口批量执行、Doze 下有窗口、杀进程不丢排期（同 [AutoBackupWorker]）。
  * - 约束只加**充电**：这活是纯本地计算，**不联网**，加 Wi-Fi 是无谓门槛
- *   （09 文档写"充电 + Wi-Fi"是把联网预处理也算进去的口径）。
+ * （最初的设计写"充电 + Wi-Fi"，是把联网预处理也算进去的口径）。
  * - 每轮**限量** [MAX_PAGES_PER_RUN] 页：避免一次把手机烤热；没做完就 [Result.retry]，
- *   下一个充电窗口接着来（已落盘的页会跳过，天然可续）。
+ * 下一个充电窗口接着来（已落盘的页会跳过，天然可续）。
  *
  * ## 与实时阅读的关系
  * 阅读路径**只读不写**（[PageLoader] / `PageAdapter` 发现已落盘就用它）。所以这个任务
@@ -33,11 +33,11 @@ class OfflineEnhanceWorker(ctx: Context, params: WorkerParameters) : CoroutineWo
     override suspend fun doWork(): Result {
         val ctx = applicationContext
         if (!Prefs.offlineEnhanceOn(ctx)) return Result.success()
-        // ★ 2026-11-01：入参从「一本书」改成「一串书」，由**一个** Worker 串行跑完。
-        //   见 [enqueueForLibrary] 的注释：原来一本一个 Worker，WorkManager 的默认
-        //   线程池把它们全放进来了（真机实测最大并发 **11 本**），11 份推理抢同一颗
-        //   CPU，单页从 **12 s 变成 85 s**（7 倍），8 分钟预算连一本都跑不完。
-        //   兼容旧排期：老版本排进去的请求只带 KEY_COMIC 一个 key。
+        // 入参从「一本书」改成「一串书」，由**一个** Worker 串行跑完。
+        // 见 [enqueueForLibrary] 的注释：原来一本一个 Worker，WorkManager 的默认
+        // 线程池把它们全放进来了（真机实测最大并发 **11 本**），11 份推理抢同一颗
+        // CPU，单页从 **12 s 变成 85 s**（7 倍），8 分钟预算连一本都跑不完。
+        // 兼容旧排期：老版本排进去的请求只带 KEY_COMIC 一个 key。
         val keys = inputData.getStringArray(KEY_COMICS)
             ?: listOfNotNull(inputData.getString(KEY_COMIC)).toTypedArray()
         if (keys.isEmpty()) return Result.success()
@@ -53,8 +53,8 @@ class OfflineEnhanceWorker(ctx: Context, params: WorkerParameters) : CoroutineWo
 
         // 时间预算见 RUN_BUDGET_MS 的注释（WorkManager 10 分钟硬超时）。
         // ★ 预算现在是**整轮共享**的（不再每本一份）：原来每本 8 分钟，24 本加起来
-        //   能跑 3 小时，而 WorkManager 对单个 Worker 只有 10 分钟 —— 那套预算
-        //   在并行时根本轮不到生效，串行后才有意义。
+        // 能跑 3 小时，而 WorkManager 对单个 Worker 只有 10 分钟 —— 那套预算
+        // 在并行时根本轮不到生效，串行后才有意义。
         val deadline = System.currentTimeMillis() + RUN_BUDGET_MS
         var savedTotal = 0
         var booksTouched = 0
@@ -97,11 +97,11 @@ class OfflineEnhanceWorker(ctx: Context, params: WorkerParameters) : CoroutineWo
         bookCount: Int,
     ): Int {
         // ★ 打不开这本书 = **永久失败**，不能 retry。
-        //   原来所有异常都走 `Result.retry()` —— 文件被删/损坏/外置存储没挂上时，
-        //   WorkManager 会按指数退避反复重试（几小时内几十次），每次都重新 open、重新失败，
-        //   白耗电，还挤占了真正能跑的书的调度窗口。
-        //   「打不开」是这本书自己的问题，重试一万次也不会变好 —— 跳过它。
-        //   下次 App 启动的 `enqueueForLibrary` 仍会重新排一次（届时文件可能已经修好）。
+        // 原来所有异常都走 `Result.retry` —— 文件被删/损坏/外置存储没挂上时，
+        // WorkManager 会按指数退避反复重试（几小时内几十次），每次都重新 open、重新失败，
+        // 白耗电，还挤占了真正能跑的书的调度窗口。
+        // 「打不开」是这本书自己的问题，重试一万次也不会变好 —— 跳过它。
+        // 下次 App 启动的 `enqueueForLibrary` 仍会重新排一次（届时文件可能已经修好）。
         val session = runCatching { ComicSession.open(ctx, comic) }.getOrElse {
             android.util.Log.w("OfflineEnhance", "打不开这本书，跳过: ${it.message}")
             return 0
@@ -126,7 +126,7 @@ class OfflineEnhanceWorker(ctx: Context, params: WorkerParameters) : CoroutineWo
                 var qcTotal = 0
                 var qcFlagged = 0
                 // ★ 预算由**整轮**统一给（[doWork] 里的 deadline），这里只读不再新起一份：
-                //   每本各给 8 分钟的话，串行 24 本就是 3 小时，而 Worker 只有 10 分钟。
+                // 每本各给 8 分钟的话，串行 24 本就是 3 小时，而 Worker 只有 10 分钟。
                 for (i in 0 until s.pageCount) {
                     // 被打断 / 到点：直接跳出这一本，交回 [doWork] 决定整体 retry。
                     if (isStopped) return saved
@@ -155,9 +155,9 @@ class OfflineEnhanceWorker(ctx: Context, params: WorkerParameters) : CoroutineWo
                                 level, gain, cap, visible = null, bookKey = key,
                                 // 彩页基准色：封面（第 0 页）通常就是彩页，但有的本子
                                 // 封面后才是 —— 所以和预览路径一样看前 REF_PAGES 页。
-                                // ★ 用 preview()：低清抽样（取原图真实像素，不折半混合），
-                                //   一页只占 1/16 内存，不会和正在增强的那页叠成内存尖峰；
-                                //   且返回的位图归 previewCache 所有，**不能回收**。
+                                // ★ 用 preview：低清抽样（取原图真实像素，不折半混合），
+                                // 一页只占 1/16 内存，不会和正在增强的那页叠成内存尖峰；
+                                // 且返回的位图归 previewCache 所有，**不能回收**。
                                 // ★ skip = 重试窗口递进（0 → 8 → 16…），与预览路径同口径。
                                 refProvider = { skip ->
                                     com.dsh.comic.color.PaletteStore.refStatsFromPages(
@@ -180,15 +180,15 @@ class OfflineEnhanceWorker(ctx: Context, params: WorkerParameters) : CoroutineWo
                     // 只有"真的做了增强"才落盘：原样返回的存下来等于把没增强的图当增强版
                     if (r.bitmap !== bmp && r.appliedLevel != SuperRes.LEVEL_OFF) {
                         // ★ 自检在 save 之前量：此时原页 bmp 与成图 r.bitmap 都在内存里，
-                        //   顺手量一份几乎零成本（<50ms，对比 12s/页的增强）。
-                        //   只打日志不拦截 —— 自检是体检报告，不是质检门禁（见 BookQc 注释）。
-                        // ★ 2026-11-16：从「体检报告」升级成「门禁」——超标即不落盘，阅读端退回原图。
-                        //   这是"上色不影响阅读"唯一的硬保证。
-                        //   两个边界条件：
-                        //   ① 只对**改色**后端生效（backend.changesColor）：超分/锐化不改色，
-                        //      量出来的偏色是原扫描件本来就有的，拦它等于白丢合格结果；
-                        //   ② 拦下的页写 .rejected 标记：否则下一轮会重新增强再拦一次，
-                        //      一本 200 页里 90 页被挡 = 每轮白烧约 18 分钟算力。
+                        // 顺手量一份几乎零成本（<50ms，对比 12s/页的增强）。
+                        // 只打日志不拦截 —— 自检是体检报告，不是质检门禁（见 BookQc 注释）。
+                        // 从「体检报告」升级成「门禁」——超标即不落盘，阅读端退回原图。
+                        // 这是"上色不影响阅读"唯一的硬保证。
+                        // 两个边界条件：
+                        // ① 只对**改色**后端生效（backend.changesColor）：超分/锐化不改色，
+                        // 量出来的偏色是原扫描件本来就有的，拦它等于白丢合格结果；
+                        // ② 拦下的页写 .rejected 标记：否则下一轮会重新增强再拦一次，
+                        // 一本 200 页里 90 页被挡 = 每轮白烧约 18 分钟算力。
                         if (com.dsh.comic.color.BookQc.ENABLED && backend.changesColor) {
                             val qc = runCatching {
                                 com.dsh.comic.color.BookQc.measure(r.bitmap, bmp)
@@ -197,9 +197,9 @@ class OfflineEnhanceWorker(ctx: Context, params: WorkerParameters) : CoroutineWo
                                 qcTotal++
                                 val v = qc.violations()
                                 val rejected = v.isNotEmpty()
-                                // ★ P2-7：门禁的决定要留证据，不能只活在一次 logcat 里。
-                                //   被拦的页尤其要记——它不产出 jpg，设置页的"已落盘 N 页"里
-                                //   看不到它，不写这里就彻底消失。写失败不影响主流程。
+                                // ★ ：门禁的决定要留证据，不能只活在一次 logcat 里。
+                                // 被拦的页尤其要记——它不产出 jpg，设置页的"已落盘 N 页"里
+                                // 看不到它，不写这里就彻底消失。写失败不影响主流程。
                                 com.dsh.comic.color.BookQcReport.append(
                                     ctx, key, level, backendId,
                                     com.dsh.comic.color.BookQcReport.entryOf(i, qc, rejected),
@@ -263,12 +263,12 @@ class OfflineEnhanceWorker(ctx: Context, params: WorkerParameters) : CoroutineWo
          * 单轮最多处理多少页（含跳过）；超过就交回给下一个充电窗口。
          *
          * ★ 这个上限**只管"页数"，管不住"时间"** —— 而 WorkManager 对单个 Worker
-         *   有 10 分钟硬超时（超时直接取消协程，不会走到下面的 `Result.retry()`）。
-         *   ★ 2026-11-01 更正：这里原来写「上色后端 4~5 s/页，120 页就是 9~10 分钟，
-         *   正好压在线上」—— 那个 4~5 s 是**桌面 CPU** 的数字。真机（Kirin 960）
-         *   实测 **20~30 s/页**，120 页要 40~60 分钟，早就远超硬超时了。
-         *   也就是说真正起作用的是下面那个 [RUN_BUDGET_MS]（8 分钟），
-         *   这个 120 的页数上限在慢机上**根本轮不到**（8 分钟只能跑 ~19 页）。
+         * 有 10 分钟硬超时（超时直接取消协程，不会走到下面的 `Result.retry`）。
+         * 更正：这里原来写「上色后端 4~5 s/页，120 页就是 9~10 分钟，
+         * 正好压在线上」—— 那个 4~5 s 是**桌面 CPU** 的数字。真机（Kirin 960）
+         * 实测 **20~30 s/页**，120 页要 40~60 分钟，早就远超硬超时了。
+         * 也就是说真正起作用的是下面那个 [RUN_BUDGET_MS]（8 分钟），
+         * 这个 120 的页数上限在慢机上**根本轮不到**（8 分钟只能跑 ~19 页）。
          */
         const val MAX_PAGES_PER_RUN = 120
 
@@ -281,22 +281,22 @@ class OfflineEnhanceWorker(ctx: Context, params: WorkerParameters) : CoroutineWo
          * 主动交回才是可控的。
          *
          * ⚠ 余量的算法：最坏情况是「检查时还没到 8 分钟 → 又开始一页」，
-         *   所以实际耗时上限 = 8 min + 一页。慢机上单页 30 s 时是 8.5 min，
-         *   离 10 min 还有 1.5 min 余量；但如果哪台机器单页超过 2 分钟，
-         *   就会撞上硬超时 —— 那时该调这个预算，不是调页数。
+         * 所以实际耗时上限 = 8 min + 一页。慢机上单页 30 s 时是 8.5 min，
+         * 离 10 min 还有 1.5 min 余量；但如果哪台机器单页超过 2 分钟，
+         * 就会撞上硬超时 —— 那时该调这个预算，不是调页数。
          */
         private const val RUN_BUDGET_MS = 8L * 60 * 1000
 
         /**
          * 整库串行的**唯一**工作名。
          *
-         * ★ 2026-11-01：原来是「一本一个唯一工作名」，24 本 = 24 个互不相干的请求，
-         *   WorkManager 把它们**全放进默认线程池**同时跑 —— 真机实测最大并发 **11 本**，
-         *   11 份 ONNX 推理抢一颗 CPU，单页从 **12 s 变成 85 s**（7 倍）。
-         *   8 分钟预算下每本只够 5~6 页，整库等于没跑。
+         * 原来是「一本一个唯一工作名」，24 本 = 24 个互不相干的请求，
+         * WorkManager 把它们**全放进默认线程池**同时跑 —— 真机实测最大并发 **11 本**，
+         * 11 份 ONNX 推理抢一颗 CPU，单页从 **12 s 变成 85 s**（7 倍）。
+         * 8 分钟预算下每本只够 5~6 页，整库等于没跑。
          *
-         *   现在整库是**一个**请求、Worker 内部按顺序跑，WorkManager 天然只有一个实例，
-         *   不需要信号量也不需要改 WorkManager 配置。
+         * 现在整库是**一个**请求、Worker 内部按顺序跑，WorkManager 天然只有一个实例，
+         * 不需要信号量也不需要改 WorkManager 配置。
          */
         private const val CHAIN = "offline_enhance:library"
 
@@ -335,8 +335,8 @@ class OfflineEnhanceWorker(ctx: Context, params: WorkerParameters) : CoroutineWo
          * 为书库里**所有**离线副本排一次（开关打开时、以及每次 App 启动时用）。
          *
          * ## 为什么用 KEEP 而不是 REPLACE
-         * 任务没跑完时会一直 `Result.retry()` 挂着，KEEP 让它保持不动（已落盘的页
-         * 下一轮会跳过，重启没有收益）；等它真的跑完（`Result.success()`）之后
+         * 任务没跑完时会一直 `Result.retry` 挂着，KEEP 让它保持不动（已落盘的页
+         * 下一轮会跳过，重启没有收益）；等它真的跑完（`Result.success`）之后
          * KEEP 才会排新的 —— 那时正是"想看看有没有新书"的时机。
          */
         fun enqueueForLibrary(ctx: Context) {
@@ -347,10 +347,10 @@ class OfflineEnhanceWorker(ctx: Context, params: WorkerParameters) : CoroutineWo
             }
             if (comics.isEmpty()) return
             // ★ 排队顺序 = **最近打开的书优先**。
-            //   单轮预算只有 8 分钟（慢机 ~20 s/页 → 24 页），队列长度远超一轮能跑的量，
-            //   所以"先跑哪本"直接决定用户第一眼看到什么。按 `ComicCache` 的原始顺序
-            //   （基本是扫描顺序）排的话，正在追的那本可能排在 24 本的最后 ——
-            //   要等好几个充电窗口才轮到，用户会认为"整本上色没生效"。
+            // 单轮预算只有 8 分钟（慢机 ~20 s/页 → 24 页），队列长度远超一轮能跑的量，
+            // 所以"先跑哪本"直接决定用户第一眼看到什么。按 `ComicCache` 的原始顺序
+            // （基本是扫描顺序）排的话，正在追的那本可能排在 24 本的最后 ——
+            // 要等好几个充电窗口才轮到，用户会认为"整本上色没生效"。
             val keys = comics
                 .sortedByDescending { Prefs.openedAt(ctx, it.key) }
                 .map { it.key }.toTypedArray()
@@ -382,9 +382,9 @@ class OfflineEnhanceWorker(ctx: Context, params: WorkerParameters) : CoroutineWo
          * @param queued 排队中的任务数
          * @param done/total/saved 当前这本书的进度（`running <= 0` 时忽略）
          * @param book/books 整库串行后的位置（`第 3/24 本`）；未知时传 0 就不显示。
-         *   ★ 整库串行之后「排队中 N 本」这个说法没意义了 —— 队列里只有 **1** 个任务，
-         *   而它内部要跑 24 本。不显示 `第几本` 的话，用户看到的是
-         *   「正在处理 12/69 页」一直停在那儿，不知道前面还有多少。
+         * ★ 整库串行之后「排队中 N 本」这个说法没意义了 —— 队列里只有 **1** 个任务，
+         * 而它内部要跑 24 本。不显示 `第几本` 的话，用户看到的是
+         * 「正在处理 12/69 页」一直停在那儿，不知道前面还有多少。
          */
         fun progressText(
             running: Int,
@@ -422,7 +422,7 @@ class OfflineEnhanceWorker(ctx: Context, params: WorkerParameters) : CoroutineWo
          * 这一条解决"看不到进度"，是两件事）。
          *
          * ## ⚠ 必须在后台线程调用
-         * `getWorkInfosByTag(...).get()` 是阻塞的 `ListenableFuture`，放主线程就是 ANR。
+         * `getWorkInfosByTag(...).get` 是阻塞的 `ListenableFuture`，放主线程就是 ANR。
          *
          * ## 为什么只报"正在跑的那一个"
          * 整库串行之后队列里只有一个任务（见 [CHAIN]），多任务只可能是旧版本排下的，

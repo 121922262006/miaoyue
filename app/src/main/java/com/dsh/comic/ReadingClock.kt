@@ -17,8 +17,8 @@ object ReadingClock {
 
     /**
      * @param pendingMs 上一段攒下的零头（< 1000）
-     * @param sinceMs   本段阅读开始时刻（`uptimeMillis`）；<= 0 表示当前没在计时（已暂停）
-     * @param nowMs     现在时刻（`uptimeMillis`）
+     * @param sinceMs 本段阅读开始时刻（`uptimeMillis`）；<= 0 表示当前没在计时（已暂停）
+     * @param nowMs 现在时刻（`uptimeMillis`）
      */
     fun flush(pendingMs: Long, sinceMs: Long, nowMs: Long): Result {
         if (sinceMs <= 0L) return Result(0, pendingMs)          // 没在计时：一秒都不记
