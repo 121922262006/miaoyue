@@ -25,6 +25,7 @@ object Prefs {
     private const val K_LASTCLEAN = "last_clean_at"
     private const val K_ONBOARD = "onboarded"
     private const val K_READER_ONBOARD = "reader_onboarded"
+    private const val K_FIRST_IMPORT_HINT = "first_import_hint"
     private const val K_NOTIFY_ASKED = "notify_permission_asked"
     private const val K_CACHE_LIMIT_MB = "cache_limit_mb"
     private const val K_AUTO_TRIM = "cache_auto_trim"
@@ -1241,6 +1242,17 @@ object Prefs {
      */
     fun readerOnboarded(c: Context): Boolean = sp(c).getBoolean(K_READER_ONBOARD, false)
     fun setReaderOnboarded(c: Context, v: Boolean) { sp(c).edit().putBoolean(K_READER_ONBOARD, v).apply() }
+
+    /**
+     * 首次成功导入后的「怎么开始读」轻提示是否已弹过。
+     *
+     * 与另两个引导标志分开：书架首启引导管「把漫画弄进来」，阅读习惯引导管「手感」，
+     * 这个管「书已经进来了，下一步点哪」—— 触发时机是导入成功，不是启动。
+     */
+    fun firstImportHinted(c: Context): Boolean = sp(c).getBoolean(K_FIRST_IMPORT_HINT, false)
+    fun setFirstImportHinted(c: Context, v: Boolean) {
+        sp(c).edit().putBoolean(K_FIRST_IMPORT_HINT, v).apply()
+    }
 
     /**
      * 「恢复默认阅读设置」：**删掉**阅读相关的键，让所有 getter 落回出厂默认。
