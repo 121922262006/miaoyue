@@ -269,7 +269,15 @@ class ImportController(
             loader.dismiss()
             host.mergeLibrary()
             host.applyFilter()
-            if (st.ok > 0) host.toastOk(summaryOf(st)) else host.toastErr(emptyErr)
+            if (st.ok > 0) {
+                // 首次导入成功：把「下一步点哪」并进这条成功提示里。
+                // 不另弹一条 —— Feedback 同一时刻只留一条，紧接着弹会把成功反馈覆盖掉；
+                // 合并成一条既不打断，也刚好在用户最有疑问的那一刻给出方向。
+                val first = !Prefs.firstImportHinted(ctx)
+                if (first) Prefs.setFirstImportHinted(ctx, true)
+                val hint = if (first) " · 点封面开读，底部「翻页/连续」可切换阅读方式" else ""
+                host.toastOk(summaryOf(st) + hint)
+            } else host.toastErr(emptyErr)
             if (st.failed.isNotEmpty()) {
                 AlertDialog.Builder(ctx)
                     .setTitle("这些没导进来")
