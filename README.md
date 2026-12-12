@@ -32,7 +32,11 @@ PC 上的安卓模拟器（MuMu 等）用 [x86_64 APK](https://github.com/121922
 
 装完怎么用：[`docs/使用指南.md`](docs/使用指南.md)（5 分钟最短路径）。
 
-> ⚠️ GitHub Releases 在国内下载可能很慢。如果卡在几 KB/s，可以复制上面的链接贴到支持 GitHub 加速的下载工具里；APK 只有 27 MB，正常网络几十秒就该下完。
+> ⚠️ **国内下载慢怎么办**：GitHub Releases 在国内经常只有几十 KB/s。按顺序试：
+> 1. 换个网络（手机流量常常比 WiFi 快很多）
+> 2. 把下载链接里的 `https://github.com/` 换成 `https://ghfast.top/https://github.com/` 再打开
+> 3. 上面都不行就用支持 GitHub 加速的下载工具
+> APK 只有 27 MB——如果速度低于 50 KB/s，说明是网络问题不是包的问题，换个方式就行。
 
 ---
 
