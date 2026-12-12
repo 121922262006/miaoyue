@@ -130,6 +130,29 @@ android {
 
     buildTypes {
         release {
+            // ★ 2026-12-13：发布包排除端侧上色的 ONNX Runtime native 库。
+            //
+            //   为什么能排除：端侧上色是实验功能、**默认关闭**，而且模型
+            //   `manga-colorize-fp16.onnx`（61.6 MB）不在版本库里 —— 发布 workflow
+            //   （release.yml）不跑 fetch_colorize_model.sh，所以 Release 包里
+            //   从来没有模型，ColorizeBackend.available() 恒为 false，这个 .so
+            //   在用户设备上**永远不会被加载**，纯属白背 33 MB（arm64）/ 38 MB（x86_64）。
+            //   实测：Release APK 60 MB 里它占了一半以上；国内直连下载 37 KB/s，
+            //   等于让用户为用不到的功能多等十几分钟。
+            //
+            //   为什么安全：ColorizeBackend 对模型缺失有完整降级路径 ——
+            //   available() 返回 false → 后端不注册 → UI 不显示；即使有人手动塞了模型
+            //   进 filesDir，session() 有 runCatching 兜底，失败只记 lastSkipReason
+            //   并跳过这一页，不会崩。真正要用端侧上色的人走 debug/probe 变体（保留 .so）
+            //   或 PC 服务端后端（ServerColorizeBackend，纯 HTTP，从不依赖 ORT）。
+            //
+            //   Kotlin 源码与单测一行不动；只在这里拦打包，debug/probe 不受影响。
+            packaging {
+                jniLibs {
+                    excludes += '**/libonnxruntime.so'
+                }
+            }
+
             // ★ 2026-10-31：打开 R8（此前一直是 false，dex 约 16 MB）。
             //   规则见 app/proguard-rules.pro —— 那边写了"不留会怎样"，
             //   以及查过、**不需要**写的反射面（本项目 0 处 Class.forName）。
