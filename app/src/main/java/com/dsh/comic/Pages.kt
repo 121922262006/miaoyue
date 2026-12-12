@@ -1366,7 +1366,13 @@ object Pages {
         })
         // 「版本」是 ic_info 唯一正当的用途（它就是"关于"信息）。
         // 本次把其余 8 处滥用全换成了语义图标，这里**故意保留**，别再换掉。
-        box.addView(UiKit.rowAction(a, R.drawable.ic_info, "版本", BuildConfig.VERSION_NAME) {})
+        //
+        // 2026-12-13：改成可点 = 检查更新。项目只走 GitHub Release 分发、没有商店的
+        // 更新通道，不给这个入口的话用户永远不知道有新版本 —— 60→27 MB 这种改进
+        // 发出去也没人升级。只在点击时请求一次，不自动轮询（见 UpdateChecker 的隐私说明）。
+        box.addView(UiKit.rowAction(a, R.drawable.ic_info, "版本", BuildConfig.VERSION_NAME) {
+            checkForUpdate(a)
+        })
         // 原文案「本地文件 + 公开 RSS + 自备书源」实测宽约 610px，
         // 超过 UiKit.value 的半屏上限（540px），折成两行且把「自备书源」从中间
         // 劈成「自备」+「书源」，行高也被撑到 106px（其它行 65px），整页行距节奏断掉。
@@ -1381,6 +1387,76 @@ object Pages {
         // 阅读设置已是独立页面（原底部抽屉已移除）：书架/阅读中两个入口都跳它。
         // 改动立即落 Prefs；阅读器 onResume 消费变更标记统一应用，书架侧无需重排。
         a.startActivity(android.content.Intent(a, ReaderPrefsActivity::class.java))
+    }
+
+    // ==================================================================
+    // 检查更新（只走 GitHub Release，没有商店通道）
+    // ==================================================================
+
+    /**
+     * 防连点：检查一次要联网，用户容易以为没反应就反复点。
+     * object 上的单值够用 —— 设置页同时只会有一个实例在跑。
+     */
+    @Volatile
+    private var checkingUpdate = false
+
+    /** 点「版本」触发：查最新 Release，比版本，有新的才弹框。 */
+    private fun checkForUpdate(a: LibraryActivity) {
+        if (checkingUpdate) return
+        checkingUpdate = true
+        Feedback.info(a, "正在检查更新…", 78)
+        a.lifecycleScope.launch {
+            val latest = withContext(Dispatchers.IO) {
+                runCatching { UpdateChecker.fetchLatest() }.getOrNull()
+            }
+            checkingUpdate = false
+            if (latest == null) {
+                Feedback.err(a, "检查失败：网络不通，或 GitHub 暂时访问不了", 78)
+                return@launch
+            }
+            if (!UpdateChecker.isNewer(latest.tag, BuildConfig.VERSION_NAME)) {
+                Feedback.ok(a, "已是最新版（${BuildConfig.VERSION_NAME}）", 78)
+                return@launch
+            }
+            showUpdateDialog(a, latest)
+        }
+    }
+
+    /**
+     * 有新版本时的对话框。
+     *
+     * 说明正文只取前若干行：Release notes 是我们自己写的结构化文案（见
+     * `.github/RELEASE_NOTES.md`），但将来可能变长，对话框里截断比让用户滑一屏好。
+     */
+    private fun showUpdateDialog(a: LibraryActivity, latest: UpdateChecker.Latest) {
+        val notes = latest.notes.lineSequence()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && !it.startsWith("##") }
+            .take(8)
+            .joinToString("\n")
+        val msg = buildString {
+            append("当前版本：").append(BuildConfig.VERSION_NAME)
+            append("\n最新版本：").append(latest.tag)
+            if (notes.isNotEmpty()) append("\n\n").append(notes)
+            append("\n\n下载页里 arm64 的包给手机、x86_64 给模拟器。")
+        }
+        android.app.AlertDialog.Builder(a)
+            .setTitle("有新版本")
+            .setMessage(msg)
+            .setPositiveButton("去下载") { _, _ ->
+                runCatching {
+                    a.startActivity(
+                        android.content.Intent(
+                            android.content.Intent.ACTION_VIEW,
+                            android.net.Uri.parse(latest.pageUrl)
+                        )
+                    )
+                }.onFailure {
+                    Feedback.err(a, "打不开浏览器，手动访问：${UpdateChecker.RELEASES_PAGE}", 78)
+                }
+            }
+            .setNegativeButton("以后再说", null)
+            .show()
     }
 
     // ==================================================================
