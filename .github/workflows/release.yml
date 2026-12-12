@@ -94,8 +94,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
+          # 面向用户的发布说明放在 .github/RELEASE_NOTES.md：
+          # 新用户点进来先看懂「下哪个、多大、怎么上手」，裸的提交列表没有信息量。
           gh release view "$TAG" --json id > /dev/null 2>&1 \
-            && gh release upload "$TAG" app/build/outputs/apk/release/app-*-release.apk --clobber \
+            && { gh release upload "$TAG" app/build/outputs/apk/release/app-*-release.apk --clobber; \
+                 gh release edit "$TAG" --notes-file .github/RELEASE_NOTES.md; } \
             || gh release create "$TAG" app/build/outputs/apk/release/app-*-release.apk \
-                 --title "喵阅 $TAG" --generate-notes
+                 --title "喵阅 $TAG" --notes-file .github/RELEASE_NOTES.md
           gh release view "$TAG" --json assets --jq '.assets[].name'
