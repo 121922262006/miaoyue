@@ -25,8 +25,19 @@ import java.net.URL
  */
 object UpdateChecker {
 
-    /** 只认这一个仓库；换仓库要同步改这里与 README 的链接。 */
-    private const val API = "https://api.github.com/repos/121922262006/miaoyue/releases/latest"
+    /**
+     * 只认这一个仓库；换仓库要同步改这里与 README 的链接。
+     *
+     * ## 为什么有第二个源
+     * `api.github.com` 在部分国内网络下不通（和 Releases 下载一个毛病）。
+     * 2026-12-13 实测：直连 200；`gh-proxy.com` 代理同一 URL 也是 200 且返回完整 JSON；
+     * `ghfast.top` 对 API 返回 403（它只代理下载，不代理 API），所以不能拿它兜底。
+     * 顺序：先直连（最快、不经过第三方），失败再走镜像。
+     */
+    private val API_URLS = listOf(
+        "https://api.github.com/repos/121922262006/miaoyue/releases/latest",
+        "https://gh-proxy.com/https://api.github.com/repos/121922262006/miaoyue/releases/latest",
+    )
 
     /** 下载页（与 README 的「最新版直链」同源，用户点过去能自己挑包）。 */
     const val RELEASES_PAGE = "https://github.com/121922262006/miaoyue/releases/latest"
@@ -75,12 +86,22 @@ object UpdateChecker {
     }
 
     /**
-     * 拉取最新 Release。失败（断网 / 限流 / 返回结构变了）一律返回 null，由调用方给一句轻提示。
+     * 拉取最新 Release。所有源都失败（断网 / 限流 / 返回结构变了）才返回 null，
+     * 由调用方给一句轻提示。
      *
      * 必须跑在 IO 线程（[fetchLatest] 是阻塞调用）。
      */
-    fun fetchLatest(): Latest? = runCatching {
-        val conn = (URL(API).openConnection() as HttpURLConnection).apply {
+    fun fetchLatest(): Latest? {
+        for (url in API_URLS) {
+            val got = runCatching { fetchOne(url) }.getOrNull()
+            if (got != null) return got
+        }
+        return null
+    }
+
+    /** 从单个源拉一次；失败返回 null（不抛，交给 [fetchLatest] 换下一个源）。 */
+    private fun fetchOne(api: String): Latest? {
+        val conn = (URL(api).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
             connectTimeout = CONNECT_TIMEOUT_MS
             readTimeout = READ_TIMEOUT_MS
@@ -90,12 +111,12 @@ object UpdateChecker {
             setRequestProperty("Accept", "application/vnd.github+json")
         }
         try {
-            if (conn.responseCode !in 200..299) return@runCatching null
+            if (conn.responseCode !in 200..299) return null
             val text = conn.inputStream.use { it.readBytes().toString(Charsets.UTF_8) }
-            val m = Json.decodeMap(text) ?: return@runCatching null
+            val m = Json.decodeMap(text) ?: return null
             val tag = (m["tag_name"] as? String)?.trim().orEmpty()
-            if (tag.isEmpty()) return@runCatching null
-            Latest(
+            if (tag.isEmpty()) return null
+            return Latest(
                 tag = tag,
                 title = (m["name"] as? String)?.trim().orEmpty().ifEmpty { tag },
                 pageUrl = (m["html_url"] as? String)?.trim().orEmpty().ifEmpty { RELEASES_PAGE },
@@ -104,5 +125,5 @@ object UpdateChecker {
         } finally {
             conn.disconnect()
         }
-    }.getOrNull()
+    }
 }
