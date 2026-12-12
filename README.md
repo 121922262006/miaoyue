@@ -6,6 +6,8 @@
 ![MinSdk](https://img.shields.io/badge/minSdk-24-green)
 [![快速上手](https://img.shields.io/badge/5分钟-快速上手-orange)](docs/使用指南.md)
 
+**MiaoYue** — a local-first Android manga reader. Import your own ZIP/CBZ/RAR/PDF/folder collections and read them your way: Japanese OCR translation, an organized shelf, offline enhancement, and bring-your-own sources. No built-in sources, no accounts, no telemetry.
+
 本地优先的 Android 漫画阅读器。内容到手之后，把它变成读得舒服的样子——生肉变熟肉、散图变有序的库、黑白变彩色（最后这条目前只在 PC 上成立）。
 
 **它不做什么**：不内置、不分发任何书源或扩展——在线书源与 Mihon 扩展都由你自己导入。喵阅管的是「内容已经有了，然后呢」。也不读取其他 App 的私有缓存/下载目录——导入只接受你自己选的文件或文件夹。
