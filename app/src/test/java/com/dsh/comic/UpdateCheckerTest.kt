@@ -1,0 +1,83 @@
+package com.dsh.comic
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * 「检查更新」的版本比较判据。
+ *
+ * 只测纯函数（解析 + 比较），不碰网络 —— 网络那部分靠手动点一次验证，
+ * 不值得为它引 Robolectric 或 mock server。
+ *
+ * 这里守的是**误报与漏报的边界**：误报让用户白跑下载页，漏报让用户错过升级，
+ * 两者都不该发生，所以每条规则都写成显式断言。
+ */
+class UpdateCheckerTest {
+
+    @Test
+    fun parsesTagWithVPrefix() {
+        assertEquals(listOf(0, 13, 345), UpdateChecker.parseVersion("v0.13.345"))
+    }
+
+    @Test
+    fun parsesPlainVersion() {
+        assertEquals(listOf(0, 13, 345), UpdateChecker.parseVersion("0.13.345"))
+    }
+
+    @Test
+    fun ignoresCommitSuffixAfterPlus() {
+        // `0.13.345+3` = 比 v0.13.345 多 3 个提交，**不是**更高版本
+        assertEquals(listOf(0, 13, 345), UpdateChecker.parseVersion("0.13.345+3"))
+        assertEquals(
+            UpdateChecker.parseVersion("0.13.345"),
+            UpdateChecker.parseVersion("0.13.345+3")
+        )
+    }
+
+    @Test
+    fun unparseableYieldsEmpty() {
+        assertEquals(emptyList<Int>(), UpdateChecker.parseVersion(""))
+        assertEquals(emptyList<Int>(), UpdateChecker.parseVersion("v"))
+        assertEquals(emptyList<Int>(), UpdateChecker.parseVersion("nightly"))
+    }
+
+    @Test
+    fun newerPatchIsNewer() {
+        assertTrue(UpdateChecker.isNewer("v0.13.346", "0.13.345"))
+    }
+
+    @Test
+    fun newerMinorAndMajorAreNewer() {
+        assertTrue(UpdateChecker.isNewer("v0.14.0", "0.13.345"))
+        assertTrue(UpdateChecker.isNewer("v1.0.0", "0.99.99"))
+    }
+
+    @Test
+    fun sameVersionIsNotNewer() {
+        assertFalse(UpdateChecker.isNewer("v0.13.345", "0.13.345"))
+        // 本地带 +N 也算同版本 —— 这是最容易写错的一条
+        assertFalse(UpdateChecker.isNewer("v0.13.345", "0.13.345+7"))
+    }
+
+    @Test
+    fun olderRemoteIsNotNewer() {
+        assertFalse(UpdateChecker.isNewer("v0.13.344", "0.13.345"))
+        assertFalse(UpdateChecker.isNewer("v0.12.999", "0.13.0"))
+    }
+
+    @Test
+    fun missingSegmentsCountAsZero() {
+        assertFalse(UpdateChecker.isNewer("v0.13", "0.13.0"))
+        assertTrue(UpdateChecker.isNewer("v0.13.1", "0.13"))
+    }
+
+    @Test
+    fun garbageNeverReportsNewer() {
+        // 解析不出数字 → 一律不报新版本（宁漏勿误）
+        assertFalse(UpdateChecker.isNewer("nightly", "0.13.345"))
+        assertFalse(UpdateChecker.isNewer("v0.13.346", "unknown"))
+        assertFalse(UpdateChecker.isNewer("", ""))
+    }
+}
