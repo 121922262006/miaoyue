@@ -20,14 +20,19 @@
 
 ## 下载安装
 
-**最省事的方式**：到 [Releases](https://github.com/121922262006/miaoyue/releases) 下载 APK 直接安装。
+**绝大多数手机直接点这个**（Android 7.0+，arm64，约 27 MB）：
 
-- 下载 **`app-arm64-v8a-release.apk`**（2019 年之后的绝大多数手机都是 arm64）
-- `app-x86_64-release.apk` 给 PC 上的安卓模拟器用
+[![下载 arm64 APK](https://img.shields.io/badge/下载-Android%20arm64%20APK-2ea44f?style=for-the-badge)](https://github.com/121922262006/miaoyue/releases/latest/download/app-arm64-v8a-release.apk)
+
+PC 上的安卓模拟器（MuMu 等）用 [x86_64 APK](https://github.com/121922262006/miaoyue/releases/latest/download/app-x86_64-release.apk)（约 28 MB）。两个链接永远指向**最新版**。
+
+- 想自己挑版本 / 看历史：[Releases](https://github.com/121922262006/miaoyue/releases)
 - 系统要求 **Android 7.0+**（minSdk 24），无需 Google 服务
 - 不上色、不本地翻译的话，装完即用，**不需要下载任何额外模型**——翻译模型和上色模型都是 App 内按需获取的（见下方「模型」）
 
 装完怎么用：[`docs/使用指南.md`](docs/使用指南.md)（5 分钟最短路径）。
+
+> ⚠️ GitHub Releases 在国内下载可能很慢。如果卡在几 KB/s，可以复制上面的链接贴到支持 GitHub 加速的下载工具里；APK 只有 27 MB，正常网络几十秒就该下完。
 
 ---
 
