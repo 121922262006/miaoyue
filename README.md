@@ -112,6 +112,10 @@ PC 上的安卓模拟器（MuMu 等）用 [x86_64 APK](https://github.com/121922
 不跑也能编译、能正常阅读，只是「AI 上色」不可用——设置页会显示「模型不可用」，
 `ColorizeBackend.available()` 返回 false。脚本带 sha256 校验，先走 `ghfast.top` 镜像再试直连。
 
+> ⚠️ **只对 debug / probe 变体有效**：`release` 构建排除了 `libonnxruntime.so`（减重 33 MB），
+> 所以哪怕拉了模型，`assembleRelease` 出来的包也跑不了端侧上色。要在手机上试上色，请用
+> `./gradlew assembleDebug` 或 `assembleProbe`。
+
 ### 4. 构建
 
 ```bash
@@ -142,11 +146,17 @@ pwsh -File scripts/gate.ps1 -Full    # 额外构建 APK，发布前用
 
 | 模型 | 体积 | 来源 |
 |---|---|---|
-| 上色（ONNX） | 61.6 MB | **不入库**，`./scripts/fetch_colorize_model.sh` 下载；构建后随 APK 分发 |
+| 上色（ONNX） | 61.6 MB | **不入库**，`./scripts/fetch_colorize_model.sh` 下载。**官方 Release 包不含它**（连 ORT 运行库也一并排除了，见下） |
 | 翻译（llama.cpp GGUF） | 1–2 GB | App 内按需下载，默认走 `hf-mirror.com`（Qwen2.5-1.5B / 3B，q4_k_m） |
-| OCR | 由 ML Kit 提供 | 随依赖分发 |
+| OCR | 由 ML Kit 提供 | 随依赖分发（已含在 APK 里） |
 
 不上色、不本地翻译的话，只装 APK 即可，不需要额外下载。
+
+> **关于官方 Release 包的端侧上色**：为了让 APK 从 60 MB 降到 27 MB，发布构建
+> 排除了 ONNX Runtime 的 native 库（`libonnxruntime.so`）。端侧上色本就是实验性、
+> 默认关闭、且实测质量不行（见「已知限制」），所以这不影响任何正常使用。
+> 真要试端侧上色，自己 clone 源码跑 `fetch_colorize_model.sh` 后出 **debug 包**；
+> 生产可用的上色方式是 PC 服务端（`ServerColorizeBackend`，纯 HTTP，不依赖 ORT）。
 
 ---
 
