@@ -391,6 +391,14 @@ class TranslateRunner(
                         // 渲染只是锦上添花：失败/无可渲染内容都返回 null，文本照样落盘，
                         // 之后想重渲可从 manifest 的 bubbles + zh 重来
                         val rendered = BubbleRenderer.renderPage(bmp, bubbles, zh)
+                        // 渲染失败不算页失败（文本已落盘，功能没丢），但要留痕：
+                        // 「近 24 小时 · 渲染 3」就是用户知道"这几页读的时候没画出译文"的唯一渠道。
+                        if (rendered == null && bubbles.isNotEmpty()) {
+                            FailureLog.record(
+                                ctx, "render",
+                                "重绘失败，本页只落文本（${bubbles.size} 个气泡）", index,
+                            )
+                        }
                         TranslateStore.savePage(ctx, storeKey, index, bubbles, zh, rendered)
                         // 「一句都没翻出来」不是「跳过」。
                         //

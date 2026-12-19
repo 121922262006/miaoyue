@@ -1462,6 +1462,14 @@ class ReaderActivity : AppCompatActivity() {
                 val rendered = withContext(Dispatchers.IO) {
                     runCatching { BubbleRenderer.renderPage(bmp, bubbles, zh) }.getOrNull()
                 }
+                if (rendered == null) {
+                    // 手动「翻译本页」时用户正盯着这一页，静默降级最容易被忽略 ——
+                    // 留痕让设置页「翻译失败记录」能对上号（render 分组）
+                    FailureLog.record(
+                        this@ReaderActivity, "render",
+                        "重绘失败，本页只落文本（${bubbles.size} 个气泡）", current,
+                    )
+                }
                 withContext(Dispatchers.IO) {
                     TranslateStore.savePage(this@ReaderActivity, chapterKey, current, bubbles, zh, rendered)
                 }
