@@ -31,6 +31,8 @@ For Android emulators on PC (MuMu, etc.) use the [x86_64 APK](https://github.com
 
 Quick start guide (Chinese): [`docs/使用指南.md`](docs/使用指南.md).
 
+Bugs / feature requests: [Issues](https://github.com/121922262006/miaoyue/issues); general chat / show your shelf: [Discussions](https://github.com/121922262006/miaoyue/discussions).
+
 > ⚠️ **Slow downloads in mainland China**: GitHub Releases can be very slow there. Try in order:
 > 1. Switch networks (mobile data is often much faster than Wi-Fi)
 > 2. Use the mirror (replace `github.com` with `ghfast.top`; still points to the latest release):

@@ -34,6 +34,8 @@ PC 上的安卓模拟器（MuMu 等）用 [x86_64 APK](https://github.com/121922
 
 装完怎么用：[`docs/使用指南.md`](docs/使用指南.md)（5 分钟最短路径）。
 
+遇到问题 / 提建议：[Issues](https://github.com/121922262006/miaoyue/issues)；随便聊聊、晒书架：[Discussions](https://github.com/121922262006/miaoyue/discussions)。
+
 > ⚠️ **国内下载慢怎么办**：GitHub Releases 在国内经常只有几十 KB/s。按顺序试：
 > 1. 换个网络（手机流量常常比 WiFi 快很多）
 > 2. 用镜像直链（`github.com` 换成 `ghfast.top`，同样永远指向最新版）：
