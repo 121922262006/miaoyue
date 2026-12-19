@@ -1,3 +1,5 @@
+**简体中文** | [English](#english)
+
 ## 装哪个
 
 - **手机**：`app-arm64-v8a-release.apk`（arm64，Android 7.0+）
@@ -38,3 +40,52 @@
 详见 [README「已知限制」](https://github.com/121922262006/miaoyue#已知限制)。
 
 有问题或建议请提 [Issue](https://github.com/121922262006/miaoyue/issues)。
+
+---
+
+<a id="english"></a>
+
+## English
+
+**MiaoYue** — a local-first Android manga reader. Import your own ZIP/CBZ/RAR/PDF/folder collections and read them your way. No built-in sources, no accounts, no telemetry.
+
+### Which APK to install
+
+- **Phone**: `app-arm64-v8a-release.apk` (arm64, Android 7.0+)
+- **PC emulator** (MuMu, etc.): `app-x86_64-release.apk`
+- Can't decide? The README has a "latest" direct-download button that always points to the current release.
+
+### Slow download in mainland China? Use the mirror
+
+Replace `github.com` with `ghfast.top` — it still points to the latest release:
+
+- Phone arm64: https://ghfast.top/https://github.com/121922262006/miaoyue/releases/latest/download/app-arm64-v8a-release.apk
+- Emulator x86_64: https://ghfast.top/https://github.com/121922262006/miaoyue/releases/latest/download/app-x86_64-release.apk
+
+If the mirror is slow too, try another network (mobile data is often faster than Wi-Fi), or use a download tool that accelerates GitHub.
+
+### First steps
+
+The 5-minute path is in the [user guide (English)](https://github.com/121922262006/miaoyue/blob/public/docs/使用指南.en.md).
+
+In one line: install → tap **+** at the top right of the shelf → import your own manga folder / ZIP → tap a cover to read.
+MiaoYue does not bundle content sources and never fetches images by itself; everything is imported by you.
+
+### Upgrading
+
+Install over the old version — your shelf and reading progress are kept. All releases are signed with the same release key.
+
+### Size
+
+Each APK is about 27–28 MB. Runtime libraries unused by on-device colorization are removed from release builds
+(that feature is experimental and off by default, and models are not bundled); for on-device colorization use the debug/probe variants or the PC server.
+
+### Known limitations
+
+- Translation is semi-automatic: phone draft → export manifest → PC refinement → import back
+- PDF is rendered page by page, with limited support
+- On-device AI colorization is not available on phones
+
+See [README "Known limitations"](https://github.com/121922262006/miaoyue/blob/public/README.en.md#known-limitations).
+
+Questions or suggestions? Open an [Issue](https://github.com/121922262006/miaoyue/issues) or start a [Discussion](https://github.com/121922262006/miaoyue/discussions).

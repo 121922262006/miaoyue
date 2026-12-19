@@ -25,7 +25,7 @@
 
 For Android emulators on PC (MuMu, etc.) use the [x86_64 APK](https://github.com/121922262006/miaoyue/releases/latest/download/app-x86_64-release.apk) (~28 MB). Both links always point to the latest release.
 
-- Pick a version / browse history: [Releases](https://github.com/121922262006/miaoyue/releases)
+- Pick a version / browse history: [Releases](https://github.com/121922262006/miaoyue/releases) (per-version changes: [CHANGELOG.md](CHANGELOG.md))
 - Requires **Android 7.0+** (minSdk 24); no Google services needed
 - No extra downloads are required unless you want local translation or colorization — both are fetched on demand inside the app (see [Models](#models))
 

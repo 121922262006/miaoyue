@@ -28,7 +28,7 @@
 
 PC 上的安卓模拟器（MuMu 等）用 [x86_64 APK](https://github.com/121922262006/miaoyue/releases/latest/download/app-x86_64-release.apk)（约 28 MB）。两个链接永远指向**最新版**。
 
-- 想自己挑版本 / 看历史：[Releases](https://github.com/121922262006/miaoyue/releases)
+- 想自己挑版本 / 看历史：[Releases](https://github.com/121922262006/miaoyue/releases)（逐版本变更见 [CHANGELOG.md](CHANGELOG.md)）
 - 系统要求 **Android 7.0+**（minSdk 24），无需 Google 服务
 - 不上色、不本地翻译的话，装完即用，**不需要下载任何额外模型**——翻译模型和上色模型都是 App 内按需获取的（见下方「模型」）
 
