@@ -1290,7 +1290,7 @@ object Pages {
             val df = java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.getDefault())
             val text = buildString {
                 val byArea = entries.groupingBy { it.area }.eachCount()
-                appendLine("共 ${entries.size} 处 · " + byArea.entries.joinToString(" · ") { "${it.key} ${it.value}" })
+                appendLine("共 ${entries.size} 处 · " + byArea.entries.joinToString(" · ") { "${FailureLog.areaLabel(it.key)} ${it.value}" })
                 appendLine()
                 entries.forEach { e ->
                     append(df.format(java.util.Date(e.ts))).append("  ")

@@ -87,6 +87,18 @@ class FailureLogTest {
         assertTrue(FailureLog.trim(emptyList(), 1L).isEmpty())
     }
 
+    // ---------- 显示名 ----------
+
+    @Test
+    fun areaLabel_mapsKnownKeysAndPassesThroughUnknown() {
+        assertEquals("翻译", FailureLog.areaLabel("translate"))
+        assertEquals("断点", FailureLog.areaLabel("persist"))
+        assertEquals("OCR", FailureLog.areaLabel("ocr"))
+        assertEquals("渲染", FailureLog.areaLabel("render"))
+        // 以后新增 area 忘了加映射，退回英文 key，不能显示成空白
+        assertEquals("future", FailureLog.areaLabel("future"))
+    }
+
     // ---------- 正则的平台兼容 ----------
 
     @Test

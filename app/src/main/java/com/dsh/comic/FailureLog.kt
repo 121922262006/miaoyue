@@ -88,6 +88,20 @@ object FailureLog {
     fun summary(ctx: Context, hours: Int = 24): Map<String, Int> =
         recent(ctx, hours).groupingBy { it.area }.eachCount()
 
+    /**
+     * area 的中文显示名（设置页弹窗的分组行用）。
+     * 落盘的是英文 key（`translate` / `persist` …），直接拼进文案会出现
+     * 「共 1 处 · translate 1」这种中英混排；未知 key 原样返回 —— 以后新增
+     * area 忘了加映射，也只是退回英文，不会显示成空白。
+     */
+    internal fun areaLabel(area: String): String = when (area) {
+        "translate" -> "翻译"
+        "ocr" -> "OCR"
+        "render" -> "渲染"
+        "persist" -> "断点"
+        else -> area
+    }
+
     /** 清空（设置页「清空」按钮）。 */
     fun clear(ctx: Context) {
         runCatching { synchronized(lock) { file(ctx).writeText("") } }
