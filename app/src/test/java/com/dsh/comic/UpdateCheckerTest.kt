@@ -109,4 +109,27 @@ class UpdateCheckerTest {
         val now = 1_700_000_000_000L
         assertTrue(UpdateChecker.shouldRunAutoCheck(now + 3600_000L, now))
     }
+
+    // ---- 设置页「版本」行的「有新版本 vX」标记（hasNewerTag） ----
+
+    @Test
+    fun storedNewerTagShowsAvailable() {
+        assertTrue(UpdateChecker.hasNewerTag("v0.13.349", "0.13.348"))
+        assertTrue("带 +N 的本地版本也要正确比较", UpdateChecker.hasNewerTag("v0.13.349", "0.13.348+5"))
+    }
+
+    @Test
+    fun storedTagSameOrOlderHidesAvailable() {
+        // 已升级到该版本 / 远端被回退 → 旧记录自动失效
+        assertFalse(UpdateChecker.hasNewerTag("v0.13.348", "0.13.348"))
+        assertFalse(UpdateChecker.hasNewerTag("v0.13.347", "0.13.348"))
+    }
+
+    @Test
+    fun blankOrGarbageStoredTagHidesAvailable() {
+        // 没查过 / 存了脏数据 → 不显示，宁可漏报也不误报
+        assertFalse(UpdateChecker.hasNewerTag("", "0.13.348"))
+        assertFalse(UpdateChecker.hasNewerTag("   ", "0.13.348"))
+        assertFalse(UpdateChecker.hasNewerTag("nightly", "0.13.348"))
+    }
 }

@@ -56,13 +56,22 @@ object Feedback {
     fun ok(a: Activity, msg: String, bottomMarginDp: Int = 24) = show(a, msg, Kind.OK, bottomMarginDp)
     fun err(a: Activity, msg: String, bottomMarginDp: Int = 24) = show(a, msg, Kind.ERR, bottomMarginDp)
     fun warn(a: Activity, msg: String, bottomMarginDp: Int = 24) = show(a, msg, Kind.WARN, bottomMarginDp)
-    fun info(a: Activity, msg: String, bottomMarginDp: Int = 24) = show(a, msg, Kind.INFO, bottomMarginDp)
+    fun info(a: Activity, msg: String, bottomMarginDp: Int = 24, onClick: (() -> Unit)? = null) =
+        show(a, msg, Kind.INFO, bottomMarginDp, onClick)
 
     /**
      * 底部提示条。
      * @param bottomMarginDp 距底部距离；有底部导航的页面传大一点，免得盖住导航
+     * @param onClick 可点提示（如「有新版本，点此查看」）：点条本身触发并立即收起；
+     *   给了回调时停留时间从 2.2s 放宽到 5s，否则用户还没反应过来就没了。
      */
-    fun show(a: Activity, msg: String, kind: Kind = Kind.INFO, bottomMarginDp: Int = 24) {
+    fun show(
+        a: Activity,
+        msg: String,
+        kind: Kind = Kind.INFO,
+        bottomMarginDp: Int = 24,
+        onClick: (() -> Unit)? = null,
+    ) {
         val host = root(a) ?: return
         host.findViewWithTag<View>(TAG_BAR)?.let { host.removeView(it) }
 
@@ -101,12 +110,19 @@ object Feedback {
         host.addView(bar, lp)
         bar.startAnimation(AnimationUtils.loadAnimation(a, R.anim.toast_in))
 
+        if (onClick != null) {
+            bar.isClickable = true
+            bar.setOnClickListener {
+                if (bar.parent === host) host.removeView(bar)
+                onClick()
+            }
+        }
         bar.postDelayed({
             if (bar.parent === host) {
                 bar.startAnimation(AnimationUtils.loadAnimation(a, R.anim.toast_out))
                 bar.postDelayed({ if (bar.parent === host) host.removeView(bar) }, 220)
             }
-        }, 2200)
+        }, if (onClick != null) 5000L else 2200L)
     }
 
     // ================= 加载遮罩 =================

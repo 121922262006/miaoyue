@@ -53,6 +53,17 @@ object UpdateChecker {
     fun shouldRunAutoCheck(lastAt: Long, now: Long): Boolean =
         lastAt <= 0L || now < lastAt || now - lastAt >= AUTO_CHECK_INTERVAL_MS
 
+    /**
+     * 上次检查存下来的新版本 tag 是否仍然比本机版本新。
+     *
+     * 设置页「版本」行用它决定显不显示「有新版本 vX」：
+     * - 空串 / 空白 → false（没有记录）
+     * - 升级到该版本后 → false（旧记录自动失效，不必手动清）
+     * - 远端被回退成更旧的 tag → false（与 [isNewer] 同口径，宁漏勿误）
+     */
+    fun hasNewerTag(storedTag: String, localVersion: String): Boolean =
+        storedTag.isNotBlank() && isNewer(storedTag, localVersion)
+
     /** 网络超时：手动触发的操作，宁可早失败也别让用户对着转圈等太久。 */
     private const val CONNECT_TIMEOUT_MS = 10_000
     private const val READ_TIMEOUT_MS = 15_000

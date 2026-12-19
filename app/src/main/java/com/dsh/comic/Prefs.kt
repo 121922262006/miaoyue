@@ -1002,6 +1002,16 @@ object Prefs {
     fun updateCheckAt(c: Context): Long = sp(c).getLong(K_UPDATE_CHECK_AT, 0L)
     fun setUpdateCheckAt(c: Context, v: Long) { sp(c).edit().putLong(K_UPDATE_CHECK_AT, v).apply() }
 
+    /**
+     * 最近一次检查更新发现的新版本 tag（如 `v0.13.349`）；空串 = 没有已知新版本。
+     *
+     * 启动静默检查和设置页手动检查都会写这里：设置页「版本」行据此显示
+     * 「有新版本 vX」，不用等用户点进去再查一次。是否仍比当前版本新由
+     * [UpdateChecker.hasNewerTag] 判定 —— 升级之后旧记录自动失效，不必手动清。
+     */
+    fun updateAvailableTag(c: Context): String = sp(c).getString(K_UPDATE_AVAILABLE, "").orEmpty()
+    fun setUpdateAvailableTag(c: Context, v: String) { sp(c).edit().putString(K_UPDATE_AVAILABLE, v).apply() }
+
     // ---- 阅读统计 ----
     //
     // 写入口**只有 [addStats] 一个**。
@@ -1152,6 +1162,7 @@ object Prefs {
     private const val K_REPO_CHECK_AT = "repo_check_at"
     private const val K_UPDATE_AUTO = "update_auto_check"
     private const val K_UPDATE_CHECK_AT = "update_check_at"
+    private const val K_UPDATE_AVAILABLE = "update_available_tag"
     private const val K_STATUSBAR = "reader_show_statusbar"
     private const val K_INDICATOR = "reader_show_indicator"
 

@@ -78,4 +78,37 @@ class LlmModelManagerTest {
         assertEquals("512 MB", LlmModelManager.fmtBytes(512L shl 20))
         assertEquals("100 KB", LlmModelManager.fmtBytes(100L * 1024))
     }
+
+    // ---- 下载进度文案（fmtProgress） ----
+
+    @Test
+    fun `进度文案含百分比已下与总量和速度`() {
+        val got = 450L shl 20
+        val total = 1100L shl 20
+        val s = LlmModelManager.fmtProgress(got, total, 3.2 * 1024 * 1024)
+        assertEquals("40% · 450 / 1100 MB · 3.2 MB/s", s)
+    }
+
+    @Test
+    fun `总大小未知时不显示百分比`() {
+        val s = LlmModelManager.fmtProgress(450L shl 20, -1L)
+        assertEquals("450 MB（总大小未知）", s)
+    }
+
+    @Test
+    fun `速度未知或为零时省略速度段`() {
+        val got = 512L shl 20
+        val total = 1024L shl 20
+        assertEquals("50% · 512 / 1024 MB", LlmModelManager.fmtProgress(got, total, 0.0))
+        assertEquals("50% · 512 / 1024 MB", LlmModelManager.fmtProgress(got, total, -1.0))
+    }
+
+    @Test
+    fun `百分比钳在0到100之间`() {
+        // Content-Length 与实际写入偶有出入，不能给用户看 104% 或负数
+        val s = LlmModelManager.fmtProgress(1100L shl 20, 1000L shl 20, 0.0)
+        assertTrue("超量写入要钳到 100%：$s", s.startsWith("100%"))
+        val z = LlmModelManager.fmtProgress(0L, 1000L shl 20, 0.0)
+        assertTrue("零字节是 0%：$z", z.startsWith("0%"))
+    }
 }

@@ -765,8 +765,9 @@ class LibraryActivity : AppCompatActivity() {
      * 启动静默检查更新：一天最多一次，只查 GitHub Release 的最新 tag。
      *
      * 与设置页「版本」的手动检查共用 [UpdateChecker]（直连失败自动走 gh-proxy）。
-     * 发现新版才提示一次（底部轻提示，不弹框、不打断）；失败静默，且无论成败都记下
-     * 这次尝试的时间，避免断网时每次启动都重试。
+     * 发现新版时：把 tag 存进 Prefs（设置页「版本」行据此显示「有新版本 vX」），
+     * 并弹一条**可点**的底部轻提示，点它直接打开更新弹窗（不打断启动）。
+     * 失败静默，且无论成败都记下这次尝试的时间，避免断网时每次启动都重试。
      * 设置 → 关于 →「启动时检查更新」可关。
      */
     private fun maybeCheckUpdate() {
@@ -779,12 +780,17 @@ class LibraryActivity : AppCompatActivity() {
             }
             Prefs.setUpdateCheckAt(this@LibraryActivity, now)
             if (latest == null) return@launch
-            if (!UpdateChecker.isNewer(latest.tag, BuildConfig.VERSION_NAME)) return@launch
+            if (!UpdateChecker.isNewer(latest.tag, BuildConfig.VERSION_NAME)) {
+                // 已经升上来了（或远端回退）：清掉上次留下的「有新版本」记录
+                Prefs.setUpdateAvailableTag(this@LibraryActivity, "")
+                return@launch
+            }
+            Prefs.setUpdateAvailableTag(this@LibraryActivity, latest.tag)
             Feedback.info(
                 this@LibraryActivity,
-                "有新版本 ${latest.tag}（当前 ${BuildConfig.VERSION_NAME}）\n去 设置 → 关于 → 版本 查看更新",
+                "有新版本 ${latest.tag}（当前 ${BuildConfig.VERSION_NAME}）· 点此查看",
                 32
-            )
+            ) { Pages.showUpdateDialog(this@LibraryActivity, latest) }
         }
     }
 

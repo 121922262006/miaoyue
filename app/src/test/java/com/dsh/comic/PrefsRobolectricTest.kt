@@ -436,4 +436,15 @@ class PrefsRobolectricTest {
         Prefs.setCrossPageContext(ctx, true)
         assertTrue("打开后必须能读回", Prefs.crossPageContext(ctx))
     }
+
+    @Test
+    fun updateAvailableTagDefaultsEmptyAndRoundTrip() {
+        // 没查过更新 → 空串（设置页「版本」行只显示当前版本号）
+        assertEquals("", Prefs.updateAvailableTag(ctx))
+        Prefs.setUpdateAvailableTag(ctx, "v0.13.349")
+        assertEquals("发现新版本后要能读回 tag", "v0.13.349", Prefs.updateAvailableTag(ctx))
+        // 清空（手动确认已是最新 / 升级完成）后回到空串
+        Prefs.setUpdateAvailableTag(ctx, "")
+        assertEquals("", Prefs.updateAvailableTag(ctx))
+    }
 }

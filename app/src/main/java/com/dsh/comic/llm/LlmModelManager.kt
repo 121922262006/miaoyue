@@ -4,6 +4,8 @@ import android.content.Context
 import android.net.Uri
 import com.dsh.comic.Hex
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
@@ -249,6 +251,46 @@ object LlmModelManager {
         data class Failed(val reason: String, val keptPartial: Boolean) : DownloadResult
     }
 
+    /**
+     * 当前正在跑的下载连接（同一时刻只允许一个下载对话框）。
+     *
+     * 取消下载时协程 `cancel()` 只是把 Job 标成已取消，阻塞在 `ins.read()` 里的
+     * IO 线程要等到下一个块到达（或 30s readTimeout）才会醒来 —— 用户会觉得
+     * 「取消没反应」。所以取消时顺手 `disconnect()` 把连接掐掉，read 立刻抛异常退出。
+     */
+    @Volatile
+    private var activeConn: HttpURLConnection? = null
+
+    /** 断开当前下载连接（配合协程取消用，见 [activeConn]）。没有下载在跑时是空操作。 */
+    fun cancelActiveDownload() {
+        runCatching { activeConn?.disconnect() }
+    }
+
+    /** 已下载但还没校验完成的 `.part` 字节数（0 = 没有）。取消 / 失败后给用户看「已保留多少」。 */
+    fun partBytes(ctx: Context, m: Model): Long {
+        val part = File(file(ctx, m).path + PART_SUFFIX)
+        return if (part.exists()) part.length() else 0L
+    }
+
+    /**
+     * 下载进度的展示文案（纯函数，单测覆盖）。
+     *
+     * 例：`42% · 450 / 1100 MB · 3.2 MB/s`；
+     * 总大小未知时 `450 MB（总大小未知）`；速度未知（≤0）时省略速度段。
+     * 百分比钳在 0..100：Content-Length 与实际写入偶尔有出入，不能给用户看 104%。
+     */
+    fun fmtProgress(got: Long, total: Long, bytesPerSec: Double = 0.0): String {
+        val mb = 1024.0 * 1024.0
+        val body = if (total > 0) {
+            "%d%% · %.0f / %.0f MB".format((got * 100 / total).coerceIn(0, 100), got / mb, total / mb)
+        } else {
+            "%.0f MB（总大小未知）".format(got / mb)
+        }
+        // ★ 速度段不能拼进 format 模板：body 里已经带字面 `%`（"40%"），
+        // 再交给 format 会被当成格式符（`% ` → UnknownFormatConversionException）。
+        return if (bytesPerSec > 0) body + " · " + "%.1f MB/s".format(bytesPerSec / mb) else body
+    }
+
     suspend fun download(
         ctx: Context,
         m: Model,
@@ -272,6 +314,7 @@ object LlmModelManager {
                 readTimeout = 30_000
                 instanceFollowRedirects = true
             }
+            activeConn = conn
 
             // 断点续传：已有 .part 就带 Range 头接着下
             val candidate = part.takeIf { it.exists() && it.length() > 0 }
@@ -312,6 +355,9 @@ object LlmModelManager {
                         var got = resumeFrom
                         onProgress(got, totalForProgress)
                         while (true) {
+                            // 协作式取消：用户点「取消」后 Job 立刻变 cancelled，
+                            // 下一个块读回来就在这里抛 CancellationException 退出。
+                            currentCoroutineContext().ensureActive()
                             val n = ins.read(buf)
                             if (n < 0) break
                             out.write(buf, 0, n)
@@ -321,6 +367,9 @@ object LlmModelManager {
                     }
                 }
             } catch (t: Throwable) {
+                // 被取消（协程 cancel 或 cancelActiveDownload 断开连接）：.part 已保留，
+                // 把取消原样抛出去，别伪装成「下载失败」。
+                currentCoroutineContext().ensureActive()
                 // 网络/磁盘中途断：保留 .part，下次续传
                 return@withContext DownloadResult.Failed(
                     "下载中断（${t.javaClass.simpleName}），重试可续传", true
@@ -367,8 +416,11 @@ object LlmModelManager {
             }.onFailure { return@withContext DownloadResult.Failed("写入失败（${it.javaClass.simpleName}）", true) }
             return@withContext DownloadResult.Ok
         } catch (t: Throwable) {
+            // 取消（例如连接刚建立就被 cancelActiveDownload 掐断）：原样抛出，不报「下载失败」
+            currentCoroutineContext().ensureActive()
             return@withContext DownloadResult.Failed("下载失败（${t.javaClass.simpleName}）", part.exists())
         } finally {
+            if (activeConn === conn) activeConn = null
             conn?.disconnect()
         }
     }

@@ -1376,8 +1376,14 @@ object Pages {
         // 2026-12-13：改成可点 = 检查更新。项目只走 GitHub Release 分发、没有商店的
         // 更新通道，不给这个入口的话用户永远不知道有新版本 —— 60→27 MB 这种改进
         // 发出去也没人升级。只在点击时请求一次，不自动轮询（见 UpdateChecker 的隐私说明）。
-        box.addView(UiKit.rowAction(a, R.drawable.ic_info, "版本", BuildConfig.VERSION_NAME) {
-            checkForUpdate(a)
+        // 2026-12-19：启动静默检查（或上次手动检查）发现的新版本存在 Prefs 里，
+        // 这一行直接显示「有新版本 vX」——不用点进去才知道有新版本。
+        // 是否仍比当前版本新交给 hasNewerTag 判定：升级之后旧记录自动失效。
+        val available = Prefs.updateAvailableTag(a)
+        val verValue = if (UpdateChecker.hasNewerTag(available, BuildConfig.VERSION_NAME))
+            "有新版本 $available" else BuildConfig.VERSION_NAME
+        box.addView(UiKit.rowAction(a, R.drawable.ic_info, "版本", verValue) {
+            checkForUpdate(a, box)
         })
         // 原文案「本地文件 + 公开 RSS + 自备书源」实测宽约 610px，
         // 超过 UiKit.value 的半屏上限（540px），折成两行且把「自备书源」从中间
@@ -1407,7 +1413,7 @@ object Pages {
     private var checkingUpdate = false
 
     /** 点「版本」触发：查最新 Release，比版本，有新的才弹框。 */
-    private fun checkForUpdate(a: LibraryActivity) {
+    private fun checkForUpdate(a: LibraryActivity, box: LinearLayout) {
         if (checkingUpdate) return
         checkingUpdate = true
         Feedback.info(a, "正在检查更新…", 78)
@@ -1421,9 +1427,15 @@ object Pages {
                 return@launch
             }
             if (!UpdateChecker.isNewer(latest.tag, BuildConfig.VERSION_NAME)) {
+                // 手动确认已是最新：清掉之前存的「有新版本」，并刷新「版本」行
+                Prefs.setUpdateAvailableTag(a, "")
+                buildSettings(a, box)
                 Feedback.ok(a, "已是最新版（${BuildConfig.VERSION_NAME}）", 78)
                 return@launch
             }
+            // 记下来：设置页「版本」行显示「有新版本 vX」，启动检查也省得再查一次
+            Prefs.setUpdateAvailableTag(a, latest.tag)
+            buildSettings(a, box)
             showUpdateDialog(a, latest)
         }
     }
@@ -1434,7 +1446,7 @@ object Pages {
      * 说明正文只取前若干行：Release notes 是我们自己写的结构化文案（见
      * `.github/RELEASE_NOTES.md`），但将来可能变长，对话框里截断比让用户滑一屏好。
      */
-    private fun showUpdateDialog(a: LibraryActivity, latest: UpdateChecker.Latest) {
+    fun showUpdateDialog(a: LibraryActivity, latest: UpdateChecker.Latest) {
         val notes = latest.notes.lineSequence()
             .map { it.trim() }
             .filter { it.isNotEmpty() && !it.startsWith("##") }
@@ -1577,29 +1589,75 @@ object Pages {
             // "A %.1f" + "B".format(x) 时 format 只作用于 "B"，
             // A 里的 %.1f 会原样显示给用户（真机实测踩到）。
             .setMessage(
-                ("约 %.1f GB，走当前网络直连 HuggingFace（国内可能需自行换源）。" +
-                    "下载支持断点续传，中途取消不丢进度。").format(m.approxBytes / 1073741824.0)
+                ("约 %.1f GB，从 hf-mirror.com 下载（HuggingFace 国内镜像）。" +
+                    "支持断点续传：取消或中断后重新下载会接着下。").format(m.approxBytes / 1073741824.0)
             )
             .setPositiveButton("下载") { _, _ -> startLlmDownload(a, m, box) }
             .setNegativeButton(android.R.string.cancel, null)
             .show()
     }
 
+    /**
+     * 模型下载对话框：进度条 + 百分比 / 已下 MB / 速度，取消真的能停（断连接 + 取消协程），
+     * 失败弹「重试 / 关闭」，重试从 `.part` 断点续传。
+     *
+     * 进度回调在 IO 线程且每 256 KB 一次（1 GB ≈ 4000 次）—— 节流到 ~100ms 一次
+     * 再切主线程，别让 UI 线程被进度刷新淹掉。
+     */
     private fun startLlmDownload(a: LibraryActivity, m: LlmModelManager.Model, box: LinearLayout) {
+        val bar = android.widget.ProgressBar(
+            a, null, android.R.attr.progressBarStyleHorizontal
+        ).apply {
+            max = 1000
+            progress = 0
+            isIndeterminate = true   // 连接中 / 总大小未知
+            progressTintList = android.content.res.ColorStateList.valueOf(
+                ContextCompat.getColor(a, R.color.accent)
+            )
+        }
+        val status = TextView(a).apply {
+            text = "连接中…"
+            setTextColor(UiKit.cValue(a))
+            textSize = 13f
+            setPadding(0, dp(a, 10), 0, 0)
+        }
+        val content = LinearLayout(a).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(a, 20), dp(a, 8), dp(a, 20), 0)
+            addView(bar, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ))
+            addView(status)
+        }
         val prog = androidx.appcompat.app.AlertDialog.Builder(a)
             .setTitle("下载 ${m.name}")
-            .setMessage("连接中…")
+            .setView(content)
             .setCancelable(false)
             .setNegativeButton("取消", null)
             .show()
+
+        var lastUiAt = 0L
+        var lastSampleAt = 0L
+        var lastSampleBytes = 0L
+        var speedBps = 0.0
         val job = a.lifecycleScope.launch {
             val r = LlmModelManager.download(a, m) { got, total ->
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (now - lastUiAt < 100 && got < total) return@download
+                if (lastSampleAt > 0 && now > lastSampleAt) {
+                    val inst = (got - lastSampleBytes) * 1000.0 / (now - lastSampleAt)
+                    // 指数滑动平均，速度数字不来回跳
+                    speedBps = if (speedBps <= 0.0) inst else speedBps * 0.7 + inst * 0.3
+                }
+                lastSampleAt = now
+                lastSampleBytes = got
+                lastUiAt = now
+                val pct = if (total > 0) (got * 1000 / total).toInt().coerceIn(0, 1000) else 0
+                val line = LlmModelManager.fmtProgress(got, total, speedBps)
                 a.runOnUiThread {
-                    prog.setMessage(
-                        if (total > 0) "%d%%（%.0f / %.0f MB）".format(
-                            got * 100 / total, got / 1048576.0, total / 1048576.0)
-                        else "%.0f MB（总大小未知）".format(got / 1048576.0)
-                    )
+                    bar.isIndeterminate = total <= 0
+                    if (total > 0) bar.progress = pct
+                    status.text = line
                 }
             }
             prog.dismiss()
@@ -1608,20 +1666,52 @@ object Pages {
                     Prefs.setLlmModelId(a, m.id)
                     a.flash("下载完成，正在加载模型…")
                     LlmRuntime.reload()
-                    a.flash(if (LlamaCppTranslator.isReady()) "模型已就绪，翻译将优先走本地"
-                        else "模型加载失败，翻译走在线（文件已保留）")
+                    a.flash(
+                        if (LlamaCppTranslator.isReadyFor(m.id)) "模型已就绪，翻译将优先走本地"
+                        else "模型加载失败，翻译走在线（文件已保留）"
+                    )
                 }
                 // ★ 失败原因要照实说：校验类失败会把 .part 删掉，这时候再说
                 // 「已保留进度」就是骗人 —— 用户重试从 0 开始，还以为是自己网络的问题。
-                is LlmModelManager.DownloadResult.Failed ->
-                    a.flash(if (r.keptPartial) "${r.reason} · 重试可续传" else r.reason)
+                // 弹框给「重试」：原来只 flash 一句，用户得重新点模型 → 确认下载两步才回到这里。
+                is LlmModelManager.DownloadResult.Failed -> showDownloadFailed(a, m, r, box)
             }
             buildSettings(a, box)
         }
         prog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_NEGATIVE).setOnClickListener {
+            // 取消协程 + 断开连接：阻塞在 read() 里的下载立刻退出（否则要等下一个块 / 30s 超时）
             job.cancel()
+            LlmModelManager.cancelActiveDownload()
             prog.dismiss()
+            val kept = LlmModelManager.partBytes(a, m)
+            a.flash(
+                if (kept > 0) "已暂停（已下载 ${LlmModelManager.fmtBytes(kept)}），重新下载会接着下"
+                else "已取消下载"
+            )
+            buildSettings(a, box)
         }
+    }
+
+    /** 下载失败：照实说原因 + 断点是否保留，并给一个「重试」（从断点续传）。 */
+    private fun showDownloadFailed(
+        a: LibraryActivity,
+        m: LlmModelManager.Model,
+        r: LlmModelManager.DownloadResult.Failed,
+        box: LinearLayout,
+    ) {
+        val kept = if (r.keptPartial) LlmModelManager.partBytes(a, m) else 0L
+        val tail = when {
+            r.keptPartial && kept > 0 ->
+                "\n\n已下载的 ${LlmModelManager.fmtBytes(kept)} 已保留，点「重试」从断点继续。"
+            r.keptPartial -> "\n\n点「重试」会重新开始下载。"
+            else -> "\n\n点「重试」会从头下载。"
+        }
+        androidx.appcompat.app.AlertDialog.Builder(a)
+            .setTitle("下载失败")
+            .setMessage(r.reason + tail)
+            .setPositiveButton("重试") { _, _ -> startLlmDownload(a, m, box) }
+            .setNegativeButton("关闭", null)
+            .show()
     }
 
     // ==================================================================
