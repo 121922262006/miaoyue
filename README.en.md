@@ -69,7 +69,7 @@ Bugs / feature requests: [Issues](https://github.com/121922262006/miaoyue/issues
 ### Colorization
 
 - **On-device ONNX**: experimental, off by default — see [Known limitations](#known-limitations)
-- **PC server**: diffusion model running on a PC on your LAN, best quality (the server is yours to run; App-side interface is `ServerColorizeBackend`)
+- **PC server**: diffusion model running on a PC on your LAN, best quality (server script and setup guide: [`docs/云端上色自建指南.md`](docs/云端上色自建指南.md))
 - **Book QC**: pages failing the paper-white / shadow / margin checks are not saved; reading falls back to the original
 
 ### Other

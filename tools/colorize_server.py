@@ -1,0 +1,357 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""喵阅 · 服务端上色（PC 端，默认 :8765）。
+
+    python tools/colorize_server.py --port 8765
+
+## 接口（与 app 端 `ServerColorizeBackend` 的契约严格对应，不要单方面改）
+
+    GET  /status                       → {"ok":true,"model_loaded":...,"books":[...]}
+    POST /set_ref?book=KEY             body = 彩页 PNG bytes → 200 / 400 / 503
+    POST /colorize?book=KEY&res=576&ensemble=1
+                                       body = 原页 PNG bytes → 200 PNG / 428 / 204 / 400 / 503
+
+`/colorize` 的 428/204/400 是**控制流**不是错误：
+  - 428 = 这本书还没上传参考页 → app 会自动上传彩页后重试一次
+  - 204 = 这页本身是彩页 → app 原样保留
+  - 400 = body 不是有效图片
+  - 503 = 服务端起不来（显存不足/权重缺失）→ body 是给用户的自救提示
+
+## 推理管线（复用个人版 comic_reader/tools/，不复制模型代码）
+
+模型 = ColorizeDiffusion（1.7GB fp16 + CLIP 条件模型），跑在 PC 的 CUDA 上。
+管线三层（见 `cd_colorize.py` 的 docstring）：CD 出色度 → keep-luma 贴回 → p75 彩度增益。
+另外逐格上色（`panel_split.find_panels`）—— 整页喂 CD 会重画分格、出现蓝脸。
+
+依赖的个人版脚本（通过 `CD_TOOLS` 指定，默认 `C:/Users/17003/.zcode/workspace/default/comic_reader/tools`）：
+  cd_colorize.py  eval_colorize.py  eval_hybrid.py  panel_split.py
+
+## 为什么模型是懒加载
+
+`GET /status` 是 app 设置页「测试连接」和启动探活用的，如果它触发 1.7GB 权重
+加载，用户会以为服务端挂了（首载 90~100s）。所以启动时只解析参数、等第一个
+`/colorize` 真正要推理时才加载；`/status` 如实报 `model_loaded: false`。
+
+## 质量档 res / ensemble（与 app 端 Quality 枚举一致）
+
+  res: 448 / 512 / 576（576 是 8GB 卡甜点；640 会溢出到共享内存 68s/页，别加）
+  ensemble: 1 或 8（同页跑 N 个 seed，对 raw 输出取平均后再走后处理 —— 顺序不能反）
+  steps 固定 8（实测步数无效：8/16/32 步 ΔE 17.42/17.64/17.42）
+
+## 依赖 / 启动
+
+跑在 colorize 的 venv 上（torch 2.8+cu128 / numpy / PIL）：
+    <venv>/Scripts/python.exe tools/colorize_server.py --port 8765
+模型权重与 ColorizeDiffusion 仓库路径见 `--cd-root` / `--ckpt`（默认同个人版）。
+"""
+from __future__ import annotations
+
+import argparse
+import io
+import json
+import os
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+import numpy as np
+from PIL import Image
+
+# ---------------------------------------------------------------- 配置
+
+HERE = Path(__file__).resolve().parent
+DEFAULT_CD_TOOLS = Path(
+    os.environ.get("CD_TOOLS", "C:/Users/17003/.zcode/workspace/default/comic_reader/tools")
+)
+DEFAULT_CD_ROOT = Path(
+    os.environ.get("CD_ROOT", "C:/Users/17003/.zcode/workspace/default/colorize_cd")
+)
+STEPS = 8                       # 步数无效（实测 ΔE 平的），固定 8 最快
+CFG_SCALE = 5.0
+VALID_RES = (448, 512, 576)     # 与 app Quality 枚举逐值一致
+MAX_ENSEMBLE = 8
+STYLE_GRAY = 245                # 近白像素阈值（paper_bias 用）
+MIN_PAPER_PX = 2000
+
+# ---------------------------------------------------------------- 引擎
+
+
+class ColorizeEngine:
+    """模型单例 + 按 (book, res) 分桶的参考页缓存。"""
+
+    def __init__(self, cd_tools: Path, cd_root: Path, ckpt: Path, device: str | None):
+        self.cd_tools = cd_tools
+        self.cd_root = cd_root
+        self.ckpt = ckpt
+        self.device = device
+        self.model = None
+        self.lock = threading.Lock()          # 串行推理：单卡并发会 OOM
+        # key = (book, res) → ref RGB np.ndarray。res 改变要重建条件，
+        # 但不需要 app 重新上传彩页（彩页原件存在这里）。
+        self.refs: dict[tuple[str, int], np.ndarray] = {}
+        self.ref_bytes: dict[tuple[str, int], bytes] = {}
+        self.mod = None                       # 动态 import 的 cd_colorize
+        self.load_error: str | None = None
+
+    # ---- 懒加载 --------------------------------------------------
+    def ensure_model(self) -> None:
+        if self.model is not None or self.load_error is not None:
+            return
+        with self.lock:
+            if self.model is not None or self.load_error is not None:
+                return
+            t0 = time.time()
+            try:
+                # 个人版脚本用 sys.path 找同目录的 eval_colorize / panel_split，
+                # 且 cd_colorize.build_model 会 chdir 到 CD 仓库（configs/ 相对路径）
+                p = str(self.cd_tools)
+                if p not in sys.path:
+                    sys.path.insert(0, p)
+                import cd_colorize as cd
+                self.mod = cd
+
+                # 权重/配置路径：cd_colorize 自身的默认值来自环境变量 CD_ROOT，
+                # 这里显式传参，避免 --cd-root 与进程环境不一致
+                free = cd.check_vram(need_gib=2.5, warn_only=False)
+                _ = free
+                self.model = cd.build_model(str(self.cd_root), str(self.ckpt))
+                print(f"[color] 模型就绪 {time.time() - t0:.1f}s", flush=True)
+            except SystemExit as e:
+                # 显存不足时 cd_colorize 用 SystemExit(msg) 抛出 —— 转成 503 的自救提示
+                self.load_error = "显存不足：%s" % e
+                print(f"[color] 加载失败：{self.load_error}", flush=True)
+            except Exception as e:                       # noqa: BLE001
+                self.load_error = f"{type(e).__name__}: {e}"
+                print(f"[color] 加载失败：{self.load_error}", flush=True)
+
+    # ---- 参考页 --------------------------------------------------
+    def set_ref(self, book: str, res: int, data: bytes) -> None:
+        # 不在这里 ensure_model()：上传彩页只是存字节，秒回即可。
+        # 冷启动 90s 推迟到第一个 /colorize 真正推理时，用户感知更连贯
+        # （428 → 上传 → 第一次上色才等一次，而不是上传就卡住）。
+        img = _decode(data)
+        rgb = np.asarray(Image.open(io.BytesIO(data)).convert("RGB"), np.uint8)
+        key = (book, res)
+        self.ref_bytes[key] = data
+        self.refs[key] = rgb
+        print(f"[color] set_ref book={book[:12]} res={res} {img.size}", flush=True)
+
+    def has_ref(self, book: str, res: int) -> bool:
+        return (book, res) in self.refs
+
+    # ---- 上色 ----------------------------------------------------
+    def colorize(self, book: str, res: int, ensemble: int, data: bytes) -> bytes:
+        self.ensure_model()
+        cd = self.mod
+        page = np.asarray(Image.open(io.BytesIO(data)).convert("RGB"), np.uint8)
+        ref = self.refs[(book, res)]
+        h, w = page.shape[:2]
+
+        # 逐格：整页喂 CD 会重画分格、换五官、连台词重编（取色度时错位 → 蓝脸）
+        from panel_split import find_panels
+        boxes = find_panels(page)
+        if not boxes:
+            boxes = [(0, 0, w, h)]
+
+        # ensemble：多 seed 对 raw CD 画布取平均，再走后处理（顺序不能反：
+        # finalize 里有 p75 增益等非线性，先平均会抵消掉随机误差而非信息）
+        canvas = np.zeros((h, w, 3), np.float64)
+        for seed in range(ensemble):
+            one, _ = cd.colorize_panels(
+                self.model, page, ref, boxes, steps=STEPS, gs=CFG_SCALE,
+                seed=seed, verbose=False,
+            )
+            canvas += one.astype(np.float64)
+        cd_page = np.clip(canvas / ensemble, 0, 255).astype(np.uint8)
+
+        out, note = cd.finalize(page, cd_page, ref, gain=True, fix_paper=True)
+        print(f"[color] colorize book={book[:12]} res={res} ens={ensemble} "
+              f"{w}x{h} 格={len(boxes)} {note}", flush=True)
+        buf = io.BytesIO()
+        Image.fromarray(out).save(buf, format="PNG")
+        return buf.getvalue()
+
+
+# ---------------------------------------------------------------- HTTP
+
+
+def _decode(data: bytes) -> Image.Image:
+    """严格解一张图：解不出抛 ValueError（→ 400）。"""
+    try:
+        im = Image.open(io.BytesIO(data))
+        im.load()
+        return im.convert("RGB")
+    except Exception as e:                                # noqa: BLE001
+        raise ValueError("不是有效图片：%s" % e) from e
+
+
+def _is_colored(data: bytes) -> bool:
+    """彩页判定：与 cd_colorize.is_color_page 同口径（服务端返回 204 用）。"""
+    im = _decode(data)
+    a = np.asarray(im.resize((160, 226)), np.float64)
+    cb = (-0.168736 * a[..., 0] - 0.331264 * a[..., 1] + 0.5 * a[..., 2]) / 255.0
+    cr = (0.5 * a[..., 0] - 0.418688 * a[..., 1] - 0.081312 * a[..., 2]) / 255.0
+    return float((np.hypot(cb, cr) >= 0.10).mean()) > 0.08
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    engine: ColorizeEngine
+
+    def log_message(self, fmt, *args):                     # 默认日志太吵
+        pass
+
+    # ---- 响应工具 ------------------------------------------------
+    def _send(self, code: int, body: bytes, ctype: str) -> None:
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    def _json(self, code: int, obj: dict) -> None:
+        self._send(code, json.dumps(obj, ensure_ascii=False).encode("utf-8"),
+                   "application/json; charset=utf-8")
+
+    def _text(self, code: int, s: str) -> None:
+        self._send(code, s.encode("utf-8", "replace"), "text/plain; charset=utf-8")
+
+    def _body(self) -> bytes:
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            return b""
+        return self.rfile.read(n) if n > 0 else b""
+
+    def _params(self) -> tuple[str, dict]:
+        u = urlparse(self.path)
+        return u.path, parse_qs(u.query)
+
+    # ---- 路由 ----------------------------------------------------
+    def do_GET(self):
+        path, _ = self._params()
+        if path != "/status":
+            self._json(404, {"error": "not found"})
+            return
+        e = self.engine
+        self._json(200, {
+            "ok": e.load_error is None,
+            "model_loaded": e.model is not None,
+            "error": e.load_error,
+            "books": sorted({b for b, _ in e.refs}),
+            "res_buckets": sorted({r for _, r in e.refs}),
+            "device": "cuda" if e.model is not None else "pending",
+        })
+
+    def do_POST(self):
+        path, q = self._params()
+        e = self.engine
+        if path == "/set_ref":
+            self._set_ref(e, q)
+        elif path == "/colorize":
+            self._colorize(e, q)
+        else:
+            self._json(404, {"error": "not found"})
+
+    def _set_ref(self, e: ColorizeEngine, q: dict) -> None:
+        book = (q.get("book") or [""])[0]
+        if not book:
+            self._text(400, "缺少 book 参数")
+            return
+        if e.load_error:
+            self._text(503, e.load_error)
+            return
+        data = self._body()
+        if not data:
+            self._text(400, "空请求体")
+            return
+        try:
+            _decode(data)
+        except ValueError as ex:
+            self._text(400, str(ex))
+            return
+        try:
+            e.set_ref(book, _parse_res(q), data)
+            self._text(200, "ok")
+        except Exception as ex:                            # noqa: BLE001
+            self._text(503, f"参考页处理失败：{type(ex).__name__}: {ex}")
+
+    def _colorize(self, e: ColorizeEngine, q: dict) -> None:
+        book = (q.get("book") or [""])[0]
+        if not book:
+            self._text(400, "缺少 book 参数")
+            return
+        res = _parse_res(q)
+        ensemble = _parse_ensemble(q)
+        if e.load_error:
+            self._text(503, e.load_error)
+            return
+        if not e.has_ref(book, res):
+            # 428 是控制流：app 收到后会上传彩页再重试一次
+            self._text(428, "这本书还没上传参考页")
+            return
+        data = self._body()
+        if not data:
+            self._text(400, "空请求体")
+            return
+        try:
+            if _is_colored(data):
+                # 204 = 本来就是彩页，app 原样保留
+                self._send(204, b"", "text/plain")
+                return
+            _decode(data)
+        except ValueError as ex:
+            self._text(400, str(ex))
+            return
+        try:
+            png = e.colorize(book, res, ensemble, data)
+            self._send(200, png, "image/png")
+        except Exception as ex:                            # noqa: BLE001
+            import traceback
+            traceback.print_exc()
+            self._text(503, f"上色失败：{type(ex).__name__}: {ex}")
+
+
+def _parse_res(q: dict) -> int:
+    try:
+        v = int((q.get("res") or ["576"])[0])
+    except (TypeError, ValueError):
+        return 576
+    return v if v in VALID_RES else 576
+
+
+def _parse_ensemble(q: dict) -> int:
+    try:
+        v = int((q.get("ensemble") or ["1"])[0])
+    except (TypeError, ValueError):
+        return 1
+    return v if 1 <= v <= MAX_ENSEMBLE else 1
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--port", type=int, default=8765)
+    ap.add_argument("--host", default="0.0.0.0")
+    ap.add_argument("--cd-tools", type=Path, default=DEFAULT_CD_TOOLS)
+    ap.add_argument("--cd-root", type=Path, default=DEFAULT_CD_ROOT)
+    ap.add_argument("--ckpt", type=Path, default=None,
+                    help="权重路径，默认 <cd-root>/v2-full.safetensors")
+    ap.add_argument("--device", default=None, help="cuda / cpu（默认 CUDA 优先）")
+    a = ap.parse_args()
+
+    ckpt = a.ckpt or (a.cd_root / "v2-full.safetensors")
+    # 让个人版脚本的默认路径也跟着 --cd-root 走（它内部有 os.environ.get('CD_ROOT')）
+    os.environ["CD_ROOT"] = str(a.cd_root)
+    Handler.engine = ColorizeEngine(a.cd_tools, a.cd_root, ckpt, a.device)
+    srv = ThreadingHTTPServer((a.host, a.port), Handler)
+    print(f"[color] listening http://{a.host}:{a.port}/status", flush=True)
+    print(f"[color] cd_tools={a.cd_tools}", flush=True)
+    srv.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

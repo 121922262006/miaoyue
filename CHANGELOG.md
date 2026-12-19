@@ -2,6 +2,12 @@
 
 本文件记录喵阅面向用户的变更（从 v0.13.343 起）。面向新用户的下载与上手说明见 [Release 说明模板](.github/RELEASE_NOTES.md)。
 
+## [v0.13.357] - 2026-12-20
+
+### 新增
+
+- **PC 上色服务端脚本 + 自建指南**：`tools/colorize_server.py` 按 `ServerColorizeBackend` 的协议实现 `GET /status`、`POST /set_ref`、`POST /colorize`（含 428/204/400/503 控制流、`(book, res)` 分桶缓存、多 seed 集成、懒加载避免探活等 90 秒），配套 `docs/云端上色自建指南.md`——上色现在和翻译一样「跑个脚本就能用」
+
 ## [v0.13.356] - 2026-12-20
 
 ### 修复
