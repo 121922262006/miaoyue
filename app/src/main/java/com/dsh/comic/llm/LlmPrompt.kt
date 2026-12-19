@@ -46,6 +46,8 @@ object LlmPrompt {
          * `<|im_start|>system` 段，等于偏离官方训练格式、浪费专项训练效果。
          */
         val userOnly: Boolean = false,
+        /** 本次 prompt 用的风格（STYLE_*），本地推理据此选采样参数。 */
+        val style: String = STYLE_GENERIC,
     )
 
     // - ----- ---- Prompt 风格 - ----- ----
@@ -227,6 +229,7 @@ object LlmPrompt {
             user = sb.toString(),
             lines = maskedLines,
             legend = legend,
+            style = style,
         )
     }
 
@@ -281,6 +284,7 @@ object LlmPrompt {
             lines = maskedLines,
             legend = legend,
             userOnly = true,
+            style = STYLE_SAKURA_V2,
         )
     }
 

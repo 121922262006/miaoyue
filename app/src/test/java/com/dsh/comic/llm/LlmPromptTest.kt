@@ -259,6 +259,7 @@ class LlmPromptTest {
         )
         assertTrue("v2 必须 user-only", b.userOnly)
         assertEquals("", b.system)
+        assertEquals(LlmPrompt.STYLE_SAKURA_V2, b.style)   // 本地推理据此选采样参数
         // 官方 v2.0 术语表格式：原文->译文 # 备注
         assertTrue(b.user.contains("根据以下术语表（可以为空）："))
         assertTrue(b.user.contains("佐藤さん->佐藤 # 尊称保留"))

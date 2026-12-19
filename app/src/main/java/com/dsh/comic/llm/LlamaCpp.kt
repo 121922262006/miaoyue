@@ -51,9 +51,12 @@ object LlamaCppNative {
     /**
      * 一次对话式补全：native 侧用模型的 chat template 包 system/user，
      * 贪心+轻采样生成到 EOS 或 [maxTokens] 止。
+     * @param sakura true = 用 Sakura 官方推荐采样参数（temp 0.1 / top_p 0.3 /
+     * frequency_penalty 0.1）；false = 通用参数（temp 0.2 / top_p 0.95）。
+     * 官方 README 明确：不按它的推荐参数不保证与说明一致的质量。
      * @return 生成的文本；native 失败返回 null
      */
-    external fun complete(system: String, user: String, maxTokens: Int): String?
+    external fun complete(system: String, user: String, maxTokens: Int, sakura: Boolean): String?
 
     /** 释放模型与上下文。未加载时调用是空操作。 */
     external fun free()
@@ -174,7 +177,9 @@ object LlamaCppTranslator : LlmTranslator {
             inFlight.incrementAndGet()
             try {
                 val raw = runCatching {
-                    LlamaCppNative.complete(prompt.system, prompt.user, MAX_TOKENS)
+                    val isSakura = prompt.style == LlmPrompt.STYLE_SAKURA ||
+                        prompt.style == LlmPrompt.STYLE_SAKURA_V2
+                    LlamaCppNative.complete(prompt.system, prompt.user, MAX_TOKENS, isSakura)
                 }.getOrNull()
                 // 推理统计落盘（files/llm/last_infer.txt）：EMUI 真机吞应用 logcat，
                 // 排障只能看文件。覆盖写，只留最近一次；complete 失败也要记录。

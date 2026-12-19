@@ -192,7 +192,7 @@ Java_com_dsh_comic_llm_LlamaCppNative_load(JNIEnv * env, jobject, jstring jPath,
 
 JNIEXPORT jstring JNICALL
 Java_com_dsh_comic_llm_LlamaCppNative_complete(JNIEnv * env, jobject, jstring jSystem,
-                                               jstring jUser, jint maxTokens) {
+                                               jstring jUser, jint maxTokens, jboolean sakura) {
     std::lock_guard<std::mutex> lock(g_mutex);
     if (!g_state.model || !g_state.ctx) return nullptr;
 
@@ -246,9 +246,23 @@ Java_com_dsh_comic_llm_LlamaCppNative_complete(JNIEnv * env, jobject, jstring jS
     llama_sampler * smpl = llama_sampler_chain_init(sparams);
     // 翻译要稳定：低温 + 截断采样。贪心（greedy）在长译文上容易复读，
     // 0.2 的温度实测在「稳定」和「不死板」之间比较平衡。
+    //
+    // ★ Sakura 系模型用官方推荐参数：temperature 0.1 / top_p 0.3 /
+    //   repetition penalty 1（= 关闭），退化时再加 frequency_penalty 0.1~0.2。
+    //   官方 README 明确：不按它的推荐参数不保证与说明一致的质量。
+    //   通用模型（Qwen2.5 等）保持原来的 0.2 / 0.95 不动。
+    const bool isSakura = sakura == JNI_TRUE;
+    const float temp = isSakura ? 0.1f : 0.2f;
+    const float topP = isSakura ? 0.3f : 0.95f;
+    if (isSakura) {
+        // frequency_penalty 0.1：防长译文退化（官方建议值 0.1~0.2 取保守端）；
+        // repeat 1.0 = 关闭（官方推荐值就是 1）
+        llama_sampler_chain_add(smpl, llama_sampler_init_penalties(
+            (int32_t) llama_vocab_n_tokens(vocab), 64, 1.0f, 0.1f, 0.0f));
+    }
     llama_sampler_chain_add(smpl, llama_sampler_init_top_k(40));
-    llama_sampler_chain_add(smpl, llama_sampler_init_top_p(0.95f, 1));
-    llama_sampler_chain_add(smpl, llama_sampler_init_temp(0.2f));
+    llama_sampler_chain_add(smpl, llama_sampler_init_top_p(topP, 1));
+    llama_sampler_chain_add(smpl, llama_sampler_init_temp(temp));
     llama_sampler_chain_add(smpl, llama_sampler_init_dist(LLAMA_DEFAULT_SEED));
 
     const llama_token eos = llama_vocab_eos(vocab);
