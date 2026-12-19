@@ -1518,8 +1518,12 @@ class LibraryActivity : AppCompatActivity() {
             EmptyKind.NO_FOLDER -> UiKit.stateCard(
                 this, R.drawable.ic_add_folder, "还没有漫画",
                 "选一个装着漫画的文件夹就能开始了。\n支持 .cbz / .zip / .pdf，或者一堆图片的文件夹。",
-                "选择漫画文件夹", R.drawable.ic_add_folder
-            ) { pickTree.launch(null) }
+                "选择漫画文件夹", R.drawable.ic_add_folder,
+                onAction = { pickTree.launch(null) },
+                // 2026-12-19：没现成文件的人也能先看阅读器长什么样（内置 5 页演示）
+                secondaryText = "看示例漫画",
+                onSecondary = { openDemoComic() }
+            )
 
             EmptyKind.NOT_FOUND -> UiKit.stateCard(
                 this, R.drawable.ic_scan, "这个文件夹里没有漫画",
@@ -1540,6 +1544,28 @@ class LibraryActivity : AppCompatActivity() {
         }
         empty.addView(card)
         Feedback.swapIn(card)
+    }
+
+    /**
+     * 看示例漫画（2026-12-19）：把内置的 5 页演示图复制到私有目录，直接用阅读器打开。
+     * 不进书架、不碰外部存储；用来让新用户不准备文件也能先看到阅读器长什么样。
+     */
+    private fun openDemoComic() {
+        lifecycleScope.launch {
+            val dir = withContext(Dispatchers.IO) {
+                runCatching { DemoComic.ensure(this@LibraryActivity) }.getOrNull()
+            }
+            if (dir == null) {
+                Feedback.err(this@LibraryActivity, "示例漫画准备失败", 24)
+                return@launch
+            }
+            val intent = android.content.Intent(this@LibraryActivity, ReaderActivity::class.java).apply {
+                putExtra(ReaderActivity.EXTRA_URI, Uri.fromFile(dir).toString())
+                putExtra(ReaderActivity.EXTRA_TITLE, DemoComic.TITLE)
+                putExtra(ReaderActivity.EXTRA_KIND, Comic.Kind.FOLDER.name)
+            }
+            startActivity(intent)
+        }
     }
 
     private fun startScan(tree: Uri) {

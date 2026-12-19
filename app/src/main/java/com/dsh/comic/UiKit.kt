@@ -418,7 +418,11 @@ object UiKit {
         desc: String,
         actionText: String? = null,
         actionIcon: Int = 0,
-        onAction: (() -> Unit)? = null
+        onAction: (() -> Unit)? = null,
+        // 2026-12-19：可选的次级文字动作（如空书架上的「看示例漫画」），
+        // 默认 null 不影响既有调用；放在主按钮下方，弱化成文字链接。
+        secondaryText: String? = null,
+        onSecondary: (() -> Unit)? = null
     ): View {
         val wrap = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
@@ -478,6 +482,15 @@ object UiKit {
             }
             Feedback.pressEffect(btn)
             wrap.addView(btn)
+        }
+        if (!secondaryText.isNullOrEmpty() && onSecondary != null) {
+            val link = text(ctx, secondaryText, 14f, ContextCompat.getColor(ctx, R.color.accent), true).apply {
+                gravity = Gravity.CENTER
+                setPadding(dp(ctx, 16), dp(ctx, 16), dp(ctx, 16), 0)
+                setOnClickListener { onSecondary() }
+            }
+            Feedback.pressEffect(link)
+            wrap.addView(link)
         }
         return wrap
     }
