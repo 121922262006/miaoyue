@@ -1,5 +1,7 @@
 # 喵阅
 
+**简体中文** | [English](README.en.md)
+
 [![CI](https://github.com/121922262006/miaoyue/actions/workflows/gate.yml/badge.svg?branch=public)](https://github.com/121922262006/miaoyue/actions/workflows/gate.yml)
 [![Release](https://img.shields.io/github/v/release/121922262006/miaoyue)](https://github.com/121922262006/miaoyue/releases)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
@@ -34,7 +36,9 @@ PC 上的安卓模拟器（MuMu 等）用 [x86_64 APK](https://github.com/121922
 
 > ⚠️ **国内下载慢怎么办**：GitHub Releases 在国内经常只有几十 KB/s。按顺序试：
 > 1. 换个网络（手机流量常常比 WiFi 快很多）
-> 2. 把下载链接里的 `https://github.com/` 换成 `https://ghfast.top/https://github.com/` 再打开
+> 2. 用镜像直链（`github.com` 换成 `ghfast.top`，同样永远指向最新版）：
+>    - 手机 arm64：<https://ghfast.top/https://github.com/121922262006/miaoyue/releases/latest/download/app-arm64-v8a-release.apk>
+>    - 模拟器 x86_64：<https://ghfast.top/https://github.com/121922262006/miaoyue/releases/latest/download/app-x86_64-release.apk>
 > 3. 上面都不行就用支持 GitHub 加速的下载工具
 > APK 只有 27 MB——如果速度低于 50 KB/s，说明是网络问题不是包的问题，换个方式就行。
 

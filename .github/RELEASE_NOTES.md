@@ -4,6 +4,15 @@
 - **PC 模拟器**（MuMu 等）：`app-x86_64-release.apk`
 - 不想挑：README 里有「最新版直链」按钮，永远指向当前版本。
 
+## 国内下载慢？用镜像直链
+
+把 `github.com` 换成 `ghfast.top`，同样永远指向最新版：
+
+- 手机 arm64：https://ghfast.top/https://github.com/121922262006/miaoyue/releases/latest/download/app-arm64-v8a-release.apk
+- 模拟器 x86_64：https://ghfast.top/https://github.com/121922262006/miaoyue/releases/latest/download/app-x86_64-release.apk
+
+镜像也不快就换个网络（手机流量常常比 WiFi 快），或用支持 GitHub 加速的下载工具。
+
 ## 装完怎么上手
 
 5 分钟最短路径见 [使用指南](https://github.com/121922262006/miaoyue/blob/public/docs/使用指南.md)。
