@@ -23,6 +23,12 @@
     -->
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
         tools:ignore="ScopedStorage" />
+    <!--
+        应用内下载更新包后拉起系统安装器（Android 8+ 按包授权，
+        首次安装时系统会引导用户去「安装未知应用」设置页授权一次）。
+        与 MANAGE_EXTERNAL_STORAGE 同理：本项目不上架 Play，走 GitHub Release 分发。
+    -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <application
         android:name=".App"
@@ -82,6 +88,18 @@
         <activity
             android:name=".GlossaryActivity"
             android:exported="false" />
+
+        <!-- 应用内下载的更新包：只暴露 <files>/update/ 子目录给系统安装器，
+             不把整个 filesDir 开出去（FileProvider 的授权是按 uri 粒度，路径越窄越好） -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.files"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
 
         <service
             android:name=".TranslateKeepAliveService"

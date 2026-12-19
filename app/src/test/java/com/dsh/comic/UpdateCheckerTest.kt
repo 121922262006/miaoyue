@@ -2,6 +2,7 @@ package com.dsh.comic
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -175,5 +176,93 @@ class UpdateCheckerTest {
     fun notesEmptyBodyYieldsEmpty() {
         assertEquals("", UpdateChecker.formatReleaseNotes(""))
         assertEquals("", UpdateChecker.formatReleaseNotes("   \n\n## 只有标题\n---\n正文"))
+    }
+
+    // - ----- ---- 应用内下载：资产解析与选包 - ----- ----
+
+    /** 造一个 Release JSON 形状的 assets 条目（org.json 兼容容器）。 */
+    private fun asset(
+        name: String,
+        url: String = "https://github.com/121922262006/miaoyue/releases/download/v0.13.354/$name",
+        size: Long = 27_000_000L,
+        digest: String? = "sha256:abcd1234",
+    ): Map<String, Any?> = mapOf(
+        "name" to name,
+        "browser_download_url" to url,
+        "size" to size,
+        "digest" to digest,
+    )
+
+    private fun releaseWith(vararg assets: Map<String, Any?>): Map<String, Any?> =
+        mapOf("tag_name" to "v0.13.354", "assets" to assets.toList())
+
+    @Test
+    fun parseAssets_keepsOnlyApkNamingConvention() {
+        val got = UpdateChecker.parseAssets(
+            releaseWith(
+                asset("app-arm64-v8a-release.apk"),
+                asset("app-x86_64-release.apk"),
+                asset("screenshot.png"),            // 非产物命名
+                asset("app-arm64-v8a-release.zip"), // 后缀不对
+            )
+        )
+        assertEquals(listOf("app-arm64-v8a-release.apk", "app-x86_64-release.apk"), got.map { it.name })
+    }
+
+    @Test
+    fun parseAssets_toleratesMissingFields() {
+        // 镜像回传的 JSON 字段偶尔缺（digest 老版本没有；size 变 null）：
+        // 缺字段 = 该资产信息不全，但不该让解析炸掉
+        val got = UpdateChecker.parseAssets(
+            mapOf("assets" to listOf(
+                mapOf("name" to "app-arm64-v8a-release.apk", "browser_download_url" to "https://x/y.apk"),
+                mapOf("name" to 42),               // 名字类型不对
+                "garbage",                          // 不是 map
+            ))
+        )
+        assertEquals(1, got.size)
+        assertEquals(-1L, got[0].size)      // size 缺失 → -1（禁用大小校验）
+        assertEquals("", got[0].sha256)     // digest 缺失 → 跳过哈希校验
+    }
+
+    @Test
+    fun parseDigest_stripsPrefix() {
+        assertEquals("abcd1234", UpdateChecker.parseDigest("sha256:abcd1234"))
+        assertEquals("", UpdateChecker.parseDigest("sha256:"))      // 空哈希
+        assertEquals("", UpdateChecker.parseDigest("abcd1234"))     // 没前缀
+        assertEquals("", UpdateChecker.parseDigest(null))
+        assertEquals("", UpdateChecker.parseDigest("  "))
+    }
+
+    @Test
+    fun pickApk_prefersDeviceAbi() {
+        val assets = UpdateChecker.parseAssets(
+            releaseWith(asset("app-arm64-v8a-release.apk"), asset("app-x86_64-release.apk"))
+        )
+        assertEquals("app-arm64-v8a-release.apk", UpdateChecker.pickApk(assets, listOf("arm64-v8a", "armeabi-v7a"))!!.name)
+        assertEquals("app-x86_64-release.apk", UpdateChecker.pickApk(assets, listOf("x86_64", "x86"))!!.name)
+    }
+
+    @Test
+    fun pickApk_fallsBackToArm64OnUnmatched64BitDevice() {
+        val assets = UpdateChecker.parseAssets(releaseWith(asset("app-arm64-v8a-release.apk")))
+        // 设备报了没适配的 64 位 ABI（假想 riscv64）→ 只要 64 位就能跑 arm64，兜底
+        assertEquals("app-arm64-v8a-release.apk", UpdateChecker.pickApk(assets, listOf("riscv64"))!!.name)
+        // 32 位纯设备装不了 arm64 → null（弹窗退回浏览器下载页）
+        assertNull(UpdateChecker.pickApk(assets, listOf("armeabi-v7a", "armeabi")))
+    }
+
+    @Test
+    fun pickApk_emptyAssetsYieldsNull() {
+        assertNull(UpdateChecker.pickApk(emptyList(), listOf("arm64-v8a")))
+        assertNull(UpdateChecker.pickApk(UpdateChecker.parseAssets(mapOf("assets" to null)), listOf("arm64-v8a")))
+    }
+
+    @Test
+    fun downloadUrls_mirrorFirstDirectLast() {
+        val urls = UpdateChecker.downloadUrls("https://github.com/x/y.apk")
+        assertEquals(2, urls.size)
+        assertEquals("https://gh-proxy.com/https://github.com/x/y.apk", urls[0])
+        assertEquals("https://github.com/x/y.apk", urls[1])
     }
 }

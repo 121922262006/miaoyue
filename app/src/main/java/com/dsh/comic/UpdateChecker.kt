@@ -1,5 +1,6 @@
 package com.dsh.comic
 
+import android.os.Build
 import com.dsh.comic.source.Json
 import java.net.HttpURLConnection
 import java.net.URL
@@ -74,6 +75,21 @@ object UpdateChecker {
         val title: String,
         val pageUrl: String,
         val notes: String,
+        /** 与本机 ABI 匹配的安装包；null = 资产里没有能装的包（此时只能去下载页手动挑）。 */
+        val apk: Apk?,
+    )
+
+    /**
+     * Release 里一个 APK 资产。
+     *
+     * @param sha256 GitHub API `assets[].digest`（形如 `sha256:abcd…`，2024 起新增字段）；
+     * 空串 = 老镜像没回传该字段，跳过哈希校验（大小校验仍然生效）。
+     */
+    data class Apk(
+        val name: String,
+        val url: String,
+        val size: Long,
+        val sha256: String,
     )
 
     /**
@@ -185,9 +201,75 @@ object UpdateChecker {
                 title = (m["name"] as? String)?.trim().orEmpty().ifEmpty { tag },
                 pageUrl = (m["html_url"] as? String)?.trim().orEmpty().ifEmpty { RELEASES_PAGE },
                 notes = (m["body"] as? String).orEmpty(),
+                apk = pickApk(parseAssets(m), Build.SUPPORTED_ABIS.toList()),
             )
         } finally {
             conn.disconnect()
         }
     }
+
+    // - ----- ---- 安装包选择（纯逻辑，单测覆盖） - ----- ----
+
+    /**
+     * 从 Release JSON 里解出所有 APK 资产。只认 `app-*-release.apk` 命名——
+     * 这是 release.yml 的产物命名约定，其它附件（Release 说明截图之类）不该混进来。
+     * 字段缺失 / 类型不对都按"没有这个资产"处理，不让 API 返回结构的小变化炸掉检查。
+     */
+    internal fun parseAssets(release: Map<String, Any?>): List<Apk> {
+        val assets = release["assets"] as? List<*> ?: return emptyList()
+        val out = ArrayList<Apk>()
+        for (a in assets) {
+            val m = a as? Map<*, *> ?: continue
+            val name = (m["name"] as? String)?.trim().orEmpty()
+            if (!name.startsWith("app-") || !name.endsWith("-release.apk")) continue
+            val url = (m["browser_download_url"] as? String)?.trim().orEmpty()
+            if (url.isEmpty()) continue
+            out += Apk(
+                name = name,
+                url = url,
+                size = (m["size"] as? Number)?.toLong() ?: -1L,
+                sha256 = parseDigest(m["digest"] as? String),
+            )
+        }
+        return out
+    }
+
+    /** `"sha256:abcd…"` → `"abcd…"`；格式不对返回空串（跳过校验，不报错）。 */
+    internal fun parseDigest(raw: String?): String {
+        if (raw.isNullOrBlank()) return ""
+        val i = raw.indexOf(':')
+        if (i <= 0 || i == raw.length - 1) return ""
+        return raw.substring(i + 1).trim()
+    }
+
+    /**
+     * 按设备的 ABI 支持顺序挑包（`SUPPORTED_ABIS` 最优在前）。
+     *
+     * - 精确匹配：`app-<abi>-release.apk`，按 ABI 优先级找；
+     * - 兜底 arm64：ABI 列表一个都没匹配上时，只要设备是 64 位的就还能装 arm64 包
+     *   （minSdk 24 的设备几乎全是 arm64 可跑；x86_64 模拟器会精确命中，走不到这）；
+     * - 32 位纯设备 / 资产里根本没有包 → null，弹窗退回「浏览器下载页」。
+     */
+    internal fun pickApk(assets: List<Apk>, abis: List<String>): Apk? {
+        for (abi in abis) {
+            assets.firstOrNull { it.name == "app-$abi-release.apk" }?.let { return it }
+        }
+        if (abis.any { it.contains("64") }) {
+            return assets.firstOrNull { it.name.startsWith("app-arm64") }
+        }
+        return null
+    }
+
+    /**
+     * APK 下载的候选 URL（按顺序试）。
+     *
+     * 与 [API_URLS] 相反，这里 **镜像在前**：27 MB 的 APK 走直连，
+     * 国内网络实测只有 ~50 KB/s（2026-12-19，下到一半超时）；`gh-proxy.com`
+     * 代理实测能到 MB/s 级。API 那种几 KB 的 JSON 直连更稳（不经过第三方），
+     * 大文件则反过来 —— 这也是把两者分成两个函数的原因，别共用。
+     */
+    internal fun downloadUrls(url: String): List<String> = listOf(
+        "https://gh-proxy.com/$url",
+        url,
+    )
 }

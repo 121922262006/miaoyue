@@ -1445,6 +1445,11 @@ object Pages {
      *
      * 说明正文是 Release 的 Markdown，交给 [UpdateChecker.formatReleaseNotes] 剥成
      * 纯文本再截断（不剥的话 `**`、`[English](#english)` 会原样显示，真机实测过）。
+     *
+     * 2026-12-20：资产里挑得出与本机 ABI 匹配的包时，加「应用内下载」——
+     * 27 MB 的包国内直连 GitHub 实测 ~50 KB/s，浏览器下载基本下不完；
+     * 应用内走镜像（gh-proxy）+ 断点续传 + sha256 校验，装完自动拉起安装器。
+     * 挑不出包（32 位纯设备）时保持原行为，让用户去下载页自己挑。
      */
     fun showUpdateDialog(a: LibraryActivity, latest: UpdateChecker.Latest) {
         val notes = UpdateChecker.formatReleaseNotes(latest.notes)
@@ -1452,24 +1457,162 @@ object Pages {
             append("当前版本：").append(BuildConfig.VERSION_NAME)
             append("\n最新版本：").append(latest.tag)
             if (notes.isNotEmpty()) append("\n\n").append(notes)
-            append("\n\n下载页里 arm64 的包给手机、x86_64 给模拟器。")
+            if (latest.apk != null) {
+                append("\n\n将下载：").append(latest.apk.name)
+                append("（").append(UpdateDownloader.fmtBytes(latest.apk.size)).append("）")
+            } else {
+                append("\n\n下载页里 arm64 的包给手机、x86_64 给模拟器。")
+            }
         }
-        android.app.AlertDialog.Builder(a)
+        val b = androidx.appcompat.app.AlertDialog.Builder(a)
             .setTitle("有新版本")
             .setMessage(msg)
-            .setPositiveButton("去下载") { _, _ ->
-                runCatching {
-                    a.startActivity(
-                        android.content.Intent(
-                            android.content.Intent.ACTION_VIEW,
-                            android.net.Uri.parse(latest.pageUrl)
-                        )
-                    )
-                }.onFailure {
-                    Feedback.err(a, "打不开浏览器，手动访问：${UpdateChecker.RELEASES_PAGE}", 78)
+        if (latest.apk != null) {
+            b.setPositiveButton("应用内下载") { _, _ -> startUpdateDownload(a, latest) }
+            b.setNeutralButton("浏览器下载页") { _, _ ->
+                openReleasePage(a)
+            }
+            b.setNegativeButton("以后再说", null)
+        } else {
+            b.setPositiveButton("去下载") { _, _ ->
+                openReleasePage(a)
+            }
+            b.setNegativeButton("以后再说", null)
+        }
+        b.show()
+    }
+
+    /** 用浏览器打开 Release 下载页（应用内下载的兜底路径）。 */
+    private fun openReleasePage(a: LibraryActivity) {
+        runCatching {
+            a.startActivity(
+                android.content.Intent(
+                    android.content.Intent.ACTION_VIEW,
+                    android.net.Uri.parse(UpdateChecker.RELEASES_PAGE)
+                )
+            )
+        }.onFailure {
+            Feedback.err(a, "打不开浏览器，手动访问：${UpdateChecker.RELEASES_PAGE}", 78)
+        }
+    }
+
+    /**
+     * 应用内下载更新包：进度条 / 取消 / 失败重试（可续传）/ 装完拉起安装器。
+     *
+     * 交互与 [startLlmDownload] 同款（用户已经在这套交互上建立预期：取消会保留
+     * 断点、失败弹「重试」），实现上各自独立 —— 那边校验的是 GGUF 文件头，
+     * 这边校验 sha256 + 精确大小，没有可共享的"万能下载器"。
+     */
+    private fun startUpdateDownload(a: LibraryActivity, latest: UpdateChecker.Latest) {
+        val asset = latest.apk ?: return
+        // 旧版本残留的包没有复用价值（可能已装完、可能是失败半截），开新下载前清掉
+        UpdateDownloader.cleanup(a)
+        if (UpdateDownloader.isReady(a, asset)) {
+            installUpdate(a, asset)
+            return
+        }
+
+        val bar = android.widget.ProgressBar(
+            a, null, android.R.attr.progressBarStyleHorizontal
+        ).apply {
+            max = 1000
+            progress = 0
+            isIndeterminate = true   // 连接中 / 总大小未知
+            progressTintList = android.content.res.ColorStateList.valueOf(
+                ContextCompat.getColor(a, R.color.accent)
+            )
+        }
+        val status = TextView(a).apply {
+            text = "连接中…"
+            setTextColor(UiKit.cValue(a))
+            textSize = 13f
+            setPadding(0, dp(a, 10), 0, 0)
+        }
+        val content = LinearLayout(a).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(a, 20), dp(a, 8), dp(a, 20), 0)
+            addView(bar, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ))
+            addView(status)
+        }
+        val prog = androidx.appcompat.app.AlertDialog.Builder(a)
+            .setTitle("下载 ${latest.tag}")
+            .setView(content)
+            .setCancelable(false)
+            .setNegativeButton("取消", null)
+            .show()
+
+        var lastUiAt = 0L
+        var lastSampleAt = 0L
+        var lastSampleBytes = 0L
+        var speedBps = 0.0
+        val job = a.lifecycleScope.launch {
+            val r = UpdateDownloader.download(a, asset) { got, total ->
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (now - lastUiAt < 100 && got < total) return@download
+                if (lastSampleAt > 0 && now > lastSampleAt) {
+                    val inst = (got - lastSampleBytes) * 1000.0 / (now - lastSampleAt)
+                    speedBps = if (speedBps <= 0.0) inst else speedBps * 0.7 + inst * 0.3
+                }
+                lastSampleAt = now
+                lastSampleBytes = got
+                lastUiAt = now
+                val pct = if (total > 0) (got * 1000 / total).toInt().coerceIn(0, 1000) else 0
+                val line = com.dsh.comic.llm.LlmModelManager.fmtProgress(got, total, speedBps)
+                a.runOnUiThread {
+                    bar.isIndeterminate = total <= 0
+                    if (total > 0) bar.progress = pct
+                    status.text = line
                 }
             }
-            .setNegativeButton("以后再说", null)
+            prog.dismiss()
+            when (r) {
+                is UpdateDownloader.Result.Ok -> installUpdate(a, asset)
+                is UpdateDownloader.Result.Failed -> showUpdateDownloadFailed(a, latest, r)
+            }
+        }
+        prog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_NEGATIVE).setOnClickListener {
+            job.cancel()
+            UpdateDownloader.cancelActiveDownload()
+            prog.dismiss()
+            val kept = UpdateDownloader.partBytes(a, asset)
+            a.flash(
+                if (kept > 0) "已暂停（已下载 ${UpdateDownloader.fmtBytes(kept)}），重新下载会接着下"
+                else "已取消下载"
+            )
+        }
+    }
+
+    /** 校验通过的 APK 拉起安装器；缺授权时给一句指路的提示。 */
+    private fun installUpdate(a: LibraryActivity, asset: UpdateChecker.Apk) {
+        val ok = UpdateDownloader.install(a, UpdateDownloader.file(a, asset))
+        if (ok) {
+            a.flash("已交给系统安装")
+        } else {
+            a.flash("请允许「安装未知应用」后，回设置页点「版本」重新下载")
+        }
+    }
+
+    /** 更新包下载失败：原因 + 断点是否保留 + 「重试」。与 showDownloadFailed 同结构。 */
+    private fun showUpdateDownloadFailed(
+        a: LibraryActivity,
+        latest: UpdateChecker.Latest,
+        r: UpdateDownloader.Result.Failed,
+    ) {
+        val asset = latest.apk ?: return
+        val kept = if (r.keptPartial) UpdateDownloader.partBytes(a, asset) else 0L
+        val tail = when {
+            r.keptPartial && kept > 0 ->
+                "\n\n已下载的 ${UpdateDownloader.fmtBytes(kept)} 已保留，点「重试」从断点继续。"
+            r.keptPartial -> "\n\n点「重试」会重新开始下载。"
+            else -> "\n\n点「重试」会从头下载。"
+        }
+        androidx.appcompat.app.AlertDialog.Builder(a)
+            .setTitle("下载失败")
+            .setMessage(r.reason + tail)
+            .setPositiveButton("重试") { _, _ -> startUpdateDownload(a, latest) }
+            .setNegativeButton("关闭", null)
             .show()
     }
 
