@@ -157,4 +157,30 @@ class LlmModelManagerTest {
         assertEquals(2, got.size)
         assertNotEquals(got[0], got[1])
     }
+
+    // ------------------------------------------------ Qwen3-1.7B 清单条目
+
+    @Test
+    fun `Qwen3 1_7B 在清单里且有下载直链`() {
+        val q = LlmModelManager.bundledModels().firstOrNull { it.id == "qwen3-1.7b-q4" }
+        assertNotNull("清单里应有 qwen3-1.7b-q4", q)
+        assertEquals(1_107_409_472L, q!!.approxBytes)
+        assertTrue("要有可下载直链", q.url.startsWith("https://"))
+        assertEquals("4GB 内存设备可跑", 4096, q.minRamMb)
+    }
+
+    @Test
+    fun `Qwen3 导入时靠文件名与 1_5B 消歧`() {
+        // 1.107GB 与 1.5B 的 1.117GB 只差 ~10MB，在大小容差内 → 必须靠文件名
+        val cands = LlmModelManager.matchModelsBySize(1_107_409_472L)
+        assertTrue("应与 1.5B 同处候选", cands.size >= 2)
+        assertEquals(
+            "qwen3-1.7b-q4",
+            LlmModelManager.matchModel(1_107_409_472L, "Qwen3-1.7B-Q4_K_M.gguf")?.id,
+        )
+        assertEquals(
+            "qwen2.5-1.5b-q4",
+            LlmModelManager.matchModel(1_117_320_736L, "qwen2.5-1.5b-instruct-q4_k_m.gguf")?.id,
+        )
+    }
 }

@@ -297,4 +297,17 @@ class LlmPromptTest {
         val out = LlmPrompt.parseOutput("你好\n早上好", 2)
         assertEquals(listOf("你好", "早上好"), out)
     }
+
+    @Test
+    fun `parseOutput 剥掉 think 块`() {
+        // Qwen3 thinking 没关干净时会连思考一起吐出来；剥掉后正常译文仍能按行解析
+        val out = LlmPrompt.parseOutput("<think>先分析一下这句</think>\n你好\n早上好", 2)
+        assertEquals(listOf("你好", "早上好"), out)
+    }
+
+    @Test
+    fun `未闭合的 think 块导致行数不符返回 null`() {
+        // 截断在思考过程里 → 没有可用译文，宁可降级也不把思考当译文
+        assertNull(LlmPrompt.parseOutput("<think>先分析一下\n你好", 1))
+    }
 }

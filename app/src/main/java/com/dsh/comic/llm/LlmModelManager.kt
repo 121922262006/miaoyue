@@ -530,5 +530,16 @@ object LlmModelManager {
             approxBytes = 2_104_932_768L,  // 实测 Content-Length（1.96 GiB）
             minRamMb = 6144,
         ),
+        Model(
+            id = "qwen3-1.7b-q4",
+            name = "Qwen3 1.7B (Q4) · 新版",
+            // 官方 Qwen3-1.7B-GGUF 只有 Q8_0（1.83GB），端侧 Q4_K_M 用 unsloth 的量化。
+            // Qwen3 默认开 thinking：LlamaCpp 对 qwen3 模型会在 user 末尾加 /no_think
+            // （官方 soft switch）关掉，否则输出 <think> 块会撑爆行数校验。
+            url = "https://hf-mirror.com/unsloth/Qwen3-1.7B-GGUF/resolve/main/Qwen3-1.7B-Q4_K_M.gguf",
+            sha256 = "",            // 待填
+            approxBytes = 1_107_409_472L,  // 实测 Content-Length（1.03 GiB）
+            minRamMb = 4096,
+        ),
     )
 }

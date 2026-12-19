@@ -179,7 +179,12 @@ object LlamaCppTranslator : LlmTranslator {
                 val raw = runCatching {
                     val isSakura = prompt.style == LlmPrompt.STYLE_SAKURA ||
                         prompt.style == LlmPrompt.STYLE_SAKURA_V2
-                    LlamaCppNative.complete(prompt.system, prompt.user, MAX_TOKENS, isSakura)
+                    // Qwen3 默认开 thinking：官方 soft switch 是在 user 末尾加 /no_think。
+                    // 不关的话输出 <think>…</think> 会撑爆行数校验 → 整页降级。
+                    val user = if (loadedModelId?.startsWith("qwen3", ignoreCase = true) == true) {
+                        prompt.user.trimEnd() + "\n/no_think"
+                    } else prompt.user
+                    LlamaCppNative.complete(prompt.system, user, MAX_TOKENS, isSakura)
                 }.getOrNull()
                 // 推理统计落盘（files/llm/last_infer.txt）：EMUI 真机吞应用 logcat，
                 // 排障只能看文件。覆盖写，只留最近一次；complete 失败也要记录。

@@ -325,8 +325,14 @@ object LlmPrompt {
         if (expected <= 0) return null
         if (raw.isBlank()) return null
 
+        // 兜底剥 <think>…</think> 块：Qwen3 系模型若 thinking 没关干净会把思考过程
+        // 一起吐出来，行数直接超 → 整页降级。剥掉不影响正常译文。
+        val body = if (raw.contains("<think>", ignoreCase = true)) {
+            raw.replace(Regex("(?is)<think>.*?</think>"), "").trim()
+        } else raw
+
         val out = ArrayList<String>(expected)
-        for (line in raw.lines()) {
+        for (line in body.lines()) {
             val s = stripPrefix(line.trim())
             if (s.isEmpty()) continue
             // 模型复述出来的段标题整行丢掉：它是 prompt 的回声，不是译文。
