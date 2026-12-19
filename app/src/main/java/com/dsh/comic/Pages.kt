@@ -1505,8 +1505,11 @@ object Pages {
      */
     private fun startUpdateDownload(a: LibraryActivity, latest: UpdateChecker.Latest) {
         val asset = latest.apk ?: return
-        // 旧版本残留的包没有复用价值（可能已装完、可能是失败半截），开新下载前清掉
-        UpdateDownloader.cleanup(a)
+        // ★ 已下载并校验通过的包直接拉安装，不清目录 ——
+        // 缺「安装未知应用」授权时 installUpdate() 会引导去授权页，用户授权后
+        // 回来点版本应能直接装，不该把 27MB 白下第二遍（实测复现过）。
+        // 也不要清 .part 断点：download() 内部按 206/200 自己处理续传与覆盖重写，
+        // 这里先 cleanup 反而会毁掉取消后保留的断点，「重新下载会接着下」是假的。
         if (UpdateDownloader.isReady(a, asset)) {
             installUpdate(a, asset)
             return
@@ -1590,7 +1593,8 @@ object Pages {
         if (ok) {
             a.flash("已交给系统安装")
         } else {
-            a.flash("请允许「安装未知应用」后，回设置页点「版本」重新下载")
+            // 包已校验通过留在 update/ 目录，授权回来点版本会直接安装，不用重下
+            a.flash("请允许「安装未知应用」后，回设置页点「版本」直接安装")
         }
     }
 

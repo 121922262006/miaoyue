@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
     FileProvider 暴露路径。目前只有一个使用者：应用内下载的更新包
-    （UpdateDownloader 落盘到 <files>/update/，装完由 UpdateDownloader.cleanup 清掉）。
-    只给这一个子目录：路径越窄，content:// uri 能被外部读到的东西越少。
+    （UpdateDownloader 落盘到 <files>/update/，包留在此处供授权后复用安装，
+    直到被下一次下载覆盖）。只给这一个子目录：路径越窄，content:// uri 能被外部读到的东西越少。
 -->
 <paths>
     <files-path

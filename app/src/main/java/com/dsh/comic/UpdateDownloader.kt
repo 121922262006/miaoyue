@@ -34,8 +34,9 @@ import java.security.MessageDigest
  * 进度文案（百分比+速度）直接复用 [com.dsh.comic.llm.LlmModelManager.fmtProgress]。
  *
  * ## 落盘位置与安装
- * `<files>/update/`（内部存储，免权限）。装完即无价值，[cleanup] 在安装
- * 触发后清掉旧包；FileProvider 只暴露 `update/` 这一个子目录
+ * `<files>/update/`（内部存储，免权限）。包留在这里直到被下一次下载覆盖
+ * （同名 asset 名天然区分 ABI，校验通过才改名落盘）；授权后回来点版本能直接
+ * 复用已校验的包安装，不用重下。FileProvider 只暴露 `update/` 这一个子目录
  * （见 res/xml/file_paths.xml），不把整个 filesDir 开给安装器。
  */
 object UpdateDownloader {
@@ -48,10 +49,25 @@ object UpdateDownloader {
     /** 正式落盘文件（以资产名命名，天然带版本号，旧版本包不会被新包覆盖混淆）。 */
     fun file(ctx: Context, asset: UpdateChecker.Apk): File = File(dir(ctx), asset.name)
 
-    /** 是否已经下载好（存在且大小与资产声明一致）。 */
-    fun isReady(ctx: Context, asset: UpdateChecker.Apk): Boolean {
-        val f = file(ctx, asset)
-        return asset.size > 0 && f.isFile && f.length() == asset.size
+    /**
+     * 是否已经下载好（存在、大小与资产声明一致，且 sha256 匹配）。
+     *
+     * ★ 2026-12-20：原来只校验 size。一旦去掉「开新下载前 cleanup」，旧版本
+     * 残留包（同名 app-<abi>-release.apk）若与新包大小恰好相同，就会被当成
+     * 已下载装成旧版本。复用缓存必须先做完整校验，不能只信大小。
+     */
+    fun isReady(ctx: Context, asset: UpdateChecker.Apk): Boolean =
+        contentMatches(file(ctx, asset), asset)
+
+    /**
+     * 落盘文件是否与资产声明一致（大小 + sha256）。抽成纯函数便于单测锁住
+     * 「同大小不同内容必须判否」这条边界 —— 旧包误装就栽在这条上。
+     */
+    fun contentMatches(f: File, asset: UpdateChecker.Apk): Boolean {
+        if (asset.size <= 0 || !f.isFile || f.length() != asset.size) return false
+        if (asset.sha256.isBlank()) return true     // 资产没给摘要时退回只看大小
+        return runCatching { sha256Hex(f).equals(asset.sha256, ignoreCase = true) }
+            .getOrDefault(false)
     }
 
     /** .part 半截文件的已下载字节数（取消时给用户看"已保留多少"，可续传）。 */
@@ -239,7 +255,11 @@ object UpdateDownloader {
         return runCatching { ctx.startActivity(i); true }.getOrDefault(false)
     }
 
-    /** 清掉下载目录里的旧包（.part 与已装完的正式包都不需要留）。 */
+    /**
+     * 清掉所有下载缓存（.part 残片 + 已落盘的正式包）。
+     * 仅用于「换包 / 强制重下」的显式入口；日常流程不要再调 ——
+     * 取消下载要留 .part 供续传、装完留正式包供授权后复用，见 [isReady]。
+     */
     fun cleanup(ctx: Context) {
         runCatching { dir(ctx).listFiles()?.forEach { it.delete() } }
     }
