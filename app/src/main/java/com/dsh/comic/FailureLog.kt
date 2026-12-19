@@ -111,7 +111,7 @@ object FailureLog {
         """{"ts":${e.ts},"area":"${esc(e.area)}","page":${e.page},"msg":"${esc(e.msg)}"}"""
 
     internal fun decode(line: String): Entry? {
-        val m = LINE.matchEntire(line.trim()) ?: return null
+        val m = runCatching { LINE.matchEntire(line.trim()) }.getOrNull() ?: return null
         return Entry(
             ts = m.groupValues[1].toLongOrNull() ?: return null,
             area = unesc(m.groupValues[2]),
@@ -181,7 +181,18 @@ object FailureLog {
         return sb.toString()
     }
 
-    private val LINE = Regex(
-        """^\{"ts":(\d+),"area":"((?:[^"\\]|\\.)*)","page":(-?\d+),"msg":"((?:[^"\\]|\\.)*)"}$"""
-    )
+    /**
+     * 一行记录的正则。
+     *
+     * **收尾必须写成 `\}`**：Android 的 `java.util.regex` 是 ICU 实现，裸 `}` 会抛
+     * `PatternSyntaxException`（JVM 单测里是宽松的，不会报）。曾经就因为这个 `}` 少了
+     * 转义，`FailureLog` 的 `<clinit>` 在真机上直接抛 `ExceptionInInitializerError`，
+     * 整个失败留痕静默失效（设置页永远显示「近 24 小时无」）。
+     * `FailureLogLinePatternTest` 会挡住这类退化。
+     */
+    internal const val LINE_PATTERN =
+        """^\{"ts":(\d+),"area":"((?:[^"\\]|\\.)*)","page":(-?\d+),"msg":"((?:[^"\\]|\\.)*)"\}$"""
+
+    /** 延迟编译：即使正则写坏了，也只影响 [decode]，不连累 [record] 的类初始化。 */
+    private val LINE by lazy { Regex(LINE_PATTERN) }
 }

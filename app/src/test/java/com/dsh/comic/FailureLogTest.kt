@@ -86,4 +86,24 @@ class FailureLogTest {
     fun trim_handlesEmpty() {
         assertTrue(FailureLog.trim(emptyList(), 1L).isEmpty())
     }
+
+    // ---------- 正则的平台兼容 ----------
+
+    @Test
+    fun linePattern_noBareClosingBrace() {
+        // Android 的 java.util.regex 是 ICU 实现，字符类外的裸 `}` 会抛 PatternSyntaxException，
+        // 而 JVM 单测对它很宽松 —— 线上就曾因此让 FailureLog 的 <clinit> 直接失败。
+        val p = FailureLog.LINE_PATTERN
+        var i = 0
+        var inClass = false
+        while (i < p.length) {
+            when (p[i]) {
+                '\\' -> i++          // 跳过被转义的字符
+                '[' -> inClass = true
+                ']' -> inClass = false
+                '}' -> assertTrue("字符类外出现裸 }：index $i", inClass)
+            }
+            i++
+        }
+    }
 }
