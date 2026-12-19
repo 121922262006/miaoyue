@@ -29,7 +29,7 @@ For Android emulators on PC (MuMu, etc.) use the [x86_64 APK](https://github.com
 - Requires **Android 7.0+** (minSdk 24); no Google services needed
 - No extra downloads are required unless you want local translation or colorization — both are fetched on demand inside the app (see [Models](#models))
 
-Quick start guide (Chinese): [`docs/使用指南.md`](docs/使用指南.md).
+Quick start guide: [`docs/使用指南.en.md`](docs/使用指南.en.md) (also available in [Chinese](docs/使用指南.md)).
 
 Bugs / feature requests: [Issues](https://github.com/121922262006/miaoyue/issues); general chat / show your shelf: [Discussions](https://github.com/121922262006/miaoyue/discussions).
 
