@@ -291,6 +291,29 @@ object LlmModelManager {
         return if (bytesPerSec > 0) body + " · " + "%.1f MB/s".format(bytesPerSec / mb) else body
     }
 
+    /**
+     * 候选下载源（主源优先，镜像/直连互为兜底）。
+     *
+     * 清单里只写 hf-mirror 主源（国内实测 10 MB/s），但镜像偶尔会限流/抽风；
+     * 此时自动试 huggingface.co 直连（国外网络反而通）。反过来也成立：
+     * 主源若已是 huggingface.co，兜底就换成 hf-mirror。
+     *
+     * 抽成纯函数便于单测钉住「两源都不重复、空 URL 不产生候选」——
+     * 两边漂移的表现是静默不兜底，用户只看到「下载失败」，很难归因。
+     */
+    internal fun candidateUrls(m: Model): List<String> {
+        val main = m.url.trim()
+        if (main.isEmpty()) return emptyList()
+        val alt = when {
+            main.startsWith("https://hf-mirror.com/", true) ->
+                main.replaceFirst("https://hf-mirror.com/", "https://huggingface.co/", true)
+            main.startsWith("https://huggingface.co/", true) ->
+                main.replaceFirst("https://huggingface.co/", "https://hf-mirror.com/", true)
+            else -> null
+        }
+        return if (alt.isNullOrEmpty() || alt.equals(main, true)) listOf(main) else listOf(main, alt)
+    }
+
     suspend fun download(
         ctx: Context,
         m: Model,
@@ -306,10 +329,33 @@ object LlmModelManager {
         if (isDownloaded(ctx, m)) return@withContext DownloadResult.Ok
 
         dir(ctx).mkdirs()
+        var lastError = "下载失败"
+        var lastKept = false
+        // 逐个源尝试：主源失败（限流/拦截/内容坏）就换兜底源。
+        // 取消不在这里吞——downloadFrom 里 ensureActive() 原样抛出，不会被当成失败换源。
+        for (url in candidateUrls(m)) {
+            val r = downloadFrom(ctx, m, url, dest, onProgress)
+            if (r is DownloadResult.Ok) return@withContext r
+            if (r is DownloadResult.Failed) {
+                lastError = r.reason
+                lastKept = r.keptPartial
+            }
+        }
+        return@withContext DownloadResult.Failed(lastError, lastKept)
+    }
+
+    /** 单个源的下载（含断点、校验、落盘）。失败返回 Failed，由 [download] 决定是否换源。 */
+    private suspend fun downloadFrom(
+        ctx: Context,
+        m: Model,
+        url: String,
+        dest: File,
+        onProgress: (downloaded: Long, total: Long) -> Unit,
+    ): DownloadResult = withContext(Dispatchers.IO) {
         val part = File(dest.path + PART_SUFFIX)
         var conn: HttpURLConnection? = null
         try {
-            conn = (URL(m.url).openConnection() as HttpURLConnection).apply {
+            conn = (URL(url).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 15_000
                 readTimeout = 30_000
                 instanceFollowRedirects = true

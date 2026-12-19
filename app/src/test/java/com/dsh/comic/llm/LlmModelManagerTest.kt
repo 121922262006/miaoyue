@@ -1,6 +1,7 @@
 package com.dsh.comic.llm
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -110,5 +111,50 @@ class LlmModelManagerTest {
         assertTrue("超量写入要钳到 100%：$s", s.startsWith("100%"))
         val z = LlmModelManager.fmtProgress(0L, 1000L shl 20, 0.0)
         assertTrue("零字节是 0%：$z", z.startsWith("0%"))
+    }
+
+    // ------------------------------------------------ 下载源兜底
+
+    private fun model(url: String) = LlmModelManager.Model(
+        id = "test", name = "test", url = url, sha256 = "",
+        approxBytes = 1L, minRamMb = 1,
+    )
+
+    @Test
+    fun `镜像主源兜底到直连`() {
+        val url = "https://hf-mirror.com/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/a.gguf"
+        val got = LlmModelManager.candidateUrls(model(url))
+        assertEquals(2, got.size)
+        assertEquals(url, got[0])
+        assertEquals("https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/a.gguf", got[1])
+    }
+
+    @Test
+    fun `直连主源兜底到镜像`() {
+        val url = "https://huggingface.co/Qwen/Qwen2.5-3B-Instruct-GGUF/resolve/main/b.gguf"
+        val got = LlmModelManager.candidateUrls(model(url))
+        assertEquals(2, got.size)
+        assertEquals("https://hf-mirror.com/Qwen/Qwen2.5-3B-Instruct-GGUF/resolve/main/b.gguf", got[1])
+    }
+
+    @Test
+    fun `空URL没有候选`() {
+        assertTrue(LlmModelManager.candidateUrls(model("")).isEmpty())
+        assertTrue(LlmModelManager.candidateUrls(model("   ")).isEmpty())
+    }
+
+    @Test
+    fun `非HF源只有一个候选不瞎兜底`() {
+        val url = "https://example.com/model.gguf"
+        assertEquals(listOf(url), LlmModelManager.candidateUrls(model(url)))
+    }
+
+    @Test
+    fun `两个候选不重复`() {
+        val got = LlmModelManager.candidateUrls(
+            model("https://hf-mirror.com/a.gguf")
+        )
+        assertEquals(2, got.size)
+        assertNotEquals(got[0], got[1])
     }
 }

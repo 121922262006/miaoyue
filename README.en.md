@@ -148,6 +148,7 @@ Used for two things:
 - **Translation is semi-automatic.** It is not at human-QC level — vertical text line-breaking and punctuation are still hard problems. The intended flow is: on-device draft → export manifest → refine on PC → re-import.
 - **Limited PDF support.** Page-by-page rendering, no text-layer extraction.
 - **The private library is not a vault.** It hides the shelf from casual eyes; it does not encrypt manga files and does not stop root / ADB / file managers, nor anyone who knows the PIN.
+- **The app UI is in Chinese.** This README and the user guide are translated, but the in-app interface is not localized yet. Contributions to `strings.xml`-style i18n are welcome.
 
 ---
 
