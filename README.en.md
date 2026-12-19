@@ -64,7 +64,7 @@ Bugs / feature requests: [Issues](https://github.com/121922262006/miaoyue/issues
 - **OCR**: on-device ML Kit Japanese recognition
 - **Four-level fallback**: local llama.cpp (Qwen2.5 GGUF) → your OpenAI-compatible endpoint → Caiyun → Google
 - Glossary, cross-page context, vertical typesetting (`CjkWrap`)
-- Per-page translations are written to `manifest.json` (per-bubble `{l,t,r,b,ja,zh}` + `schemaVersion` + atomic writes); export to a PC for refinement and re-import
+- Per-page translations are written to `manifest.json` (per-bubble `{l,t,r,b,ja,zh}` + `schemaVersion` + atomic writes); export to a PC for refinement and re-import (batch script: [`tools/manifest_refine.py`](tools/manifest_refine.py) / [`docs/译文精修工具.md`](docs/译文精修工具.md))
 
 ### Colorization
 

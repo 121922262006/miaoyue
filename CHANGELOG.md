@@ -2,6 +2,12 @@
 
 本文件记录喵阅面向用户的变更（从 v0.13.343 起）。面向新用户的下载与上手说明见 [Release 说明模板](.github/RELEASE_NOTES.md)。
 
+## [v0.13.358] - 2026-12-20
+
+### 新增
+
+- **译文 manifest 精修工具**：补上「手机出初稿 → 导出 manifest → PC 精修 → 回传重渲染」里缺的 PC 环节。`tools/manifest_refine.py` 支持列出/校验/按 TSV 替换表批量改/改单条译文，校验口径与 App 侧 `ManifestIo` 一致（schemaVersion、bookKey、坐标、长度），改过的页自动置空 rendered 触发重渲，原子写 + 备份。配套 `docs/译文精修工具.md`
+
 ## [v0.13.357] - 2026-12-20
 
 ### 新增

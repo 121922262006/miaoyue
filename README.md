@@ -68,7 +68,7 @@ PC 上的安卓模拟器（MuMu 等）用 [x86_64 APK](https://github.com/121922
 - **OCR**：ML Kit 日文识别（端侧）
 - **四级兜底**：本地 llama.cpp（Qwen2.5 GGUF）→ 云端 OpenAI 兼容接口 → 彩云小译 → Google
 - 术语表、跨页上下文、竖排排版（`CjkWrap`）
-- 每页译文写进 `manifest.json`（逐气泡 `{l,t,r,b,ja,zh}` + `schemaVersion` + 原子写），可导出到 PC 精修后回传
+- 每页译文写进 `manifest.json`（逐气泡 `{l,t,r,b,ja,zh}` + `schemaVersion` + 原子写），可导出到 PC 精修后回传（批处理脚本见 [`tools/manifest_refine.py`](tools/manifest_refine.py) / [`docs/译文精修工具.md`](docs/译文精修工具.md)）
 
 ### 上色
 

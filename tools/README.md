@@ -10,6 +10,7 @@
 | `dav_server.py` / `minidav.py` | 最小 WebDAV 服务，验证跨设备进度同步 |
 | `manga_ocr_server.py` | 云端 OCR 服务端（自备模型；App 设置里填它的地址） |
 | `colorize_server.py` | 云端上色服务端（需自备 ColorizeDiffusion 权重 + 个人版推理脚本；见 `docs/云端上色自建指南.md`） |
+| `manifest_refine.py` | 译文 manifest 精修：列出/校验/批量替换/改单条（见 `docs/译文精修工具.md`） |
 | `compress_library.py` | 把本地漫画批量重编码并打包成 CBZ，给存储紧张的设备用 |
 
 示例：
