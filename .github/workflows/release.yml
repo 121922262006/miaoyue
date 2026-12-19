@@ -18,7 +18,21 @@ jobs:
     timeout-minutes: 60
 
     steps:
+      # ★ fetch-depth: 0 不能删：build.gradle 用 `git rev-list --count HEAD` 推 versionCode。
+      #   默认浅克隆（depth=1）会算出 1 —— v0.13.348 / v0.13.349 的云端包就是这样带着
+      #   versionCode=1 发出去的，装了旧版的用户覆盖安装直接 INSTALL_FAILED_VERSION_DOWNGRADE。
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # 版本号推导自检：浅克隆 / tag 不对时早失败，别等 20 分钟构建完才发现包升不上去。
+      - name: 校验版本号推导
+        run: |
+          n=$(git rev-list --count HEAD)
+          tag=$(git describe --tags --abbrev=0 --match 'v[0-9]*')
+          echo "commits=$n latest_tag=$tag ref=$GITHUB_REF_NAME"
+          [ "$n" -ge 100 ] || { echo "::error::提交数只有 $n（像是浅克隆），versionCode 会算错"; exit 1; }
+          [ "$tag" = "$GITHUB_REF_NAME" ] || { echo "::error::最近 tag($tag) 与发布 tag($GITHUB_REF_NAME) 不一致，versionName 会错"; exit 1; }
 
       # 缓存依赖与 wrapper（llama.cpp 每次重拉，不缓存——要钉 commit）
       - name: 缓存 Gradle
@@ -80,12 +94,21 @@ jobs:
       - name: 构建正式签名 APK
         run: ./gradlew assembleRelease --console=plain --no-daemon
 
-      # 产物校验：确保两个架构的 APK 都出来且真的签了名
+      # 产物校验：两个架构都出来、真的签了名、版本号推导正确（versionCode 不能是 1）
       - name: 校验产物
         run: |
+          AAPT2=$(ls "$ANDROID_HOME"/build-tools/*/aapt2 | tail -1)
+          WANT_NAME="${GITHUB_REF_NAME#v}"
           for apk in app/build/outputs/apk/release/app-*-release.apk; do
             echo "== $apk =="
-            unzip -l "$apk" | grep -q "META-INF" || { echo "缺签名块"; exit 1; }
+            unzip -l "$apk" | grep -q "META-INF" || { echo "::error::缺签名块"; exit 1; }
+            line=$("$AAPT2" dump badging "$apk" | head -1)
+            echo "$line"
+            echo "$line" | grep -q "versionName='$WANT_NAME'" \
+              || { echo "::error::versionName 与 tag v$WANT_NAME 不一致"; exit 1; }
+            code=$(echo "$line" | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p")
+            [ "${code:-0}" -gt 1 ] \
+              || { echo "::error::versionCode=$code（浅克隆会算成 1，老用户无法覆盖安装）"; exit 1; }
           done
           ls -la app/build/outputs/apk/release/
 

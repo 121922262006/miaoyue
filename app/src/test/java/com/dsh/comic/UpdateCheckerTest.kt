@@ -132,4 +132,48 @@ class UpdateCheckerTest {
         assertFalse(UpdateChecker.hasNewerTag("   ", "0.13.348"))
         assertFalse(UpdateChecker.hasNewerTag("nightly", "0.13.348"))
     }
+
+    // ---- 更新弹窗的 Release 正文整理（formatReleaseNotes） ----
+
+    @Test
+    fun notesStripInlineMarkdown() {
+        val body = "- **设置页「版本」直接显示新版本**：写「有新版本 vX」\n" +
+            "- 细节修正：文案改为 `hf-mirror.com` 镜像\n" +
+            "- 参考 [English](#english) 说明"
+        assertEquals(
+            "· 设置页「版本」直接显示新版本：写「有新版本 vX」\n" +
+                "· 细节修正：文案改为 hf-mirror.com 镜像\n" +
+                "· 参考 English 说明",
+            UpdateChecker.formatReleaseNotes(body)
+        )
+    }
+
+    @Test
+    fun notesSkipHeadingsAndLanguageSwitcher() {
+        val body = "**简体中文** | [English](#english)\n\n# 喵阅 v0.13.349\n\n## 这次更新了什么\n\n- 第一条\n"
+        assertEquals("· 第一条", UpdateChecker.formatReleaseNotes(body))
+    }
+
+    @Test
+    fun notesStopAtHorizontalRule() {
+        // 中文要点之后的 --- 是完整说明 / 英文段，不该塞进弹窗
+        val body = "- 第一条\n- 第二条\n\n---\n\n- 手机：app-arm64-v8a-release.apk\n"
+        assertEquals("· 第一条\n· 第二条", UpdateChecker.formatReleaseNotes(body))
+    }
+
+    @Test
+    fun notesCapAtMaxLines() {
+        val body = (1..20).joinToString("\n") { "- 第 $it 条" }
+        val got = UpdateChecker.formatReleaseNotes(body)
+        assertEquals(8, got.lines().size)
+        assertEquals("· 第 1 条", got.lines().first())
+        assertEquals("· 第 8 条", got.lines().last())
+        assertEquals(3, UpdateChecker.formatReleaseNotes(body, maxLines = 3).lines().size)
+    }
+
+    @Test
+    fun notesEmptyBodyYieldsEmpty() {
+        assertEquals("", UpdateChecker.formatReleaseNotes(""))
+        assertEquals("", UpdateChecker.formatReleaseNotes("   \n\n## 只有标题\n---\n正文"))
+    }
 }

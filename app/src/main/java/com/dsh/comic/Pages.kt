@@ -1443,15 +1443,11 @@ object Pages {
     /**
      * 有新版本时的对话框。
      *
-     * 说明正文只取前若干行：Release notes 是我们自己写的结构化文案（见
-     * `.github/RELEASE_NOTES.md`），但将来可能变长，对话框里截断比让用户滑一屏好。
+     * 说明正文是 Release 的 Markdown，交给 [UpdateChecker.formatReleaseNotes] 剥成
+     * 纯文本再截断（不剥的话 `**`、`[English](#english)` 会原样显示，真机实测过）。
      */
     fun showUpdateDialog(a: LibraryActivity, latest: UpdateChecker.Latest) {
-        val notes = latest.notes.lineSequence()
-            .map { it.trim() }
-            .filter { it.isNotEmpty() && !it.startsWith("##") }
-            .take(8)
-            .joinToString("\n")
+        val notes = UpdateChecker.formatReleaseNotes(latest.notes)
         val msg = buildString {
             append("当前版本：").append(BuildConfig.VERSION_NAME)
             append("\n最新版本：").append(latest.tag)
@@ -1522,6 +1518,9 @@ object Pages {
                 LlmModelManager.isDownloaded(a, m) && LlamaCppTranslator.isReadyFor(m.id) ->
                     "✓ ${m.name}（已就绪）"
                 LlmModelManager.isDownloaded(a, m) -> "${m.name}（已下载，点按启用）"
+                // 没有直链的模型（Sakura 自制量化）App 内下不了：别写「未下载 · 约 1.0 GB」
+                // 骗用户点进去 —— 真机实测点「下载」只会弹一句「没有下载直链」。
+                m.url.isBlank() -> "${m.name}（无直链 · 用「从文件导入」）"
                 else -> "${m.name}（未下载 · 约 %.1f GB）".format(m.approxBytes / 1073741824.0)
             }
             items += label to Runnable { onLlmModelPicked(a, m, box) }
@@ -1574,6 +1573,20 @@ object Pages {
                         }
                     }
                 }
+                .setNegativeButton(android.R.string.cancel, null)
+                .show()
+            return
+        }
+        // 没有下载直链（Sakura 自制量化）：别弹「从 hf-mirror.com 下载」的确认框再失败，
+        // 直接说清楚只能走「从文件导入」。
+        if (m.url.isBlank()) {
+            androidx.appcompat.app.AlertDialog.Builder(a)
+                .setTitle(m.name)
+                .setMessage(
+                    "这个模型没有公开下载直链（本地自制量化），App 内无法直接下载。\n\n" +
+                        "请先把 .gguf 文件放到手机里，再点「去导入」选中它（按文件大小自动识别）。"
+                )
+                .setPositiveButton("去导入") { _, _ -> a.pickModelFile() }
                 .setNegativeButton(android.R.string.cancel, null)
                 .show()
             return
@@ -1699,6 +1712,15 @@ object Pages {
         r: LlmModelManager.DownloadResult.Failed,
         box: LinearLayout,
     ) {
+        // 没有直链的模型重试多少次都一样：不给「重试」，指去「从文件导入」。
+        if (m.url.isBlank()) {
+            androidx.appcompat.app.AlertDialog.Builder(a)
+                .setTitle("下载失败")
+                .setMessage(r.reason + "\n\n这个模型没有下载直链，请改用「从文件导入…」选择本地 .gguf 文件。")
+                .setNegativeButton("关闭", null)
+                .show()
+            return
+        }
         val kept = if (r.keptPartial) LlmModelManager.partBytes(a, m) else 0L
         val tail = when {
             r.keptPartial && kept > 0 ->

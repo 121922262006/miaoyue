@@ -108,6 +108,48 @@ object UpdateChecker {
     }
 
     /**
+     * 把 Release 正文（Markdown）整理成更新弹窗能直接显示的纯文本。
+     *
+     * 为什么不能直接截前几行：Release 正文是我们自己写的 Markdown，`**加粗**`、
+     * `` `包名` ``、`[English](#english)`、`---` 分隔线原样进 AlertDialog 就是一堆
+     * 符号（v0.13.349 真机实测：弹窗里出现 `**设置页「版本」直接显示新版本**` 和
+     * `[English](#english)`，像没渲染的源码）。弹窗是纯文本，这里把格式剥干净。
+     *
+     * 规则：
+     * - 空行、`#` 标题行、`---`/`***`/`___` 分隔线不显示；**遇到分隔线直接停**——
+     *   我们 Release 正文的结构是「中文更新要点 + `---` + 完整双语说明」，后半段
+     *   （安装包说明 / 英文段）不属于「这次改了什么」；
+     * - `[文字](链接)` → 文字；`**`/`__`/`` ` `` 去掉；列表前缀统一成「· 」；
+     * - 「简体中文 | English」语言切换行跳过；
+     * - 最多 [maxLines] 行，避免长说明把弹窗撑满一屏。
+     */
+    fun formatReleaseNotes(body: String, maxLines: Int = 8): String {
+        if (body.isBlank()) return ""
+        val out = ArrayList<String>()
+        for (raw in body.lineSequence()) {
+            val line = raw.trim()
+            if (line.isEmpty()) continue
+            if (line == "---" || line == "***" || line == "___") break
+            if (line.startsWith("#")) continue
+            val plain = stripInlineMarkdown(line)
+            if (plain.isEmpty()) continue
+            if (plain.contains("简体中文") && plain.contains("English", ignoreCase = true)) continue
+            out += plain
+            if (out.size >= maxLines) break
+        }
+        return out.joinToString("\n")
+    }
+
+    /** 去掉一行里的行内 Markdown 标记（见 [formatReleaseNotes]）。 */
+    private fun stripInlineMarkdown(line: String): String {
+        var s = line
+        s = Regex("\\[([^\\]]*)\\]\\([^)]*\\)").replace(s, "$1")
+        s = s.replace("**", "").replace("__", "").replace("`", "")
+        s = Regex("^[-*+]\\s+").replace(s, "· ")
+        return s.trim()
+    }
+
+    /**
      * 拉取最新 Release。所有源都失败（断网 / 限流 / 返回结构变了）才返回 null，
      * 由调用方给一句轻提示。
      *
