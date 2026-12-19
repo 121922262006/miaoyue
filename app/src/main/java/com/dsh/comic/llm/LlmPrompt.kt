@@ -37,6 +37,15 @@ object LlmPrompt {
         val user: String,
         val lines: List<String>,
         val legend: Map<String, String>,
+        /**
+         * true = 不发 system message，全部内容在 user 里（Sakura v2.0 格式）。
+         *
+         * Sakura v2.0（Qwen3 基座）官方 prompt 是 user-only：
+         * `<|im_start|>user\n...<|im_end|>\n<|im_start|>assistant\n`，
+         * 训练时没有 system 段。照旧发 system 会被包进模型没见过的
+         * `<|im_start|>system` 段，等于偏离官方训练格式、浪费专项训练效果。
+         */
+        val userOnly: Boolean = false,
     )
 
     // - ----- ---- Prompt 风格 - ----- ----
@@ -45,6 +54,32 @@ object LlmPrompt {
     // 硬规则（只输出译文/占位符/行数）两种风格都保留，只是人设与措辞不同。
     const val STYLE_GENERIC = "generic"
     const val STYLE_SAKURA = "sakura"
+
+    /**
+     * Sakura v2.0 风格（Qwen3 基座：14B-v2.0beta1 等）。
+     *
+     * 与 v1.0 的关键差异（官方 README「推理」节）：
+     * - **没有 system message**，指令、术语表、待译全在 user 里；
+     * - 术语表用 `原文->译文` 格式（可带 `# 备注`），不是 v1 的「原文」→「译文」；
+     * - 引导句是「根据以下术语表（可以为空）：… 将下面的日文文本根据对应关系和备注翻译成中文：」。
+     *
+     * 我们的硬约束（逐行/行数/占位符）保留在【待译】标题里 —— 行数校验
+     * 是 parseOutput 的契约，丢了它多行页会整页降级。
+     */
+    const val STYLE_SAKURA_V2 = "sakura_v2"
+
+    /**
+     * 按端点 URL / 模型名推断 prompt 风格（纯函数，单测钉住）。
+     *
+     * 规则：含 sakura → sakura 系；其中含 `v2` / `2.0` → v2.0 格式，否则 v1.0。
+     * Qwen3 的 8B v1.1 是「Qwen3 验证版」（官方说正式版号才是 2.0），仍按 v1.0
+     * 处理 —— 别把 qwen3 当 v2 关键词，否则 v1.1 模型会被喂错格式。
+     */
+    fun styleFor(url: String, model: String): String {
+        val s = (url + " " + model).lowercase()
+        if (!s.contains("sakura")) return STYLE_GENERIC
+        return if (s.contains("v2") || s.contains("2.0")) STYLE_SAKURA_V2 else STYLE_SAKURA
+    }
 
     /**
      * 系统指令。措辞可以调，但三条硬要求不能丢：
@@ -138,6 +173,11 @@ object LlmPrompt {
         style: String = STYLE_GENERIC,
         styleSuffix: String = "",
     ): Bundle {
+        // Sakura v2.0 走 user-only 格式（官方 prompt 无 system 段）
+        if (style == STYLE_SAKURA_V2) {
+            return buildSakuraV2(glossary, history, maskedLines, legend, styleSuffix)
+        }
+
         val sb = StringBuilder()
 
         // 1) 术语表：一行一条「日文」→「中文」。只收 ja/zh 都非空的条目——
@@ -187,6 +227,60 @@ object LlmPrompt {
             user = sb.toString(),
             lines = maskedLines,
             legend = legend,
+        )
+    }
+
+    /**
+     * Sakura v2.0 的 user-only prompt（对齐官方 README「推理 → v2.0」）。
+     *
+     * 官方原文（术语表非空时）：
+     *   `根据以下术语表（可以为空）：\n<src>-><dst>[ # 备注]\n将下面的日文文本根据对应关系和备注翻译成中文：<japanese>`
+     * 术语表为空时官方推荐更短的「将下面的日文文本翻译成中文：」。
+     *
+     * 保留项目自己的【上文】【占位符对照】【待译】段落与行数约束 —— 这些是
+     * parseOutput 行数校验的契约，丢了会让多行页整页降级。
+     */
+    private fun buildSakuraV2(
+        glossary: List<GlossaryEntry>,
+        history: List<String>,
+        maskedLines: List<String>,
+        legend: Map<String, String>,
+        styleSuffix: String,
+    ): Bundle {
+        val sb = StringBuilder()
+        val usable = glossary.filter { it.ja.isNotBlank() && it.zh.isNotBlank() }
+        if (usable.isNotEmpty()) {
+            sb.append("根据以下术语表（可以为空）：\n")
+            for (e in usable) {
+                sb.append(e.ja).append("->").append(e.zh)
+                if (e.note.isNotBlank()) sb.append(" # ").append(e.note)
+                sb.append('\n')
+            }
+            sb.append("将下面的日文文本根据对应关系和备注翻译成中文：")
+        } else {
+            sb.append("将下面的日文文本翻译成中文：")
+        }
+        val suffix = sanitizeStyleSuffix(styleSuffix)
+        if (suffix.isNotEmpty()) sb.append("（另外，请").append(suffix).append("）")
+        sb.append('\n')
+
+        if (history.isNotEmpty()) {
+            sb.append(SEC_HISTORY).append('\n')
+            for (h in history) sb.append("上文：").append(h).append('\n')
+        }
+        if (legend.isNotEmpty()) {
+            sb.append(SEC_LEGEND).append('\n')
+            for ((token, zh) in legend) sb.append(token).append(" → ").append(zh).append('\n')
+        }
+        sb.append(SEC_TASK).append('\n')
+        for (line in maskedLines) sb.append(line).append('\n')
+
+        return Bundle(
+            system = "",
+            user = sb.toString(),
+            lines = maskedLines,
+            legend = legend,
+            userOnly = true,
         )
     }
 

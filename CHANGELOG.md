@@ -2,6 +2,12 @@
 
 本文件记录喵阅面向用户的变更（从 v0.13.343 起）。面向新用户的下载与上手说明见 [Release 说明模板](.github/RELEASE_NOTES.md)。
 
+## [v0.13.360] - 2026-12-20
+
+### 改进
+
+- **适配 Sakura v2.0（Qwen3 基座）的 user-only prompt 格式**：新版 Sakura（`14B-Qwen3-v2.0beta1` 等）官方 prompt 没有 system message、术语表用 `原文->译文` 格式。现在按模型名/URL 自动识别（含 `v2` / `2.0` 走新格式），不再把 system 塞进模型没见过的 `<|im_start|>system` 段。云端翻译自建指南同步更新：权重表加 Qwen3 新版（8B v1.1 / 14B v2.0beta1）、v2.0 Modelfile 模板、官方推荐采样参数
+
 ## [v0.13.359] - 2026-12-20
 
 ### 修复

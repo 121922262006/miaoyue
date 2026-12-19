@@ -79,4 +79,23 @@ class CloudLlmRequestTest {
         val json = JSONObject(CloudLlmRequest.body("m", "s", "u", 999_999))
         assertEquals(CloudLlmRequest.MAX_TOKENS_CAP, json.getInt("max_tokens"))
     }
+
+    @Test
+    fun body_userOnly_omitsSystemMessage() {
+        // Sakura v2.0 官方 prompt 是 user-only：不能发 system 段（模型训练时没见过）
+        val json = JSONObject(CloudLlmRequest.body("sakura-v2", "", "USER", 256, userOnly = true))
+        val msgs = json.getJSONArray("messages")
+        assertEquals(1, msgs.length())
+        assertEquals("user", msgs.getJSONObject(0).getString("role"))
+        assertEquals("USER", msgs.getJSONObject(0).getString("content"))
+    }
+
+    @Test
+    fun body_emptySystem_alsoOmitsSystemMessage() {
+        // 即使没传 userOnly，空 system 也不该发空 system 段
+        val json = JSONObject(CloudLlmRequest.body("m", "", "USER", 256))
+        val msgs = json.getJSONArray("messages")
+        assertEquals(1, msgs.length())
+        assertEquals("user", msgs.getJSONObject(0).getString("role"))
+    }
 }

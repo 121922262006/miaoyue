@@ -234,4 +234,66 @@ class LlmPromptTest {
         assertEquals(60, LlmPrompt.sanitizeStyleSuffix(long).length)
         assertEquals("", LlmPrompt.sanitizeStyleSuffix("   "))
     }
+
+    // ------------------------------------------------ Sakura v2.0（Qwen3 基座）
+
+    @Test
+    fun `styleFor 按模型名区分通用 Sakura v1 与 Sakura v2`() {
+        assertEquals(LlmPrompt.STYLE_GENERIC, LlmPrompt.styleFor("http://x/v1/chat/completions", "gpt-4o"))
+        assertEquals(LlmPrompt.STYLE_SAKURA, LlmPrompt.styleFor("http://x", "sakura-7b"))
+        assertEquals(LlmPrompt.STYLE_SAKURA, LlmPrompt.styleFor("http://x/sakura/v1/chat", "qwen2.5"))
+        // v2.0 / v2 关键词走 user-only 格式
+        assertEquals(LlmPrompt.STYLE_SAKURA_V2, LlmPrompt.styleFor("http://x", "sakura-14b-qwen3-v2.0beta1"))
+        assertEquals(LlmPrompt.STYLE_SAKURA_V2, LlmPrompt.styleFor("http://x", "sakura-v2"))
+        // ★ Qwen3 的 8B v1.1 是「验证版」（正式版号才是 2.0），仍按 v1.0 处理
+        assertEquals(LlmPrompt.STYLE_SAKURA, LlmPrompt.styleFor("http://x", "Sakura-8B-Qwen3-v1.1"))
+    }
+
+    @Test
+    fun `Sakura v2 不发 system 且全部内容在 user 里`() {
+        val g = listOf(GlossaryEntry("佐藤さん", "佐藤", note = "尊称保留"))
+        val b = LlmPrompt.build(
+            g, listOf("前一句"), listOf("おはよう__T0__"),
+            mapOf("__T0__" to "佐藤"),
+            style = LlmPrompt.STYLE_SAKURA_V2,
+        )
+        assertTrue("v2 必须 user-only", b.userOnly)
+        assertEquals("", b.system)
+        // 官方 v2.0 术语表格式：原文->译文 # 备注
+        assertTrue(b.user.contains("根据以下术语表（可以为空）："))
+        assertTrue(b.user.contains("佐藤さん->佐藤 # 尊称保留"))
+        assertTrue(b.user.contains("将下面的日文文本根据对应关系和备注翻译成中文："))
+        // 项目自己的段落与行数约束仍在（parseOutput 契约）
+        assertTrue(b.user.contains("【上文】"))
+        assertTrue(b.user.contains("【占位符对照】"))
+        assertTrue(b.user.contains("【待译】逐行翻译，输出相同行数的简体中文："))
+        assertTrue(b.user.contains("おはよう__T0__"))
+    }
+
+    @Test
+    fun `Sakura v2 空术语表用短引导句`() {
+        val b = LlmPrompt.build(
+            emptyList(), emptyList(), listOf("おはよう"), emptyMap(),
+            style = LlmPrompt.STYLE_SAKURA_V2,
+        )
+        assertTrue(b.user.contains("将下面的日文文本翻译成中文："))
+        assertFalse("空术语表不输出术语表段落", b.user.contains("根据以下术语表"))
+    }
+
+    @Test
+    fun `Sakura v2 风格后缀并入引导句`() {
+        val b = LlmPrompt.build(
+            emptyList(), emptyList(), listOf("おはよう"), emptyMap(),
+            style = LlmPrompt.STYLE_SAKURA_V2, styleSuffix = "更口语",
+        )
+        assertTrue(b.user.contains("（另外，请更口语）"))
+        assertTrue(b.userOnly)
+    }
+
+    @Test
+    fun `Sakura v2 输出仍能按行解析`() {
+        // v2 只改 prompt 组装，parseOutput 的契约不变
+        val out = LlmPrompt.parseOutput("你好\n早上好", 2)
+        assertEquals(listOf("你好", "早上好"), out)
+    }
 }

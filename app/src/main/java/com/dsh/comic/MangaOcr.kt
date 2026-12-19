@@ -1303,11 +1303,9 @@ object PageTranslator {
         history: List<String>,
     ): Map<String, String>? = withContext(Dispatchers.IO) {
 
-        // Sakura 系端点用它的专调人设，其余端点用通用 prompt。默认模型名就是 sakura，
-        // 所以这里按「模型名或 URL 里带 sakura」判断，避免用户没改模型名却走了通用人设。
-        val style = if (url.contains("sakura", ignoreCase = true) ||
-            model.contains("sakura", ignoreCase = true)
-        ) LlmPrompt.STYLE_SAKURA else LlmPrompt.STYLE_GENERIC
+        // Sakura 系端点用它的专调人设（v2.0 模型走 user-only 格式），其余端点用通用 prompt。
+        // 判定规则收在 LlmPrompt.styleFor 里（含 v2/2.0 关键词区分），单测钉住。
+        val style = LlmPrompt.styleFor(url, model)
 
         val bundle = LlmPrompt.build(
             glossary, history, masked, legend, style, Prefs.llmStyleSuffix(ctx)
@@ -1317,6 +1315,7 @@ object PageTranslator {
             system = bundle.system,
             user = bundle.user,
             maxTokens = com.dsh.comic.llm.CloudLlmRequest.estimateMaxTokens(masked),
+            userOnly = bundle.userOnly,
         )
 
         cloudFatal = false
@@ -1409,7 +1408,7 @@ object PageTranslator {
         // prompt 风格随当前选中的模型走：Sakura 系模型用它自己的训练人设，其余走通用。
         val modelId = com.dsh.comic.llm.LlmRuntime.appContext
             ?.let { com.dsh.comic.llm.LlmRuntime.selectedModel(it)?.id }.orEmpty()
-        val style = if (modelId.startsWith("sakura")) LlmPrompt.STYLE_SAKURA else LlmPrompt.STYLE_GENERIC
+        val style = LlmPrompt.styleFor("", modelId)
         // 本地通道不接 Context，从 LlmRuntime 取 appContext（prepare 已保证它非空）；
         // 万一取不到就传空后缀，宁可不追加也不传错东西进 prompt。
         val styleSuffix = com.dsh.comic.llm.LlmRuntime.appContext

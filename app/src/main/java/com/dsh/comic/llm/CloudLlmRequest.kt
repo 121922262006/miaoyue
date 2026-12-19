@@ -59,10 +59,15 @@ object CloudLlmRequest {
         maxTokens: Int,
         temperature: Double = 0.3,
         stream: Boolean = false,
+        userOnly: Boolean = false,
     ): String {
         val messages = JSONArray()
-            .put(JSONObject().put("role", "system").put("content", system))
-            .put(JSONObject().put("role", "user").put("content", user))
+        // Sakura v2.0 官方 prompt 是 user-only（训练时没有 system 段），
+        // 发 system 会被包进模型没见过的 `<|im_start|>system` 段。
+        if (!userOnly && system.isNotEmpty()) {
+            messages.put(JSONObject().put("role", "system").put("content", system))
+        }
+        messages.put(JSONObject().put("role", "user").put("content", user))
         return JSONObject()
             .put("model", model)
             .put("messages", messages)
