@@ -281,6 +281,16 @@ class ReaderActivity : AppCompatActivity() {
     private var barsShown = false
 
     /**
+     * 上一次应用到窗口的 `decorFitsSystemWindows` 值（null = 还没设过）。
+     *
+     * 只在值变化时才重新设置并请求 insets：沉浸阅读（false）↔ 工具栏可见（true）
+     * 切换时，DecorView 不会自己重新分发 insets —— 表现是状态栏冒出来了、顶栏却还画在
+     * 它下面（模拟器实测标题与状态栏时间重叠）。而每次翻页都 requestApplyInsets
+     * 则会多一次无谓布局，所以门控在这里。
+     */
+    private var decorFitsApplied: Boolean? = null
+
+    /**
      * 菜单自动收起（残余「菜单隐藏灵敏度」）。
      *
      * [updateBarVisibility] 是所有"会刷新工具栏"路径的汇合点（显示、翻页、跳页都过它），
@@ -3640,15 +3650,31 @@ class ReaderActivity : AppCompatActivity() {
         // 「显示状态栏」开启时，即使沉浸阅读也保留系统状态栏
         val wantStatusBar = barsShown || Prefs.showStatusBar(this)
         if (wantStatusBar) {
+            // 主题 Theme.Comic.Reader 带 windowFullscreen（保证首帧就是全屏，进入时不闪），
+            // 它会给窗口打上 FLAG_FULLSCREEN。只 show(systemBars) 不够：状态栏是出来了，
+            // 但窗口仍是全屏内容模式、content 从 y=0 开始 —— 顶栏被状态栏压住
+            // （MuMu 模拟器实测：标题「fourkoma」与状态栏时间重叠）。
+            // 显示状态栏时必须把 FLAG_FULLSCREEN 清掉，让布局给状态栏让位。
+            window.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
             ctrl.show(WindowInsetsCompat.Type.systemBars())
             ctrl.systemBarsBehavior =
                 WindowInsetsControllerCompat.BEHAVIOR_DEFAULT
         } else {
+            // 沉浸阅读：重新挂回 FLAG_FULLSCREEN，保证内容区铺满到屏幕边（不留状态栏黑条）
+            window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
             ctrl.hide(WindowInsetsCompat.Type.systemBars())
             ctrl.systemBarsBehavior =
                 WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         }
-        WindowCompat.setDecorFitsSystemWindows(window, wantStatusBar)
+        // 状态真的变了才重新设置 + 强制重新分发 insets。
+        // 原来无条件 setDecorFitsSystemWindows 但不 requestApplyInsets：从沉浸切回
+        // 显示状态栏时 DecorView 不会自己重排，content 仍从 y=0 开始，顶栏被
+        // 状态栏压住（MuMu 模拟器实测：标题「fourkoma」与状态栏时间重叠）。
+        if (decorFitsApplied != wantStatusBar) {
+            decorFitsApplied = wantStatusBar
+            WindowCompat.setDecorFitsSystemWindows(window, wantStatusBar)
+            window.decorView.requestApplyInsets()
+        }
 
         // 菜单自动收起：每次刷新都重新计时；隐藏状态立即取消（见 [autoHideBars]）
         window.decorView.removeCallbacks(autoHideBars)
