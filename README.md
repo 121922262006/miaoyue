@@ -199,6 +199,8 @@ pwsh -File scripts/gate.ps1 -Full    # 额外构建 APK，发布前用
 - **系统备份**：`allowBackup=true`，但 `backup_rules.xml` / `data_extraction_rules.xml`
   排除了离线增强结果、漫画缓存、模型、译文、RSS 缓存，以及外部存储
 - **没有统计、没有埋点、没有账号**
+- **更新检查**：启动时最多每天一次静默查 GitHub Release 的最新版本号（只发一个 GET，不带设备标识）；
+  设置 → 关于 →「启动时检查更新」可关。除此之外不联网上报任何东西
 
 ---
 

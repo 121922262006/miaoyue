@@ -80,4 +80,33 @@ class UpdateCheckerTest {
         assertFalse(UpdateChecker.isNewer("v0.13.346", "unknown"))
         assertFalse(UpdateChecker.isNewer("", ""))
     }
+
+    // ---------- 启动静默检查的节流（2026-12-19） ----------
+
+    @Test
+    fun autoCheckRunsOnFirstInstall() {
+        // lastAt=0 表示从没检查过 → 首次启动要跑一次
+        assertTrue(UpdateChecker.shouldRunAutoCheck(0L, 1_700_000_000_000L))
+    }
+
+    @Test
+    fun autoCheckSkipsWithin24Hours() {
+        val now = 1_700_000_000_000L
+        assertFalse(UpdateChecker.shouldRunAutoCheck(now - 23 * 3600_000L, now))
+        assertFalse(UpdateChecker.shouldRunAutoCheck(now, now))
+    }
+
+    @Test
+    fun autoCheckRunsAtOrAfter24Hours() {
+        val now = 1_700_000_000_000L
+        assertTrue(UpdateChecker.shouldRunAutoCheck(now - 24 * 3600_000L, now))
+        assertTrue(UpdateChecker.shouldRunAutoCheck(now - 25 * 3600_000L, now))
+    }
+
+    @Test
+    fun autoCheckRunsWhenClockGoesBackwards() {
+        // 用户把时间调回过去：不能让检查被"永久锁死"
+        val now = 1_700_000_000_000L
+        assertTrue(UpdateChecker.shouldRunAutoCheck(now + 3600_000L, now))
+    }
 }

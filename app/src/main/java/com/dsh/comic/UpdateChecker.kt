@@ -13,7 +13,8 @@ import java.net.URL
  * 实质改进发出去也没人升级。
  *
  * ## 隐私边界（与 README「没有统计、没有埋点」保持一致）
- * - **只在你点「检查更新」时**发一次请求，绝不自动轮询、不后台定时；
+ * - 手动点「检查更新」时请求一次；另外启动时最多**每天一次**静默检查
+ *   （见 [shouldRunAutoCheck]；设置页「启动时检查更新」可关）——不后台定时、不轮询；
  * - 请求只带 User-Agent，不带任何设备标识、版本号以外的信息；
  * - 请求失败就是失败，不重试、不上报。
  *
@@ -41,6 +42,16 @@ object UpdateChecker {
 
     /** 下载页（与 README 的「最新版直链」同源，用户点过去能自己挑包）。 */
     const val RELEASES_PAGE = "https://github.com/121922262006/miaoyue/releases/latest"
+
+    /** 启动静默检查的最小间隔：24 小时（与源订阅启动检查同一节奏）。 */
+    const val AUTO_CHECK_INTERVAL_MS = 24L * 60 * 60 * 1000
+
+    /**
+     * 启动静默检查是否该跑：距上次检查满 24 小时才跑一次。
+     * 首次安装（lastAt = 0）会跑；时钟回拨（now < lastAt）也放行，避免永远不检查。
+     */
+    fun shouldRunAutoCheck(lastAt: Long, now: Long): Boolean =
+        lastAt <= 0L || now < lastAt || now - lastAt >= AUTO_CHECK_INTERVAL_MS
 
     /** 网络超时：手动触发的操作，宁可早失败也别让用户对着转圈等太久。 */
     private const val CONNECT_TIMEOUT_MS = 10_000

@@ -729,6 +729,9 @@ class LibraryActivity : AppCompatActivity() {
         // 放在页面就绪之后跑，失败静默，绝不阻塞启动。
         maybeCheckSourceRepos()
 
+        // 检查更新：启动时静默查一次 GitHub Release（一天最多一次；有新版才轻提示）。
+        maybeCheckUpdate()
+
         // 首次使用：三步引导
         if (!Prefs.onboarded(this)) {
             showOnboarding()
@@ -753,6 +756,33 @@ class LibraryActivity : AppCompatActivity() {
             Feedback.info(
                 this@LibraryActivity,
                 "有 $n 个源订阅可更新（$names${if (n > 3) "…" else ""}）\n去 在线漫画 → ⋮ → 检查更新",
+                32
+            )
+        }
+    }
+
+    /**
+     * 启动静默检查更新：一天最多一次，只查 GitHub Release 的最新 tag。
+     *
+     * 与设置页「版本」的手动检查共用 [UpdateChecker]（直连失败自动走 gh-proxy）。
+     * 发现新版才提示一次（底部轻提示，不弹框、不打断）；失败静默，且无论成败都记下
+     * 这次尝试的时间，避免断网时每次启动都重试。
+     * 设置 → 关于 →「启动时检查更新」可关。
+     */
+    private fun maybeCheckUpdate() {
+        if (!Prefs.updateAutoCheck(this)) return
+        val now = System.currentTimeMillis()
+        if (!UpdateChecker.shouldRunAutoCheck(Prefs.updateCheckAt(this), now)) return
+        lifecycleScope.launch {
+            val latest = withContext(Dispatchers.IO) {
+                runCatching { UpdateChecker.fetchLatest() }.getOrNull()
+            }
+            Prefs.setUpdateCheckAt(this@LibraryActivity, now)
+            if (latest == null) return@launch
+            if (!UpdateChecker.isNewer(latest.tag, BuildConfig.VERSION_NAME)) return@launch
+            Feedback.info(
+                this@LibraryActivity,
+                "有新版本 ${latest.tag}（当前 ${BuildConfig.VERSION_NAME}）\n去 设置 → 关于 → 版本 查看更新",
                 32
             )
         }

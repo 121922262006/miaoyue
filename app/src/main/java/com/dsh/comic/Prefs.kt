@@ -988,6 +988,20 @@ object Prefs {
     fun repoCheckAt(c: Context): Long = sp(c).getLong(K_REPO_CHECK_AT, 0L)
     fun setRepoCheckAt(c: Context, v: Long) { sp(c).edit().putLong(K_REPO_CHECK_AT, v).apply() }
 
+    // ---- 启动检查更新 ----
+
+    /**
+     * 是否在启动时静默检查新版本（默认开）。
+     * 只发一次 GET 查 GitHub Release 的最新 tag（带 gh-proxy 兜底），不带任何设备标识；
+     * 关掉后只有手动点设置页「版本」才会联网检查。
+     */
+    fun updateAutoCheck(c: Context): Boolean = sp(c).getBoolean(K_UPDATE_AUTO, true)
+    fun setUpdateAutoCheck(c: Context, v: Boolean) { sp(c).edit().putBoolean(K_UPDATE_AUTO, v).apply() }
+
+    /** 上次启动静默检查更新的时间戳（用于限制"一天最多一次"）。 */
+    fun updateCheckAt(c: Context): Long = sp(c).getLong(K_UPDATE_CHECK_AT, 0L)
+    fun setUpdateCheckAt(c: Context, v: Long) { sp(c).edit().putLong(K_UPDATE_CHECK_AT, v).apply() }
+
     // ---- 阅读统计 ----
     //
     // 写入口**只有 [addStats] 一个**。
@@ -1136,6 +1150,8 @@ object Prefs {
     private const val K_ONLINE_SMART = "online_smart_update"
     private const val K_REPO_AUTO = "repo_auto_check"
     private const val K_REPO_CHECK_AT = "repo_check_at"
+    private const val K_UPDATE_AUTO = "update_auto_check"
+    private const val K_UPDATE_CHECK_AT = "update_check_at"
     private const val K_STATUSBAR = "reader_show_statusbar"
     private const val K_INDICATOR = "reader_show_indicator"
 

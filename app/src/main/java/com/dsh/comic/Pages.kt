@@ -1364,6 +1364,12 @@ object Pages {
                 .setNegativeButton("关闭", null)
                 .show()
         })
+        // 启动时静默检查更新（2026-12-19）：每天最多一次、只查 GitHub Release 最新 tag；
+        // 关掉后只有手动点「版本」才联网。与 UpdateChecker 的隐私说明保持一致。
+        box.addView(UiKit.rowSwitch(a, R.drawable.ic_schedule, "启动时检查更新",
+            Prefs.updateAutoCheck(a)) { on ->
+            Prefs.setUpdateAutoCheck(a, on)
+        })
         // 「版本」是 ic_info 唯一正当的用途（它就是"关于"信息）。
         // 本次把其余 8 处滥用全换成了语义图标，这里**故意保留**，别再换掉。
         //

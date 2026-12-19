@@ -136,6 +136,7 @@ Used for two things:
 - **Encrypted credentials**: WebDAV URL / user / password and Caiyun token are encrypted with a non-exportable AES key in Android Keystore (`SecretStore`). Device-bound — after switching phones you must re-enter them (intentional: credentials should not travel with backups)
 - **System backup**: `allowBackup=true`, but `backup_rules.xml` / `data_extraction_rules.xml` exclude enhancement results, manga caches, models, translations, RSS caches and external storage
 - **No analytics, no tracking, no accounts**
+- **Update check**: at most one silent GET per day to GitHub Releases to compare version numbers (no device identifiers); toggle off in Settings → About → "Check for updates on launch". Nothing else is reported
 
 ---
 
