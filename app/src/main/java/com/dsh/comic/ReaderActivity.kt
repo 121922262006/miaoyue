@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.widget.Toast
 import android.os.SystemClock
+import android.provider.Settings
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
@@ -3618,9 +3619,14 @@ class ReaderActivity : AppCompatActivity() {
     private fun onEdgeDrag(side: Int, dy: Float) {
         if (side != -1) return       // 只做左缘调亮度；右缘保留（将来放音量）
         if (!slideBrightness) return
+        // 系统当前亮度（0..255）；读失败/越权返回 null，由纯函数兜底半亮
+        val systemPct = runCatching {
+            val raw = Settings.System.getInt(contentResolver, Settings.System.SCREEN_BRIGHTNESS, -1)
+            if (raw >= 0) ReaderBrightness.pctFromSystemBrightness(raw) else null
+        }.getOrNull()
         val cur = if (brightnessOverride < 0f) {
-            // 还没覆盖过：用当前窗口亮度（一般等于系统亮度）
-            window.attributes.screenBrightness.takeIf { it >= 0f } ?: 0.5f
+            // 还没覆盖过：优先窗口当前亮度，其次系统当前亮度，都拿不到再回退半亮
+            ReaderBrightness.initialBrightness(window.attributes.screenBrightness, systemPct)
         } else brightnessOverride
         val next = (cur + dy * 1.2f).coerceIn(0.02f, 1f)
         brightnessOverride = next

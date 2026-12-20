@@ -2,6 +2,22 @@
 
 本文件记录喵阅面向用户的变更（从 v0.13.343 起）。面向新用户的下载与上手说明见 [Release 说明模板](.github/RELEASE_NOTES.md)。
 
+## [v0.13.392] - 2026-12-20
+
+### 改进
+
+- **ComicInfo 规范书名回填索引标题**：`ComicMeta.enrichCache` 在 `info.title` 非空且 `ShelfMeta` 无用户手改覆盖、索引标题为空/仍是文件名占位/已是规范名时，经纯函数 `backfillTitle(entryTitle, shelfTitle, sourceName, infoTitle)` 回填 `Entry.title`；`ComicCache.updateMeta` 增可选 `title: String? = null` 参数（默认 null 兼容既有调用点）；不回写 `ShelfMeta`（用户覆盖命名空间）
+- **首次左缘拖动调亮度改以系统当前亮度为起点**：`ReaderBrightness` 新增 `pctFromSystemBrightness(raw, max=255)`、`initialBrightness(windowValue, systemPct)`（窗口有效值 ≥0 优先 → 系统亮度归一化 → null 兜底 0.5f）；`ReaderActivity.onEdgeDrag` 用 `runCatching` 读 `Settings.System.SCREEN_BRIGHTNESS`（读不到走 0.5f）
+
+### 核实记录（未改代码）
+
+- 候选「移除未使用的 RxJava 1.x 依赖」**不成立**：`eu/kanade/tachiyomi/source/Source.kt`、`CatalogueSource.kt`、`online/HttpSource.kt`、`OkHttpExtensions.kt` 真实 `import rx.Observable`（extensions-lib 1.6 API 契约默认方法与 `Call.asObservable()` 扩展），`proguard-rules.pro` keep `rx.**`、`ChildFirstPathClassLoader` 含 `rx.` 父先前缀；删除会破坏扩展 APK 兼容与编译。已知刻意保留
+
+### 测试
+
+- 新增 `ComicMetaTitleTest` 6 项纯 JVM：占位回填、索引标题手改不覆盖、ShelfMeta 覆盖值不动、info 标题空白不回填、空索引标题回填、已规范名幂等
+- `ReaderBrightnessTest` +5：系统档归一化与钳位（0/255/128、越界）、窗口值优先、窗口 -1 用系统亮度（用例最初误把 0..255 原值当百分比传入 128 断言 0.5f 失败，改为经 `pctFromSystemBrightness(128)` 归一后通过；全量 1938 项绿）、系统不可用兜底 0.5f、系统极值钳 0.02f/1f
+
 ## [v0.13.391] - 2026-12-20
 
 ### 改进 / 修复

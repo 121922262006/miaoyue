@@ -39,4 +39,40 @@ class ReaderBrightnessTest {
         assertTrue("回算百分比应在 0..100", pct in 0..100)
         assertEquals(60, pct)
     }
+
+    @Test
+    fun pctFromSystemBrightnessNormalizesAndClamps() {
+        assertEquals(0, ReaderBrightness.pctFromSystemBrightness(0))
+        assertEquals(100, ReaderBrightness.pctFromSystemBrightness(255))
+        assertEquals(50, ReaderBrightness.pctFromSystemBrightness(128))
+        // 越界：负值钳 0、超满档钳 100
+        assertEquals(0, ReaderBrightness.pctFromSystemBrightness(-10))
+        assertEquals(100, ReaderBrightness.pctFromSystemBrightness(999))
+    }
+
+    @Test
+    fun initialBrightnessPrefersWindowValue() {
+        assertEquals(0.8f, ReaderBrightness.initialBrightness(0.8f, 30), 0f)
+    }
+
+    @Test
+    fun initialBrightnessUsesSystemWhenWindowInvalid() {
+        val v = ReaderBrightness.initialBrightness(-1f, ReaderBrightness.pctFromSystemBrightness(128))
+        assertEquals(0.5f, v, 0.01f)
+    }
+
+    @Test
+    fun initialBrightnessFallsBackWhenSystemUnavailable() {
+        assertEquals(
+            ReaderBrightness.FALLBACK_BRIGHTNESS,
+            ReaderBrightness.initialBrightness(-1f, null),
+            0f
+        )
+    }
+
+    @Test
+    fun initialBrightnessSystemExtremesClampToWindowRange() {
+        assertEquals(0.02f, ReaderBrightness.floatFromPct(ReaderBrightness.pctFromSystemBrightness(0)), 0f)
+        assertEquals(1f, ReaderBrightness.floatFromPct(ReaderBrightness.pctFromSystemBrightness(255)), 0f)
+    }
 }

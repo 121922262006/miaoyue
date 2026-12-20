@@ -96,7 +96,7 @@ object ComicCache {
         return out
     }
 
-    /** 更新某条的元数据字段（作者/系列/首图哈希），其它条目原样保留。 */
+    /** 更新某条的元数据字段（作者/系列/首图哈希/标题），其它条目原样保留。 */
     @Synchronized
     fun updateMeta(
         ctx: Context,
@@ -104,6 +104,7 @@ object ComicCache {
         author: String? = null,
         series: String? = null,
         dhash: String? = null,
+        title: String? = null,
     ) {
         val cur = list(ctx)
         if (cur.none { it.id == id }) return
@@ -115,6 +116,7 @@ object ComicCache {
                     author = author ?: it.author,
                     series = series ?: it.series,
                     dhash = dhash ?: it.dhash,
+                    title = title ?: it.title,
                 )
             }
         )

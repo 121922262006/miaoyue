@@ -47,13 +47,53 @@ object ComicMeta {
     fun enrichCache(ctx: Context, id: String, comic: Comic) {
         val info = runCatching { readComicInfo(ctx, comic) }.getOrNull()
         if (info != null) {
-            runCatching { ComicCache.updateMeta(ctx, id, author = info.writer, series = info.series) }
+            val entry = ComicCache.list(ctx).firstOrNull { it.id == id }
+            val shelfTitle = entry?.let { ShelfMeta.get(ctx, ComicCache.keyOfEntry(it)).title }
+            val infoTitle = backfillTitle(
+                entryTitle = entry?.title.orEmpty(),
+                shelfTitle = shelfTitle.orEmpty(),
+                sourceName = comic.title,
+                infoTitle = info.title,
+            )
+            runCatching {
+                ComicCache.updateMeta(
+                    ctx, id,
+                    author = info.writer,
+                    series = info.series,
+                    title = infoTitle,
+                )
+            }
         }
         // 指纹：拿封面小图算，纯色页会得到 0 → 不写（0 表示"无效"，见 Dedup 的约定）
         val h = runCatching { Dedup.firstPageHash(ctx, comic) }.getOrDefault(0L)
         if (h != 0L) {
             runCatching { ComicCache.updateMeta(ctx, id, dhash = PerceptualHash.toHex(h)) }
         }
+    }
+
+    /**
+     * 判断 ComicInfo 的规范标题要不要回填索引（纯逻辑，便于单测）。
+     *
+     * 回填条件（同时满足）：
+     * - [infoTitle] 去空白后非空；
+     * - 没有用户手改的显示覆盖值（[shelfTitle] 为空；手改存在 ShelfMeta，不能被覆盖）；
+     * - 索引标题仍是来源文件名占位（[entryTitle] 为空，或与 [sourceName] 去空白后一致）。
+     *
+     * 不满足时返回 null（保持原样）。
+     */
+    internal fun backfillTitle(
+        entryTitle: String,
+        shelfTitle: String,
+        sourceName: String,
+        infoTitle: String,
+    ): String? {
+        val cleanInfo = infoTitle.trim()
+        if (cleanInfo.isEmpty()) return null
+        if (shelfTitle.isNotEmpty()) return null
+        val cur = entryTitle.trim()
+        // 已是规范名（幂等）或仍是来源文件名占位 → 回填；其余视为手改，不动
+        if (cur.isNotEmpty() && cur != sourceName.trim() && cur != cleanInfo) return null
+        return cleanInfo
     }
 
     /**
