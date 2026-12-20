@@ -43,6 +43,26 @@ class ScrapeController(
     companion object {
         /** 自动匹配的接受阈值：低于它宁可让用户手动挑，也别写错元数据 */
         private const val ACCEPT = 70
+
+        /**
+         * 从某一变体的**全部命中**里挑相似度最高且达 [ACCEPT] 的候选；并列取先出现者。
+         * 纯函数，不碰网络/UI。外层「变体依次尝试、某变体有达标即停」仍在 [bestMatch]。
+         */
+        internal fun pickBest(query: String, hits: List<Metadata.Candidate>): Metadata.Candidate? {
+            var best: Metadata.Candidate? = null
+            var bestScore = ACCEPT - 1
+            for (h in hits) {
+                val score = maxOf(
+                    Metadata.similarity(query, h.title),
+                    Metadata.similarity(query, h.originalTitle),
+                )
+                if (score > bestScore) {
+                    bestScore = score
+                    best = h
+                }
+            }
+            return best
+        }
     }
 
     /**
@@ -93,16 +113,11 @@ class ScrapeController(
         }
     }
 
-    /** 多选时的自动匹配：按变体依次搜，取第一个相似度达标的 */
+    /** 多选时的自动匹配：按变体依次搜，取全部命中里相似度最高且达标的候选 */
     private suspend fun bestMatch(c: Comic): Metadata.Candidate? {
         for (q in Metadata.queryVariants(c.title)) {
             val hits = runCatching { Scraper.search(q) }.getOrNull() ?: continue
-            val best = hits.firstOrNull() ?: continue
-            val score = maxOf(
-                Metadata.similarity(q, best.title),
-                Metadata.similarity(q, best.originalTitle),
-            )
-            if (score >= ACCEPT) return best
+            pickBest(q, hits)?.let { return it }
         }
         return null
     }

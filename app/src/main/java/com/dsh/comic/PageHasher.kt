@@ -50,6 +50,19 @@ object PageHasher {
         return out
     }
 
+    /**
+     * 按目标宽选 2 的幂降采样系数（纯函数，可 JVM 单测）。
+     *
+     * 只要 2 的幂，且保证降采样后仍 >= [targetW]（否则细节丢太多，哈希会飘）。
+     * 非正宽返回 1（与原循环一致：除不开不会再翻倍）。
+     */
+    internal fun sampleSize(width: Int, targetW: Int = TARGET_W): Int {
+        if (width <= 0) return 1
+        var sample = 1
+        while (width / (sample * 2) >= targetW) sample *= 2
+        return sample
+    }
+
     private fun thumbnail(session: ComicSession, index: Int): Bitmap? {
         if (session.isPdf) {
             // PDF 没有原始字节，只能渲染；给个够用的宽度即可
@@ -63,8 +76,7 @@ object PageHasher {
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
 
         // 只要 2 的幂，且保证降采样后仍 >= TARGET_W（否则细节丢太多，哈希会飘）
-        var sample = 1
-        while (bounds.outWidth / (sample * 2) >= TARGET_W) sample *= 2
+        val sample = sampleSize(bounds.outWidth)
 
         val opts = BitmapFactory.Options().apply {
             inSampleSize = sample

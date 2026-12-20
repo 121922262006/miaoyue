@@ -2,6 +2,13 @@
 
 本文件记录喵阅面向用户的变更（从 v0.13.343 起）。面向新用户的下载与上手说明见 [Release 说明模板](.github/RELEASE_NOTES.md)。
 
+## [v0.13.413] - 2026-12-20
+
+### 修复 / 优化
+
+- 批量刮削自动匹配改在全部命中里挑最高相似度：`ScrapeController` 新增 `internal fun pickBest(query, hits)`（标题/原名取高分、≥ `ACCEPT` 70、并列取先出现者），`bestMatch` 每个关键词变体改调它（变体依次尝试、达标即停不变）；新增 `ScrapeControllerTest` 7 例
+- 缩略图降采样档位抽纯函数：`PageHasher` 新增 `internal fun sampleSize(width, targetW)`，`thumbnail` 委托之；新增 `PageHasherTest` 5 例（96/191/192/383/384/767/768 与非正宽边界）
+
 ## [v0.13.412] - 2026-12-20
 
 ### 修复 / 测试
