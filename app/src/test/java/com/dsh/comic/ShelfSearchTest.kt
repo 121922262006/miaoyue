@@ -102,4 +102,92 @@ class ShelfSearchTest {
         assertTrue(ShelfSearch.hasSyntax("\"有引号\""))
         assertTrue(ShelfSearch.hasSyntax("词 -排除"))
     }
+
+    // ---- 书架条目字段匹配（shelfMatch / shelfHaystack） ----
+
+    @Test
+    fun shelfMatch_hitsByAuthorWithCaseAndSpaceNormalization() {
+        // 作者名大小写混排 + 连续空格，查询小写普通空格，归一化后应命中
+        assertTrue(
+            ShelfSearch.shelfMatch(
+                title = "某漫画",
+                displayTitle = "",
+                author = "AYUMI  ANGELO",
+                collection = "",
+                tags = emptyList(),
+                uriSegment = "",
+                spec = ShelfSearch.parse("ayumi angelo"),
+            )
+        )
+    }
+
+    @Test
+    fun shelfMatch_exclusionAppliesToAuthorField() {
+        // 排除词命中作者字段时同样不算命中（与书名/标签/合集同一套口径）
+        val hit = ShelfSearch.shelfMatch(
+            title = "正常书",
+            displayTitle = "",
+            author = "连载作者",
+            collection = "",
+            tags = emptyList(),
+            uriSegment = "",
+            spec = ShelfSearch.parse("正常 -连载"),
+        )
+        assertFalse(hit)
+    }
+
+    @Test
+    fun shelfMatch_titleTagCollectionStillMatch() {
+        // 书名命中
+        assertTrue(
+            ShelfSearch.shelfMatch(
+                title = "火影忍者",
+                displayTitle = "火隐",
+                author = "",
+                collection = "少年",
+                tags = listOf("热血"),
+                uriSegment = "",
+                spec = ShelfSearch.parse("火影"),
+            )
+        )
+        // 标签命中
+        assertTrue(
+            ShelfSearch.shelfMatch(
+                title = "", displayTitle = "", author = "", collection = "",
+                tags = listOf("热血"), uriSegment = "",
+                spec = ShelfSearch.parse("热血"),
+            )
+        )
+        // 合集命中
+        assertTrue(
+            ShelfSearch.shelfMatch(
+                title = "", displayTitle = "", author = "", collection = "少年",
+                tags = emptyList(), uriSegment = "",
+                spec = ShelfSearch.parse("少年"),
+            )
+        )
+    }
+
+    @Test
+    fun shelfMatch_authorOnlyHitWhenTitleEmpty() {
+        assertTrue(
+            ShelfSearch.shelfMatch(
+                title = "", displayTitle = "", author = "手冢治虫",
+                collection = "", tags = emptyList(), uriSegment = "",
+                spec = ShelfSearch.parse("手冢治虫"),
+            )
+        )
+    }
+
+    @Test
+    fun shelfMatch_unknownAuthorDoesNotBlockTitleMatch() {
+        // 作者字段为空 / 不匹配时，书名命中仍正常
+        assertTrue(
+            ShelfSearch.shelfMatch(
+                title = "火影忍者", displayTitle = "", author = "",
+                collection = "", tags = emptyList(), uriSegment = "",
+                spec = ShelfSearch.parse("火影"),
+            )
+        )
+    }
 }

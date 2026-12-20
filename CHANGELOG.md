@@ -2,6 +2,23 @@
 
 本文件记录喵阅面向用户的变更（从 v0.13.343 起）。面向新用户的下载与上手说明见 [Release 说明模板](.github/RELEASE_NOTES.md)。
 
+## [v0.13.386] - 2026-12-20
+
+### 修复 / 改进
+
+- **书架搜索支持按作者匹配**：`ShelfSearch` 新增纯函数 `shelfHaystack` / `shelfMatch`，`LibraryActivity.matches` 改走 `ShelfSearch.shelfMatch`，匹配字段为书名 / 显示标题 / 作者 / 合集 / 标签 / URI 末段（本地文件名兜底）；归一化复用 `ShelfSearch.norm`（大小写、全角/空白折叠），排除词 `-词` 对作者字段同样生效
+- **离线缓存失败名单去重 + 长名截断**：`ImportController.formatOfflineFailureSummary` 先 `distinct()` 再去重展示，汇总数「有 N 个」与「等 N 个」按去重后总数；单个名字超 24 字符截为前 23 字符 + `…`（`OFFLINE_FAILURE_NAME_MAX = 24`），保留「（稍后再试）」主干与空名单返回空串
+
+### 核实记录（未改代码）
+
+- `ShelfMeta.Meta` 无 `series` 字段，仅纳入 `author`；搜索框 hint 文案改洞会触碰 lint baseline，暂不动
+- 现有搜索用例与 UI 提示均未承诺按文件名搜索，URI 末段保留在 hay 中作兜底（行为不变）
+
+### 测试
+
+- `ShelfSearchTest` +5：作者大小写/多空格归一化命中、排除词对作者生效、书名/标签/合集不回归、书名为空仅作者命中、未知作者不妨碍书名命中
+- `ImportControllerTest` +3：重复失败名去重、省略计数按去重后、长名截断带 `…`
+
 ## [v0.13.385] - 2026-12-20
 
 ### 修复

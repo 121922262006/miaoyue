@@ -81,6 +81,42 @@ object ShelfSearch {
     /** 便捷重载：直接拿原始查询串匹配。 */
     fun match(hay: String, raw: String?): Boolean = match(hay, parse(raw))
 
+    /**
+     * 书架条目搜索可匹配字段拼出的 haystack（归一化由 [match] 统一做）。
+     *
+     * 字段口径：书名 / 显示标题 / 作者 / 合集 / 标签 / URI 末段（本地文件名兜底）。
+     * 书架绑定的字段在调用侧取，这里不读 Context，保持纯 JVM 可测。
+     */
+    internal fun shelfHaystack(
+        title: String,
+        displayTitle: String,
+        author: String,
+        collection: String,
+        tags: List<String>,
+        uriSegment: String,
+    ): String = buildString {
+        append(title).append(' ')
+        append(displayTitle).append(' ')
+        append(author).append(' ')
+        append(collection).append(' ')
+        append(tags.joinToString(" "))
+        append(uriSegment).append(' ')
+    }
+
+    /** 便捷匹配：拿条目字段直接走 [match]。 */
+    internal fun shelfMatch(
+        title: String,
+        displayTitle: String,
+        author: String,
+        collection: String,
+        tags: List<String>,
+        uriSegment: String,
+        spec: Spec,
+    ): Boolean = match(
+        shelfHaystack(title, displayTitle, author, collection, tags, uriSegment),
+        spec,
+    )
+
     /** 查询里是否用了高级语法（UI 用来决定要不要给个"已启用精确/排除"的提示）。 */
     fun hasSyntax(raw: String?): Boolean {
         val s = raw ?: return false

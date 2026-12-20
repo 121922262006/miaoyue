@@ -47,4 +47,32 @@ class ImportControllerTest {
         assertFalse("第 6 个超出上限，不应逐个列出", summary.contains("源6"))
         assertFalse("第 7 个超出上限，不应逐个列出", summary.contains("源7"))
     }
+
+    @Test
+    fun duplicateFailureNamesAreDeduplicated() {
+        val failed = listOf("科技源", "科技源", "编程源")
+        val summary = formatOfflineFailureSummary(failed)
+        assertTrue("总数按去重后口径 2", summary.contains("有 2 个源没抓到"))
+        assertEquals("重复名只出现一次", 1, summary.split("科技源").size - 1)
+        assertTrue("另一个失败源仍在名单", summary.contains("编程源"))
+    }
+
+    @Test
+    fun dedupedCountIsUsedInEllipsisTail() {
+        // 7 个不同源 + 其中一个重复，去重后仍是 7；省略计数必须是 7 而不是原始 8。
+        val failed = (1..7).map { "源$it" } + "源1"
+        val summary = formatOfflineFailureSummary(failed)
+        assertTrue("省略计数按去重后总数 7", summary.contains("等 7 个"))
+        assertFalse("不应按原始重复条目数 8 计数", summary.contains("等 8 个"))
+    }
+
+    @Test
+    fun longFailureNameIsTruncatedWithEllipsis() {
+        val long = "abcdefghijklmnopqrstuvwxyz012345" // 32 字符，远超 24 阈值
+        val summary = formatOfflineFailureSummary(listOf(long))
+        val head = long.take(OFFLINE_FAILURE_NAME_MAX - 1)
+        assertTrue("长名截到 23 字符并加省略号", summary.contains(head + "…"))
+        assertFalse("截断后后半段不应出现", summary.contains(long.substring(OFFLINE_FAILURE_NAME_MAX - 1)))
+        assertTrue("尾部保留稍后再试提示", summary.contains("（稍后再试）"))
+    }
 }

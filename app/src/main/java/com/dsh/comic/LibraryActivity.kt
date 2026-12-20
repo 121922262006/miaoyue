@@ -1914,21 +1914,22 @@ class LibraryActivity : AppCompatActivity() {
     // ================= 书架搜索 / 合集（P1） =================
 
     /**
-     * 关键词匹配：书名 / 标签 / 合集名，支持 `"精确短语"` 与 `-排除词`。
+     * 关键词匹配：书名 / 显示标题 / 作者 / 标签 / 合集名，支持 `"精确短语"` 与 `-排除词`。
      *
      * 解析在 [applyFilter] 里做一次（[ShelfSearch.parse]），这里只拿着 [ShelfSearch.Spec] 做匹配；
      * 归一化（大小写/全角空格/空白折叠）由 [ShelfSearch] 统一处理，别在两边各写一套。
      */
     private fun matches(c: Comic, spec: ShelfSearch.Spec): Boolean {
         val meta = ShelfMeta.get(this, c.key)
-        val hay = buildString {
-            append(c.title).append(' ')
-            append(meta.title).append(' ')
-            append(c.uri.lastPathSegment ?: "").append(' ')
-            append(meta.collection).append(' ')
-            append(meta.tags.joinToString(" "))
-        }
-        return ShelfSearch.match(hay, spec)
+        return ShelfSearch.shelfMatch(
+            title = c.title,
+            displayTitle = meta.title,
+            author = meta.author,
+            collection = meta.collection,
+            tags = meta.tags,
+            uriSegment = c.uri.lastPathSegment ?: "",
+            spec = spec,
+        )
     }
 
     /** 搜索框 + 合集筛选行 */

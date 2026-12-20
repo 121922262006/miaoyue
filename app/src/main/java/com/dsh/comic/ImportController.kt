@@ -330,16 +330,22 @@ class ImportController(
 /** 离线缓存失败名单最多在汇总里列前几个，超出用「等 N 个」省略 */
 internal const val OFFLINE_FAILURE_LIST_LIMIT = 5
 
+/** 单个失败源名在汇总里的最长字符数，超出截断加 `…`（避免长 URL 把提示撑长） */
+internal const val OFFLINE_FAILURE_NAME_MAX = 24
+
 /**
  * 汇总「离线缓存有哪些源没抓到」的失败名单（纯函数，便于单测）。
  *
- * 列出前 [OFFLINE_FAILURE_LIST_LIMIT] 个失败源名，过多用「等 N 个」省略；空名单返回空串。
- * 全失败的主干文案（检查网络）由调用方保留，这里只补名单。
+ * 同名源先去重；列出前 [OFFLINE_FAILURE_LIST_LIMIT] 个，单个名字过长截到
+ * [OFFLINE_FAILURE_NAME_MAX] 字符（超出加 `…`）；总数与省略计数按去重后口径；
+ * 空名单返回空串。全失败的主干文案（检查网络）由调用方保留，这里只补名单。
  */
 internal fun formatOfflineFailureSummary(failedNames: List<String>): String {
     if (failedNames.isEmpty()) return ""
-    val shown = failedNames.take(OFFLINE_FAILURE_LIST_LIMIT)
-    val names = shown.joinToString("、")
-    val tail = if (failedNames.size > OFFLINE_FAILURE_LIST_LIMIT) " 等 ${failedNames.size} 个" else ""
-    return "有 ${failedNames.size} 个源没抓到：$names$tail（稍后再试）"
+    val names = failedNames.distinct()
+    val shown = names.take(OFFLINE_FAILURE_LIST_LIMIT).joinToString("、") { n ->
+        if (n.length > OFFLINE_FAILURE_NAME_MAX) n.take(OFFLINE_FAILURE_NAME_MAX - 1) + "…" else n
+    }
+    val tail = if (names.size > OFFLINE_FAILURE_LIST_LIMIT) " 等 ${names.size} 个" else ""
+    return "有 ${names.size} 个源没抓到：$shown$tail（稍后再试）"
 }
