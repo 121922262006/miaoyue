@@ -254,11 +254,18 @@ object RemoteClient {
         else URL(URL(requestUrl), href).toString()
     }.getOrNull()
 
-    internal fun parseHttpDate(s: String): Long {
+    internal fun parseHttpDate(raw: String): Long {
+        // 入口先 trim：首尾空白或纯空白直接返 0，不进格式表
+        val s = raw.trim()
         if (s.isEmpty()) return 0L
         for (f in arrayOf(
             "EEE, dd MMM yyyy HH:mm:ss zzz",
             "EEE, dd MMM yyyy HH:mm:ss 'GMT'",
+            // RFC 850：两位年走 SimpleDateFormat 默认 80 年滑动窗口（00-79 → 2000-2079，
+            // 80-99 → 1980-1999），HTTP 日期场景够用；未调 set2DigitYearStart
+            "EEEE, dd-MMM-yy HH:mm:ss zzz",
+            // asctime（ctime 输出形态）：四位年，无星期分隔符
+            "EEE MMM d HH:mm:ss yyyy",
             "yyyy-MM-dd'T'HH:mm:ss'Z'",
             // 带毫秒的 ISO 偏移排在前面；配合整串消费校验，避免无毫秒行部分匹配后
             // 把 .123+08:00 当尾部忽略

@@ -48,6 +48,26 @@ class PrivateShelfTest {
     }
 
     @Test
+    fun merge_bothPrivateStaysPrivate() {
+        val merged = ShelfMetaMerge.decide(
+            ShelfMeta.Meta(privateBook = true, tags = listOf("甲")),
+            ShelfMeta.Meta(privateBook = true, tags = listOf("乙")),
+        ).merged
+        assertTrue(merged?.privateBook == true)
+        assertEquals(listOf("乙", "甲"), merged?.tags)
+    }
+
+    @Test
+    fun merge_targetPrivateKeptWhenSourcePublic() {
+        val merged = ShelfMetaMerge.decide(
+            ShelfMeta.Meta(privateBook = false, collection = "公开组"),
+            ShelfMeta.Meta(privateBook = true),
+        ).merged
+        assertTrue(merged?.privateBook == true)
+        assertEquals("公开组", merged?.collection)
+    }
+
+    @Test
     fun unprivateOnlyEntryIsRemovedByCodec() {
         val map = mapOf("comic-key" to ShelfMeta.Meta(privateBook = false))
         assertEquals(emptyMap<String, ShelfMeta.Meta>(), ShelfMetaCodec.decode(ShelfMetaCodec.encode(map)))

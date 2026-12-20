@@ -188,6 +188,38 @@ class PrivateShelfFilterTest {
         assertEquals(2, PrivateShelf.visibleCountIn(ctx, "混合"))
     }
 
+    @Test
+    fun renameCollection_keepsPrivateFlagAndVisibility() {
+        ShelfMeta.put(ctx, "k1", ShelfMeta.Meta(collection = "旧名", privateBook = true))
+
+        PrivateShelfLock.lock()
+        assertTrue("锁定态：旧名里的私密书隐藏", PrivateShelf.isHidden(ctx, "k1"))
+
+        ShelfMeta.renameCollection(ctx, "旧名", "新名")
+
+        assertTrue("改名后私密标记保留", ShelfMeta.get(ctx, "k1").privateBook)
+        assertTrue("锁定态：新名里的书仍隐藏", PrivateShelf.isHidden(ctx, "k1"))
+        assertTrue("旧名不再有书", ShelfMeta.keysIn(ctx, "旧名").isEmpty())
+
+        PrivateShelfLock.unlockWithoutPinForSetup()
+        assertEquals("解锁后新名可见", listOf("新名"), PrivateShelf.visibleCollections(ctx))
+    }
+
+    @Test
+    fun mixedCollection_keepsPerBookVisibility() {
+        ShelfMeta.put(ctx, "pub", ShelfMeta.Meta(collection = "混合"))
+        ShelfMeta.put(ctx, "priv", ShelfMeta.Meta(collection = "混合", privateBook = true))
+
+        PrivateShelfLock.lock()
+        assertEquals("混合合集含一本公开书，应出现在可见列", listOf("混合"), PrivateShelf.visibleCollections(ctx))
+        assertEquals("只数可见的公开书", 1, PrivateShelf.visibleCountIn(ctx, "混合"))
+        assertFalse(PrivateShelf.isHidden(ctx, "pub"))
+        assertTrue(PrivateShelf.isHidden(ctx, "priv"))
+
+        PrivateShelfLock.unlockWithoutPinForSetup()
+        assertEquals(2, PrivateShelf.visibleCountIn(ctx, "混合"))
+    }
+
     // ---------- 清除进度：报数与动作同一集合 ----------
 
     @Test

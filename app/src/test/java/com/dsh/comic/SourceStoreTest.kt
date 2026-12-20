@@ -175,14 +175,26 @@ class SourceStoreTest {
     }
 
     @Test
-    fun probe_partialSuccessKeepsNoteButZeroesCount() {
+    fun probe_partialSuccessKeepsFailCountAndNote() {
+        // 半成功（0 < score < total）：不算健康通过，历史 failCount 原样保留，不记最近成功
         val s = sourceWithHistory()
         SourceStore.applyProbeReport(s, score = 4, total = 10, note = "部分章节失效", now = 1000L)
         assertEquals(4, s.healthScore)
         assertEquals(10, s.healthTotal)
-        assertEquals(1000L, s.lastOkAt)
+        assertEquals(1000L, s.healthCheckedAt)
+        assertEquals(2, s.failCount)
+        assertEquals(999L, s.lastOkAt)
         assertEquals("部分章节失效", s.lastError)
+    }
+
+    @Test
+    fun probe_partialSuccessWithCleanHistoryKeepsZeroCount() {
+        // 无历史失败的源：半成功也不累加，failCount 保持 0，不写 lastOkAt
+        val s = ComicSource(id = "s2", name = "干净源")
+        SourceStore.applyProbeReport(s, score = 4, total = 10, note = "部分失效", now = 1000L)
         assertEquals(0, s.failCount)
+        assertEquals("部分失效", s.lastError)
+        assertEquals(0L, s.lastOkAt)
     }
 
     @Test

@@ -2,6 +2,14 @@
 
 本文件记录喵阅面向用户的变更（从 v0.13.343 起）。面向新用户的下载与上手说明见 [Release 说明模板](.github/RELEASE_NOTES.md)。
 
+## [v0.13.418] - 2026-12-20
+
+### 修复 / 优化
+
+- 书源体检半成功口径收敛：`SourceStore.applyProbeReport` 在 `0<score<total` 时不再清零历史 `failCount`、不写 `lastOkAt`，仅记录体检分与 note；全成功才清零并记 `lastOkAt`；`SourceStoreTest` 改 1 增 1
+- `RemoteClient.parseHttpDate` 入参先 `trim()`，并补 RFC 850（`Sunday, 21-Dec-24 08:30:00 GMT`，两位年按默认滑动窗口）与 asctime（`Sat Dec 21 08:30:00 2024`）格式；`RemoteClientTest` +5（首尾空白、尾随非法字符落 0、纯空白落 0、RFC850、asctime）
+- 私密合集归并/可见性补钉：`PrivateShelfTest` +2（双边私密合并、来源公开目标私密）、`PrivateShelfFilterTest` +2（重命名保留私密标记、同名混合合集两本书可见性不串扰）
+
 ## [v0.13.417] - 2026-12-20
 
 ### 修复 / 优化

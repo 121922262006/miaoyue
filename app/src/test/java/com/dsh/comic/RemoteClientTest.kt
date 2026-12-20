@@ -10,9 +10,9 @@ import java.util.TimeZone
  * [RemoteClient] URL 拼接 / 相对链接归约 / HTTP 日期解析纯函数契约测试（纯 JVM，不碰 Context / 网络）。
  *
  * 覆盖：`joinUrl` 空路径与绝对 http(s) 直通、首尾斜杠拼接；`absolutize` 绝对直通、
- * 相对路径归约、查询串与锚点、坏链接返 null；`parseHttpDate` RFC1123（GMT/UTC/UT/
- * 数字偏移）、ISO8601（字面 Z / 数字偏移 / 毫秒）、空串与坏串返 0。日期期望值用 GMT
- * 日历构造，不依赖本机时区。
+ * 相对路径归约、查询串与锚点、坏链接返 null；`parseHttpDate` RFC1123（GMT/UTC/
+ * 数字偏移）、RFC850、asctime、ISO8601（字面 Z / 数字偏移 / 毫秒），首尾空白 trim，
+ * 尾随非法字符 / 纯空白 / 坏串返 0。日期期望值用 GMT 日历构造，不依赖本机时区。
  */
 class RemoteClientTest {
 
@@ -159,5 +159,37 @@ class RemoteClientTest {
         // 负偏移 -05:00：本地 08:30 = UTC 13:30
         val expected = gmtMillis(2024, Calendar.DECEMBER, 21, 13, 30)
         assertEquals(expected, RemoteClient.parseHttpDate("2024-12-21T08:30:00-05:00"))
+    }
+
+    @Test
+    fun parseHttpDate_surroundingWhitespaceParses() {
+        // 首尾空白先 trim，合法日期照常解析
+        val expected = gmtMillis(2024, Calendar.DECEMBER, 21, 8, 30)
+        assertEquals(expected, RemoteClient.parseHttpDate("  Sat, 21 Dec 2024 08:30:00 GMT  "))
+    }
+
+    @Test
+    fun parseHttpDate_trailingIllegalCharReturnsZero() {
+        // 整串消费校验：尾随非法字符不吞，落 0
+        assertEquals(0L, RemoteClient.parseHttpDate("Sat, 21 Dec 2024 08:30:00 GMT x"))
+    }
+
+    @Test
+    fun parseHttpDate_blankStringReturnsZero() {
+        assertEquals(0L, RemoteClient.parseHttpDate("   "))
+    }
+
+    @Test
+    fun parseHttpDate_rfc850Parses() {
+        // RFC 850：两位年 24 按默认 80 年滑动窗口归到 2024，GMT 08:30
+        val expected = gmtMillis(2024, Calendar.DECEMBER, 21, 8, 30)
+        assertEquals(expected, RemoteClient.parseHttpDate("Saturday, 21-Dec-24 08:30:00 GMT"))
+    }
+
+    @Test
+    fun parseHttpDate_asctimeParses() {
+        // asctime / ctime 输出形态：四位年，星期后无逗号
+        val expected = gmtMillis(2024, Calendar.DECEMBER, 21, 8, 30)
+        assertEquals(expected, RemoteClient.parseHttpDate("Sat Dec 21 08:30:00 2024"))
     }
 }

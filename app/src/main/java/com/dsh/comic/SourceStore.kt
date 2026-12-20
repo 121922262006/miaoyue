@@ -209,19 +209,33 @@ object SourceStore {
         )
     }
 
-    /** 单条体检结论落到源上（纯状态更新，不碰存储；由批量方法委托）。 */
+    /**
+     * 单条体检结论落到源上（纯状态更新，不碰存储；由批量方法委托）。
+     *
+     * 口径（产品确认）：部分成功（`0 < score < total`）不算健康通过——
+     * 保留历史 `failCount`（不清零、不累加），不写 `lastOkAt`（不记为最近成功），
+     * 错误提示留 `note`；仅全成功清零 `failCount`、写 `lastOkAt` 并清空 `lastError`；
+     * 全失败（`score == 0`）累加 `failCount`、写 `lastFailedAt` 与 `note`。
+     */
     internal fun applyProbeReport(s: ComicSource, score: Int, total: Int, note: String, now: Long) {
         s.healthScore = score
         s.healthTotal = total
         s.healthCheckedAt = now
-        if (score > 0) {
-            s.lastOkAt = now
-            s.lastError = if (score < total) note else ""
-            s.failCount = 0
-        } else {
-            s.lastFailedAt = now
-            s.lastError = note
-            s.failCount += 1
+        when {
+            score <= 0 -> {
+                s.lastFailedAt = now
+                s.lastError = note
+                s.failCount += 1
+            }
+            score >= total -> {
+                s.lastOkAt = now
+                s.lastError = ""
+                s.failCount = 0
+            }
+            else -> {
+                // 半成功：历史失败计数原样保留，不记最近成功，仅留 note
+                s.lastError = note
+            }
         }
     }
 
