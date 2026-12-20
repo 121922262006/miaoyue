@@ -2,6 +2,19 @@
 
 本文件记录喵阅面向用户的变更（从 v0.13.343 起）。面向新用户的下载与上手说明见 [Release 说明模板](.github/RELEASE_NOTES.md)。
 
+## [v0.13.398] - 2026-12-20
+
+### 改进
+
+- **下载队列待办持久化**：新增 `DownloadQueuePersist`（纯逻辑：`encode/decode/dedupe/restoreState/load/save`），队列中未完成任务（排队中/下载中）落盘到 `filesDir/download_queue.json`（`AtomicWrite`，坏 JSON/缺字段/未知状态/终态安全丢弃）；`attach` 时若内存队列为空则读盘恢复：按 `sourceId` 找回书源重建任务，中断在途重置为排队重新执行，源已删的条目跳过；`enqueue/cancel/retry/remove/clearFinished/pump` 收尾后刷新落盘
+- **更新检查失败留痕去重**：追更与在线更新记录补业务键 `key = item.key`（`sourceId|bookUrl`），同书重复检查失败只留首条，与下载链路去重口径一致
+- **清理文案口径**：两处「清除全部阅读进度」确认对话框补说明：崩溃/失败诊断日志不受影响，可在调试区单独清除
+
+### 测试
+
+- 新增 `DownloadQueuePersistTest` 8 项：往返、空/坏 JSON 容错、未知状态与缺必填字段丢弃、缺可选字段容错、终态不复活、RUNNING 恢复为 QUEUED、按源+章 url 去重
+- `FailureLogTest`：`alreadyRecorded` 补 update 同 key / 不同 key 两例，去掉重复断言
+
 ## [v0.13.397] - 2026-12-20
 
 ### 改进

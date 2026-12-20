@@ -112,6 +112,10 @@ class FailureLogTest {
         assertFalse("不同 key 不重复", FailureLog.alreadyRecorded(existing, "download", "书|/c2"))
         assertFalse("同 key 不同 area 不重复", FailureLog.alreadyRecorded(existing, "update", "书|/c1"))
         assertFalse("key 为 null 不参与去重", FailureLog.alreadyRecorded(existing, "download", null))
+
+        val updateExisting = listOf(e(2L, "update", -1, "请求失败", key = "src|/book"))
+        assertTrue("update 同 area+key 已有首条", FailureLog.alreadyRecorded(updateExisting, "update", "src|/book"))
+        assertFalse("update 不同 key 不重复", FailureLog.alreadyRecorded(updateExisting, "update", "src|/other"))
     }
 
     // ---------- 显示名 ----------
@@ -125,7 +129,6 @@ class FailureLogTest {
         assertEquals("下载", FailureLog.areaLabel("download"))
         // 以后新增 area 忘了加映射，退回英文 key，不能显示成空白
         assertEquals("future", FailureLog.areaLabel("future"))
-        assertEquals("下载", FailureLog.areaLabel("download"))
         assertEquals("更新", FailureLog.areaLabel("update"))
     }
 

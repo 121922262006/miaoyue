@@ -50,7 +50,7 @@ class UpdateWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
             val got = result.getOrNull()
             if (got == null) {
                 // 源缺失/禁用在上面已 continue；这里只记 detail 抛错/拿不到结果的失败。
-                FailureLog.record(ctx, "update", UpdateFailureMessage.format(it.title, result.exceptionOrNull()), -1)
+                FailureLog.record(ctx, "update", UpdateFailureMessage.format(it.title, result.exceptionOrNull()), -1, key = it.key)
                 continue
             }
             // -1 表示第一次检查：只记基线，不报"更新了全部章"

@@ -1225,7 +1225,8 @@ object Pages {
             confirmClear(
                 a, "清除全部阅读进度？",
                 "将清掉 ${a.progressCount()} 本书的阅读位置。\n\n" +
-                    "清除后这些书都会从第 1 页开始（漫画文件、合集与标签不受影响）。",
+                    "清除后这些书都会从第 1 页开始（漫画文件、合集与标签不受影响）。\n\n" +
+                    "崩溃/失败诊断日志不受影响，可在调试区单独清除。",
                 "清除"
             ) { Prefs.clearAllProgress(a) { key -> !PrivateShelf.isHidden(a, key) }; a.refreshShelf(); a.flash("已清除全部阅读进度") }
         })
@@ -3438,7 +3439,8 @@ object Pages {
             confirmClear(
                 a, "清除全部阅读进度？",
                 "将清掉 ${a.progressCount()} 本书的阅读位置。\n\n" +
-                    "清除后这些书都会从第 1 页开始（漫画文件、合集与标签不受影响）。",
+                    "清除后这些书都会从第 1 页开始（漫画文件、合集与标签不受影响）。\n\n" +
+                    "崩溃/失败诊断日志不受影响，可在调试区单独清除。",
                 "清除"
             ) { Prefs.clearAllProgress(a) { key -> !PrivateShelf.isHidden(a, key) }; buildCache(a, box); a.refreshShelf(); a.flash("阅读进度已清除") }
         })

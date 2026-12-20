@@ -111,6 +111,53 @@ object DownloadQueue {
     fun attach(ctx: Context) {
         appCtx = ctx.applicationContext
         if (scope == null) scope = appScope
+        restoreIfNeeded()
+    }
+
+    /**
+     * 进程重启后从盘上恢复排队任务：内存队列为空才读盘；原 QUEUED 保持 QUEUED，
+     * 原 RUNNING（中断在途）重置为 QUEUED 重新排队（不标失败、不重复留痕）。
+     * 书源已被删的记录直接跳过；损坏 JSON 由 [DownloadQueuePersist.load] 兜底为空。
+     */
+    @Synchronized
+    private fun restoreIfNeeded() {
+        val ctx = appCtx ?: return
+        if (tasks.isNotEmpty()) return
+        val records = DownloadQueuePersist.load(ctx)
+        if (records.isEmpty()) return
+        val sources = runCatching { SourceStore.list(ctx) }.getOrDefault(emptyList())
+        for (r in records) {
+            val source = sources.firstOrNull { it.id == r.sourceId } ?: continue
+            val chapter = Chapter(title = r.chapterTitle, url = r.chapterUrl)
+            val comicKey = ComicCache.remoteId(SourceEngine.originOf(source, chapter.url))
+            val id = "dq-${seq.incrementAndGet()}"
+            tasks[id] = Task(
+                id = id,
+                source = source,
+                bookTitle = r.bookTitle,
+                chapter = chapter,
+                comicKey = comicKey,
+                state = DownloadQueuePersist.restoreState(r.state),
+            )
+        }
+        pump()
+    }
+
+    /** 把当前在途任务（QUEUED / RUNNING）刷新落盘；终态不写。 */
+    @Synchronized
+    private fun persist() {
+        val ctx = appCtx ?: return
+        val records = tasks.values.mapNotNull { t ->
+            if (!DownloadQueuePersist.isPending(t.state)) return@mapNotNull null
+            DownloadQueuePersist.Record(
+                sourceId = t.source.id,
+                bookTitle = t.bookTitle,
+                chapterUrl = t.chapter.url,
+                chapterTitle = t.chapter.title,
+                state = t.state,
+            )
+        }
+        DownloadQueuePersist.save(ctx, records)
     }
 
     /** 仅供测试注入自带作用域；生产代码必须用 [attach]（见 [QueueScope] 的说明）。 */
@@ -145,6 +192,7 @@ object DownloadQueue {
             added++
         }
         pump()
+        persist()
         return added
     }
 
@@ -155,6 +203,7 @@ object DownloadQueue {
             jobs.remove(id)?.cancel()
             t.state = State.CANCELED
             t.note = "已取消"
+            persist()
         }
     }
 
@@ -167,6 +216,7 @@ object DownloadQueue {
                 t.note = "已取消"
             }
         }
+        persist()
     }
 
     /**
@@ -187,6 +237,7 @@ object DownloadQueue {
                 n++
             }
         }
+        persist()
         return n
     }
 
@@ -212,12 +263,14 @@ object DownloadQueue {
             // 手动重试重新给满自动重试次数
             t.autoRetries = 0
             pump()
+            persist()
         }
     }
 
     @Synchronized
     fun clearFinished() {
         tasks.entries.removeAll { it.value.state == State.DONE || it.value.state == State.CANCELED }
+        persist()
     }
 
     /**
@@ -234,6 +287,7 @@ object DownloadQueue {
         if (t.state == State.QUEUED || t.state == State.RUNNING) return false
         jobs.remove(id)?.cancel()
         tasks.remove(id)
+        persist()
         return true
     }
 
@@ -298,6 +352,8 @@ object DownloadQueue {
                     synchronized(DownloadQueue) { jobs.remove(t.id) }
                     // 下载是离线缓存增长的主要来源：收尾时按用户开关做一次自动清理
                     runCatching { OfflineTrim.autoTrimIfEnabled(ctx) }
+                    // 状态落盘：完成 / 失败 / 取消 / 自动重排后刷新在途清单
+                    synchronized(DownloadQueue) { persist() }
                     // 一个任务结束后接着排下一个（同源会自然被 limiter 串起来）
                     synchronized(DownloadQueue) { pump() }
                 }

@@ -57,7 +57,7 @@ class OnlineUpdateWorker(ctx: Context, params: WorkerParameters) : CoroutineWork
             if (got == null) {
                 failed++
                 // 源缺失/禁用在上面已 continue；这里只记 detail 抛错/拿不到结果的失败。
-                FailureLog.record(ctx, "update", UpdateFailureMessage.format(it.title, result.exceptionOrNull()), -1)
+                FailureLog.record(ctx, "update", UpdateFailureMessage.format(it.title, result.exceptionOrNull()), -1, key = it.key)
                 continue
             }
             checked++
