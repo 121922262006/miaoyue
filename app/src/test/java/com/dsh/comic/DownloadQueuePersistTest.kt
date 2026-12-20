@@ -104,4 +104,36 @@ class DownloadQueuePersistTest {
         assertEquals("src-b", out[1].sourceId)
         assertEquals("/c2", out[2].chapterUrl)
     }
+
+    @Test
+    fun merge_localWinsOnDuplicateKey() {
+        val local = record(sourceId = "src-a", chapterUrl = "/c1", bookTitle = "本机书名")
+        val incoming = record(sourceId = "src-a", chapterUrl = "/c1", bookTitle = "备份书名")
+        val out = DownloadQueuePersist.merge(listOf(local), listOf(incoming))
+        assertEquals(1, out.size)
+        assertEquals("本机书名", out[0].bookTitle)
+    }
+
+    @Test
+    fun merge_appendsNewIncoming() {
+        val local = record(sourceId = "src-a", chapterUrl = "/c1")
+        val incoming = record(sourceId = "src-b", chapterUrl = "/c2")
+        val out = DownloadQueuePersist.merge(listOf(local), listOf(incoming))
+        assertEquals(2, out.size)
+    }
+
+    @Test
+    fun merge_filtersDirtyIncoming() {
+        val dirtyUrl = record(sourceId = "src-a", chapterUrl = "")
+        val dirtyState = record(sourceId = "src-b", chapterUrl = "/c2", state = DownloadQueue.State.DONE)
+        val out = DownloadQueuePersist.merge(emptyList(), listOf(dirtyUrl, dirtyState))
+        assertTrue("缺章 url / 非在途状态的脏记录都丢弃", out.isEmpty())
+    }
+
+    @Test
+    fun merge_dedupesLocalDuplicates() {
+        val local = listOf(record(chapterUrl = "/c1"), record(chapterUrl = "/c1"))
+        val out = DownloadQueuePersist.merge(local, emptyList())
+        assertEquals(1, out.size)
+    }
 }

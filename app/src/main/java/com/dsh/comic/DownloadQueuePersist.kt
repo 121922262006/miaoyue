@@ -52,6 +52,22 @@ object DownloadQueuePersist {
         return out
     }
 
+    /**
+     * 合并本机现有待办与备份待办：按 sourceId+chapterUrl 去重，本机已有优先（不覆盖）；
+     * 入参里缺源/章 url、非在途状态的脏记录先过滤。返回合并后的去重清单（不落盘）。
+     */
+    internal fun merge(local: List<Record>, incoming: List<Record>): List<Record> {
+        val out = ArrayList(local)
+        val seen = HashSet(local.map { "${it.sourceId}|${it.chapterUrl}" })
+        for (r in incoming) {
+            if (r.sourceId.isEmpty() || r.chapterUrl.isEmpty()) continue
+            if (!isPending(r.state)) continue
+            val k = "${r.sourceId}|${r.chapterUrl}"
+            if (seen.add(k)) out.add(r)
+        }
+        return dedupe(out)
+    }
+
     fun encode(records: List<Record>): String {
         val items = records.map {
             mapOf(

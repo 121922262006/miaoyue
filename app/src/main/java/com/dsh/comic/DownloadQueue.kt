@@ -111,36 +111,56 @@ object DownloadQueue {
     fun attach(ctx: Context) {
         appCtx = ctx.applicationContext
         if (scope == null) scope = appScope
-        restoreIfNeeded()
+        restoreAsync()
     }
 
+    /** 正在恢复盘上待办的标记：防多次 attach 并发触发双恢复。 */
+    @Volatile
+    private var restoring = false
+
     /**
-     * 进程重启后从盘上恢复排队任务：内存队列为空才读盘；原 QUEUED 保持 QUEUED，
-     * 原 RUNNING（中断在途）重置为 QUEUED 重新排队（不标失败、不重复留痕）。
+     * 进程重启后从盘上恢复排队任务：读盘 → 找源 → 重建 Task 全部放到 IO 线程，
+     * 恢复完才在对象锁内搬运内存并交 [pump] 接管。
+     *
+     * 重入守卫：内存非空或正在恢复则跳过；文件 IO 不持对象锁，避免与入队/收尾互锁。
+     * 原 QUEUED 保持 QUEUED，原 RUNNING（中断在途）重置为 QUEUED 重新排队；
      * 书源已被删的记录直接跳过；损坏 JSON 由 [DownloadQueuePersist.load] 兜底为空。
      */
-    @Synchronized
-    private fun restoreIfNeeded() {
+    private fun restoreAsync() {
         val ctx = appCtx ?: return
-        if (tasks.isNotEmpty()) return
-        val records = DownloadQueuePersist.load(ctx)
-        if (records.isEmpty()) return
-        val sources = runCatching { SourceStore.list(ctx) }.getOrDefault(emptyList())
-        for (r in records) {
-            val source = sources.firstOrNull { it.id == r.sourceId } ?: continue
-            val chapter = Chapter(title = r.chapterTitle, url = r.chapterUrl)
-            val comicKey = ComicCache.remoteId(SourceEngine.originOf(source, chapter.url))
-            val id = "dq-${seq.incrementAndGet()}"
-            tasks[id] = Task(
-                id = id,
-                source = source,
-                bookTitle = r.bookTitle,
-                chapter = chapter,
-                comicKey = comicKey,
-                state = DownloadQueuePersist.restoreState(r.state),
-            )
+        val s = scope ?: return
+        synchronized(this) {
+            if (tasks.isNotEmpty() || restoring) return
+            restoring = true
         }
-        pump()
+        s.launch(Dispatchers.IO) {
+            try {
+                val records = DownloadQueuePersist.load(ctx)
+                val sources = runCatching { SourceStore.list(ctx) }.getOrDefault(emptyList())
+                synchronized(this@DownloadQueue) {
+                    for (r in records) {
+                        val source = sources.firstOrNull { it.id == r.sourceId } ?: continue
+                        val key = "${source.id}|${r.chapterUrl}"
+                        // 与刚入队的在途任务去重：源+章相同不再补一条。
+                        if (tasks.values.any { "${it.source.id}|${it.chapter.url}" == key }) continue
+                        val chapter = Chapter(title = r.chapterTitle, url = r.chapterUrl)
+                        val comicKey = ComicCache.remoteId(SourceEngine.originOf(source, chapter.url))
+                        val id = "dq-${seq.incrementAndGet()}"
+                        tasks[id] = Task(
+                            id = id,
+                            source = source,
+                            bookTitle = r.bookTitle,
+                            chapter = chapter,
+                            comicKey = comicKey,
+                            state = DownloadQueuePersist.restoreState(r.state),
+                        )
+                    }
+                    pump()
+                }
+            } finally {
+                synchronized(this@DownloadQueue) { restoring = false }
+            }
+        }
     }
 
     /** 把当前在途任务（QUEUED / RUNNING）刷新落盘；终态不写。 */

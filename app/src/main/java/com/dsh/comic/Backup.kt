@@ -166,6 +166,8 @@ object Backup {
             )
         }
 
+        val dq = downloadQueueJson(DownloadQueuePersist.load(ctx))
+
         return JSONObject().apply {
             put("version", VERSION)
             put("exportedAt", System.currentTimeMillis())
@@ -189,6 +191,8 @@ object Backup {
                 )
             }
             put("shelfGhosts", ghosts)
+            // 排队待下载章节：随备份一起带走，恢复时与本机现有待办合并去重，不覆盖在途任务。
+            put("downloadQueue", dq)
             put("prefs", prefs)
         }.toString()
     }
@@ -200,6 +204,8 @@ object Backup {
         val prefs: Int,
         /** 备份里记录、但本机找不到对应文件而未恢复的离线副本条目数 */
         val missing: Int = 0,
+        /** 从备份合并进来的下载待办条目数（与本机重复的不计） */
+        val downloadQueue: Int = 0,
         val note: String = "",
     )
 
@@ -222,6 +228,49 @@ object Backup {
             if (r.file.exists()) restored.add(r.entry) else missing++
         }
         return IndexRestore(restored, missing)
+    }
+
+    /** 把下载待办记录拼成备份 JSON 数组（导出用）。 */
+    internal fun downloadQueueJson(records: List<DownloadQueuePersist.Record>): JSONArray {
+        val arr = JSONArray()
+        records.forEach { r ->
+            arr.put(
+                JSONObject().apply {
+                    put("sourceId", r.sourceId)
+                    put("bookTitle", r.bookTitle)
+                    put("chapterUrl", r.chapterUrl)
+                    put("chapterTitle", r.chapterTitle)
+                    put("state", r.state.name)
+                }
+            )
+        }
+        return arr
+    }
+
+    /**
+     * 从备份 JSON 数组解析下载待办：缺源/章 url、未知或非在途状态的脏记录直接丢弃。
+     * 纯解析逻辑，不碰 Context，便于单测。
+     */
+    internal fun downloadQueueRecords(arr: JSONArray): List<DownloadQueuePersist.Record> {
+        val out = ArrayList<DownloadQueuePersist.Record>()
+        for (i in 0 until arr.length()) {
+            val m = arr.optJSONObject(i) ?: continue
+            val sid = m.optString("sourceId")
+            val url = m.optString("chapterUrl")
+            if (sid.isEmpty() || url.isEmpty()) continue
+            val state = runCatching { DownloadQueue.State.valueOf(m.optString("state")) }.getOrNull() ?: continue
+            if (!DownloadQueuePersist.isPending(state)) continue
+            out.add(
+                DownloadQueuePersist.Record(
+                    sourceId = sid,
+                    bookTitle = m.optString("bookTitle"),
+                    chapterUrl = url,
+                    chapterTitle = m.optString("chapterTitle"),
+                    state = state,
+                )
+            )
+        }
+        return out
     }
 
     /**
@@ -298,6 +347,17 @@ object Backup {
                     key,
                 )
             }
+        }
+
+        // 3.6) 下载待办：与本机现有待办按 源+章 合并去重（本机已有优先，不覆盖在途任务）；
+        // 坏记录/缺字段/非在途状态先过滤。源已被删的记录留到下次 attach 恢复时由队列跳过。
+        var nDq = 0
+        root.optJSONArray("downloadQueue")?.let { arr ->
+            val incoming = downloadQueueRecords(arr)
+            val local = DownloadQueuePersist.load(ctx)
+            val merged = DownloadQueuePersist.merge(local, incoming)
+            DownloadQueuePersist.save(ctx, merged)
+            nDq = merged.size - local.size
         }
 
         // 4) 离线副本索引（只保留文件还在的；找不到文件的条目计入 missing 随结果回报）
@@ -379,7 +439,7 @@ object Backup {
             edit.commit()
         }
 
-        return Result(nSources, nSubs, nIndex, nPrefs, missing = nMissing)
+        return Result(nSources, nSubs, nIndex, nPrefs, missing = nMissing, downloadQueue = nDq)
     }
 
     /**

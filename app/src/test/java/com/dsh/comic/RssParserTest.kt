@@ -37,6 +37,27 @@ class RssParserTest {
     }
 
     @Test
+    fun decodesAposAndNumericEntities() {
+        assertEquals("'", RssParser.html("&apos;"))
+        assertEquals("©", RssParser.html("&#169;"))
+        assertEquals("—", RssParser.html("&#x2014;"))
+        assertEquals("中", RssParser.html("&#x4E2D;"))
+    }
+
+    @Test
+    fun keepsInvalidNumericEntities() {
+        // 越界码点 / 非法十六进制：保留原文，不崩、不吞字符
+        assertEquals("&#99999999;", RssParser.html("&#99999999;"))
+        assertEquals("&#xZZ;", RssParser.html("&#xZZ;"))
+    }
+
+    @Test
+    fun doesNotDoubleDecodeAmpEscape() {
+        // &amp;lt; 解出的 & 不能再被当成实体开头：结果应保持 &lt;，而不是变成 <
+        assertEquals("&lt;", RssParser.html("&amp;lt;"))
+    }
+
+    @Test
     fun truncatesLongText() {
         val long = "字".repeat(500)
         val out = RssParser.html(long)

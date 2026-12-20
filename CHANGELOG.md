@@ -2,6 +2,20 @@
 
 本文件记录喵阅面向用户的变更（从 v0.13.343 起）。面向新用户的下载与上手说明见 [Release 说明模板](.github/RELEASE_NOTES.md)。
 
+## [v0.13.399] - 2026-12-20
+
+### 改进
+
+- **RSS 标题/摘要实体清洗补全**：`RssParser` 实体解码改单遍扫描：补 `&apos;`，支持十进制 `&#nnn;` 与十六进制 `&#xhh;` 反解（合法码点校验，越界/代理区/非法保留原文）；`&amp;lt;` 不被二次解码；正文 `content` 原样不清洗
+- **下载队列恢复读盘移入 IO**：`attach` 改 `restoreAsync()`：读 `download_queue.json` 与源表在 `Dispatchers.IO` 协程内完成，内存搬运回对象锁，重入守卫防并发双恢复，完成后 `pump()` 接管
+- **备份纳入下载待办**：备份 JSON 增 `downloadQueue` 段（记录列表），恢复时与本机待办经 `DownloadQueuePersist.merge` 按「源+章 url」合并（本机优先、过滤脏记录，不覆盖现有排队），`Backup.Result.downloadQueue` 回填新并入条数；旧备份缺段兼容
+
+### 测试
+
+- `RssParserTest` +3：`&apos;`/十进制/十六进制实体、越界与非法实体保留原文、`&amp;lt;` 不二次解码
+- `DownloadQueuePersistTest` +4：`merge` 本机优先、并入新项、过滤脏记录、本机去重
+- 新增 `BackupDownloadQueueTest` 4 项：待办编解码往返、脏/非在途丢弃、空数组、空清单
+
 ## [v0.13.398] - 2026-12-20
 
 ### 改进

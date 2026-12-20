@@ -177,10 +177,71 @@ object RssParser {
         if (s.isEmpty()) return ""
         var t = s.replace(Regex("(?is)<(script|style)[^>]*>.*?</\\1>"), " ")
         t = t.replace(Regex("(?s)<[^>]+>"), " ")
-        t = t.replace("&nbsp;", " ").replace("&amp;", "&").replace("&lt;", "<")
-            .replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'")
+        t = decodeEntities(t)
         t = t.replace(Regex("\\s+"), " ").trim()
         return if (t.length > 140) t.substring(0, 140) + "…" else t
+    }
+
+    /**
+     * 单次遍历解码 HTML 实体：先定位到 `;` 再判定，不反复扫描。
+     *
+     * 避免二次解码：`&amp;lt;` 里 `&amp;` 解出的 `&` 不会再被当成新实体开头，
+     * 结果保持 `&lt;`，而不是被后面的 `lt` 规则转成 `<`。
+     * 无法识别 / 越界的实体整段保留原文，不崩。
+     */
+    private fun decodeEntities(input: String): String {
+        val out = StringBuilder(input.length)
+        var i = 0
+        while (i < input.length) {
+            if (input[i] != '&') {
+                out.append(input[i])
+                i++
+                continue
+            }
+            val semi = input.indexOf(';', i + 1)
+            if (semi < 0) {
+                out.append(input[i])
+                i++
+                continue
+            }
+            val body = input.substring(i + 1, semi)
+            val decoded = decodeEntity(body)
+            if (decoded != null) {
+                out.append(decoded)
+            } else {
+                out.append(input, i, semi + 1)
+            }
+            i = semi + 1
+        }
+        return out.toString()
+    }
+
+    /** 解析单个实体体（不含首尾 `&` `;`）；非法 / 未知返回 null。 */
+    private fun decodeEntity(body: String): String? {
+        when (body) {
+            "nbsp" -> return " "
+            "amp" -> return "&"
+            "lt" -> return "<"
+            "gt" -> return ">"
+            "quot" -> return "\""
+            "#39", "apos" -> return "'"
+        }
+        if (body.startsWith("#x") || body.startsWith("#X")) {
+            val cp = body.substring(2).toIntOrNull(16) ?: return null
+            return codePoint(cp)?.let { String(Character.toChars(it)) }
+        }
+        if (body.startsWith("#")) {
+            val cp = body.substring(1).toIntOrNull() ?: return null
+            return codePoint(cp)?.let { String(Character.toChars(it)) }
+        }
+        return null
+    }
+
+    /** 合法 Unicode 码点：拒绝负数、越界（>U+10FFFF）与代理区（U+D800–U+DFFF）。 */
+    private fun codePoint(cp: Int): Int? {
+        if (cp < 0 || cp > 0x10FFFF) return null
+        if (cp in 0xD800..0xDFFF) return null
+        return cp
     }
 
     /** 列表里显示的相对时间 */
