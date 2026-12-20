@@ -195,4 +195,45 @@ class ComicSourceTest {
         assertFalse("没体检过的源不该写体检字段（保持 JSON 干净）", json.containsKey("healthCheckedAt"))
         assertFalse("未锁定不该写 locked", json.containsKey("locked"))
     }
+
+    // ============ 复制/导出前的凭据敏感性判断 ============
+
+    @Test
+    fun sensitiveCredential_cookieHeaderIsDetected() {
+        val s = ComicSource(
+            id = "c1", name = "带 Cookie 的源", url = "https://m.example.com",
+            headers = mutableMapOf("Cookie" to "session=abc123"),
+        )
+        assertTrue(s.hasSensitiveCredential())
+    }
+
+    @Test
+    fun sensitiveCredential_authorizationHeaderIsDetected() {
+        val s = ComicSource(
+            id = "c2", name = "带 Authorization 的源", url = "https://m.example.com",
+            headers = mutableMapOf("Authorization" to "Bearer xyz"),
+        )
+        assertTrue(s.hasSensitiveCredential())
+    }
+
+    @Test
+    fun sensitiveCredential_plainUserAgentIsNotSensitive() {
+        val s = ComicSource(
+            id = "c3", name = "普通源", url = "https://m.example.com",
+            headers = mutableMapOf("User-Agent" to "Mozilla/5.0"),
+        )
+        assertFalse(s.hasSensitiveCredential())
+    }
+
+    @Test
+    fun sensitiveCredential_urlWithUserInfoIsDetected() {
+        val s = ComicSource(id = "c4", name = "URL 内嵌账号密码", url = "https://user:pass@m.example.com/dav/")
+        assertTrue(s.hasSensitiveCredential())
+    }
+
+    @Test
+    fun sensitiveCredential_emptySourceIsFalse() {
+        val s = ComicSource(id = "c5", name = "空白源", url = "https://m.example.com")
+        assertFalse(s.hasSensitiveCredential())
+    }
 }

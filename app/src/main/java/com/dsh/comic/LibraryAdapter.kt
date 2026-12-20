@@ -121,7 +121,8 @@ class LibraryAdapter(
             title = titleOf(comic),
             isPrivate = !multi && privateOf(comic),
             isNew = !multi && isNewOf(comic),
-            badgeText = holder.badge.text?.toString().orEmpty(),
+            // 多选态角标是「✓ 已选 / 未选」的勾选态，不属于书的属性描述，不并入封面描述
+            badgeText = if (multi) "" else holder.badge.text?.toString().orEmpty(),
             isGhost = !multi && ghost,
         )
         holder.lockBadge.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO

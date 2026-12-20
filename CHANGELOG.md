@@ -2,6 +2,20 @@
 
 本文件记录喵阅面向用户的变更（从 v0.13.343 起）。面向新用户的下载与上手说明见 [Release 说明模板](.github/RELEASE_NOTES.md)。
 
+## [v0.13.389] - 2026-12-20
+
+### 修复 / 改进
+
+- **WebDAV 同步远端快照失败不再静默**：`SyncEngine` 抽出 internal suspend `fetchRemotes(names, myFile, fetch)` + `FetchOutcome`，`WebDav.get` 返回 null 与 `ProgressSync.decode` 返回 null 都计入失败；`Result` 新增 `failedRemote: Int = 0`，`summary()` 在失败时追加「N 台设备快照未读取」（锁定态 `summaryLocked()` 沿用审计口径不报条数）；单条失败仍跳过、其余快照正常合并
+- **书源 JSON 复制含凭据时提醒**：`ComicSource.hasSensitiveCredential()` 纯函数检测凭据类请求头（cookie/authorization/token/secret/password/passwd/x-api-key/apikey）与 URL 内嵌 `user:pass@host`；`OnlineActivity` 单源复制命中时 `Feedback.warn`「可能含 Cookie/请求头等敏感信息，请勿随意分享」，导出全部对话框追加一行提醒（6 处剪贴板入口核实均已有复制提示；未做延迟清空）
+- **多选态书架封面描述不再混入「✓ 已选/未选」**：`LibraryAdapter` 的 `badgeText` 加 `if (multi) "" else …` 守卫，与注释口径一致
+
+### 测试
+
+- 新增 `SyncEngineFetchTest`（5 项纯 JVM）：混合拉取/坏 JSON 计数、空白快照计失败、本机文件与非快照名忽略、全部有效、摘要带/不带「N 台设备快照未读取」
+- `ComicSourceTest` +5：Cookie/Authorization 命中、仅 User-Agent 不命中、URL user:pass 命中、空源不命中
+- `LibraryA11yTest` 补空 badgeText 不产生后缀断言
+
 ## [v0.13.388] - 2026-12-20
 
 ### 改进

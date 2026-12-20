@@ -34,6 +34,8 @@ object SyncEngine {
         val skippedFuture: Int = 0,
         /** 双方读数不同的明细（给用户看"我的进度怎么变了"） */
         val conflicts: List<ProgressSync.Conflict> = emptyList(),
+        /** 远端快照拉取失败（非 200/超时）或 JSON 损坏、未能读取的设备数 */
+        val failedRemote: Int = 0,
         /** 非空表示失败原因；成功时为空 */
         val error: String = "",
     ) {
@@ -46,6 +48,7 @@ object SyncEngine {
             if (localKept > 0) append(" · 保留本地 $localKept 条")
             if (conflicts.isNotEmpty()) append(" · 冲突 ${conflicts.size} 条")
             if (skippedFuture > 0) append(" · 忽略未来时间戳 $skippedFuture 条")
+            if (failedRemote > 0) append(" · ${failedRemote} 台设备快照未读取")
         }
 
         /**
@@ -121,6 +124,47 @@ object SyncEngine {
         return ProgressSync.Snapshot(deviceId(ctx), deviceName(), books)
     }
 
+    /** 拉取其它设备快照的统计结果（纯逻辑，便于单测） */
+    internal data class FetchOutcome(
+        val remotes: List<ProgressSync.Snapshot>,
+        val downloaded: Int,
+        val failed: Int,
+    )
+
+    /**
+     * 遍历远端快照名单：逐份拉取 + 解码。
+     *
+     * 拉取失败（非 200/超时，[fetch] 返回 null）与 JSON 损坏（[ProgressSync.decode] 返回 null）
+     * 都计入 [FetchOutcome.failed]，不再静默跳过；单条失败不影响其余快照合并。
+     *
+     * @param fetch 按文件名取远端快照正文；null 表示该份未读到
+     */
+    internal suspend fun fetchRemotes(
+        names: List<String>,
+        myFile: String,
+        fetch: suspend (String) -> String?,
+    ): FetchOutcome {
+        val remotes = ArrayList<ProgressSync.Snapshot>()
+        var downloaded = 0
+        var failed = 0
+        for (n in names) {
+            if (!n.startsWith(PREFIX) || !n.endsWith(".json") || n == myFile) continue
+            val text = fetch(n)
+            if (text == null) {
+                failed++
+                continue
+            }
+            val snap = ProgressSync.decode(text)
+            if (snap == null) {
+                failed++
+                continue
+            }
+            remotes.add(snap)
+            downloaded++
+        }
+        return FetchOutcome(remotes, downloaded, failed)
+    }
+
     /** 完整同步一轮。调用方负责放到 IO 线程（本函数自己也会切）。 */
     suspend fun sync(ctx: Context, titleOf: (String) -> String = { "" }): Result = withContext(Dispatchers.IO) {
         if (!configured(ctx)) return@withContext Result(error = "还没配置 WebDAV")
@@ -141,16 +185,8 @@ object SyncEngine {
         // 2) 拉取其它设备的快照
         val names = WebDav.list(cfg)
             ?: return@withContext Result(error = "列目录失败：检查地址是否是 WebDAV 根路径")
-        val remotes = ArrayList<ProgressSync.Snapshot>()
-        var downloaded = 0
-        for (n in names) {
-            if (!n.startsWith(PREFIX) || !n.endsWith(".json") || n == myFile) continue
-            val text = WebDav.get(cfg, n) ?: continue
-            ProgressSync.decode(text)?.let {
-                remotes.add(it)
-                downloaded++
-            }
-        }
+        val fetched = fetchRemotes(names, myFile) { WebDav.get(cfg, it) }
+        val remotes = fetched.remotes
 
         // 3) 合并 + 写回本地
         val merged = ProgressSync.merge(snap.books, remotes)
@@ -158,7 +194,8 @@ object SyncEngine {
         Prefs.setSyncLastAt(ctx, System.currentTimeMillis())
         val r = Result(
             uploaded = snap.books.size,
-            downloaded = downloaded,
+            downloaded = fetched.downloaded,
+            failedRemote = fetched.failed,
             remoteWon = merged.remoteWon,
             remoteOnly = merged.remoteOnly,
             localKept = merged.localKept,

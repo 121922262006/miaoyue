@@ -80,5 +80,10 @@ class LibraryA11yTest {
             "某漫画",
             LibraryA11y.coverDescription("某漫画", isPrivate = false, isNew = false, badgeText = "   ", isGhost = false),
         )
+        // 多选态（勾选态由调用处过滤为空串）：封面描述不混入「✓ 已选 / 未选」
+        assertEquals(
+            "某漫画",
+            LibraryA11y.coverDescription("某漫画", isPrivate = false, isNew = false, badgeText = "", isGhost = false),
+        )
     }
 }

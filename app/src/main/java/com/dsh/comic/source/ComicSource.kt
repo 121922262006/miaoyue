@@ -75,6 +75,34 @@ class ComicSource(
         return m
     }
 
+    /**
+     * 复制/导出前判断：这个源是否**可能带明文凭据**（Cookie / Authorization / token /
+     * 密码类请求头，或 URL 内嵌的 `user:pass@host`）。命中只代表"可能含敏感信息"，
+     * 这里不做脱敏，也不替代用户自己核对。
+     *
+     * 覆盖的是导出 JSON 里实际落盘的字段（[headers] / [url]）；未导出的 `raw` 不参与。
+     */
+    fun hasSensitiveCredential(): Boolean {
+        if (headers.any { (k, v) ->
+                k.isNotEmpty() && v.isNotEmpty() &&
+                    SENSITIVE_HEADER_KEYS.any { k.contains(it, ignoreCase = true) }
+            }) return true
+        val u = url.trim()
+        if (u.startsWith("http://", true) || u.startsWith("https://", true)) {
+            val hostPart = u.substringAfter("://").substringBefore('/')
+            if (hostPart.contains('@')) {
+                val userInfo = hostPart.substringBefore('@')
+                if (userInfo.contains(':')) return true
+            }
+        }
+        return false
+    }
+
+    /** 凭据类请求头名（小写匹配子串）。 */
+    private val SENSITIVE_HEADER_KEYS = listOf(
+        "cookie", "authorization", "token", "secret", "password", "passwd", "x-api-key", "apikey",
+    )
+
     companion object {
         private fun str(j: Map<String, Any?>, vararg keys: String): String {
             for (k in keys) {
