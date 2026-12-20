@@ -64,32 +64,41 @@ object OnlineBooks {
         val f = file(ctx)
         if (!f.exists()) return emptyList()
         val text = runCatching { f.readText() }.getOrNull() ?: return emptyList()
-        val root = runCatching { Json.decode(text) as? Map<*, *> }.getOrNull() ?: return emptyList()
+        return parseList(text)
+    }
+
+    /**
+     * 解析在线书名单 JSON 纯函数：根对象 `items` 数组逐条归一；坏 JSON / 缺段 / 非对象条目返空。
+     * 与落盘路径解耦，便于 JVM 单测容错分支。
+     */
+    internal fun parseList(json: String): List<Item> {
+        val root = runCatching { Json.decode(json) as? Map<*, *> }.getOrNull() ?: return emptyList()
         val arr = root["items"] as? List<*> ?: return emptyList()
-        val out = ArrayList<Item>()
-        for (v in arr) {
-            val m = v as? Map<*, *> ?: continue
-            val sid = m["sourceId"]?.toString() ?: continue
-            val url = m["bookUrl"]?.toString() ?: continue
-            if (sid.isEmpty() || url.isEmpty()) continue
-            out.add(
-                Item(
-                    key = m["key"]?.toString() ?: Item.keyOf(sid, url),
-                    sourceId = sid,
-                    bookUrl = url,
-                    title = m["title"]?.toString() ?: "",
-                    coverUrl = m["coverUrl"]?.toString() ?: "",
-                    lastCount = (m["lastCount"] as? Number)?.toInt() ?: -1,
-                    cachedCount = (m["cachedCount"] as? Number)?.toInt() ?: 0,
-                    lastCheckAt = (m["lastCheckAt"] as? Number)?.toLong() ?: 0L,
-                    lastNewAt = (m["lastNewAt"] as? Number)?.toLong() ?: 0L,
-                    totalNew = (m["totalNew"] as? Number)?.toInt() ?: 0,
-                    updateLog = (m["updateLog"] as? List<*>)
-                        ?.mapNotNull { (it as? Number)?.toLong() }?.sorted() ?: emptyList(),
-                )
-            )
-        }
-        return out
+        return arr.mapNotNull { (it as? Map<*, *>)?.let(::parseItem) }
+    }
+
+    /**
+     * 归一单条名单记录；sid/url 缺失或为空返 null（跳过）。数值字段类型错配时兜底默认值
+     * （`lastCount=-1`，其余时间/计数为 0），与原 `list` 口径逐字符一致。
+     */
+    internal fun parseItem(m: Map<*, *>): Item? {
+        val sid = m["sourceId"]?.toString() ?: return null
+        val url = m["bookUrl"]?.toString() ?: return null
+        if (sid.isEmpty() || url.isEmpty()) return null
+        return Item(
+            key = m["key"]?.toString() ?: Item.keyOf(sid, url),
+            sourceId = sid,
+            bookUrl = url,
+            title = m["title"]?.toString() ?: "",
+            coverUrl = m["coverUrl"]?.toString() ?: "",
+            lastCount = (m["lastCount"] as? Number)?.toInt() ?: -1,
+            cachedCount = (m["cachedCount"] as? Number)?.toInt() ?: 0,
+            lastCheckAt = (m["lastCheckAt"] as? Number)?.toLong() ?: 0L,
+            lastNewAt = (m["lastNewAt"] as? Number)?.toLong() ?: 0L,
+            totalNew = (m["totalNew"] as? Number)?.toInt() ?: 0,
+            updateLog = (m["updateLog"] as? List<*>)
+                ?.mapNotNull { (it as? Number)?.toLong() }?.sorted() ?: emptyList(),
+        )
     }
 
     @Synchronized

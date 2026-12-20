@@ -1,6 +1,7 @@
 package com.dsh.comic
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -156,5 +157,91 @@ class OnlineBooksTest {
         // 从没检查过（lastCheckAt=0）且没有历史：必查（记基线）
         val fresh = item("新书", 0L)
         assertEquals(listOf("新书"), OnlineBooks.selectSmart(listOf(fresh), 10 * d, 12 * hh).map { it.title })
+    }
+
+    // ---------- 解析容错（parseList / parseItem） ----------
+
+    @Test
+    fun parseList_badJsonReturnsEmpty() {
+        assertTrue(OnlineBooks.parseList("").isEmpty())
+        assertTrue(OnlineBooks.parseList("this is not json").isEmpty())
+        // 根是数组而非对象：类型不符，返空
+        assertTrue(OnlineBooks.parseList("[1,2,3]").isEmpty())
+    }
+
+    @Test
+    fun parseList_missingOrEmptyItemsReturnsEmpty() {
+        assertTrue(OnlineBooks.parseList("{}").isEmpty())
+        assertTrue(OnlineBooks.parseList("""{"items":[]}""").isEmpty())
+    }
+
+    @Test
+    fun parseItem_blankSidUrlSkipped() {
+        assertNull(OnlineBooks.parseItem(mapOf("sourceId" to "s", "bookUrl" to "")))
+        assertNull(OnlineBooks.parseItem(mapOf("sourceId" to "", "bookUrl" to "http://x")))
+        assertNull(OnlineBooks.parseItem(mapOf("bookUrl" to "http://x")))
+        assertNull(OnlineBooks.parseItem(mapOf("sourceId" to "s")))
+    }
+
+    @Test
+    fun parseItem_typeMismatchFallsBackToDefaults() {
+        val m = mapOf<String, Any?>(
+            "sourceId" to "s1",
+            "bookUrl" to "http://a/b",
+            "lastCount" to "12",   // 计数写成字符串，按数值错配兜底
+            "cachedCount" to "3",
+            "lastCheckAt" to "99",
+            "lastNewAt" to "77",
+            "totalNew" to "5",
+        )
+        val parsed = OnlineBooks.parseItem(m)!!
+        assertEquals("s1|http://a/b", parsed.key)
+        assertEquals("", parsed.title)
+        assertEquals("", parsed.coverUrl)
+        assertEquals(-1, parsed.lastCount)
+        assertEquals(0, parsed.cachedCount)
+        assertEquals(0L, parsed.lastCheckAt)
+        assertEquals(0L, parsed.lastNewAt)
+        assertEquals(0, parsed.totalNew)
+    }
+
+    @Test
+    fun parseList_nonObjectEntriesSkipped() {
+        val json = """{"items":[null, "text", 1, {"sourceId":"s","bookUrl":""}]}"""
+        assertTrue(OnlineBooks.parseList(json).isEmpty())
+    }
+
+    @Test
+    fun parseList_normalItemRoundTripPreservesFields() {
+        val json = """
+            {"items":[{
+              "key": "k1", "sourceId": "src", "bookUrl": "http://x/1",
+              "title": "标题", "coverUrl": "http://x/1.jpg",
+              "lastCount": 10, "cachedCount": 3,
+              "lastCheckAt": 1700000000000, "lastNewAt": 1699000000000,
+              "totalNew": 2, "updateLog": [300, 100, 200, "bad"]
+            }]}
+        """.trimIndent()
+        val items = OnlineBooks.parseList(json)
+        assertEquals(1, items.size)
+        val it = items.first()
+        assertEquals("k1", it.key)
+        assertEquals("src", it.sourceId)
+        assertEquals("http://x/1", it.bookUrl)
+        assertEquals("标题", it.title)
+        assertEquals("http://x/1.jpg", it.coverUrl)
+        assertEquals(10, it.lastCount)
+        assertEquals(3, it.cachedCount)
+        assertEquals(1700000000000L, it.lastCheckAt)
+        assertEquals(1699000000000L, it.lastNewAt)
+        assertEquals(2, it.totalNew)
+        // 乱序时间戳排序；非数字元素丢弃
+        assertEquals(listOf(100L, 200L, 300L), it.updateLog)
+    }
+
+    @Test
+    fun parseItem_missingKeyDerivesFromSidAndUrl() {
+        val it = OnlineBooks.parseItem(mapOf("sourceId" to "s", "bookUrl" to "http://a"))!!
+        assertEquals("s|http://a", it.key)
     }
 }

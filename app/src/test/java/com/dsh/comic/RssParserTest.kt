@@ -176,16 +176,31 @@ class RssParserTest {
     }
 
     @Test
-    fun lastBuildDateVariantIsNotRecognizedCurrently() {
-        // 现状取证：collector 日期别名为 pubdate / published / updated / date，
-        // lastBuildDate 不在其中，条目时间落 0；是否补别名待产品口径，本次不改实现。
+    fun itemScopedLastBuildDateIsRecognizedAsItemDate() {
+        // 口径：lastBuildDate 标准是 channel 级元数据；仅当它出现在条目作用域内时，
+        // 才作为条目日期兜底。条目内 lastBuildDate 可解析出 >0 时间戳。
         val f = collect(
             arrayOf("s", "entry"),
             arrayOf("s", "title"), arrayOf("t", "文章"), arrayOf("e", "title"),
             arrayOf("s", "lastBuildDate"), arrayOf("t", "2025-06-10T12:30:00Z"), arrayOf("e", "lastBuildDate"),
             arrayOf("e", "entry"),
         )
-        assertEquals("lastBuildDate 暂未识别，时间兜底 0", 0L, f.items[0].date)
+        assertTrue("条目内 lastBuildDate 识别为条目日期", f.items[0].date > 0)
+    }
+
+    @Test
+    fun channelLevelLastBuildDateDoesNotPolluteItemDate() {
+        // channel 级 lastBuildDate 是 feed 元数据，不能回填条目时间参与排序：
+        // feed 级同名标签落 feed 分支，条目自身缺日期时兜底 0。
+        val f = collect(
+            arrayOf("s", "channel"),
+            arrayOf("s", "lastBuildDate"), arrayOf("t", "2025-06-10T12:30:00Z"), arrayOf("e", "lastBuildDate"),
+            arrayOf("s", "entry"),
+            arrayOf("s", "title"), arrayOf("t", "文章"), arrayOf("e", "title"),
+            arrayOf("e", "entry"),
+            arrayOf("e", "channel"),
+        )
+        assertEquals("channel 级时间不污染条目日期", 0L, f.items[0].date)
     }
 
     @Test

@@ -30,16 +30,22 @@ object ArticleCache {
     internal fun isNewWrite(existed: Boolean): Boolean = !existed
 
     /** 保存正文；内容为空则不写。返回是否新写入 */
-    fun save(ctx: Context, guid: String, html: String): Boolean {
+    fun save(ctx: Context, guid: String, html: String): Boolean = saveIn(dir(ctx), guid, html)
+
+    /** 保存正文到指定目录（与 Context 解耦，便于 JVM 临时目录桩测试）。 */
+    internal fun saveIn(dir: File, guid: String, html: String): Boolean {
         if (shouldSkipSave(guid, html)) return false
-        val f = file(ctx, guid)
+        val f = File(dir, key(guid) + ".html")
         val existed = f.exists() && f.length() > 0
         runCatching { AtomicWrite.write(f, html) }
         return isNewWrite(existed)
     }
 
-    fun load(ctx: Context, guid: String): String? {
-        val f = file(ctx, guid)
+    fun load(ctx: Context, guid: String): String? = loadIn(dir(ctx), guid)
+
+    /** 从指定目录读正文（与 Context 解耦）；缺失 / 空文件 / 读坏返 null。 */
+    internal fun loadIn(dir: File, guid: String): String? {
+        val f = File(dir, key(guid) + ".html")
         if (!f.exists() || f.length() == 0L) return null
         return runCatching { f.readText() }.getOrNull()
     }
@@ -62,10 +68,13 @@ object ArticleCache {
         if (days <= 0) null else now - days * 86_400_000L
 
     /** 删除超过 days 天的正文缓存，返回删除篇数 */
-    fun deleteOlderThan(ctx: Context, days: Int): Int {
-        val cutoff = cutoffMillis(days) ?: return 0
+    fun deleteOlderThan(ctx: Context, days: Int): Int = deleteOlderThanIn(dir(ctx), days)
+
+    /** 清理指定目录下超龄条目（与 Context 解耦）；`days <= 0` 不删，缺失目录不崩。 */
+    internal fun deleteOlderThanIn(dir: File, days: Int, now: Long = System.currentTimeMillis()): Int {
+        val cutoff = cutoffMillis(days, now) ?: return 0
         var n = 0
-        dir(ctx).listFiles()?.forEach {
+        dir.listFiles()?.forEach {
             if (it.lastModified() < cutoff) { it.delete(); n++ }
         }
         return n

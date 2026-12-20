@@ -154,7 +154,9 @@ object RssParser {
                 when (name) {
                     "title" -> if (tTitle.isEmpty()) tTitle = text
                     "link" -> if (tLink.isEmpty()) tLink = text
-                    "pubdate", "published", "updated", "date" -> if (tDate.isEmpty()) tDate = text
+                    // lastBuildDate 标准语义是 channel 级元数据；这里仅当标签出现在条目作用域内时
+                    // 才作为条目日期兜底。channel 级同名标签走下面的 feed 分支，不会回填条目时间。
+                    "pubdate", "published", "updated", "date", "lastbuilddate" -> if (tDate.isEmpty()) tDate = text
                     "description", "summary" -> if (tSummary.isEmpty()) tSummary = text
                     "encoded", "content" -> if (tContent.isEmpty()) tContent = text
                     "guid", "id" -> if (tGuid.isEmpty()) tGuid = text

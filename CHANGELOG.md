@@ -2,6 +2,14 @@
 
 本文件记录喵阅面向用户的变更（从 v0.13.343 起）。面向新用户的下载与上手说明见 [Release 说明模板](.github/RELEASE_NOTES.md)。
 
+## [v0.13.416] - 2026-12-20
+
+### 修复 / 优化
+
+- RSS 条目日期兜底新增 `lastBuildDate`：仅在条目作用域内识别为条目日期，channel 级 `lastBuildDate` 不回填条目时间；`RssParserTest` 增 2 例、删旧取证例
+- `ArticleCache` 抽 `saveIn`/`loadIn`/`deleteOlderThanIn`（`File` 目录核心，包装方法委托，行为不变）；`ArticleCacheTest` +7 临时目录落盘链路用例（空 guid/正文不写、覆盖非空返 false、超龄删除、缺失目录/空文件不崩、非正天数不删）
+- `OnlineBooks` 抽 `parseList`/`parseItem` 纯函数（`list` 委托，行为不变）；`OnlineBooksTest` +7 解析容错矩阵（坏 JSON、缺 items、空 sid/url 跳过、类型错配兜底、非对象条目丢弃、全字段保真与 `updateLog` 排序、缺 key 派生）
+
 ## [v0.13.415] - 2026-12-20
 
 ### 测试 / 优化
