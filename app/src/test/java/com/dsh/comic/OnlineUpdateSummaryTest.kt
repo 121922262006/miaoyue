@@ -66,4 +66,36 @@ class OnlineUpdateSummaryTest {
             OnlineUpdateSummary.compose(checked = 5, failed = 2, fresh = 2, stamp, batchEmpty = false),
         )
     }
+
+    @Test
+    fun negativeCountsAreTreatedAsZero() {
+        assertEquals(
+            "$stamp 检查 0 部 · 暂无新章",
+            OnlineUpdateSummary.compose(checked = -2, failed = -1, fresh = -3, stamp, batchEmpty = false),
+        )
+    }
+
+    @Test
+    fun checkedZeroWithFreshDoesNotReportFreshChapter() {
+        assertEquals(
+            "$stamp 检查 0 部 · 暂无新章",
+            OnlineUpdateSummary.compose(checked = 0, failed = 0, fresh = 3, stamp, batchEmpty = false),
+        )
+    }
+
+    @Test
+    fun freshAboveCheckedConvergesToChecked() {
+        assertEquals(
+            "$stamp 检查 2 部 · 2 部有新章",
+            OnlineUpdateSummary.compose(checked = 2, failed = 0, fresh = 5, stamp, batchEmpty = false),
+        )
+    }
+
+    @Test
+    fun negativeFailureCountIsTreatedAsZero() {
+        assertEquals(
+            "$stamp 检查 3 部 · 1 部有新章",
+            OnlineUpdateSummary.compose(checked = 3, failed = -2, fresh = 1, stamp, batchEmpty = false),
+        )
+    }
 }

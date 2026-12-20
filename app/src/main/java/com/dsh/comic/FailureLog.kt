@@ -53,22 +53,31 @@ object FailureLog {
      * @param area 失败发生在哪条链路上：`translate` / `ocr` / `render` / `persist`。
      * 用来在设置页分组（「翻译 12 处、渲染 3 处」比一个总数有用）。
      * @param page 章内页号（0 基）。不适用时 -1。
+     * @param key 业务去重键（如「书+章」）；非空时同 area+key 只留首条，重复触发不再追加。
+     * 落盘可缺失（旧条目反序列化按 null），不参与去重。
      */
     data class Entry(
         val ts: Long,
         val area: String,
         val page: Int,
         val msg: String,
+        val key: String? = null,
     )
 
-    /** 记一条。**绝不抛异常** —— 失败留痕本身失败，不能把调用方也带走。 */
-    fun record(ctx: Context, area: String, msg: String, page: Int = -1) {
+    /** 记一条。**绝不抛异常** —— 失败留痕本身失败，不能把调用方也带走。
+     *
+     * @param key 非空时按「同 area + key」去重：已有首条则跳过，不重复追加。
+     */
+    fun record(ctx: Context, area: String, msg: String, page: Int = -1, key: String? = null) {
         runCatching {
-            val e = Entry(System.currentTimeMillis(), area, page, sanitize(msg))
             val f = file(ctx)
             synchronized(lock) {
-                f.appendText(encode(e) + "\n")
-                if (f.length() > COMPACT_BYTES) compact(f)
+                val dup = alreadyRecorded(readEntries(f), area, key)
+                if (!dup) {
+                    val e = Entry(System.currentTimeMillis(), area, page, sanitize(msg), key)
+                    f.appendText(encode(e) + "\n")
+                    if (f.length() > COMPACT_BYTES) compact(f)
+                }
             }
         }
     }
@@ -100,6 +109,7 @@ object FailureLog {
         "render" -> "渲染"
         "persist" -> "断点"
         "download" -> "下载"
+        "update" -> "更新"
         else -> area
     }
 
@@ -122,8 +132,17 @@ object FailureLog {
             .trim()
             .take(MAX_MSG)
 
-    internal fun encode(e: Entry): String =
-        """{"ts":${e.ts},"area":"${esc(e.area)}","page":${e.page},"msg":"${esc(e.msg)}"}"""
+    /**
+     * 同 area + key 是否已有首条留痕。key 为 null（旧调用/不适用去重）时返回 false，
+     * 不参与去重判定，保持既有语义。
+     */
+    internal fun alreadyRecorded(entries: List<Entry>, area: String, key: String?): Boolean =
+        key != null && entries.any { it.area == area && it.key == key }
+
+    internal fun encode(e: Entry): String {
+        val keyPart = if (e.key.isNullOrEmpty()) "" else ",\"key\":\"" + esc(e.key) + "\""
+        return """{"ts":${e.ts},"area":"${esc(e.area)}","page":${e.page},"msg":"${esc(e.msg)}"$keyPart}"""
+    }
 
     internal fun decode(line: String): Entry? {
         val m = runCatching { LINE.matchEntire(line.trim()) }.getOrNull() ?: return null
@@ -132,6 +151,7 @@ object FailureLog {
             area = unesc(m.groupValues[2]),
             page = m.groupValues[3].toIntOrNull() ?: -1,
             msg = unesc(m.groupValues[4]),
+            key = m.groupValues.getOrNull(5)?.takeIf { it.isNotEmpty() },
         )
     }
 
@@ -206,7 +226,7 @@ object FailureLog {
      * `FailureLogLinePatternTest` 会挡住这类退化。
      */
     internal const val LINE_PATTERN =
-        """^\{"ts":(\d+),"area":"((?:[^"\\]|\\.)*)","page":(-?\d+),"msg":"((?:[^"\\]|\\.)*)"\}$"""
+        """^\{"ts":(\d+),"area":"((?:[^"\\]|\\.)*)","page":(-?\d+),"msg":"((?:[^"\\]|\\.)*)"(?:,"key":"((?:[^"\\]|\\.)*)")?\}$"""
 
     /** 延迟编译：即使正则写坏了，也只影响 [decode]，不连累 [record] 的类初始化。 */
     private val LINE by lazy { Regex(LINE_PATTERN) }

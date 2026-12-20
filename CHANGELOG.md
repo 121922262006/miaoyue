@@ -2,6 +2,20 @@
 
 本文件记录喵阅面向用户的变更（从 v0.13.343 起）。面向新用户的下载与上手说明见 [Release 说明模板](.github/RELEASE_NOTES.md)。
 
+## [v0.13.397] - 2026-12-20
+
+### 改进
+
+- **更新检查失败留痕**：追更（`UpdateWorker`）与在线更新（`OnlineUpdateWorker`）遇到源站检查失败时写 `FailureLog`（区域 `update`，消息「《书名》：原因」由 `UpdateFailureMessage.format` 统一生成，异常类名/兜底「请求失败」），`areaLabel` 补「更新」分组；源记录缺失/禁用仍跳过不计失败
+- **失败记录去重**：`FailureLog.record` 增可选 `key`，同一区域同一 key 只保留首条（重复失败不再刷屏追加）；下载永久失败按「书名+章节地址」作 key；旧记录缺 key 字段正常读回
+- **在线更新摘要边界钳位**：`OnlineUpdateSummary.compose` 入参非负化、`fresh` 收敛不超过 `checked`，杜绝「检查 0 部 · M 部有新章」等不自洽文案；现有七档文案逐字不变
+
+### 测试
+
+- `OnlineUpdateSummaryTest` +4：负计数、`checked=0, fresh>0`、`fresh>checked` 收敛、负 `failed`
+- 新增 `UpdateFailureMessageTest` 3 项：异常消息（书名 trim）、空消息退回类名、异常为 null 兜底
+- `FailureLogTest` +3 及映射断言：带 key 编解码往返、旧四字段行 key 为 null、`alreadyRecorded` 同区域同 key 去重、`update → 更新`
+
 ## [v0.13.396] - 2026-12-20
 
 ### 改进

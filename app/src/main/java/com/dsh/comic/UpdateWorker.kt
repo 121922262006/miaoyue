@@ -43,10 +43,16 @@ class UpdateWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
         for (it in batch) {
             val src = sources[it.sourceId] ?: continue
             if (!src.enabled) continue
-            val got = runCatching {
+            val result = runCatching {
                 val (_, chapters) = SourceEngine.detail(src, Book(name = it.title, bookUrl = it.bookUrl))
                 chapters.size
-            }.getOrNull() ?: continue
+            }
+            val got = result.getOrNull()
+            if (got == null) {
+                // 源缺失/禁用在上面已 continue；这里只记 detail 抛错/拿不到结果的失败。
+                FailureLog.record(ctx, "update", UpdateFailureMessage.format(it.title, result.exceptionOrNull()), -1)
+                continue
+            }
             // -1 表示第一次检查：只记基线，不报"更新了全部章"
             if (it.lastCount >= 0 && got > it.lastCount) {
                 fresh.add(it to (got - it.lastCount))

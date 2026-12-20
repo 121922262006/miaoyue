@@ -282,12 +282,14 @@ object DownloadQueue {
                         t.note = "失败"
                         // 永久失败终态留痕：瞬时自动重试走上面 QUEUED 分支，不留痕，避免抖动刷屏。
                         // record 内部已 runCatching，落盘在 IO 线程（本任务就在 Dispatchers.IO）。
+                        // key = 书+章稳定标识：同书同章反复失败只留首条，不重复追加。
                         FailureLog.record(
                             ctx, "download",
                             buildString {
                                 append("《").append(t.bookTitle).append("》")
                                 append(t.chapter.title).append("：").append(t.error)
                             },
+                            key = "${t.bookTitle}|${t.chapter.url}",
                         )
                     }
                 } finally {

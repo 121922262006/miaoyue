@@ -1,6 +1,7 @@
 package com.dsh.comic
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -14,8 +15,8 @@ import org.junit.Test
  */
 class FailureLogTest {
 
-    private fun e(ts: Long, area: String = "translate", page: Int = 3, msg: String = "OCR 失败") =
-        FailureLog.Entry(ts, area, page, msg)
+    private fun e(ts: Long, area: String = "translate", page: Int = 3, msg: String = "OCR 失败", key: String? = null) =
+        FailureLog.Entry(ts, area, page, msg, key)
 
     // ---------- 编解码 ----------
 
@@ -39,6 +40,21 @@ class FailureLogTest {
         assertNull(FailureLog.decode("""{"ts":"abc","area":"x","page":1,"msg":"y"}"""))
         // 字段顺序变了也不认（写入端只有本类，格式固定 —— 宁可不认，也别错认）
         assertNull(FailureLog.decode("""{"area":"x","ts":1,"page":1,"msg":"y"}"""))
+    }
+
+    @Test
+    fun encodeDecode_keyRoundTrip() {
+        val src = e(1L, "download", -1, "《书》第1话：404", key = "书|/c1")
+        assertEquals(src, FailureLog.decode(FailureLog.encode(src)))
+    }
+
+    @Test
+    fun decode_oldLineWithoutKeyTreatsKeyNull() {
+        // 旧版本落盘的四字段行：缺 key 字段按 null 处理，不能解析失败
+        val entry = FailureLog.decode("""{"ts":123,"area":"render","page":5,"msg":"重绘失败"}""")
+        assertNull(entry?.key)
+        assertEquals("render", entry?.area)
+        assertEquals(5, entry?.page)
     }
 
     @Test
@@ -87,6 +103,17 @@ class FailureLogTest {
         assertTrue(FailureLog.trim(emptyList(), 1L).isEmpty())
     }
 
+    // ---------- 业务去重键 ----------
+
+    @Test
+    fun alreadyRecorded_dedupesSameAreaAndKey() {
+        val existing = listOf(e(1L, "download", -1, "失败", key = "书|/c1"))
+        assertTrue("同 area+key 已有首条", FailureLog.alreadyRecorded(existing, "download", "书|/c1"))
+        assertFalse("不同 key 不重复", FailureLog.alreadyRecorded(existing, "download", "书|/c2"))
+        assertFalse("同 key 不同 area 不重复", FailureLog.alreadyRecorded(existing, "update", "书|/c1"))
+        assertFalse("key 为 null 不参与去重", FailureLog.alreadyRecorded(existing, "download", null))
+    }
+
     // ---------- 显示名 ----------
 
     @Test
@@ -98,6 +125,8 @@ class FailureLogTest {
         assertEquals("下载", FailureLog.areaLabel("download"))
         // 以后新增 area 忘了加映射，退回英文 key，不能显示成空白
         assertEquals("future", FailureLog.areaLabel("future"))
+        assertEquals("下载", FailureLog.areaLabel("download"))
+        assertEquals("更新", FailureLog.areaLabel("update"))
     }
 
     // ---------- 正则的平台兼容 ----------

@@ -49,12 +49,15 @@ class OnlineUpdateWorker(ctx: Context, params: WorkerParameters) : CoroutineWork
         for (it in batch) {
             val src = sources[it.sourceId] ?: continue
             if (!src.enabled) continue
-            val got = runCatching {
+            val result = runCatching {
                 val (_, chapters) = SourceEngine.detail(src, Book(name = it.title, bookUrl = it.bookUrl))
                 chapters.size
-            }.getOrNull()
+            }
+            val got = result.getOrNull()
             if (got == null) {
                 failed++
+                // 源缺失/禁用在上面已 continue；这里只记 detail 抛错/拿不到结果的失败。
+                FailureLog.record(ctx, "update", UpdateFailureMessage.format(it.title, result.exceptionOrNull()), -1)
                 continue
             }
             checked++
@@ -163,10 +166,15 @@ internal object OnlineUpdateSummary {
         stamp: String,
         batchEmpty: Boolean,
     ): String {
+        // 计数钳位：负值按 0；有新章数不能超过成功检查数（checked=0 时 fresh 收敛为 0，
+        // 绝不拼出「检查 0 部 · M 部有新章」这种自相矛盾的摘要）。
+        val checkedC = checked.coerceAtLeast(0)
+        val failedC = failed.coerceAtLeast(0)
+        val freshC = fresh.coerceAtLeast(0).coerceAtMost(checkedC)
         if (batchEmpty) return "$stamp 按更新规律，暂无到期的书"
-        if (checked == 0 && failed > 0) return "$stamp 检查 0 部 · $failed 部失败（稍后重试）"
-        val freshPart = if (fresh > 0) " · ${fresh} 部有新章" else " · 暂无新章"
-        val failPart = if (failed > 0) " · ${failed} 部失败（稍后重试）" else ""
-        return "$stamp 检查 $checked 部$freshPart$failPart"
+        if (checkedC == 0 && failedC > 0) return "$stamp 检查 0 部 · $failedC 部失败（稍后重试）"
+        val freshPart = if (freshC > 0) " · ${freshC} 部有新章" else " · 暂无新章"
+        val failPart = if (failedC > 0) " · ${failedC} 部失败（稍后重试）" else ""
+        return "$stamp 检查 $checkedC 部$freshPart$failPart"
     }
 }
