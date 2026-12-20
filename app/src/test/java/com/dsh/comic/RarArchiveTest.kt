@@ -41,4 +41,13 @@ class RarArchiveTest {
     fun extensionIsCaseInsensitive() {
         assertEquals(listOf("a.JPG", "b.jpeG"), selectPageNames(listOf("a.JPG", "b.jpeG", "c.svg")))
     }
+
+    @Test
+    fun duplicateNamesAreAllKeptInOrder() {
+        // 同名重复条目不能只留首条：数量与自然序都要保留，避免 read(index) 偏差
+        assertEquals(
+            listOf("1.jpg", "1.jpg", "2.jpg"),
+            selectPageNames(listOf("1.jpg", "2.jpg", "1.jpg"))
+        )
+    }
 }

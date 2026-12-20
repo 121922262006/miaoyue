@@ -2,6 +2,13 @@
 
 本文件记录喵阅面向用户的变更（从 v0.13.343 起）。面向新用户的下载与上手说明见 [Release 说明模板](.github/RELEASE_NOTES.md)。
 
+## [v0.13.408] - 2026-12-20
+
+### 修复 / 测试
+
+- 修复 RAR/CBR 同名重复条目被静默丢弃：`RarArchive` 改回直接在非目录 `FileHeader` 列表上筛选 + 自然序排序（恢复旧语义，同名条目全部保留）；`RarArchiveTest` 补同名保留用例
+- RemoteClient 补 15 项测试：`joinUrl`/`absolutize`/`parseHttpDate` 提为 `internal`，新增 `RemoteClientTest` 覆盖 URL 拼接、相对链接归约、查询串/锚点、坏链接、三种 HTTP 日期格式；顺带修复 `parseHttpDate` 未设 GMT 时区导致 ISO8601 的 `Z` 被当本机时间（非 UTC 时区偏差，首跑测试暴露）
+
 ## [v0.13.407] - 2026-12-20
 
 ### 测试 / 优化

@@ -42,8 +42,11 @@ class RarArchive private constructor(
     init {
         val heads = runCatching { archive.fileHeaders }.getOrNull().orEmpty()
             .filter { it != null && !it.isDirectory }
-        val selected = selectPageNames(heads.map { it.fileName ?: "" })
-        pages = selected.mapNotNull { n -> heads.firstOrNull { (it.fileName ?: "") == n } }
+        // 直接在 header 列表上筛选 + 自然序排序：同名重复条目必须全部保留，
+        // 不能按名字回挂首条（否则重复页被静默丢弃，read(index) 会偏差）。
+        pages = heads
+            .filter { ZipArchive.isImage(it.fileName ?: "") }
+            .sortedWith { a, b -> NaturalOrder.compare(a.fileName ?: "", b.fileName ?: "") }
         if (pages.isEmpty()) throw IOException("压缩包内没有图片：${heads.size} 个条目")
     }
 

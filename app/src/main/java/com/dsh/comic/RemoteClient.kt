@@ -148,7 +148,7 @@ object RemoteClient {
      */
     private fun friendly(e: Exception): String = NetErrors.friendly(e)
 
-    private fun joinUrl(base: String, path: String): String {
+    internal fun joinUrl(base: String, path: String): String {
         if (path.isEmpty()) return base
         if (path.startsWith("http://") || path.startsWith("https://")) return path
         return base.trimEnd('/') + "/" + path.trimStart('/')
@@ -249,12 +249,12 @@ object RemoteClient {
 
     private fun trimSlash(s: String) = s.trimEnd('/')
 
-    private fun absolutize(href: String, requestUrl: String): String? = runCatching {
+    internal fun absolutize(href: String, requestUrl: String): String? = runCatching {
         if (href.startsWith("http://") || href.startsWith("https://")) href
         else URL(URL(requestUrl), href).toString()
     }.getOrNull()
 
-    private fun parseHttpDate(s: String): Long {
+    internal fun parseHttpDate(s: String): Long {
         if (s.isEmpty()) return 0L
         for (f in arrayOf(
             "EEE, dd MMM yyyy HH:mm:ss zzz",
@@ -262,7 +262,10 @@ object RemoteClient {
             "yyyy-MM-dd'T'HH:mm:ss'Z'"
         )) {
             runCatching {
-                return SimpleDateFormat(f, Locale.US).parse(s)?.time ?: 0L
+                // 统一按 GMT 解析：ISO8601 里的 'Z' 是字面量，不设时区会被当成本机时间
+                return SimpleDateFormat(f, Locale.US).apply {
+                    timeZone = java.util.TimeZone.getTimeZone("GMT")
+                }.parse(s)?.time ?: 0L
             }
         }
         return 0L
