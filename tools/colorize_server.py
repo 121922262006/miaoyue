@@ -338,6 +338,27 @@ class Handler(BaseHTTPRequestHandler):
         HTTP/1.1 长连接下残留的 body 字节会冲乱下一个请求的头解析，直接关连接最稳。"""
         self.close_connection = True
 
+    def _drain_body(self) -> None:
+        """回包前把 Content-Length 指定的请求体读完丢弃。
+
+        根因：HTTP/1.1 下若 body 还没读完就响应并关连接，内核会给对端发 RST，
+        把正在写/刚收的响应一起冲掉 —— 客户端表现为 `Connection reset`（而不是
+        本该返回的 428/400/503）。下面这些分支在 `_body()` 之前就提前回包，
+        必须先把残留字节排空，再 `_close_after()` + 回包。
+
+        Content-Length 非法 / 超限时直接不读（留给后续 `_body()` 抛 400）；
+        read 返回空（客户端已断）也提前退出。
+        """
+        try:
+            remaining = _content_length(self.headers.get("Content-Length"))
+        except ValueError:
+            return
+        while remaining > 0:
+            chunk = self.rfile.read(min(65536, remaining))
+            if not chunk:
+                break
+            remaining -= len(chunk)
+
     # ---- 响应工具 ------------------------------------------------
     def _send(self, code: int, body: bytes, ctype: str) -> None:
         self.send_response(code)
@@ -398,16 +419,19 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/colorize":
             self._colorize(e, q)
         else:
+            self._drain_body()
             self._close_after()
             self._json(404, {"error": "not found"})
 
     def _set_ref(self, e: ColorizeEngine, q: dict) -> None:
         book = (q.get("book") or [""])[0]
         if not book:
+            self._drain_body()
             self._close_after()
             self._text(400, "缺少 book 参数")
             return
         if e.load_error:
+            self._drain_body()
             self._close_after()
             self._text(503, e.load_error)
             return
@@ -436,17 +460,20 @@ class Handler(BaseHTTPRequestHandler):
     def _colorize(self, e: ColorizeEngine, q: dict) -> None:
         book = (q.get("book") or [""])[0]
         if not book:
+            self._drain_body()
             self._close_after()
             self._text(400, "缺少 book 参数")
             return
         res = _parse_res(q)
         ensemble = _parse_ensemble(q)
         if e.load_error:
+            self._drain_body()
             self._close_after()
             self._text(503, e.load_error)
             return
         if not e.has_ref(book):
             # 428 是控制流：app 收到后会上传彩页再重试一次
+            self._drain_body()
             self._close_after()
             self._text(428, "这本书还没上传参考页")
             return

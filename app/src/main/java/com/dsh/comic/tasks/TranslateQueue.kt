@@ -148,4 +148,24 @@ object TranslateQueue {
 
     /** 队列是否还在推进（有没有 RUNNING 的条目）。 */
     fun hasRunning(ctx: Context): Boolean = load(ctx).any { it.status == RUNNING }
+
+    /**
+     * 队列条目的状态副标题（纯函数，便于单测）。
+     *
+     * WAITING 且带 message 时，把「自己停的」一句人话显示出来：done>0 再带上已翻进度，
+     * done==0 只显示 message；message 为空才退回「等待中 · N 页」。
+     */
+    internal fun statusTail(it: Item): String = when (it.status) {
+        DONE -> "完成 ${it.done}/${it.total}"
+        FAILED -> "失败：${it.message ?: ""}"
+        RUNNING -> "运行中 ${it.done}/${it.total}"
+        else -> {
+            val msg = it.message?.takeIf { m -> m.isNotBlank() }
+            when {
+                msg == null -> "等待中 · ${it.total} 页"
+                it.done > 0 -> "$msg · 已翻 ${it.done}/${it.total} 页"
+                else -> msg
+            }
+        }
+    }
 }

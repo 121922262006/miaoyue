@@ -441,12 +441,7 @@ object Pages {
                     com.dsh.comic.tasks.TranslateQueue.FAILED -> "✗"
                     else -> "　"
                 }
-                val tail = when (it.status) {
-                    com.dsh.comic.tasks.TranslateQueue.DONE -> "完成 ${it.done}/${it.total}"
-                    com.dsh.comic.tasks.TranslateQueue.FAILED -> "失败：${it.message ?: ""}"
-                    com.dsh.comic.tasks.TranslateQueue.RUNNING -> "运行中 ${it.done}/${it.total}"
-                    else -> "等待中 · ${it.total} 页"
-                }
+                val tail = com.dsh.comic.tasks.TranslateQueue.statusTail(it)
                 lines += "$mark ${i + 1}. ${it.title}\n      $tail"
             }
             androidx.appcompat.app.AlertDialog.Builder(a)
@@ -1011,7 +1006,7 @@ object Pages {
                 androidx.appcompat.app.AlertDialog.Builder(a)
                     .setTitle("清除全部译文")
                     .setMessage(
-                        "会删除**所有书**的译文、渲染图、整本翻译断点和待翻译队列条目" +
+                        "会删除所有书的译文、渲染图、整本翻译断点和待翻译队列条目" +
                             "（${books} 本，约 ${kb / 1024} MB）。\n\n" +
                             "原始漫画文件不受影响；清除后需要重新翻译。\n\n" +
                             "适用场景：旧版本留下的重复/低质量译文，想一次性重来。"

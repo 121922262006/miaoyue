@@ -73,6 +73,17 @@ object TranslateQueueRunner {
     internal fun statusForError(err: Throwable, stopRequested: Boolean): String =
         if (err is CancellationException || stopRequested) TranslateQueue.WAITING else TranslateQueue.FAILED
 
+    /**
+     * 队列条目记的「累计已翻页数」：用执行器返回的 cursor（含快进跳过的已有译文页），
+     * 不能用本轮 processed（done+skipped+failed）——断点续跑时上一轮已处理的页不计进本轮，
+     * 用 processed 会把完成后的 done 缩成本轮页数（真机实测 16 页只剩 5）。
+     *
+     * cursor 每翻完一页（含跳过/失败）与快进都会推进；完成时 cursor == total。
+     * 夹在 0..total 之间，防脏档越界。
+     */
+    internal fun queueDoneFor(t: TranslateTask): Int =
+        t.cursor.coerceIn(0, t.total)
+
     fun stop() {
         stopRequested = true
     }
@@ -189,7 +200,7 @@ object TranslateQueueRunner {
                 val st = statusFor(t.status)
                 it.copy(
                     status = st,
-                    done = t.processed,
+                    done = queueDoneFor(t),
                     // 完成时清掉旧消息；被停止的留一句人话（否则队列里只显示"等待中"，
                     // 用户不知道是自己停的还是没跑过）；失败用执行器给的原因。
                     message = when (st) {

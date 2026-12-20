@@ -380,6 +380,19 @@ class StubEngineTest(unittest.TestCase):
         cs.Handler._colorize(h, e, {"book": ["nobook"]})
         self.assertEqual(h.responses[0][0], 428)
 
+    def test_handler_colorize_428_drains_body_before_response(self):
+        # 428 分支在 _body() 之前就回包：必须先把 Content-Length 指定的 body 读完
+        # 丢弃，否则内核 RST 会把响应冲掉（客户端 Connection reset，而不是 428）。
+        stub = _StubCd()
+        e = self._engine(stub)
+        payload = b"x" * 4000
+        h = self._handler(e, {"Content-Length": str(len(payload))}, payload)
+        cs.Handler._colorize(h, e, {"book": ["nosuch"]})
+        self.assertEqual(h.responses[0][0], 428)
+        self.assertTrue(h.close_connection)
+        # body 已被排空：rfile 游标走到末尾，没有残留字节留给下一个请求
+        self.assertEqual(h.rfile.tell(), len(payload))
+
     def test_handler_colorize_204_colored_page(self):
         stub = _StubCd()
         e = self._engine(stub)
@@ -475,6 +488,29 @@ class HttpHandlerTest(unittest.TestCase):
         cs.Handler._set_ref(h, e, {})
         self.assertEqual(h.responses[0][1], 400)
         self.assertTrue(h.close_connection)
+
+    def test_set_ref_missing_book_drains_body_before_response(self):
+        # 缺 book 参数同样在 _body() 之前回包：先排空 body，避免 RST 冲掉 400 响应。
+        stub = _StubCd()
+        e = self._engine(stub)
+        payload = b"y" * 3000
+        h = self._handler(e, {"Content-Length": str(len(payload))}, payload)
+        cs.Handler._set_ref(h, e, {})
+        self.assertEqual(h.responses[0][1], 400)
+        self.assertTrue(h.close_connection)
+        self.assertEqual(h.rfile.tell(), len(payload))
+
+    def test_post_unknown_path_drains_body_before_404(self):
+        # 未知 POST 路径在路由前就回 404：同样先排空 body，避免 RST 冲掉 404 响应。
+        stub = _StubCd()
+        e = self._engine(stub)
+        payload = b"z" * 2000
+        h = self._handler(e, {"Content-Length": str(len(payload))}, payload,
+                           command="POST", path="/nope")
+        cs.Handler.do_POST(h)
+        self.assertEqual(h.responses[0][1], 404)
+        self.assertTrue(h.close_connection)
+        self.assertEqual(h.rfile.tell(), len(payload))
 
     def test_set_ref_bad_image_400(self):
         stub = _StubCd()

@@ -3353,8 +3353,16 @@ class ReaderActivity : AppCompatActivity() {
      */
     private fun showColorizeResult(bmp: Bitmap, ms: Long, unsure: Boolean) {
         val dm = resources.displayMetrics
-        // 限高：全尺寸页直接塞进对话框会把按钮顶出屏幕
-        val maxH = (dm.heightPixels * 0.70f).toInt()
+        // 图片高度 = 屏幕高 − 标题/最长说明/按钮/边距预留，再压到 70% 上限。
+        // 预留拆分（最差情况 = unsure 长说明）：标题栏 ≈40dp，说明最多 5 行 ×20dp
+        // ≈100dp，按钮行 ≈48dp，对话框上下边距 ≈24dp，合计 ≈212dp，取 220dp 留余量。
+        // 旧实现固定给图片 70% 屏高，加上标题/文案/按钮后横屏 720p 会把「知道了」
+        // 挤出屏幕；按剩余空间算才能横竖屏都保住按钮。
+        val reserved = UiKit.dp(this, 220)
+        val maxH = minOf(
+            (dm.heightPixels - reserved).coerceAtLeast(0),
+            (dm.heightPixels * 0.70f).toInt(),
+        )
         val iv = android.widget.ImageView(this).apply {
             setImageBitmap(bmp)
             scaleType = android.widget.ImageView.ScaleType.FIT_CENTER

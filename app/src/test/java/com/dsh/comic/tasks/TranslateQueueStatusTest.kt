@@ -69,4 +69,95 @@ class TranslateQueueStatusTest {
             TranslateQueueRunner.statusForError(RuntimeException("boom"), stopRequested = false),
         )
     }
+
+    // ---- 队列条目记的累计已翻页数（queueDoneFor）----
+
+    private fun task(
+        cursor: Int,
+        status: TaskStatus,
+        done: Int = 0,
+        total: Int = 16,
+        message: String? = null,
+    ) = TranslateTask(
+        id = "t", bookKey = "k", start = 0, end = total - 1,
+        status = status, cursor = cursor, done = done, message = message,
+    )
+
+    @Test
+    fun `首次跑完 done 等于总页数`() {
+        // 从零跑完整本：cursor 推到 end+1 == total
+        assertEquals(16, TranslateQueueRunner.queueDoneFor(task(16, TaskStatus.DONE, done = 16)))
+    }
+
+    @Test
+    fun `首次中途停止 done 等于已翻页数`() {
+        // 跑到 11/16 停止：cursor=11，done 应记 11
+        assertEquals(11, TranslateQueueRunner.queueDoneFor(task(11, TaskStatus.CANCELLED, done = 11)))
+    }
+
+    @Test
+    fun `续跑完成 done 是全书累计而非本轮 processed`() {
+        // 断点 11 续跑，本轮只新翻 5 页（done=5）；cursor 已推到 16，完成后 done 必须是 16，
+        // 不能缩成本轮的 5（真机实测事故）。
+        val resumed = task(16, TaskStatus.DONE, done = 5)
+        assertEquals(16, TranslateQueueRunner.queueDoneFor(resumed))
+    }
+
+    @Test
+    fun `续跑后再停止 done 等于快进页加本轮处理页`() {
+        // 快进 11 页 + 本轮 2 页 → cursor=13，停止后 done 记 13（不是本轮的 2）
+        assertEquals(13, TranslateQueueRunner.queueDoneFor(task(13, TaskStatus.CANCELLED, done = 2)))
+    }
+
+    @Test
+    fun `脏档 cursor 越界被夹在 0 到 total`() {
+        assertEquals(16, TranslateQueueRunner.queueDoneFor(task(99, TaskStatus.DONE, total = 16)))
+        assertEquals(0, TranslateQueueRunner.queueDoneFor(task(-3, TaskStatus.CANCELLED)))
+    }
+
+    // ---- 队列条目状态副标题（statusTail）----
+
+    @Test
+    fun `DONE 条目显示完成进度`() {
+        assertEquals("完成 16/16", TranslateQueue.statusTail(
+            TranslateQueue.Item("k", "a", total = 16, done = 16, status = TranslateQueue.DONE)))
+    }
+
+    @Test
+    fun `FAILED 条目显示失败原因`() {
+        assertEquals("失败：打不开", TranslateQueue.statusTail(
+            TranslateQueue.Item("k", "a", total = 16, status = TranslateQueue.FAILED, message = "打不开")))
+    }
+
+    @Test
+    fun `RUNNING 条目显示运行进度`() {
+        assertEquals("运行中 11/16", TranslateQueue.statusTail(
+            TranslateQueue.Item("k", "a", total = 16, done = 11, status = TranslateQueue.RUNNING)))
+    }
+
+    @Test
+    fun `WAITING 带 message 且已翻进度非零 显示人话加进度`() {
+        assertEquals(
+            "已停止（可继续） · 已翻 11/16 页",
+            TranslateQueue.statusTail(TranslateQueue.Item(
+                "k", "a", total = 16, done = 11,
+                status = TranslateQueue.WAITING, message = "已停止（可继续）")),
+        )
+    }
+
+    @Test
+    fun `WAITING 带 message 但还没翻过 只显示人话`() {
+        assertEquals(
+            "已停止（可继续）",
+            TranslateQueue.statusTail(TranslateQueue.Item(
+                "k", "a", total = 16, done = 0,
+                status = TranslateQueue.WAITING, message = "已停止（可继续）")),
+        )
+    }
+
+    @Test
+    fun `WAITING 无 message 退回等待中文案`() {
+        assertEquals("等待中 · 16 页", TranslateQueue.statusTail(
+            TranslateQueue.Item("k", "a", total = 16, status = TranslateQueue.WAITING)))
+    }
 }
