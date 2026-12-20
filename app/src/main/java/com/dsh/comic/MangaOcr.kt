@@ -920,13 +920,16 @@ object PageTranslator {
     private const val GOOGLE_ENDPOINT = "https://translate.googleapis.com/translate_a/single"
 
     /**
-     * 云端 LLM 这一轮是不是**配置类硬错误**（401/403/404）。
+     * 单次云端尝试的结果：译文（null = 本端点不通）+ 本次是否鉴权/配置类硬错误。
      *
-     * 用于「失败快速跳过」：模型名填错/端点错时，后面接的彩云和 gtx 只会把整页
-     * 预算（120 秒）烧光 —— 真机实测第 6 页 **108 秒、0 条译文**，整本卡住。
-     * 这种错误是确定性的，重试和降级都不会变好，直接跳过这一页更快。
+     * 硬错误分类必须随返回值带出，不能挂在跨批次共享的可变字段上：并发翻译两本书时，
+     * 批次 B 的入口重置会清掉批次 A 刚置位的标志（或反向交错），导致 401/403/404 被
+     * 误判成传输失败、错冷却端点或错误跳过降级。
      */
-    @Volatile private var cloudFatal = false
+    private data class CloudAttemptResult(val translation: Map<String, String>?, val fatal: Boolean)
+
+    /** HTTP 状态码是否属于鉴权/配置类硬错误（401/403/404）；这类错误重试与降级都不会变好。 */
+    internal fun cloudFatalStatus(code: Int): Boolean = code == 401 || code == 403 || code == 404
 
     /**
      * 最近一页**实际用的识别通道**，给通知栏/日志显示。
@@ -1108,12 +1111,13 @@ object PageTranslator {
         val key = ja.trim()
         if (key.isEmpty()) return null
         resetStats()
-        // 单句路径 bookKey 传 null → 版本恒为 0，前缀固定 "v0|"。
-        // 前缀形式必须与 translateBatch 的写回一致，否则这条快速路径
-        // 会"存了但查不到"，永远落到网络重翻。
-        // 单句快速路径同样要过质量闸门，否则它会绕过 translateBatch
-        // 的校验、直接把旧版本落盘的噪声译文交出去。
-        synchronized(cacheLock) { load(ctx)["v0|$key"] }
+        // 单句路径 bookKey 传 null、history 为空；变体前缀必须与 translateBatch
+        // 走同一口径（术语版本 / 跨页上下文 / 风格后缀），否则批量写回的句子这里
+        // 查不到，或读到旧风格后缀下的陈旧译文。
+        val abOff = Prefs.glossaryAbOff(ctx)
+        val variant = variantPrefix(ctx, null, emptyList(), abOff)
+        // 快速路径同样要过质量闸门，否则会绕过 translateBatch 的校验、交出旧版本落盘的噪声。
+        synchronized(cacheLock) { load(ctx)[cacheKey(variant, key)] }
             ?.let { TranslationQuality.usable(key, it) }
             ?.let { return it }
         return translateBatch(ctx, listOf(key), null)[key]
@@ -1135,6 +1139,24 @@ object PageTranslator {
             (if (hasHistory) "h" else "") +
             (if (styleSuffix.isEmpty()) "" else "s" + styleSuffix.hashCode().toUInt().toString(16))
 
+    /** 内部缓存键：变体前缀 + 原句。对外返回的 Map 永远只用原句当 key。 */
+    internal fun cacheKey(variant: String, s: String): String = "$variant|$s"
+
+    /**
+     * 缓存变体前缀（术语版本 / 跨页上下文 / 风格后缀），单句与批量两条入口共用同一口径：
+     * 一边按后缀隔离、另一边按裸前缀查，就会出现"存了查不到"或读到旧后缀下的陈旧译文。
+     */
+    private fun variantPrefix(
+        ctx: Context,
+        bookKey: String?,
+        history: List<String>,
+        abOff: Boolean,
+    ): String {
+        val ver = if (abOff) -1 else (bookKey?.let { GlossaryStore.version(ctx, it) } ?: 0)
+        val suffix = runCatching { Prefs.llmStyleSuffix(ctx) }.getOrDefault("")
+        return cacheVariant(ver, history.isNotEmpty(), suffix)
+    }
+
     /**
      * 批量译一批句子，返回「原句 → 译文」。缓存命中的直接跳过不发请求。
      * 彩云整批失败才逐句走 Google gtx 兜底。
@@ -1155,17 +1177,11 @@ object PageTranslator {
         // A/B：临时停用内置术语表时版本取 -1，缓存前缀与正常态分开，
         // 否则「停用后」和「启用时」的译文会互相命中，对比直接失效。
         val abOff = Prefs.glossaryAbOff(ctx)
-        val ver = if (abOff) -1 else (bookKey?.let { GlossaryStore.version(ctx, it) } ?: 0)
-        // 跨页上下文进缓存键：history 会改变同一段原文的译文，不隔离的话
-        // 开着开关重翻会命中「无 history」的旧缓存，开关等于没生效（A/B 也量不出差异）。
-        //
-        // 风格后缀同理：用户改了「翻译风格」再重翻，若键里没有后缀，每句都命中
-        // 后缀为空时的旧译文 —— 开关等于完全没生效，而 App 内没有清句子缓存的入口
-        // （「清除本书译文」只清 TranslateStore 与断点，不动 files/translate_cache.json）。
-        // 后缀为空时 [cacheVariant] 刻意不加标记，老缓存继续命中。
-        val suffix = runCatching { Prefs.llmStyleSuffix(ctx) }.getOrDefault("")
-        val variant = cacheVariant(ver, history.isNotEmpty(), suffix)
-        fun keyOf(s: String) = "$variant|$s"
+        // 跨页上下文与风格后缀都进缓存键（口径见 [variantPrefix]）：history / 风格一变，
+        // 旧译文必须失效，否则重翻会命中旧缓存，开关等于没生效。后缀为空时
+        // [cacheVariant] 刻意不加标记，老缓存继续命中。
+        val variant = variantPrefix(ctx, bookKey, history, abOff)
+        fun keyOf(s: String) = cacheKey(variant, s)
 
         // 命中检测放进锁内：裸 map 并发读写会 CME 或丢条目。
         // 按调用顺序逐句判断，天然对 lines 里的重复句去重。
@@ -1225,13 +1241,15 @@ object PageTranslator {
         // 云端 LLM 插在本地之后、彩云之前：本地模型没启用/没就绪时由它接管，
         // 彩云与 gtx 退化成兜底。**顺序理由**：本地离线零成本仍是首选；
         // 云通道能用大模型 + 同一套 prompt/术语表，质量高于通用机翻。
-        val fromCloud = if (fromLocal == null) {
+        val cloudResult = if (fromLocal == null) {
             runCatching { cloudLlm(ctx, usedGlossary, masked, missing, legend, history) }
-                .getOrNull()?.let { sanitize(it) }
+                .getOrNull()
         } else null
+        val fromCloud = cloudResult?.translation?.let { sanitize(it) }
         // 配置类硬错误（401/403/404）不降级：彩云/gtx 只会把这页的时间预算烧光
         // （实测：108 秒 / 0 条译文），而问题在配置上，降级拿不到好结果。
-        val allowDegrade = !cloudFatal
+        // fatal 只认本次云端尝试返回的分类，不读跨批次共享字段。
+        val allowDegrade = cloudResult == null || !cloudResult.fatal
         val fromCaiyun = if (fromLocal == null && fromCloud == null && allowDegrade) caiyun(ctx, masked, missing, legend)?.let { sanitize(it) } else null
         val fromGoogle = if (fromLocal == null && fromCloud == null && fromCaiyun == null && allowDegrade) googleGtx(missing)?.let { sanitize(it) } else null
         val fresh = fromLocal ?: fromCloud ?: fromCaiyun ?: fromGoogle ?: emptyMap()
@@ -1308,8 +1326,8 @@ object PageTranslator {
         originals: List<String>,
         legend: Map<String, String>,
         history: List<String> = emptyList(),
-    ): Map<String, String>? = withContext(Dispatchers.IO) {
-        if (!Prefs.cloudLlmOn(ctx)) return@withContext null
+    ): CloudAttemptResult = withContext(Dispatchers.IO) {
+        if (!Prefs.cloudLlmOn(ctx)) return@withContext CloudAttemptResult(null, false)
 
         // **多端点保底**。
         //
@@ -1329,30 +1347,36 @@ object PageTranslator {
         // 现在 order 给顺序（当前配置优先 + sticky + 冷却中的排最后，**不剔除**），
         // 成功/失败回写给它，跨页跨书都记得住。
         val profiles = Prefs.cloudProfiles(ctx)
-        if (profiles.isEmpty()) return@withContext null
+        if (profiles.isEmpty()) return@withContext CloudAttemptResult(null, false)
         val endpoints = profiles.mapIndexed { i, p ->
             CloudFailover.Endpoint(name = p.name, url = p.url, model = p.model, index = i)
         }
         val tryOrder = CloudFailover.order(endpoints, Prefs.cloudProfileIndex(ctx))
-        if (tryOrder.isEmpty()) return@withContext null
+        if (tryOrder.isEmpty()) return@withContext CloudAttemptResult(null, false)
 
+        var anyFatal = false
         for ((idx, ep) in tryOrder.withIndex()) {
             val prof = profiles.getOrNull(ep.index) ?: continue
             val res = cloudLlmOnce(ctx, prof.url, prof.key, prof.model, glossary, masked, originals, legend, history)
-            if (res != null) {
+            if (res.translation != null) {
                 CloudFailover.onSuccess(ep.id)
                 if (idx > 0) lastCloudError = null   // 备用端点救回来了，别留错误提示
                 return@withContext res
             }
             // 鉴权/配置类硬错误（401/403/404）与传输失败分开记：
             // 前者换个模型才会好，冷却 30 分钟；后者是端点不可用，指数退避。
-            if (cloudFatal) CloudFailover.onAuthFailure(ep.id)
-            else CloudFailover.onTransportFailure(ep.id)
+            // 分类只认本次返回的 fatal，不读跨批次共享字段。
+            if (res.fatal) {
+                anyFatal = true
+                CloudFailover.onAuthFailure(ep.id)
+            } else {
+                CloudFailover.onTransportFailure(ep.id)
+            }
             if (idx < tryOrder.size - 1) {
                 android.util.Log.w("Translate", "端点 ${prof.name} 失败（${lastCloudError}），换下一个")
             }
         }
-        return@withContext null
+        CloudAttemptResult(null, anyFatal)
     }
 
     /** 打**单个**端点；返回 null 表示这个端点不行（原因写 [lastCloudError]）。 */
@@ -1366,7 +1390,7 @@ object PageTranslator {
         originals: List<String>,
         legend: Map<String, String>,
         history: List<String>,
-    ): Map<String, String>? = withContext(Dispatchers.IO) {
+    ): CloudAttemptResult = withContext(Dispatchers.IO) {
 
         // Sakura 系端点用它的专调人设（v2.0 模型走 user-only 格式），其余端点用通用 prompt。
         // 判定规则收在 LlmPrompt.styleFor 里（含 v2/2.0 关键词区分），单测钉住。
@@ -1383,7 +1407,6 @@ object PageTranslator {
             userOnly = bundle.userOnly,
         )
 
-        cloudFatal = false
         var attempt = 0
         while (attempt <= 1) {                       // 首次 + 最多 1 次重试
             attempt++
@@ -1400,57 +1423,55 @@ object PageTranslator {
                 }
                 conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
                 val code = conn.responseCode
-                if (code == 401 || code == 403) {
-                    lastCloudError = "云端 LLM 鉴权失败（$code）：请检查 API Key"
-                    cloudFatal = true                    // key 错，重试与降级都无意义
-                    return@withContext null
-                }
-                if (code == 404) {
-                    // Ollama 对「模型不存在」返回 404；端点路径错也是 404。
-                    // 都是确定性错误 —— 标记后跳过后面的彩云/gtx。
-                    lastCloudError = "云端 LLM 返回 404：模型名或端点路径不对"
-                    cloudFatal = true
-                    return@withContext null
+                if (cloudFatalStatus(code)) {
+                    // 鉴权/配置类硬错误：key 错、模型名/端点路径不对。重试与降级都不会变好，
+                    // 随结果带出 fatal，由外层决定冷 30 分钟并跳过后面的彩云/gtx。
+                    lastCloudError = if (code == 404) {
+                        "云端 LLM 返回 404：模型名或端点路径不对"
+                    } else {
+                        "云端 LLM 鉴权失败（$code）：请检查 API Key"
+                    }
+                    return@withContext CloudAttemptResult(null, true)
                 }
                 if (code == 429 || code >= 500) {
                     if (attempt <= 1) { backoff(attempt); continue }
                     lastCloudError = "云端 LLM 限流/服务错误（$code）"
-                    return@withContext null
+                    return@withContext CloudAttemptResult(null, false)
                 }
                 if (code !in 200..299) {
                     lastCloudError = "云端 LLM 返回 $code"
-                    return@withContext null
+                    return@withContext CloudAttemptResult(null, false)
                 }
                 val raw = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
                 val content = com.dsh.comic.llm.CloudLlmRequest.extractContent(raw)
                     ?: run {
                         lastCloudError = "云端 LLM 响应里没有 choices[0].message.content"
-                        return@withContext null
+                        return@withContext CloudAttemptResult(null, false)
                     }
                 // ★ 行数校验：半截结果会污染缓存（缓存 key 只看原句+术语表版本，落盘即永久命中）
                 val lines = LlmPrompt.parseOutput(content, masked.size)
                     ?: run {
                         lastCloudError = "云端 LLM 行数不符（期望 ${masked.size}）"
-                        return@withContext null
+                        return@withContext CloudAttemptResult(null, false)
                     }
                 val m = LinkedHashMap<String, String>()
                 for (i in masked.indices) {
                     val zh = TermMasker.unmask(lines[i].trim(), legend)
                     if (zh.isNotEmpty()) m[originals[i]] = zh
                 }
-                return@withContext m.takeIf { it.isNotEmpty() }
+                return@withContext CloudAttemptResult(m.takeIf { it.isNotEmpty() }, false)
             } catch (e: SocketTimeoutException) {
                 lastCloudError = "云端 LLM 超时"
                 if (attempt <= 1) { backoff(attempt); continue }
-                return@withContext null
+                return@withContext CloudAttemptResult(null, false)
             } catch (e: Exception) {
                 lastCloudError = "云端 LLM 异常：${e.javaClass.simpleName}"
-                return@withContext null
+                return@withContext CloudAttemptResult(null, false)
             } finally {
                 conn?.disconnect()
             }
         }
-        null
+        CloudAttemptResult(null, false)
     }
 
     /**
@@ -1634,7 +1655,8 @@ object PageTranslator {
                         }
                         backoff(attempt)
                     } catch (t: Throwable) {
-                        gaveUp = true
+                        // 非 IO 异常（畸形数据/解析等）只记本句失败，不连累本批后面的句子；
+                        // 通道是否不通只由重试耗尽的 IO 异常判定。
                         break
                     }
                 }

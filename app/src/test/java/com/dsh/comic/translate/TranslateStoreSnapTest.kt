@@ -2,6 +2,7 @@ package com.dsh.comic.translate
 
 import android.graphics.Rect
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -68,5 +69,45 @@ class TranslateStoreSnapTest {
             "清除本书译文之后不能再从快照里读到已删的页",
             TranslateStore.load(ctx, book).isEmpty(),
         )
+    }
+
+    @Test
+    fun contentFingerprintDetectsRewriteKeepingMtime() {
+        TranslateStore.savePage(ctx, book, 0, listOf(bubble(0, 0, "おはよう")), mapOf("おはよう" to "早上好"))
+        assertNotNull(TranslateStore.load(ctx, book)[0])
+
+        val f = TranslateStore.manifest(ctx, book)
+        val mtime = f.lastModified()
+        val rewritten = """
+            {"schemaVersion":1,"bookKey":"$book","pages":{
+              "3":{"bubbles":[{"l":0,"t":0,"r":100,"b":100,"v":false,"ja":"こんばんは"}],
+                   "zh":{"こんばんは":"晚上好"},"rendered":"","updatedAt":1}}}
+        """.trimIndent()
+        f.writeText(rewritten)
+        // 刻意把 mtime 还原成原值：这条改写只能靠内容指纹被检出（不能只靠 mtime + length）。
+        f.setLastModified(mtime)
+
+        val loaded = TranslateStore.load(ctx, book)
+        assertTrue("内容变了必须重新解析，不能返回快照里的旧页", loaded.containsKey(3))
+        assertFalse("旧页 0 不能残留在快照结果里", loaded.containsKey(0))
+    }
+
+    @Test
+    fun corruptManifestIsNotCachedAndReloadsAfterRepair() {
+        val f = TranslateStore.manifest(ctx, book)
+        f.parentFile?.mkdirs()
+        f.writeText("{ this is not json")
+        assertTrue("坏文件读出来是空表", TranslateStore.load(ctx, book).isEmpty())
+
+        // 修好后必须能读到：解析失败的空表不能进快照，否则会一直缓存到下一次写盘。
+        f.writeText(
+            """
+            {"schemaVersion":1,"bookKey":"$book","pages":{
+              "0":{"bubbles":[{"l":0,"t":0,"r":100,"b":100,"v":false,"ja":"おはよう"}],
+                   "zh":{"おはよう":"早上好"},"rendered":"","updatedAt":1}}}
+            """.trimIndent(),
+        )
+        val loaded = TranslateStore.load(ctx, book)
+        assertEquals("早上好", loaded[0]!!.zh["おはよう"])
     }
 }

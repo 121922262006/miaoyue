@@ -122,9 +122,11 @@ object TranslateStore {
      * 越来越慢，一部分就是这个。
      *
      * ## 失效判据
-     * `写代数 + 绝对路径 + mtime + length`。写代数（[writeGen]）是必需的 ——
-     * 同一毫秒内连写两次、内容长度又恰好相同的话，`mtime + length` 会误判"没变"。
-     * 写路径（[writeManifest]）成功后立刻预填快照，所以"写完再读"也不需要解析。
+     * `写代数 + 绝对路径 + mtime + length + 文件内容哈希`。写代数（[writeGen]）与内容哈希是
+     * 必需的 —— 同一毫秒内连写两次、或外部工具同长度改写，`mtime + length` 会误判"没变"；
+     * 解析失败/读失败的结果不进快照（坏文件修好后必须能重新加载）。
+     * 写路径（[writeManifest]）成功后立刻预填快照（哈希用落盘文本算，与读路径同一口径），
+     * 所以"写完再读"也不需要解析。
      *
      * 只留最近一份：阅读器一次只看一章，翻译队列串行，没有多本并发的场景。
      */
@@ -135,20 +137,28 @@ object TranslateStore {
     /** 本进程内对该文件的写入次数（见 [Snap]）。 */
     private val writeGen = java.util.concurrent.atomic.AtomicLong()
 
-    private fun stampOf(f: File): String =
-        "${writeGen.get()}|${f.absolutePath}|${f.lastModified()}|${f.length()}"
+    private fun stampOf(f: File, contentHash: Int): String =
+        "${writeGen.get()}|${f.absolutePath}|${f.lastModified()}|${f.length()}|$contentHash"
 
     /** 读出全书已翻译页（只读 manifest，不碰图片）。 */
     fun load(ctx: Context, bookKey: String): Map<Int, PageTranslation> {
         val f = manifest(ctx, bookKey)
-        val stamp = stampOf(f)
-        snap?.let { if (it.stamp == stamp) return it.pages }
         if (!f.exists()) {
             val empty = emptyMap<Int, PageTranslation>()
-            snap = Snap(stamp, empty)
+            snap = Snap(stampOf(f, 0), empty)
             return empty
         }
-        val txt = runCatching { f.readText() }.getOrNull() ?: return emptyMap()
+        val txt = runCatching { f.readText() }.getOrNull()
+        if (txt == null) {
+            // 读/解析失败不进快照：坏文件被修好后不能一直返回缓存的空表（否则要再写一次才刷新）。
+            snap = null
+            return emptyMap()
+        }
+        // 内容指纹：同毫秒、同长度的外部改写也能被检出（不能只靠 mtime + length）。
+        // 读盘取文本只花一次顺序读 + hashCode，**解析（JSONObject/PageTranslation）才是大头**；
+        // 指纹命中直接用快照，省掉的仍是整份 manifest 的解析（见 [Snap]）。
+        val stamp = stampOf(f, txt.hashCode())
+        snap?.let { if (it.stamp == stamp) return it.pages }
         val pages = runCatching {
             val root = JSONObject(txt)
             val pages = root.optJSONObject("pages") ?: return@runCatching emptyMap()
@@ -167,7 +177,11 @@ object TranslateStore {
                 )
             }
             out
-        }.getOrDefault(emptyMap())
+        }.getOrNull()
+        if (pages == null) {
+            snap = null
+            return emptyMap()
+        }
         snap = Snap(stamp, pages)
         return pages
     }
@@ -356,7 +370,8 @@ object TranslateStore {
             )
         }
         root.put("pages", pageObj)
-        val ok = runCatching { AtomicWrite.write(manifest(ctx, bookKey), root.toString()) }
+        val serialized = root.toString()
+        val ok = runCatching { AtomicWrite.write(manifest(ctx, bookKey), serialized) }
             .getOrDefault(false)
         // ★ 写成功之后**立刻预填快照** —— 下一次 `load()` 不必把刚写出去
         //   的整份 JSON 再解析回来（这是 savePage 的必经路径，等于省掉一半解析）。
@@ -365,9 +380,10 @@ object TranslateStore {
         //   光靠 mtime + length 会误判"没变"，读到上一版。
         if (ok) {
             writeGen.incrementAndGet()
+            // 内容指纹与 load 口径一致（落盘文本的哈希），外部同 mtime/长度改写也能失效。
             // `toMap()` 是浅拷贝（只复制引用），价格可忽略，但能防止调用方之后继续改
             // 传入的 map 时污染快照。
-            snap = Snap(stampOf(manifest(ctx, bookKey)), pages.toMap())
+            snap = Snap(stampOf(manifest(ctx, bookKey), serialized.hashCode()), pages.toMap())
         }
     }
 
@@ -410,6 +426,8 @@ object TranslateStore {
         var freed = 0L
         d.listFiles()?.forEach { f -> freed += f.length(); f.delete() }
         d.delete()
+        // 删掉目录后必须丢快照：否则下次 load 会按旧 mtime/length 命中缓存，读到已删的页。
+        snap = null
         return (freed / 1024).toInt()
     }
 
@@ -438,6 +456,8 @@ object TranslateStore {
             root.walkTopDown().filter { it.isFile }.forEach { freed += it.length() }
         }
         root.deleteRecursively()
+        // 整目录删除后进程内快照一并作废，避免读到已删的页。
+        snap = null
         return (freed / 1024).toInt()
     }
 

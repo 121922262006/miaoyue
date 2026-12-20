@@ -84,6 +84,7 @@ object CloudFailover {
      * @param activeIndex 当前选中的下标（[Prefs.cloudProfileIndex]），越界按 0 处理
      * @param now 当前时刻，注入而非内部取，方便单测钉死时间
      */
+    @Synchronized
     fun order(all: List<Endpoint>, activeIndex: Int, now: Long = System.currentTimeMillis()): List<Endpoint> {
         // ① 去掉空 URL（用户新建配置时字段是留空的，见 0.13.76）与重复端点。
         // 重复会让同一个 key 被连撞两次，白白翻倍衰减。
@@ -109,10 +110,12 @@ object CloudFailover {
     }
 
     /** 该端点是否在冷却期内（**只影响排序**，调用方仍可强行尝试，见类注释）。 */
+    @Synchronized
     fun isOpen(id: String, now: Long = System.currentTimeMillis()): Boolean =
         (openUntil[id] ?: 0L) > now
 
     /** 冷却还剩多久（毫秒）；不在冷却返回 0。 */
+    @Synchronized
     fun cooldownLeft(id: String, now: Long = System.currentTimeMillis()): Long =
         ((openUntil[id] ?: 0L) - now).coerceAtLeast(0L)
 
@@ -122,6 +125,7 @@ object CloudFailover {
      * 这些是「端点不可用」，与「端点可用但拒译」必须分开计 ——
      * 后者换个模型就能过，惩罚前者才是对的。
      */
+    @Synchronized
     fun onTransportFailure(id: String, now: Long = System.currentTimeMillis()) {
         val n = (failures[id] ?: 0) + 1
         failures[id] = n
@@ -134,6 +138,7 @@ object CloudFailover {
     }
 
     /** 鉴权失败：key 错 / 没权限。冷却直接给满，且不参与指数退避。 */
+    @Synchronized
     fun onAuthFailure(id: String, now: Long = System.currentTimeMillis()) {
         failures[id] = 0
         openUntil[id] = now + AUTH_COOLDOWN_MS
@@ -145,6 +150,7 @@ object CloudFailover {
      * 减半而不是清零：端点间歇性抖动时（比如每十几页超时一次），清零会让它永远停在
      * 90 秒冷却、每次都要重新撞；减半则逐步回到最长冷却，符合「这端点不稳」的事实。
      */
+    @Synchronized
     fun onSuccess(id: String, now: Long = System.currentTimeMillis()) {
         failures.remove(id)
         openUntil.remove(id)
@@ -154,9 +160,11 @@ object CloudFailover {
     }
 
     /** 最近成功的端点 id；null = 本次进程还没成功过任何端点。 */
+    @Synchronized
     fun lastGood(): String? = lastGoodKey
 
     /** 清空全部状态（单测用；生产不调用，重启进程自然清空）。 */
+    @Synchronized
     fun reset() {
         failures.clear()
         openUntil.clear()

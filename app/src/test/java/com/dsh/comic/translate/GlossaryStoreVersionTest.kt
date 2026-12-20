@@ -86,4 +86,16 @@ class GlossaryStoreVersionTest {
         val entries = GlossaryStore.effective(ctx(), "never-saved-book")
         assertTrue("内置术语表应当非空（assets/glossary/default.json 有内容）", entries.isNotEmpty())
     }
+
+    @Test
+    fun `内置表版本与书级内容都进合成版本号`() {
+        // 同一书级内容、内置表版本不同 → 合成版本必须不同（内置表更新要让旧缓存失效）
+        val a = GlossaryStore.composeVersion(builtin = 1, contentHash = 12_345)
+        val b = GlossaryStore.composeVersion(builtin = 2, contentHash = 12_345)
+        assertNotEquals("内置表版本变了，合成版本必须跟着变", a, b)
+        // 同一内置版本、书级内容哈希不同 → 也必须不同
+        val c = GlossaryStore.composeVersion(builtin = 1, contentHash = 99_999)
+        assertNotEquals("书级内容变了，合成版本必须跟着变", a, c)
+        assertEquals(0, GlossaryStore.composeVersion(0, 0))
+    }
 }

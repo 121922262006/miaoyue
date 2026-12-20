@@ -287,6 +287,11 @@ class TranslateRunner(
                     listener?.onUpdate(progress.state)
                 }
                 throw e
+            } catch (e: Throwable) {
+                // 其余异常上浮前补一次落盘：否则节流窗口（≤3 秒）内还没写盘的句子缓存
+                // 会随进程/协程一起丢。不改变失败语义——异常照常上抛，这里不替它落终态。
+                runCatching { PageTranslator.flushCache(ctx) }
+                throw e
             }
         }
 

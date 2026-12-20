@@ -175,4 +175,24 @@ class CloudFailoverTest {
         assertFalse(CloudFailover.isOpen(id, 0L))
         assertEquals(0L, CloudFailover.cooldownLeft(id, 0L))
     }
+
+    @Test
+    fun concurrentReadWriteDoesNotCorruptState() {
+        // 手动「翻译本页」与后台整章任务可能并发跑，failover 内部的三张表必须扛得住
+        // 多线程读写：不抛异常、状态可读，最后 sticky 仍是已知端点之一。
+        val all = List(3) { ep(it) }
+        val threads = all.map { e ->
+            Thread {
+                repeat(100) {
+                    CloudFailover.onTransportFailure(e.id, now = 1_000L)
+                    CloudFailover.order(all, activeIndex = 0, now = 1_000L)
+                    CloudFailover.isOpen(e.id, now = 1_000L)
+                    CloudFailover.onSuccess(e.id, now = 1_000L)
+                }
+            }
+        }
+        threads.forEach { it.start() }
+        threads.forEach { it.join() }
+        assertTrue(CloudFailover.lastGood() in all.map { it.id })
+    }
 }

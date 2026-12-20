@@ -8,7 +8,7 @@
     python -m unittest tools.colorize_server_test -v
 
 覆盖：参考页 LRU 逐出序 / 访问续命 / 重复上传不重复占槽 / 局部引用在逐出后存活 /
-res·ensemble 参数钳制 / 彩页判定灰度与彩色。
+res·ensemble 参数钳制 / 彩页判定灰度与彩色 / 请求体长度校验与短读识别。
 """
 from __future__ import annotations
 
@@ -136,6 +136,48 @@ class ColorGateTest(unittest.TestCase):
     def test_red_image_is_colored(self):
         red = Image.new("RGB", (32, 32), (255, 0, 0))
         self.assertTrue(cs._is_colored(red))
+
+
+class BodyReaderTest(unittest.TestCase):
+    """`Handler._body` 的长度校验：非法/负数/超限/短读都必须落到 400，不把脏数据留给解码。"""
+
+    class _Stub:
+        """只凑 `_body` 用到的两个属性，不起真实 HTTP 连接。"""
+
+        def __init__(self, headers: dict, payload: bytes):
+            self.headers = headers
+            self.rfile = io.BytesIO(payload)
+
+    def _read(self, headers: dict, payload: bytes) -> bytes:
+        return cs.Handler._body(self._Stub(headers, payload))
+
+    def test_missing_length_is_empty(self):
+        self.assertEqual(self._read({}, b""), b"")
+
+    def test_zero_length_is_empty(self):
+        self.assertEqual(self._read({"Content-Length": "0"}, b""), b"")
+
+    def test_valid_length_reads_body(self):
+        body = b"abc"
+        self.assertEqual(self._read({"Content-Length": str(len(body))}, body), body)
+
+    def test_non_numeric_length_rejected(self):
+        with self.assertRaises(ValueError):
+            self._read({"Content-Length": "abc"}, b"abc")
+
+    def test_negative_length_rejected(self):
+        with self.assertRaises(ValueError):
+            self._read({"Content-Length": "-1"}, b"abc")
+
+    def test_oversized_length_rejected(self):
+        big = str(cs.MAX_BODY_BYTES + 1)
+        with self.assertRaises(ValueError):
+            self._read({"Content-Length": big}, b"abc")
+
+    def test_short_read_rejected(self):
+        # 声明 5 字节只到 2 字节：必须判成不完整，不能把半截 body 往下传
+        with self.assertRaises(ValueError):
+            self._read({"Content-Length": "5"}, b"ab")
 
 
 if __name__ == "__main__":

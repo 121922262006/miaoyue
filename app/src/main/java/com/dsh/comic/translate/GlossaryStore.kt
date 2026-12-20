@@ -72,10 +72,17 @@ object GlossaryStore {
         val contentHash = txt?.hashCode() ?: 0
         val stamp = "${stampOf(f)}|$builtin|$contentHash"
         verSnap?.let { if (it.first == stamp) return it.second }
-        val v = builtin * 100_000 + Math.floorMod(contentHash, 100_000)
+        val v = composeVersion(builtin, contentHash)
         verSnap = stamp to v
         return v
     }
+
+    /**
+     * 合成术语版本号：内置表版本是主分量（内置表更新时所有书一起失效），书级内容哈希
+     * 落在 0..99999 的尾部分量。纯函数，便于单测钉住「内置表版本/书级内容变化 → 版本变化」。
+     */
+    internal fun composeVersion(builtin: Int, contentHash: Int): Int =
+        builtin * 100_000 + Math.floorMod(contentHash, 100_000)
 
     /**
      * **实际参与翻译**的术语表：内置通用术语 + 本书术语，书级优先。

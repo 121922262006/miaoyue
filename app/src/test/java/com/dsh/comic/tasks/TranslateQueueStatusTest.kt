@@ -1,5 +1,6 @@
 package com.dsh.comic.tasks
 
+import kotlinx.coroutines.CancellationException
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -42,5 +43,30 @@ class TranslateQueueStatusTest {
         assertEquals(TranslateQueue.DONE, TranslateQueueRunner.statusFor(TaskStatus.RUNNING))
         assertEquals(TranslateQueue.DONE, TranslateQueueRunner.statusFor(TaskStatus.QUEUED))
         assertEquals(TranslateQueue.DONE, TranslateQueueRunner.statusFor(TaskStatus.PAUSED))
+    }
+
+    @Test
+    fun cancellationExceptionGoesBackToWaiting_notFailed() {
+        // 外部作用域取消不是这本书的错：退回等待可续，断点还在，不能标成失败。
+        assertEquals(
+            TranslateQueue.WAITING,
+            TranslateQueueRunner.statusForError(CancellationException("cancel"), stopRequested = false),
+        )
+    }
+
+    @Test
+    fun stopRequestedGoesBackToWaiting() {
+        assertEquals(
+            TranslateQueue.WAITING,
+            TranslateQueueRunner.statusForError(RuntimeException("boom"), stopRequested = true),
+        )
+    }
+
+    @Test
+    fun otherExceptionStaysFailed() {
+        assertEquals(
+            TranslateQueue.FAILED,
+            TranslateQueueRunner.statusForError(RuntimeException("boom"), stopRequested = false),
+        )
     }
 }

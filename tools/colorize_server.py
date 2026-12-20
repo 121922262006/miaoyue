@@ -85,6 +85,9 @@ MAX_ENSEMBLE = 8
 MAX_REF_BOOKS = 2               # 参考页 LRU：按书只留最近 2 本，防缓存一直涨内存
 STYLE_GRAY = 245                # 近白像素阈值（paper_bias 用）
 MIN_PAPER_PX = 2000
+# 单请求 body 上限：源页 ≤ 8MP 线稿 PNG 通常几 MB，64MB 留足余量；
+# 挡畸形 Content-Length / 超大上传把进程内存打满。
+MAX_BODY_BYTES = 64 * 1024 * 1024
 
 # ---------------------------------------------------------------- 引擎
 
@@ -275,12 +278,32 @@ def _is_colored(im: Image.Image) -> bool:
     return float((np.hypot(cb, cr) >= 0.10).mean()) > 0.08
 
 
+def _content_length(raw: str | None) -> int:
+    """解析 Content-Length：缺失 = 0；非法整数 / 负数 / 超上限抛 ValueError（→ 400）。"""
+    if raw is None or raw == "":
+        return 0
+    try:
+        n = int(raw)
+    except ValueError:
+        raise ValueError("Content-Length 不是合法整数")
+    if n < 0:
+        raise ValueError("Content-Length 为负数")
+    if n > MAX_BODY_BYTES:
+        raise ValueError("请求体超过 %d MB 上限" % (MAX_BODY_BYTES // (1024 * 1024)))
+    return n
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     engine: ColorizeEngine
 
     def log_message(self, fmt, *args):                     # 默认日志太吵
         pass
+
+    def _close_after(self) -> None:
+        """没消费请求体就提前回包（404 / 400 / 428 / 503）时调用：
+        HTTP/1.1 长连接下残留的 body 字节会冲乱下一个请求的头解析，直接关连接最稳。"""
+        self.close_connection = True
 
     # ---- 响应工具 ------------------------------------------------
     def _send(self, code: int, body: bytes, ctype: str) -> None:
@@ -299,11 +322,14 @@ class Handler(BaseHTTPRequestHandler):
         self._send(code, s.encode("utf-8", "replace"), "text/plain; charset=utf-8")
 
     def _body(self) -> bytes:
-        try:
-            n = int(self.headers.get("Content-Length") or 0)
-        except ValueError:
+        n = _content_length(self.headers.get("Content-Length"))
+        if n == 0:
             return b""
-        return self.rfile.read(n) if n > 0 else b""
+        data = self.rfile.read(n)
+        if len(data) != n:
+            # 短读（客户端中途断开）：残留半截 body 不能留给下一个请求
+            raise ValueError("请求体不完整（短读）")
+        return data
 
     def _params(self) -> tuple[str, dict]:
         u = urlparse(self.path)
@@ -334,18 +360,27 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/colorize":
             self._colorize(e, q)
         else:
+            self._close_after()
             self._json(404, {"error": "not found"})
 
     def _set_ref(self, e: ColorizeEngine, q: dict) -> None:
         book = (q.get("book") or [""])[0]
         if not book:
+            self._close_after()
             self._text(400, "缺少 book 参数")
             return
         if e.load_error:
+            self._close_after()
             self._text(503, e.load_error)
             return
-        data = self._body()
+        try:
+            data = self._body()
+        except ValueError as ex:
+            self._close_after()
+            self._text(400, str(ex))
+            return
         if not data:
+            self._close_after()
             self._text(400, "空请求体")
             return
         try:
@@ -359,19 +394,28 @@ class Handler(BaseHTTPRequestHandler):
     def _colorize(self, e: ColorizeEngine, q: dict) -> None:
         book = (q.get("book") or [""])[0]
         if not book:
+            self._close_after()
             self._text(400, "缺少 book 参数")
             return
         res = _parse_res(q)
         ensemble = _parse_ensemble(q)
         if e.load_error:
+            self._close_after()
             self._text(503, e.load_error)
             return
         if not e.has_ref(book):
             # 428 是控制流：app 收到后会上传彩页再重试一次
+            self._close_after()
             self._text(428, "这本书还没上传参考页")
             return
-        data = self._body()
+        try:
+            data = self._body()
+        except ValueError as ex:
+            self._close_after()
+            self._text(400, str(ex))
+            return
         if not data:
+            self._close_after()
             self._text(400, "空请求体")
             return
         try:

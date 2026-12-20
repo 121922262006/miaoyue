@@ -10,6 +10,7 @@ import com.dsh.comic.PageLoader
 import com.dsh.comic.Prefs
 import com.dsh.comic.TranslateKeepAliveService
 import com.dsh.comic.UiKit
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
@@ -64,6 +65,13 @@ object TranslateQueueRunner {
         TaskStatus.FAILED -> TranslateQueue.FAILED
         else -> TranslateQueue.DONE
     }
+
+    /**
+     * 异常分支的队列状态：协作式取消（外部作用域取消 / 主动停止）退回 [TranslateQueue.WAITING]
+     * （断点还在，点开始可续），其余不可恢复的错误才落 [TranslateQueue.FAILED]。
+     */
+    internal fun statusForError(err: Throwable, stopRequested: Boolean): String =
+        if (err is CancellationException || stopRequested) TranslateQueue.WAITING else TranslateQueue.FAILED
 
     fun stop() {
         stopRequested = true
@@ -146,8 +154,13 @@ object TranslateQueueRunner {
             if (err != null) {
                 // 打不开/解码失败 = 这本书自己的问题，跳过它继续下一本。
                 // 重试同一本只会卡住整条队列（同 OfflineEnhanceWorker 的取舍）。
+                // 协作式取消退回 WAITING（断点可续），其余不可恢复错误才落 FAILED。
+                val st = statusForError(err, stopRequested)
                 TranslateQueue.update(ctx, item.bookKey) {
-                    it.copy(status = TranslateQueue.FAILED, message = err.message ?: "未知错误")
+                    it.copy(
+                        status = st,
+                        message = if (st == TranslateQueue.WAITING) "已停止（可继续）" else (err.message ?: "未知错误"),
+                    )
                 }
                 android.util.Log.w("TranslateQueue", "第 ${i + 1} 本失败，跳过: ${item.title}", err)
                 continue

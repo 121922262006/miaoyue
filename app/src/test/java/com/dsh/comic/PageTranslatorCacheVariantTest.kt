@@ -1,6 +1,7 @@
 package com.dsh.comic
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -51,5 +52,28 @@ class PageTranslatorCacheVariantTest {
         val both = PageTranslator.cacheVariant(2, hasHistory = true, styleSuffix = "用敬语")
         assertTrue(both, both.startsWith("v2hs"))
         assertEquals(both, PageTranslator.cacheVariant(2, hasHistory = true, styleSuffix = "用敬语"))
+    }
+
+    @Test
+    fun cacheKeyComposesPrefixAndSentenceThroughSharedHelper() {
+        // 单句与批量两条入口必须经同一个 [PageTranslator.cacheKey] 拼键：
+        // 分隔符与前缀口径只在一处定义，避免一边写回 `v0s<hash>|…`、另一边按裸 `v0|…` 查。
+        assertEquals("v0|おはよう", PageTranslator.cacheKey(PageTranslator.cacheVariant(0, false, ""), "おはよう"))
+        val polite = PageTranslator.cacheVariant(0, false, "用敬语")
+        assertEquals("$polite|x", PageTranslator.cacheKey(polite, "x"))
+        // A/B 停用内置表时版本为 -1，键前缀同样走同一套组合
+        assertEquals("v-1|x", PageTranslator.cacheKey(PageTranslator.cacheVariant(-1, false, ""), "x"))
+    }
+
+    @Test
+    fun cloudFatalStatusOnlyTreatsAuthAndConfigCodesAsFatal() {
+        // 硬错误分类按本次 HTTP 状态码走，随返回值带出；401/403/404 才是不可恢复的配置错误。
+        assertTrue(PageTranslator.cloudFatalStatus(401))
+        assertTrue(PageTranslator.cloudFatalStatus(403))
+        assertTrue(PageTranslator.cloudFatalStatus(404))
+        assertFalse(PageTranslator.cloudFatalStatus(200))
+        assertFalse(PageTranslator.cloudFatalStatus(429))
+        assertFalse(PageTranslator.cloudFatalStatus(500))
+        assertFalse(PageTranslator.cloudFatalStatus(503))
     }
 }
