@@ -918,14 +918,6 @@ object PageTranslator {
     @Volatile private var cloudFatal = false
 
     /**
-     * 上次翻译成功的端点 URL（优先级记忆）。
-     *
-     * 出门在移动数据下时，第一条（家里 Sakura）必然连不上，每次都要等连接超时
-     * 才轮到 VPS 网关 —— 一页白等好几秒。记住成功的那条，下一轮直接排到最前。
-     */
-    @Volatile private var lastOkProfileUrl: String = ""
-
-    /**
      * 最近一页**实际用的识别通道**，给通知栏/日志显示。
      *
      * 起因：三级 OCR 自动切换后，第②条（公网隧道）失败会静默退回本机 ML Kit ——
@@ -1082,6 +1074,22 @@ object PageTranslator {
     }
 
     /**
+     * 句子缓存键的**变体前缀**（不含原句）。
+     *
+     * 三项都会改变同一段原文的产出，缺一项就等于对应开关"改了不生效"：
+     * - `v<术语表版本>`：改术语表 → 旧译文必须失效；
+     * - `h`：开了跨页上下文（history）→ 译文不同，不能命中无 history 的缓存；
+     * - `s<hash>`：翻译风格后缀 → 同上。
+     *
+     * ★ 后缀为空时刻意**不加任何标记**：键与旧版本逐字节一致，老缓存继续命中。
+     *   这条被 `PageTranslatorCacheVariantTest` 钉住——向后兼容是这个改动的前提。
+     */
+    internal fun cacheVariant(ver: Int, hasHistory: Boolean, styleSuffix: String): String =
+        "v$ver" +
+            (if (hasHistory) "h" else "") +
+            (if (styleSuffix.isEmpty()) "" else "s" + styleSuffix.hashCode().toUInt().toString(16))
+
+    /**
      * 批量译一批句子，返回「原句 → 译文」。缓存命中的直接跳过不发请求。
      * 彩云整批失败才逐句走 Google gtx 兜底。
      *
@@ -1104,8 +1112,14 @@ object PageTranslator {
         val ver = if (abOff) -1 else (bookKey?.let { GlossaryStore.version(ctx, it) } ?: 0)
         // 跨页上下文进缓存键：history 会改变同一段原文的译文，不隔离的话
         // 开着开关重翻会命中「无 history」的旧缓存，开关等于没生效（A/B 也量不出差异）。
-        val histMark = if (history.isEmpty()) "" else "h"
-        fun keyOf(s: String) = "v$ver$histMark|$s"
+        //
+        // 风格后缀同理：用户改了「翻译风格」再重翻，若键里没有后缀，每句都命中
+        // 后缀为空时的旧译文 —— 开关等于完全没生效，而 App 内没有清句子缓存的入口
+        // （「清除本书译文」只清 TranslateStore 与断点，不动 files/translate_cache.json）。
+        // 后缀为空时 [cacheVariant] 刻意不加标记，老缓存继续命中。
+        val suffix = runCatching { Prefs.llmStyleSuffix(ctx) }.getOrDefault("")
+        val variant = cacheVariant(ver, history.isNotEmpty(), suffix)
+        fun keyOf(s: String) = "$variant|$s"
 
         // 命中检测放进锁内：裸 map 并发读写会 CME 或丢条目。
         // 按调用顺序逐句判断，天然对 lines 里的重复句去重。
@@ -1260,30 +1274,35 @@ object PageTranslator {
         // 现在按「当前端点 → 其余已配置端点」的顺序依次试，任意一个成功就用它。
         // 典型组合：家里 Sakura（快）→ VPS 网关（出门可用）→ DeepSeek（兜底）。
         // 只有全部端点都失败才返回 null，交给上层决定要不要降级彩云。
+        //
+        // 排序与熔断交给 [CloudFailover]：它早就有这套逻辑（连续 3 次传输失败后
+        // 指数冷却、401/403 直接冷 30 分钟、成功一次退一半），却一直没接线 ——
+        // 生产走的是这里自己写的简版（当前端点优先 + 上次成功的排最前 sticky），
+        // **缺熔断**：端点挂掉之后每一页都要重新撞一次 connectTimeout，
+        // 一章 158 页就是 158 次白等（8 秒 × 158 ≈ 21 分钟）。
+        // 现在 order 给顺序（当前配置优先 + sticky + 冷却中的排最后，**不剔除**），
+        // 成功/失败回写给它，跨页跨书都记得住。
         val profiles = Prefs.cloudProfiles(ctx)
         if (profiles.isEmpty()) return@withContext null
-        val activeIdx = Prefs.cloudProfileIndex(ctx).coerceIn(0, profiles.size - 1)
-        val ordered = buildList {
-            add(profiles[activeIdx])
-            profiles.forEachIndexed { i, p -> if (i != activeIdx) add(p) }
-        }.filter { it.url.isNotBlank() }
-        if (ordered.isEmpty()) return@withContext null
+        val endpoints = profiles.mapIndexed { i, p ->
+            CloudFailover.Endpoint(name = p.name, url = p.url, model = p.model, index = i)
+        }
+        val tryOrder = CloudFailover.order(endpoints, Prefs.cloudProfileIndex(ctx))
+        if (tryOrder.isEmpty()) return@withContext null
 
-        // **上次成功的端点优先**。
-        // 出门在移动数据下时，第一条（家里 Sakura）必然连不上，每次都要等
-        // 连接超时（8 秒）才轮到 VPS 网关 —— 一页白等 8 秒，实测每页 35 秒。
-        // 记住上次成功的那条，下次直接用它，把这次等待压到 0。
-        val preferred = lastOkProfileUrl
-        val tryOrder = ordered.sortedBy { if (it.url == preferred) 0 else 1 }
-
-        for ((idx, prof) in tryOrder.withIndex()) {
+        for ((idx, ep) in tryOrder.withIndex()) {
+            val prof = profiles.getOrNull(ep.index) ?: continue
             val res = cloudLlmOnce(ctx, prof.url, prof.key, prof.model, glossary, masked, originals, legend, history)
             if (res != null) {
-                lastOkProfileUrl = prof.url
+                CloudFailover.onSuccess(ep.id)
                 if (idx > 0) lastCloudError = null   // 备用端点救回来了，别留错误提示
                 return@withContext res
             }
-            if (idx < ordered.size - 1) {
+            // 鉴权/配置类硬错误（401/403/404）与传输失败分开记：
+            // 前者换个模型才会好，冷却 30 分钟；后者是端点不可用，指数退避。
+            if (cloudFatal) CloudFailover.onAuthFailure(ep.id)
+            else CloudFailover.onTransportFailure(ep.id)
+            if (idx < tryOrder.size - 1) {
                 android.util.Log.w("Translate", "端点 ${prof.name} 失败（${lastCloudError}），换下一个")
             }
         }
