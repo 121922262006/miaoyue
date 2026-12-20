@@ -20,17 +20,24 @@ internal object SubscriptionReport {
         val detail: String,
     )
 
-    /** 把后台结果行拆成结构化条目。 */
+    /** 把后台结果行拆成结构化条目。源名与原因都去首尾空白，原因内部换行/连续空白折成单空格。 */
     fun parse(repo: String, line: String): Line =
         if (line.startsWith(FAIL_PREFIX)) {
-            Line(repo, false, line.removePrefix(FAIL_PREFIX))
+            Line(repo.trim(), false, cleanDetail(line.removePrefix(FAIL_PREFIX)))
         } else {
-            Line(repo, true, line)
+            Line(repo.trim(), true, line.trim())
         }
+
+    /**
+     * 清理原因文案：去首尾空白，内部 `\r?\n` 与连续空白折叠为单个空格；全空白返回空串。
+     */
+    private fun cleanDetail(raw: String): String =
+        raw.trim().replace(Regex("\\s+"), " ")
 
     /**
      * 分组输出：失败段置顶（逐个列源名 + 原因），成功段在后（逐条列原样结果）。
      * 全成功时不出现失败段；全失败只列失败；空列表返回空串（调用方回退默认文案）。
+     * 源名为空兜底「未命名源」；失败原因为空兜底「无原因」。
      */
     fun format(lines: List<Line>): String {
         val fails = lines.filter { !it.ok }
@@ -40,9 +47,9 @@ internal object SubscriptionReport {
             sb.append("失败 ${fails.size} 个：")
             for (f in fails) {
                 sb.append("\n· ")
-                    .append(f.name.ifEmpty { "未命名源" })
+                    .append(f.name.trim().ifEmpty { "未命名源" })
                     .append("：")
-                    .append(f.detail)
+                    .append(f.detail.ifBlank { "无原因" })
             }
         }
         if (oks.isNotEmpty()) {

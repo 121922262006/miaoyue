@@ -55,6 +55,7 @@ class ReaderSettingsResetTest {
         Prefs.setSuperResLevel(ctx, SuperRes.LEVEL_GPU)
         Prefs.setTapZone(ctx, 5)
         Prefs.setDimLevel(ctx, 5)
+        Prefs.setReaderBrightnessOverride(ctx, 60)
         Prefs.setEinkGray(ctx, true)
         Prefs.setLongStripPadDp(ctx, 24)
         Prefs.setVolKeyPage(ctx, true)
@@ -86,6 +87,7 @@ class ReaderSettingsResetTest {
         assertFalse(Prefs.volKeyPage(ctx))
         // 屏幕
         assertEquals(0, Prefs.dimLevel(ctx))
+        assertEquals(-1, Prefs.readerBrightnessOverride(ctx))
         assertFalse(Prefs.einkGray(ctx))
         assertTrue(Prefs.keepScreenOn(ctx))
         // 条漫相关

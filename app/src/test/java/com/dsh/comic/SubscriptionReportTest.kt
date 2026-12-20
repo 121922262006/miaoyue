@@ -69,4 +69,27 @@ class SubscriptionReportTest {
         assertTrue(ok.ok)
         assertEquals("源A：已是最新（v7）", ok.detail)
     }
+
+    @Test
+    fun parseTrimsNameAndCollapsesNewlinesInDetail() {
+        val fail = SubscriptionReport.parse("  源B  ", "✗  HTTP 503\n连接被重置")
+        assertEquals("源B", fail.name)
+        assertEquals("首尾空白被去掉", "HTTP 503 连接被重置", fail.detail)
+
+        val ok = SubscriptionReport.parse(" 源A ", "  源A：已是最新（v7）  ")
+        assertEquals("源A", ok.name)
+        assertEquals("成功行只 trim 首尾，不折叠内部空白", "源A：已是最新（v7）", ok.detail)
+    }
+
+    @Test
+    fun blankFailureDetailFallsBackToReason() {
+        val out = SubscriptionReport.format(listOf(line("源B", false, "   ")))
+        assertTrue(out.contains("· 源B：无原因"))
+    }
+
+    @Test
+    fun blankSourceNameFallsBackToUnnamed() {
+        val out = SubscriptionReport.format(listOf(line("", false, "HTTP 503")))
+        assertTrue(out.contains("· 未命名源：HTTP 503"))
+    }
 }

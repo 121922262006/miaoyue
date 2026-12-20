@@ -123,6 +123,7 @@ class BackupSnapshotKeysTest {
         val managedGlobal = listOf(
             // 全局阅读 / 外观偏好
             "fit_mode", "rtl", "continuous", "dark_mode", "resolution", "cache_limit_mb",
+            "reader_brightness_override",
             "server_colorize_url", "cloud_llm_on", "llm_model_id", "enhance_backend",
             // 书源 / 订阅 / 远程目录等被管理配置
             "rss_sources_v1", "remote_sources_v1", "source_repo_subs_v1",

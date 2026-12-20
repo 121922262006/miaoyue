@@ -88,7 +88,7 @@ object Backup {
         "sort_mode", "span_count", "dark_mode", "waterfall", "header_cover", "resolution",
         "auto_clean", "cache_limit_mb", "cache_auto_trim", "source_health_keyword",
         "translate_diag", "shelf_auto_pin_recent", "reader_volkey_page", "reader_volkey_chapter",
-        "reader_dual_page", "reader_slide_brightness", "reader_keep_screen_on",
+        "reader_dual_page", "reader_slide_brightness", "reader_brightness_override", "reader_keep_screen_on",
         "auto_backup_on", "offline_enhance_on", "translate_night_on", "reader_longstrip_pad",
         "reader_dir_mode", "reader_slice_count", "reader_preload_pages", "reader_crop_borders",
         "reader_super_res", "enhance_backend", "server_colorize_url", "server_colorize_quality",

@@ -3,6 +3,7 @@ package com.dsh.comic
 import android.content.Context
 import com.dsh.comic.source.Chapter
 import com.dsh.comic.source.ComicSource
+import com.dsh.comic.source.FetchException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -33,6 +34,8 @@ object DownloadQueue {
         @Volatile var state: State = State.QUEUED,
         @Volatile var note: String = "",
         @Volatile var error: String = "",
+        /** 已后台自动重试次数（瞬时失败才计入；手动 [retry] 清零）。任务只在内存里，不持久化。 */
+        @Volatile var autoRetries: Int = 0,
         /**
          * 这一章的**未来书架 key**。
          *
@@ -48,6 +51,45 @@ object DownloadQueue {
 
     /** 跨源并行上限（同源永远串行） */
     private const val MAX_PARALLEL_SOURCES = 2
+
+    /** 自动重试上限：瞬时失败最多后台重排一次，再失败转 FAILED 等手动重试 */
+    private const val MAX_AUTO_RETRIES = 1
+
+    /**
+     * 可被自动重试的传输类 IO 异常 simpleName。
+     *
+     * Fetcher 会把原始 IO 包成 [FetchException]（不再挂 cause），所以从消息首段
+     * （`${e.javaClass.simpleName}: ...`）识别；原始未包裹的 IO 走下面的类型分支。
+     */
+    private val TRANSIENT_IO_CLASSES = setOf(
+        "UnknownHostException", "ConnectException", "SocketTimeoutException",
+        "NoRouteToHostException", "PortUnreachableException", "SSLException",
+        "InterruptedIOException",
+    )
+
+    /**
+     * 这次失败是否值得后台自动重试一次。
+     *
+     * 瞬时（可重试）：网络 IO 家族（超时 / 连不上 / DNS / 路由 / SSL 中断），以及 HTTP 5xx 与 429；
+     * 永久（不重试）：400/401/403/404/410、规则解析失败、JS/归档损坏等——再试一次不会变好。
+     * 已用自动重试次数（[autoRetries]）达到上限后不再重试。
+     */
+    internal fun shouldAutoRetry(error: Throwable, autoRetries: Int): Boolean {
+        if (autoRetries >= MAX_AUTO_RETRIES) return false
+        when (error) {
+            is java.net.UnknownHostException,
+            is java.net.ConnectException,
+            is java.net.SocketTimeoutException,
+            is java.net.NoRouteToHostException,
+            is java.net.PortUnreachableException,
+            is javax.net.ssl.SSLException,
+            is java.io.InterruptedIOException -> return true
+        }
+        val msg = error.message.orEmpty()
+        if (TRANSIENT_IO_CLASSES.contains(msg.substringBefore(':').trim())) return true
+        val code = Regex("HTTP\\s+(\\d{3})").find(msg)?.groupValues?.getOrNull(1)?.toIntOrNull()
+        return code != null && (code == 429 || code in 500..599)
+    }
 
     private val tasks = LinkedHashMap<String, Task>()
     private val jobs = HashMap<String, Job>()
@@ -167,6 +209,8 @@ object DownloadQueue {
             t.state = State.QUEUED
             t.error = ""
             t.note = ""
+            // 手动重试重新给满自动重试次数
+            t.autoRetries = 0
             pump()
         }
     }
@@ -226,9 +270,17 @@ object DownloadQueue {
                     t.note = "已取消"
                     throw ce
                 } catch (ex: Exception) {
-                    t.state = State.FAILED
-                    t.error = ex.message ?: ex.javaClass.simpleName
-                    t.note = "失败"
+                    if (shouldAutoRetry(ex, t.autoRetries)) {
+                        // 瞬时失败：后台重排一次（计数到上限后转 FAILED），不打扰用户；
+                        // finally 收尾后 pump 会把 QUEUED 状态重新捞起跑起来。
+                        t.autoRetries++
+                        t.state = State.QUEUED
+                        t.note = "排队中…"
+                    } else {
+                        t.state = State.FAILED
+                        t.error = ex.message ?: ex.javaClass.simpleName
+                        t.note = "失败"
+                    }
                 } finally {
                     // ★ 必须锁 `DownloadQueue` 本身（不是块内 receiver 的 CoroutineScope），
                     // 否则与 enqueue/cancel 的 @Synchronized 不是同一把锁 —— 见 pump 的说明。

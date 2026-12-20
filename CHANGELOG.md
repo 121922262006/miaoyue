@@ -2,6 +2,24 @@
 
 本文件记录喵阅面向用户的变更（从 v0.13.343 起）。面向新用户的下载与上手说明见 [Release 说明模板](.github/RELEASE_NOTES.md)。
 
+## [v0.13.391] - 2026-12-20
+
+### 改进 / 修复
+
+- **阅读器手动亮度退出后保留**：左缘拖动调整的阅读亮度（窗口级覆盖，不改系统亮度）此前是会话内内存态，重进阅读器回到跟随系统。新增 `ReaderBrightness` 纯函数（`FOLLOW_SYSTEM=-1`、`followSystem`、`floatFromPct` 钳 `0.02f..1f`）；`Prefs` 新增 `reader_brightness_override`（Int 百分比 0..100，-1 跟随系统并清键），登记进 `Backup.ALL_GLOBAL_PREFS_KEYS`（被管理设置，不进保留白名单）；`ReaderActivity` 启动/回前台恢复、`onPause` 落一次盘（拖动中不逐帧写 SP）；`resetReadingSettings` 清单补该键与 `bright` 书级前缀；顺带修正亮度字段过期注释（`1f`→`-1f`）与 `Prefs` 一处挂错键的过期注释
+- **下载失败瞬时网络错误自动重排一次**：`DownloadQueue.Task` 新增 `autoRetries`；`shouldAutoRetry(error, autoRetries)` 纯函数识别瞬时异常（IO 家族 DNS/连接/超时/SSL/中断、`FetchException` 消息首段 IO 类名、HTTP 5xx/429），`pump` catch 瞬时且 `autoRetries < 1` 时计数并回 `QUEUED` 重排一次，否则 `FAILED`；HTTP 4xx/`IllegalStateException`（规则失效/重定向环/解析失败）直接 `FAILED`；手动 `retry()` 清零重试计数
+- **订阅更新失败原因清洗**：`SubscriptionReport.parse` 源名/原因 trim、原因内部空白折叠为单空格；`format` 空源名兜底「未命名源」、空失败原因兜底「无原因」
+
+### 核实记录（未改代码）
+
+- 夜间调光档位 `reader_dim_level` 本已持久化（`applyDim()` 读、设置滑杆写、备份清单已登记），评审「未持久化」不成立，仅黑色遮罩 View 本身退出即还原
+
+### 测试
+
+- 新增 `ReaderBrightnessTest` 4 项纯 JVM；`PrefsRobolectricTest` +4（默认 -1、写 60 读回、写 -1 清键、越界钳制）；`ReaderSettingsResetTest` +1（恢复默认后亮度回 -1）；`BackupSnapshotKeysTest` 新键钉入被管理键抽样
+- `DownloadQueueTest` +6：超时首 true 次 false、DNS 瞬时、503/429 可重试 404/403 不重试、包装 `FetchException` 超时、`IllegalStateException` 不重试、手动 retry 清零
+- `SubscriptionReportTest` +3：空白/换行清理、空原因兜底、空源名兜底
+
 ## [v0.13.390] - 2026-12-20
 
 ### 改进 / 修复

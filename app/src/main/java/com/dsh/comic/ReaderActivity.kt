@@ -47,6 +47,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
 
 class ReaderActivity : AppCompatActivity() {
 
@@ -367,7 +368,7 @@ class ReaderActivity : AppCompatActivity() {
     private var readSinceAt = 0L
     /** 上一段结算剩下的不足 1 秒零头，留到下一段累加（切章/退出不白丢） */
     private var readPendingMs = 0L
-    /** 当前手动亮度覆盖值；1f = 跟随系统（WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE） */
+    /** 当前手动亮度覆盖值；-1f = 跟随系统（WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE） */
     private var brightnessOverride = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
 
     private val fitModes = arrayOf(
@@ -2871,6 +2872,15 @@ class ReaderActivity : AppCompatActivity() {
         volKeyPage = Prefs.volKeyPage(this)
         slideBrightness = Prefs.slideBrightness(this)
 
+        // 手动亮度覆盖：上次阅读调过就恢复；跟随系统（-1）不写有效亮度
+        val brightPct = Prefs.readerBrightnessOverride(this)
+        if (brightPct >= 0) {
+            brightnessOverride = ReaderBrightness.floatFromPct(brightPct)
+            val lp = window.attributes
+            lp.screenBrightness = brightnessOverride
+            window.attributes = lp
+        }
+
         btnMode.text = if (continuous) "滚动" else "翻页"
         btnFit.text = fitLabels[Prefs.fitMode(this).coerceIn(0, fitLabels.size - 1)]
 
@@ -3602,7 +3612,8 @@ class ReaderActivity : AppCompatActivity() {
 
     /**
      * 左/右缘上下滑动：左边调**屏幕亮度**，右边给一句提示。
-     * brightnessOverride 只作用于本 Activity 的窗口，退出自动还原，不动系统设置。
+     * 覆盖值只作用于本 Activity 的窗口，不改系统亮度；调节结果退出阅读后保留，
+     * 下次进入继续生效（跟随系统的 -1 不落有效亮度，见 [Prefs.readerBrightnessOverride]）。
      */
     private fun onEdgeDrag(side: Int, dy: Float) {
         if (side != -1) return       // 只做左缘调亮度；右缘保留（将来放音量）
@@ -3790,6 +3801,11 @@ class ReaderActivity : AppCompatActivity() {
                 Prefs.setLastPos(this, bk, ReadingPos(currentChapter, current, ratio))
             }
         }
+        // 手动亮度：离开前台时落一次（拖动中不逐帧写盘）；仍跟随系统则清掉覆盖值
+        Prefs.setReaderBrightnessOverride(
+            this,
+            if (brightnessOverride >= 0f) (brightnessOverride * 100).roundToInt() else ReaderBrightness.FOLLOW_SYSTEM
+        )
     }
 
     /**

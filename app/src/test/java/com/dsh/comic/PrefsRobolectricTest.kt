@@ -72,6 +72,38 @@ class PrefsRobolectricTest {
         assertEquals(7, Prefs.lastPage(ctx, "书A"))
     }
 
+    // ============ 手动亮度覆盖 ============
+
+    @Test
+    fun readerBrightnessDefaultsToFollowSystem() {
+        assertEquals(-1, Prefs.readerBrightnessOverride(ctx))
+    }
+
+    @Test
+    fun readerBrightnessRoundTrip() {
+        Prefs.setReaderBrightnessOverride(ctx, 60)
+        assertEquals(60, Prefs.readerBrightnessOverride(ctx))
+    }
+
+    @Test
+    fun readerBrightnessFollowSystemClearsStoredKey() {
+        Prefs.setReaderBrightnessOverride(ctx, 80)
+        assertTrue("写入后键应存在", ctx.getSharedPreferences("comic_reader", Context.MODE_PRIVATE)
+            .contains("reader_brightness_override"))
+        Prefs.setReaderBrightnessOverride(ctx, -1)
+        assertEquals(-1, Prefs.readerBrightnessOverride(ctx))
+        assertFalse("跟随系统后覆盖键应被清除", ctx.getSharedPreferences("comic_reader", Context.MODE_PRIVATE)
+            .contains("reader_brightness_override"))
+    }
+
+    @Test
+    fun readerBrightnessClampsOutOfRange() {
+        Prefs.setReaderBrightnessOverride(ctx, 150)
+        assertEquals(100, Prefs.readerBrightnessOverride(ctx))
+        Prefs.setReaderBrightnessOverride(ctx, -7)
+        assertEquals(-1, Prefs.readerBrightnessOverride(ctx))
+    }
+
     // ============ 进度合并（换源场景）============
 
     @Test

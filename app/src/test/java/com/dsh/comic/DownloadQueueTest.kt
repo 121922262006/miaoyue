@@ -2,12 +2,15 @@ package com.dsh.comic
 
 import com.dsh.comic.source.Chapter
 import com.dsh.comic.source.ComicSource
+import com.dsh.comic.source.FetchException
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 
 /**
  * 全局下载队列的**记账逻辑**（P1-⑪）。
@@ -143,5 +146,52 @@ class DownloadQueueTest {
     @Test
     fun removeUnknownIdIsSafe() {
         assertFalse(DownloadQueue.remove("dq-nonexistent"))
+    }
+
+    // ============ 瞬时失败自动重试分类 ============
+
+    @Test
+    fun transientIoErrorIsRetriedOnceThenNotAgain() {
+        val timeout = SocketTimeoutException("connect timed out")
+        assertTrue("首次超时应自动重试", DownloadQueue.shouldAutoRetry(timeout, autoRetries = 0))
+        assertFalse("第二次（已用满 1 次）不再自动重试", DownloadQueue.shouldAutoRetry(timeout, autoRetries = 1))
+    }
+
+    @Test
+    fun unknownHostIsTransient() {
+        assertTrue(DownloadQueue.shouldAutoRetry(UnknownHostException("dns fail"), autoRetries = 0))
+    }
+
+    @Test
+    fun http5xxAnd429AreRetriedButClientErrorsAreNot() {
+        assertTrue(DownloadQueue.shouldAutoRetry(FetchException("HTTP 503 for https://x/c"), autoRetries = 0))
+        assertTrue(DownloadQueue.shouldAutoRetry(FetchException("HTTP 429 for https://x/c"), autoRetries = 0))
+        assertFalse("404 章节被删/源失效，不重试", DownloadQueue.shouldAutoRetry(FetchException("HTTP 404 for https://x/c"), autoRetries = 0))
+        assertFalse("403 鉴权/防盗链，不重试", DownloadQueue.shouldAutoRetry(FetchException("HTTP 403 for https://x/c"), autoRetries = 0))
+    }
+
+    @Test
+    fun wrappedIoInsideFetchExceptionIsTransient() {
+        val wrapped = FetchException("SocketTimeoutException: connect timed out (https://x/c)")
+        assertTrue(DownloadQueue.shouldAutoRetry(wrapped, autoRetries = 0))
+    }
+
+    @Test
+    fun ruleOrParseFailureIsNotRetried() {
+        assertFalse("规则失效/没抓到图，不重试", DownloadQueue.shouldAutoRetry(IllegalStateException("这一章没抓到图片（源规则可能已失效）"), autoRetries = 0))
+        assertFalse("归档/解析损坏，不重试", DownloadQueue.shouldAutoRetry(FetchException("Redirect loop for https://x/c"), autoRetries = 0))
+    }
+
+    @Test
+    fun manualRetryResetsAutoRetryCount() {
+        DownloadQueue.enqueue(source("a"), "书A", chapters("/c1"))
+        val t = DownloadQueue.snapshot().first()
+        t.state = DownloadQueue.State.FAILED
+        t.autoRetries = 1
+
+        DownloadQueue.retry(t.id)
+
+        assertEquals("手动重试应清零自动重试计数", 0, t.autoRetries)
+        assertEquals(DownloadQueue.State.QUEUED, t.state)
     }
 }

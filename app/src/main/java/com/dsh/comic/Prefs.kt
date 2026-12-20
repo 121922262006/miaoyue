@@ -386,6 +386,25 @@ object Prefs {
     fun slideBrightness(c: Context): Boolean = sp(c).getBoolean(K_SLIDE_BRIGHT, true)
     fun setSlideBrightness(c: Context, v: Boolean) { sp(c).edit().putBoolean(K_SLIDE_BRIGHT, v).apply() }
 
+    /**
+     * 手动亮度覆盖：[ReaderBrightness.FOLLOW_SYSTEM] = 跟随系统；0..100 = 覆盖亮度百分比。
+     * 阅读器在离开前台时落一次；从未覆盖过时保持跟随系统，不写有效亮度。
+     */
+    fun readerBrightnessOverride(c: Context): Int =
+        getIntSetting(c, K_BRIGHTNESS_OVERRIDE, "bright", ReaderBrightness.FOLLOW_SYSTEM)
+
+    fun setReaderBrightnessOverride(c: Context, v: Int) {
+        if (ReaderBrightness.followSystem(v)) {
+            // 跟随系统：清掉覆盖值，避免残留一个 0 被当成有效亮度
+            val s = scope
+            val prefix = s.prefix
+            val key = if (prefix != null && overrideActive(s, c)) prefix + "bright" else K_BRIGHTNESS_OVERRIDE
+            sp(c).edit().remove(key).apply()
+        } else {
+            setIntSetting(c, K_BRIGHTNESS_OVERRIDE, "bright", v.coerceIn(0, 100))
+        }
+    }
+
     /** 阅读时保持屏幕常亮。 */
     fun keepScreenOn(c: Context): Boolean = sp(c).getBoolean(K_KEEP_SCREEN, true)
     fun setKeepScreenOn(c: Context, v: Boolean) { sp(c).edit().putBoolean(K_KEEP_SCREEN, v).apply() }
@@ -1097,11 +1116,12 @@ object Prefs {
     fun showIndicator(c: Context): Boolean = sp(c).getBoolean(K_INDICATOR, true)
     fun setShowIndicator(c: Context, v: Boolean) { sp(c).edit().putBoolean(K_INDICATOR, v).apply() }
 
-    /** 阅读器手动亮度 -1 = 跟随系统；0..255 = 覆盖值（不落盘，每次进入重置为 -1） */
     private const val K_VOLKEY = "reader_volkey_page"
     private const val K_VOLKEY_CHAPTER = "reader_volkey_chapter"
     private const val K_DUAL = "reader_dual_page"
     private const val K_SLIDE_BRIGHT = "reader_slide_brightness"
+    /** 手动亮度覆盖：-1 = 跟随系统；0..100 = 覆盖亮度百分比（见 [ReaderBrightness]） */
+    private const val K_BRIGHTNESS_OVERRIDE = "reader_brightness_override"
     private const val K_KEEP_SCREEN = "reader_keep_screen_on"
     private const val K_AUTO_BACKUP = "auto_backup_on"
     private const val K_OFFLINE_ENHANCE = "offline_enhance_on"
@@ -1331,7 +1351,7 @@ object Prefs {
         val e = sp(c).edit()
         listOf(
             K_FIT, K_RTL, K_CONT, K_SEAMLESS, K_FIT_NOCROP, K_RES,
-            K_VOLKEY, K_VOLKEY_CHAPTER, K_DUAL, K_SLIDE_BRIGHT, K_KEEP_SCREEN,
+            K_VOLKEY, K_VOLKEY_CHAPTER, K_DUAL, K_SLIDE_BRIGHT, K_BRIGHTNESS_OVERRIDE, K_KEEP_SCREEN,
             K_LONGSTRIP_PAD, K_DIRMODE, K_SLICE, K_PRELOAD, K_CROP, K_SUPER_RES,
             K_GPU_MIN_GAIN, K_TAP_ZONE, K_TAP_INV_H, K_TAP_INV_V, K_DIM, K_EINK,
             K_DUAL_COVER, K_DUAL_SWAP, K_EINK_GRAY, K_WIDE_SPLIT, K_AUTO_ZOOM_WIDE,
@@ -1343,7 +1363,7 @@ object Prefs {
             listOf(
                 "fit", "rtl", "cont", "dual", "dirmode", "slice", "crop", "superres",
                 "gpumingain", "wide", "autozoomwide", "zoomstartedge", "tapzone",
-                "dim", "eink", "gray", "res", "dualcover", "dualswap", OVERRIDE_ENABLED,
+                "dim", "bright", "eink", "gray", "res", "dualcover", "dualswap", OVERRIDE_ENABLED,
             ).forEach { e.remove("bk_${key}_$it") }
         }
         e.apply()
