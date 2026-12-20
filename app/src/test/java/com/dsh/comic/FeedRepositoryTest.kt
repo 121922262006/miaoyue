@@ -38,4 +38,30 @@ class FeedRepositoryTest {
     fun futureTimestampIsStale() {
         assertFalse(FeedRepository.isFresh(now + 100, now, ttl))
     }
+
+    @Test
+    fun maxValueTimestampIsStale() {
+        assertFalse(FeedRepository.isFresh(Long.MAX_VALUE, now, ttl))
+    }
+
+    @Test
+    fun minValueTimestampIsStale() {
+        assertFalse(FeedRepository.isFresh(Long.MIN_VALUE, now, ttl))
+    }
+
+    @Test
+    fun farPastTimestampIsStale() {
+        assertFalse(FeedRepository.isFresh(1, Long.MAX_VALUE, ttl))
+    }
+
+    @Test
+    fun nowAtMinValueIsStale() {
+        assertFalse(FeedRepository.isFresh(1, Long.MIN_VALUE, ttl))
+    }
+
+    @Test
+    fun sameTimestampIsFresh() {
+        // 时间戳相等：年龄 0，在 TTL 窗口内
+        assertTrue(FeedRepository.isFresh(now, now, ttl))
+    }
 }

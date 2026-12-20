@@ -156,4 +156,34 @@ class ComicCompressTest {
         assertEquals("1.0 MB", ComicCompress.mb(1048576))
         assertEquals("1.50 GB", ComicCompress.mb(1610612736L))
     }
+
+    // ---------- 开始前扫描预估（Scan 文案 / 估算值）----------
+
+    @Test
+    fun scan_emptySaysNoOfflineCopy() {
+        val s = ComicCompressor.Scan(0, 0, 0, 0, 0, 0, 0)
+        assertEquals(0L, s.estimatedSaving)
+        assertEquals("没有离线副本", s.text())
+    }
+
+    @Test
+    fun scan_noCompressibleSaysSo() {
+        val s = ComicCompressor.Scan(12, 3_000_000, 0, 0, 8, 3, 1)
+        assertEquals(0L, s.estimatedSaving)
+        assertEquals("12 页里没有可压的（已是 WebP / 动图 / 太小）", s.text())
+    }
+
+    @Test
+    fun scan_compressibleWithSkips() {
+        val s = ComicCompressor.Scan(10, 2_400_000, 6, 2_000_000, 2, 1, 1)
+        assertEquals(600_000L, s.estimatedSaving)
+        assertEquals("可压 6 页（共 1.9 MB），预计省 586 KB；跳过 4 页", s.text())
+    }
+
+    @Test
+    fun scan_compressibleWithoutSkips() {
+        val s = ComicCompressor.Scan(5, 1_048_576, 5, 1_048_576, 0, 0, 0)
+        assertEquals(314_572L, s.estimatedSaving)
+        assertEquals("可压 5 页（共 1.0 MB），预计省 307 KB", s.text())
+    }
 }

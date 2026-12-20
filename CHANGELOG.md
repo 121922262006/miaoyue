@@ -2,6 +2,14 @@
 
 本文件记录喵阅面向用户的变更（从 v0.13.343 起）。面向新用户的下载与上手说明见 [Release 说明模板](.github/RELEASE_NOTES.md)。
 
+## [v0.13.412] - 2026-12-20
+
+### 修复 / 测试
+
+- 修复重新导入书源时体检分被清零：`SourceStore.add` 合并逻辑抽为 `internal fun mergeExisting(old, incoming)`，保留白名单补 `healthScore`/`healthTotal`/`healthCheckedAt`；新增 `SourceStoreTest` 7 例（合并保留 + `parseImport` 嵌套/平铺/数组/快照/过滤/坏 JSON）
+- `ComicCompressor.Scan` 补 4 项文案/估算测试（0 页、无可压页、可压带跳过、可压无跳过；主代码未改）
+- `FeedRepositoryTest` +5：`isFresh` 极端时间戳边界（`Long.MAX/MIN`、极远超时、同刻新鲜），核实现有守卫保证不回绕、未改实现
+
 ## [v0.13.411] - 2026-12-20
 
 ### 测试 / 优化

@@ -66,20 +66,7 @@ object SourceStore {
             if (s.id.isEmpty()) continue
             val idx = cur.indexOfFirst { it.id == s.id }
             if (idx >= 0) {
-                // 保留用户设置的健康状态与启用开关
-                s.enabled = cur[idx].enabled
-                s.failCount = cur[idx].failCount
-                s.lastError = cur[idx].lastError
-                s.lastFailedAt = cur[idx].lastFailedAt
-                s.lastOkAt = cur[idx].lastOkAt
-                // **必须一并保留 `locked`**。
-                // `locked` 是用户主动设的"防误删"保护（书源列表里显示 🔒、
-                // 批量删除会跳过它、单个删除会被拦下）。而重新导入订阅时
-                // `incoming` 是全新解析出来的对象，`locked` 默认 false ——
-                // 原实现的白名单漏了这个字段，于是"更新一次订阅 = 所有锁全掉"，
-                // 下次批量删除就把用户特意保护的源删掉了（数据丢失）。
-                s.locked = cur[idx].locked
-                cur[idx] = s
+                cur[idx] = mergeExisting(cur[idx], s)
             } else {
                 cur.add(s)
                 added++
@@ -87,6 +74,31 @@ object SourceStore {
         }
         save(ctx, cur)
         return added
+    }
+
+    /**
+     * 覆盖已存在源时保留用户设置与体检状态；`incoming` 作为规则/名称载体被就地并入后返回。
+     *
+     * 保留白名单与 [add] 口径一致：启用开关、失败计数、最近错误/失败/成功时间、锁定，
+     * 以及体检分 `healthScore` / 总档 `healthTotal` / 体检时间 `healthCheckedAt` ——
+     * 重新导入不能把历史体检分清零成 incoming 默认 0。
+     *
+     * **必须一并保留 `locked`**：`locked` 是用户主动设的"防误删"保护（书源列表显示 🔒、
+     * 批量删除跳过、单个删除被拦下）。重新导入时 `incoming` 是全新解析对象，`locked`
+     * 默认 false；白名单漏了它，就会"更新一次订阅 = 所有锁全掉"，下次批量删除把用户
+     * 特意保护的源删掉（数据丢失）。
+     */
+    internal fun mergeExisting(old: ComicSource, incoming: ComicSource): ComicSource {
+        incoming.enabled = old.enabled
+        incoming.failCount = old.failCount
+        incoming.lastError = old.lastError
+        incoming.lastFailedAt = old.lastFailedAt
+        incoming.lastOkAt = old.lastOkAt
+        incoming.locked = old.locked
+        incoming.healthScore = old.healthScore
+        incoming.healthTotal = old.healthTotal
+        incoming.healthCheckedAt = old.healthCheckedAt
+        return incoming
     }
 
     @Synchronized
