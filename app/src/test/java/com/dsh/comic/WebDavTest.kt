@@ -1,6 +1,8 @@
 package com.dsh.comic
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -82,5 +84,34 @@ class WebDavTest {
     fun fileUrlAppendsName() {
         val cfg = WebDav.Config("https://x.com/dav", "u", "p", "miaoyue")
         assertEquals("https://x.com/dav/miaoyue/progress-1.json", cfg.fileUrl("progress-1.json"))
+    }
+
+    // ---------------- 地址形态校验 ----------------
+
+    private fun validate(url: String) = WebDav.Config(url, "u", "p").validate()
+
+    @Test
+    fun validate_rejectsBlankUrl() {
+        assertNotNull(validate(""))
+        assertNotNull(validate("   "))
+    }
+
+    @Test
+    fun validate_rejectsMissingScheme() {
+        assertNotNull(validate("example.com/dav"))
+        assertNotNull(validate("ftp://example.com/dav/"))
+    }
+
+    @Test
+    fun validate_rejectsMissingHost() {
+        assertNotNull(validate("http://"))
+        assertNotNull(validate("https:///dav/"))
+    }
+
+    @Test
+    fun validate_acceptsValidUrls() {
+        assertNull(validate("https://dav.example.com/dav/"))
+        assertNull(validate("https://host/dav"))
+        assertNull(validate("http://192.168.1.9:5244/dav/"))
     }
 }

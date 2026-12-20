@@ -121,4 +121,18 @@ class ReaderSettingsResetTest {
 
         Prefs.setReaderScope(null)
     }
+
+    /**
+     * 状态栏 / 指示栏是纯全局键（不在本书覆盖播种清单里，getter 直读裸 SP）。
+     * 漏进删除清单时表现为"恢复了但工具栏显隐还是旧值"，这里钉住两个默认值：
+     * 状态栏默认关、指示栏默认开。
+     */
+    @Test
+    fun resetClearsStatusBarAndIndicatorPrefs() {
+        Prefs.setShowStatusBar(ctx, true)
+        Prefs.setShowIndicator(ctx, false)
+        Prefs.resetReadingSettings(ctx)
+        assertFalse("状态栏恢复默认（关）", Prefs.showStatusBar(ctx))
+        assertTrue("指示栏恢复默认（开）", Prefs.showIndicator(ctx))
+    }
 }

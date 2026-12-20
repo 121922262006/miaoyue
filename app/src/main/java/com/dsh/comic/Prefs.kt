@@ -1356,7 +1356,7 @@ object Prefs {
             K_GPU_MIN_GAIN, K_TAP_ZONE, K_TAP_INV_H, K_TAP_INV_V, K_DIM, K_EINK,
             K_DUAL_COVER, K_DUAL_SWAP, K_EINK_GRAY, K_WIDE_SPLIT, K_AUTO_ZOOM_WIDE,
             K_ZOOM_START_EDGE, K_AUTO_SCROLL, K_MENU_AUTOHIDE, K_READER_ORIENT,
-            K_AUTO_WEBTOON,
+            K_AUTO_WEBTOON, K_STATUSBAR, K_INDICATOR,
         ).forEach { e.remove(it) }
         // 书级覆盖层：名字集合 = setBookOverride 播种的那批 + 覆盖开关（见其注释）
         readerScope()?.let { key ->

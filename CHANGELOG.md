@@ -2,6 +2,13 @@
 
 本文件记录喵阅面向用户的变更（从 v0.13.343 起）。面向新用户的下载与上手说明见 [Release 说明模板](.github/RELEASE_NOTES.md)。
 
+## [v0.13.404] - 2026-12-20
+
+### 修复 / 优化
+
+- 「恢复阅读默认」连同状态栏、指示器开关一并复位：`resetReadingSettings` 全局删除列表补 `K_STATUSBAR`/`K_INDICATOR`（均为纯全局键）；`ReaderSettingsResetTest` 补用例
+- WebDAV 地址增加保存前校验：`WebDav.Config.validate()` 纯函数（空地址 / 非 http(s) / 缺主机名各有明确文案），设置弹窗「保存并同步」「测试连接」先校验再走明文策略提示；`WebDavTest` +4
+
 ## [v0.13.403] - 2026-12-20
 
 ### 文档 / 维护

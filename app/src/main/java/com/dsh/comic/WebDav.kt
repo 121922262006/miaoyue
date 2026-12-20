@@ -37,6 +37,27 @@ object WebDav {
             }
 
         fun fileUrl(name: String) = dirUrl + name
+
+        /**
+         * 校验 baseUrl 形态：合法返回 null；否则返回明确中文文案。
+         * 只管地址本身（空/空白、scheme、host 缺失），账号密码不在这层。
+         */
+        internal fun validate(): String? {
+            val raw = baseUrl.trim()
+            if (raw.isEmpty()) return "WebDAV 地址不能为空"
+            val schemeLen = when {
+                raw.startsWith("https://", ignoreCase = true) -> 8
+                raw.startsWith("http://", ignoreCase = true) -> 7
+                else -> return "地址要以 http:// 或 https:// 开头（如 https://dav.example.com/dav/）"
+            }
+            val host = raw.substring(schemeLen)
+                .substringBefore('/')
+                .substringBefore('?')
+                .substringBefore('#')
+                .trim()
+            if (host.isEmpty()) return "地址缺少主机名（如 dav.example.com 或 192.168.1.9）"
+            return null
+        }
     }
 
     private const val TAG = "MiaoyueWebDav"

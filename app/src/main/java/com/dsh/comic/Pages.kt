@@ -3606,6 +3606,7 @@ object Pages {
             .setView(box)
             .setPositiveButton("保存并同步") { _, _ ->
                 val u = url.text.toString()
+                WebDav.Config(u, "", "").validate()?.let { Feedback.warn(a, it, 30); return@setPositiveButton }
                 CleartextPolicy.hint(u)?.let { Feedback.warn(a, it, 30); return@setPositiveButton }
                 Prefs.setSyncUrl(a, u)
                 Prefs.setSyncUser(a, user.text.toString())
@@ -3615,6 +3616,7 @@ object Pages {
             }
             .setNeutralButton("测试连接") { _, _ ->
                 val u = url.text.toString()
+                WebDav.Config(u, "", "").validate()?.let { Feedback.warn(a, it, 30); return@setNeutralButton }
                 CleartextPolicy.hint(u)?.let { Feedback.warn(a, it, 30); return@setNeutralButton }
                 Prefs.setSyncUrl(a, u)
                 Prefs.setSyncUser(a, user.text.toString())
