@@ -24,8 +24,15 @@ object HotStats {
 
     private fun file(ctx: Context) = File(ctx.filesDir, FILE)
 
-    private fun key(name: String): String =
+    /**
+     * 书名归一化（纯逻辑，可单测）：首尾空白剔除 → 转小写 → 折叠内部空白。
+     * 口径与原有 `key` 完全一致；空白判定沿用 [Char.isWhitespace]
+     * （含全角空格 / 制表符 / 换行），内部全角空格是否被折叠以现有 `\s+` 正则为准。
+     */
+    internal fun normalize(name: String): String =
         name.trim().lowercase().replace(Regex("\\s+"), "")
+
+    private fun key(name: String): String = normalize(name)
 
     /** 某本书当前的累计热度（0 = 还没记录过）。 */
     @Synchronized
