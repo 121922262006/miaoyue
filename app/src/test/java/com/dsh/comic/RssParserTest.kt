@@ -8,10 +8,26 @@ import java.util.concurrent.TimeUnit
 /**
  * RSS 解析里的**纯逻辑**部分：HTML 清洗、相对时间、日期解析。
  *
- * `parse()` 本体用 `android.util.Xml`（JVM 里是桩）没法单测，但真正容易悄悄出错的是这三块：
+ * `parse()` 本体用 `android.util.Xml`（JVM 里是桩）没法单测，但真正容易悄悄出错的是这几块：
  * 去标签的正则、多种日期格式、相对时间的边界。它们错了不会崩，只会让订阅列表显示成乱码/空白。
+ *
+ * `FeedCollector` 状态机脱离 XML 解析器，下面的 Atom 变体用例直接投喂事件序列，
+ * 不依赖网络与落盘。
  */
 class RssParserTest {
+
+    /** 便捷驱动器：投喂扁平的 (type, name, href?) 事件序列；"t" 事件带文本。 */
+    private fun collect(vararg events: Array<String>): Feed {
+        val c = RssParser.FeedCollector()
+        for (e in events) {
+            when (e[0]) {
+                "s" -> c.onStart(e[1], e.getOrNull(2))
+                "t" -> c.onText(e[1])
+                "e" -> c.onEnd(e[1])
+            }
+        }
+        return c.finish()
+    }
 
     // ---------------- html 清洗 ----------------
 
@@ -123,5 +139,118 @@ class RssParserTest {
         // 时间解析失败是 0：不该显示成"刚刚"或"1970 年"
         assertEquals("", RssParser.relTime(0))
         assertEquals("", RssParser.relTime(-1))
+    }
+
+    // ---------------- FeedCollector：Atom 变体兜底 ----------------
+
+    @Test
+    fun atomPublishedAndUpdatedDatesAreRecognized() {
+        val published = collect(
+            arrayOf("s", "entry"),
+            arrayOf("s", "title"), arrayOf("t", "文章"), arrayOf("e", "title"),
+            arrayOf("s", "link", "https://a/1"), arrayOf("e", "link"),
+            arrayOf("s", "published"), arrayOf("t", "2025-06-10T12:30:00Z"), arrayOf("e", "published"),
+            arrayOf("e", "entry"),
+        )
+        assertTrue("Atom published 日期解析成功", published.items[0].date > 0)
+
+        val updated = collect(
+            arrayOf("s", "entry"),
+            arrayOf("s", "title"), arrayOf("t", "文章"), arrayOf("e", "title"),
+            arrayOf("s", "link", "https://a/2"), arrayOf("e", "link"),
+            arrayOf("s", "updated"), arrayOf("t", "2025-06-10T12:30:00+08:00"), arrayOf("e", "updated"),
+            arrayOf("e", "entry"),
+        )
+        assertTrue("Atom updated 日期解析成功", updated.items[0].date > 0)
+    }
+
+    @Test
+    fun collectorDropsUnparsableDateToZero() {
+        val f = collect(
+            arrayOf("s", "entry"),
+            arrayOf("s", "title"), arrayOf("t", "文章"), arrayOf("e", "title"),
+            arrayOf("s", "pubdate"), arrayOf("t", "昨天"), arrayOf("e", "pubdate"),
+            arrayOf("e", "entry"),
+        )
+        assertEquals("非法日期落 0，不崩", 0L, f.items[0].date)
+    }
+
+    @Test
+    fun lastBuildDateVariantIsNotRecognizedCurrently() {
+        // 现状取证：collector 日期别名为 pubdate / published / updated / date，
+        // lastBuildDate 不在其中，条目时间落 0；是否补别名待产品口径，本次不改实现。
+        val f = collect(
+            arrayOf("s", "entry"),
+            arrayOf("s", "title"), arrayOf("t", "文章"), arrayOf("e", "title"),
+            arrayOf("s", "lastBuildDate"), arrayOf("t", "2025-06-10T12:30:00Z"), arrayOf("e", "lastBuildDate"),
+            arrayOf("e", "entry"),
+        )
+        assertEquals("lastBuildDate 暂未识别，时间兜底 0", 0L, f.items[0].date)
+    }
+
+    @Test
+    fun relativeLinkIsKeptRawWithoutBaseResolution() {
+        // 既有口径：解析侧不做相对地址归约，原样保留；此处只钉住该行为，不改实现
+        val f = collect(
+            arrayOf("s", "entry"),
+            arrayOf("s", "title"), arrayOf("t", "文章"), arrayOf("e", "title"),
+            arrayOf("s", "link", "/relative/1"), arrayOf("e", "link"),
+            arrayOf("e", "entry"),
+        )
+        assertEquals("/relative/1", f.items[0].link)
+    }
+
+    @Test
+    fun absoluteLinkIsKeptAsIs() {
+        val f = collect(
+            arrayOf("s", "entry"),
+            arrayOf("s", "title"), arrayOf("t", "文章"), arrayOf("e", "title"),
+            arrayOf("s", "link", "https://a/1"), arrayOf("e", "link"),
+            arrayOf("e", "entry"),
+        )
+        assertEquals("https://a/1", f.items[0].link)
+    }
+
+    @Test
+    fun fieldAliasesMapToGuidSummaryContent() {
+        val f = collect(
+            arrayOf("s", "entry"),
+            arrayOf("s", "title"), arrayOf("t", "标题"), arrayOf("e", "title"),
+            arrayOf("s", "guid"), arrayOf("t", "guid-1"), arrayOf("e", "guid"),
+            arrayOf("s", "summary"), arrayOf("t", "摘要文本"), arrayOf("e", "summary"),
+            arrayOf("s", "encoded"), arrayOf("t", "正文文本"), arrayOf("e", "encoded"),
+            arrayOf("e", "entry"),
+        )
+        val item = f.items[0]
+        assertEquals("guid 别名映射", "guid-1", item.guid)
+        assertEquals("summary 别名映射", "摘要文本", item.summary)
+        assertEquals("encoded 别名映射正文", "正文文本", item.content)
+
+        val atomId = collect(
+            arrayOf("s", "entry"),
+            arrayOf("s", "id"), arrayOf("t", "atom-id"), arrayOf("e", "id"),
+            arrayOf("e", "entry"),
+        )
+        assertEquals("Atom id 别名映射 guid", "atom-id", atomId.items[0].guid)
+    }
+
+    @Test
+    fun emptyFeedKeepsPlaceholderTitleAndNoItems() {
+        val f = collect()
+        assertEquals("空 feed 标题占位", "订阅源", f.title)
+        assertTrue("空 feed 无条目", f.items.isEmpty())
+    }
+
+    @Test
+    fun itemWithOnlyTitleGetsEmptyLinkAndZeroDate() {
+        val f = collect(
+            arrayOf("s", "entry"),
+            arrayOf("s", "title"), arrayOf("t", "仅标题"), arrayOf("e", "title"),
+            arrayOf("e", "entry"),
+        )
+        val item = f.items[0]
+        assertEquals("仅标题", item.title)
+        assertEquals("缺链接兜底空串", "", item.link)
+        assertEquals("缺日期兜底 0", 0L, item.date)
     }
 }

@@ -2,6 +2,14 @@
 
 本文件记录喵阅面向用户的变更（从 v0.13.343 起）。面向新用户的下载与上手说明见 [Release 说明模板](.github/RELEASE_NOTES.md)。
 
+## [v0.13.415] - 2026-12-20
+
+### 测试 / 优化
+
+- `OpmlParserTest` +5：OPML 导出→导入回环（多分类与条目保真、`& " < >` 特殊字符往返、空分类回落「导入」、重复 URL 去重、空列表）
+- `RssParserTest` +8：FeedCollector Atom `published`/`updated` 日期、非法日期落 0、相对/绝对链接原样保留、`guid`/`id`·`summary`/`description`·`encoded`/`content` 别名、空 feed 与缺字段兜底；取证 `lastBuildDate` 当前未识别（未改实现）
+- `ZipArchiveTest` 新增 6 例：`isImage` 扩展名大小写、隐藏文件拒绝、无扩展名/非图片拒绝、查询串现状（tiff 未入表按现状钉住）；`MihonClassLoadingTest` +4：宿主优先前缀补全、缺包分隔点不算命中、`resolveClassName` 单段补包与空包名原样返回
+
 ## [v0.13.414] - 2026-12-20
 
 ### 测试 / 优化

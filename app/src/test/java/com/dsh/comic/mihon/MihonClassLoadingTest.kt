@@ -37,4 +37,34 @@ class MihonClassLoadingTest {
         assertEquals("com.ext.Bar", MihonExtensionLoader.resolveClassName("com.ext.Bar", "com.ext"))
         assertEquals("", MihonExtensionLoader.resolveClassName("", "com.ext"))
     }
+
+    @Test
+    fun isParentFirst_matchesRemainingHostPrefixes() {
+        assertTrue(isParentFirst("androidx.appcompat.App"))
+        assertTrue(isParentFirst("org.json.JSONObject"))
+        assertTrue(isParentFirst("okio.Buffer"))
+        assertTrue(isParentFirst("eu.kanade.tachiyomi.network.Client"))
+        assertTrue(isParentFirst("eu.kanade.tachiyomi.util.H"))
+        assertTrue(isParentFirst("eu.kanade.tachiyomi.AppInfo"))
+        assertTrue(isParentFirst("kotlinx.datetime.Clock"))
+    }
+
+    @Test
+    fun isParentFirst_doesNotMatchPrefixWithoutDot() {
+        // 仅字符串前缀相同、缺包分隔点的兄弟包不算宿主优先
+        assertFalse(isParentFirst("com.dsh.comicX"))
+        assertFalse(isParentFirst("eu.kanade.tachiyomi.sourceX"))
+        assertFalse(isParentFirst("com.extension.Source"))
+    }
+
+    @Test
+    fun resolveClassName_relativeOneSegmentGetsPackage() {
+        assertEquals("com.ext.Bar", MihonExtensionLoader.resolveClassName(".Bar", "com.ext"))
+    }
+
+    @Test
+    fun resolveClassName_emptyPackageNameKeepsRaw() {
+        // 现状：包名为空时不拼接，原样返回
+        assertEquals(".foo.Bar", MihonExtensionLoader.resolveClassName(".foo.Bar", ""))
+    }
 }

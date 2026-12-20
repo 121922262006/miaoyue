@@ -4,17 +4,31 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.io.ByteArrayInputStream
 
 /**
- * [OpmlParser] 生成 / 判定纯逻辑的契约测试（纯 JVM，不碰 Context 与 XML 解析器）。
+ * [OpmlParser] 生成 / 判定纯逻辑的契约测试。
  *
  * 主代码内暂无调用方，属未接线纯逻辑；这里只钉住现有实现口径，不扩功能接线。
  * `esc` 为私有函数，转义结果通过 [OpmlParser.build] 的输出间接断言。
+ *
+ * 说明：`build` / `isOpmlName` 不碰 Android 运行时，在任何 runner 下都能跑；
+ * `parse(InputStream)` 走 `android.util.Xml`，纯 JVM 桩不可用，因此回环用例
+ * 与既有纯逻辑用例同处 Robolectric runner（JVM 内 shadow Android）执行。
  */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
 class OpmlParserTest {
 
     private fun src(name: String, url: String, category: String) =
         RssSource(name = name, url = url, category = category, desc = "OPML 导入")
+
+    /** build 导出后再经 parse 解析回清单，钉住导出→导入的回环口径。 */
+    private fun roundTrip(list: List<RssSource>): List<RssSource> =
+        OpmlParser.parse(ByteArrayInputStream(OpmlParser.build(list).toByteArray(Charsets.UTF_8)))
 
     // ============ build 生成 / 转义 ============
 
@@ -84,5 +98,70 @@ class OpmlParserTest {
         assertTrue("路径目录名带点不影响后缀判定", OpmlParser.isOpmlName("/home/foo.bar/feed.opml"))
         assertTrue("裸名 .opml 也算", OpmlParser.isOpmlName(".opml"))
         assertTrue(".opml.xml 以 .xml 结尾认", OpmlParser.isOpmlName("feed.opml.xml"))
+    }
+
+    // ============ build → parse 回环 ============
+
+    @Test
+    fun roundTripPreservesCategoriesOrderAndFields() {
+        val list = listOf(
+            src("源一", "https://x/1", "科技"),
+            src("源二", "https://x/2", "科技"),
+            src("源三", "https://x/3", "资讯"),
+        )
+        val out = roundTrip(list)
+
+        assertEquals("条目不丢", 3, out.size)
+        assertEquals("源一", out[0].name)
+        assertEquals("https://x/1", out[0].url)
+        assertEquals("科技", out[0].category)
+        assertEquals("源二", out[1].name)
+        assertEquals("https://x/2", out[1].url)
+        assertEquals("科技", out[1].category)
+        assertEquals("源三", out[2].name)
+        assertEquals("https://x/3", out[2].url)
+        assertEquals("资讯", out[2].category)
+    }
+
+    @Test
+    fun roundTripSpecialCharactersSurviveUnescaped() {
+        val list = listOf(
+            src("A & \"B\" <C> D", "https://x.example/a?b=1&c=2", "科技 & 资讯"),
+        )
+        val out = roundTrip(list)
+
+        assertEquals(1, out.size)
+        assertEquals("名称特殊字符往返不乱码", "A & \"B\" <C> D", out[0].name)
+        assertEquals("URL 查询串特殊字符往返不乱码", "https://x.example/a?b=1&c=2", out[0].url)
+        assertEquals("分类特殊字符往返不乱码", "科技 & 资讯", out[0].category)
+    }
+
+    @Test
+    fun roundTripEmptyCategoryFallsBackToImport() {
+        // 既有口径：分组节点 text 为空时，解析侧分类落「导入」
+        val list = listOf(src("源一", "https://x/1", ""))
+        val out = roundTrip(list)
+
+        assertEquals(1, out.size)
+        assertEquals("空分类回填默认名", "导入", out[0].category)
+    }
+
+    @Test
+    fun roundTripDuplicateUrlKeptOnce() {
+        // 解析侧按 url.trim 去重：同一地址只保留首条
+        val list = listOf(
+            src("源一", "https://x/1", "科技"),
+            src("源一别称", "https://x/1", "科技"),
+        )
+        val out = roundTrip(list)
+
+        assertEquals("重复 URL 只保留一条", 1, out.size)
+        assertEquals("https://x/1", out[0].url)
+    }
+
+    @Test
+    fun roundTripEmptyListYieldsEmpty() {
+        val out = roundTrip(emptyList())
+        assertTrue("空列表回环仍为空", out.isEmpty())
     }
 }
