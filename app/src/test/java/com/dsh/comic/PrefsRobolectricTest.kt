@@ -266,6 +266,73 @@ class PrefsRobolectricTest {
         assertEquals(1, Prefs.fitMode(ctx))
     }
 
+    // ============ 双页（书级可覆写 Boolean）/ 横屏方向（纯全局）一致性 ============
+
+    /**
+     * 双页是书级可覆写键（[Prefs.dualPage] 走 `getBoolSetting`/`setBoolSetting`）：
+     * 覆盖关闭时读全局；开启后写入只落本书，全局层不被污染。
+     * 既有覆写回归全部钉在 fitMode（Int），这里补 Boolean 型键的同一条路径。
+     */
+    @Test
+    fun dualPageBookOverrideWritesIndependentOfGlobal() {
+        Prefs.setDualPage(ctx, true)                 // 全局双页 = 开
+        Prefs.setReaderScope("书丁")
+        assertFalse("未开覆盖", Prefs.bookOverrideOn(ctx))
+
+        Prefs.setBookOverride(ctx, true)              // 开启覆盖 → 从全局播种
+        assertTrue("播种值应取全局 true，而非默认 false", Prefs.dualPage(ctx))
+
+        Prefs.setDualPage(ctx, false)                // 本书改成单页
+        assertFalse(Prefs.dualPage(ctx))
+
+        Prefs.setReaderScope(null)
+        assertTrue("全局双页不该被本书改动污染", Prefs.dualPage(ctx))
+    }
+
+    /**
+     * 覆盖关闭后回落全局；再开恢复休眠的本书值。与 fitMode 同一条回归，
+     * 钉住 Boolean 型覆写键关/开切换时不丢本书值。
+     */
+    @Test
+    fun dualPageOverrideOffThenOnKeepsDormantValue() {
+        Prefs.setDualPage(ctx, true)
+        Prefs.setReaderScope("书己")
+        Prefs.setBookOverride(ctx, true)
+        Prefs.setDualPage(ctx, false)
+
+        Prefs.setBookOverride(ctx, false)
+        assertTrue("关闭后读全局值", Prefs.dualPage(ctx))
+
+        Prefs.setBookOverride(ctx, true)
+        assertFalse("重新打开必须恢复休眠的本书 false", Prefs.dualPage(ctx))
+    }
+
+    /**
+     * 横屏方向是**纯全局键**：[Prefs.readerOrientation] 直接读写裸 SP，
+     * 不在 `setBookOverride` 的播种清单里，也不走 `getIntSetting`。
+     * 这条钉住：即使本书覆盖开着，方向写入也只落全局、不产生 `bk_*` 书级键，换书不串。
+     */
+    @Test
+    fun readerOrientationIsGlobalOnlyUnderBookScope() {
+        assertEquals(OrientationLock.FOLLOW, Prefs.readerOrientation(ctx))
+        Prefs.setReaderOrientation(ctx, OrientationLock.LANDSCAPE)
+        assertEquals(OrientationLock.LANDSCAPE, Prefs.readerOrientation(ctx))
+
+        Prefs.setReaderScope("书戊")
+        Prefs.setBookOverride(ctx, true)
+        assertEquals("覆盖开着也应读全局方向", OrientationLock.LANDSCAPE, Prefs.readerOrientation(ctx))
+
+        Prefs.setReaderOrientation(ctx, OrientationLock.PORTRAIT)
+        Prefs.setReaderScope(null)
+        assertEquals(OrientationLock.PORTRAIT, Prefs.readerOrientation(ctx))
+
+        val keys = sp().all.keys
+        assertFalse(
+            "方向键不该产生任何 bk_ 书级键",
+            keys.any { it.startsWith("bk_书戊_") && it.contains("orientation", ignoreCase = true) }
+        )
+    }
+
     // ============ 清除类操作的边界 ============
 
     @Test

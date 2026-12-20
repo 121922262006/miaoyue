@@ -48,10 +48,12 @@ object ComicMeta {
         val info = runCatching { readComicInfo(ctx, comic) }.getOrNull()
         if (info != null) {
             val entry = ComicCache.list(ctx).firstOrNull { it.id == id }
-            val shelfTitle = entry?.let { ShelfMeta.get(ctx, ComicCache.keyOfEntry(it)).title }
+            val shelfKey = entry?.let { ComicCache.keyOfEntry(it) }
+            val oldMeta = if (shelfKey != null) ShelfMeta.get(ctx, shelfKey) else ShelfMeta.Meta()
+            val shelfTitle = oldMeta.title
             val infoTitle = backfillTitle(
                 entryTitle = entry?.title.orEmpty(),
-                shelfTitle = shelfTitle.orEmpty(),
+                shelfTitle = shelfTitle,
                 sourceName = comic.title,
                 infoTitle = info.title,
             )
@@ -62,6 +64,16 @@ object ComicMeta {
                     series = info.series,
                     title = infoTitle,
                 )
+            }
+            // 标签：Genre + Tags 拆分后并入 ShelfMeta；保留用户已有标签，只追加新的。
+            // 卷号（volume/number）与语言（languageIso）在 Entry/ShelfMeta 都没有对应字段，
+            // 本轮不新增 JSON 字段（避免迁移/兼容风险），暂不落库。
+            val incomingTags = parseComicInfoTags(info.genre, info.tags)
+            if (incomingTags.isNotEmpty() && shelfKey != null) {
+                val mergedTags = mergeTags(oldMeta.tags, incomingTags)
+                if (mergedTags != oldMeta.tags) {
+                    runCatching { ShelfMeta.put(ctx, shelfKey, oldMeta.copy(tags = mergedTags)) }
+                }
             }
         }
         // 指纹：拿封面小图算，纯色页会得到 0 → 不写（0 表示"无效"，见 Dedup 的约定）
@@ -94,6 +106,38 @@ object ComicMeta {
         // 已是规范名（幂等）或仍是来源文件名占位 → 回填；其余视为手改，不动
         if (cur.isNotEmpty() && cur != sourceName.trim() && cur != cleanInfo) return null
         return cleanInfo
+    }
+
+    /**
+     * 把 ComicInfo 的 `Genre` 与 `Tags` 字符串拆成标签列表。
+     *
+     * 两者都可能是逗号/顿号/分号/斜杠/竖线分隔的串；拆完去首尾空白、过滤空项，
+     * 并按忽略大小写去重（保留首次出现的原始大小写）。标签内部空格保留（如 "Slice of Life"）。
+     */
+    internal fun parseComicInfoTags(genre: String, tags: String): List<String> {
+        val raw = listOf(genre, tags).flatMap {
+            it.split(',', '，', ';', '；', '、', '/', '|')
+        }.map { it.trim() }.filter { it.isNotEmpty() }
+        val seen = HashSet<String>()
+        val out = ArrayList<String>()
+        for (t in raw) {
+            if (seen.add(t.lowercase())) out.add(t)
+        }
+        return out
+    }
+
+    /**
+     * 合并已有标签与新标签：保留已有标签与顺序，追加不存在的；忽略大小写去重。
+     * 已有标签不会被删除或覆盖。
+     */
+    internal fun mergeTags(existing: List<String>, incoming: List<String>): List<String> {
+        val seen = HashSet<String>(existing.map { it.trim().lowercase() }.filter { it.isNotEmpty() })
+        val out = ArrayList<String>(existing)
+        for (t in incoming) {
+            val clean = t.trim()
+            if (clean.isNotEmpty() && seen.add(clean.lowercase())) out.add(clean)
+        }
+        return out
     }
 
     /**

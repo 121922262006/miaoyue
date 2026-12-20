@@ -2,6 +2,18 @@
 
 本文件记录喵阅面向用户的变更（从 v0.13.343 起）。面向新用户的下载与上手说明见 [Release 说明模板](.github/RELEASE_NOTES.md)。
 
+## [v0.13.393] - 2026-12-20
+
+### 改进
+
+- **ComicInfo 的 Genre/Tags 回填书架标签**：`ComicMeta.enrichCache` 读 ShelfMeta 旧元数据，经 `parseComicInfoTags(genre, tags)` 按 `, ， ; ； 、 / |` 拆分去空、忽略大小写去重（保留首次出现大小写、标签内部空格不拆），再经 `mergeTags(existing, incoming)` 只追加不存在的新标签（已有标签顺序/内容原样保留，无新标签不写存储）；写入 `ShelfMeta` 的 `tags`
+- **核实未落字段**：`ShelfMeta.Meta` 现有字段仅 collection/tags/title/author/privateBook/pinned，`Entry` 无卷号/语言字段；`volume`/`number`/`languageIso` 本轮不新增 JSON 字段（避免迁移兼容风险）；另盘点 `Pages.kt`/`ReaderSettings.kt` 阅读设置行与消费点，未发现新的「设置行存在但不消费」漂移（仅已知下线的预载键）
+
+### 测试
+
+- 新增 `ComicMetaTagsTest` 7 项纯 JVM：混合分隔符拆分去空去重、大小写去重保留首次大小写、已有标签保留追加、合并大小写去重、无新标签原样、空白输入空列表、Genre 与 Tags 合并
+- `PrefsRobolectricTest` +3：双页（Boolean）书级覆写与全局隔离、覆写关/开休眠值保留、横屏方向为纯全局键（书级作用域下不产生 `bk_*` 键）；`ReaderSettingsResetTest` 方向键纳入「恢复默认」断言
+
 ## [v0.13.392] - 2026-12-20
 
 ### 改进

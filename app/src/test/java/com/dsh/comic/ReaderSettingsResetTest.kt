@@ -60,6 +60,7 @@ class ReaderSettingsResetTest {
         Prefs.setLongStripPadDp(ctx, 24)
         Prefs.setVolKeyPage(ctx, true)
         Prefs.setKeepScreenOn(ctx, false)
+        Prefs.setReaderOrientation(ctx, OrientationLock.LANDSCAPE)
         Prefs.setSeamlessScroll(ctx, false)
         Prefs.setAutoWebtoon(ctx, false)
         Prefs.setResolution(ctx, 3)
@@ -85,6 +86,8 @@ class ReaderSettingsResetTest {
         // 操作
         assertEquals(0, Prefs.tapZone(ctx))
         assertFalse(Prefs.volKeyPage(ctx))
+        // 方向：恢复默认回到跟随系统（纯全局键，不走书级覆写）
+        assertEquals(OrientationLock.FOLLOW, Prefs.readerOrientation(ctx))
         // 屏幕
         assertEquals(0, Prefs.dimLevel(ctx))
         assertEquals(-1, Prefs.readerBrightnessOverride(ctx))
