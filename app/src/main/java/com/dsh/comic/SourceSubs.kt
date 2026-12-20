@@ -31,11 +31,7 @@ object SourceSubs {
         val out = LinkedHashMap<String, Long>()
         m.forEach { (k, v) ->
             val key = k?.toString() ?: return@forEach
-            out[key] = when (v) {
-                is Number -> v.toLong()
-                is String -> v.toLongOrNull() ?: 0L
-                else -> 0L
-            }
+            out[key] = parseVersion(v)
         }
         return out
     }
@@ -54,9 +50,23 @@ object SourceSubs {
 
     private fun save(ctx: Context, m: Map<String, Long>) {
         val payload = m.entries.joinToString(",") { (k, v) ->
-            "\"${k.replace("\\", "\\\\").replace("\"", "\\\"")}\":$v"
+            "\"${escape(k)}\":$v"
         }
         ctx.getSharedPreferences("comic_reader", Context.MODE_PRIVATE)
             .edit().putString(KEY, "{$payload}").apply()
     }
+
+    /**
+     * 版本值 coercion：`Number` 原样取 long；数字串解析，失败/空串/非数字 → 0；
+     * 其余类型（Boolean/List/Map/null 等）→ 0。与旧 `when` 分支口径逐字符一致。
+     */
+    internal fun parseVersion(raw: Any?): Long = when (raw) {
+        is Number -> raw.toLong()
+        is String -> raw.toLongOrNull() ?: 0L
+        else -> 0L
+    }
+
+    /** 订阅表载荷键转义：先转义反斜杠，再转义双引号（与手写 JSON 字符串口径一致）。 */
+    internal fun escape(s: String): String =
+        s.replace("\\", "\\\\").replace("\"", "\\\"")
 }

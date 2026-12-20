@@ -2,6 +2,14 @@
 
 本文件记录喵阅面向用户的变更（从 v0.13.343 起）。面向新用户的下载与上手说明见 [Release 说明模板](.github/RELEASE_NOTES.md)。
 
+## [v0.13.409] - 2026-12-20
+
+### 测试 / 优化
+
+- 源仓库订阅表：`SourceSubs` 抽 `internal fun parseVersion(raw)`（Number/String/else 口径不变）与 `escape(s)`，新增 `SourceSubsTest` 12 例
+- RAR 选页 `selectPageNames` 替换为泛型 `internal fun <T> selectPages(entries, nameOf)`，`init` 与测试共用一份筛选+自然序实现（同名重复条目仍全部保留）；`RarArchiveTest` 6 例迁移到新函数
+- 订阅缓存 TTL 判定抽 `FeedRepository.isFresh(cachedAtMs, now, ttlMs)` 并接入 `load`；新增 `FeedRepositoryTest` 5 例。判定加 `now >= cachedAtMs` 守卫：时钟回拨产生的未来时间戳按不新鲜处理（原式会永久命中缓存）
+
 ## [v0.13.408] - 2026-12-20
 
 ### 修复 / 测试

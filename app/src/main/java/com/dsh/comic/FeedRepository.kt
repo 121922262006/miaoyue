@@ -40,6 +40,10 @@ object FeedRepository {
 
     fun hasCache(ctx: Context, url: String) = cacheFile(ctx, url).let { it.exists() && it.length() > 0 }
 
+    /** 缓存新鲜度判定：有时间戳、不是未来时间戳，且距今未超 TTL（`<` 边界，过期/未来都不算新鲜）。纯函数，可 JVM 单测。 */
+    internal fun isFresh(cachedAtMs: Long, now: Long, ttlMs: Long): Boolean =
+        cachedAtMs > 0 && now >= cachedAtMs && now - cachedAtMs < ttlMs
+
     /** 清空全部订阅缓存，返回释放的字节数 */
     fun clearCache(ctx: Context): Long {
         var total = 0L
@@ -57,7 +61,7 @@ object FeedRepository {
         withContext(Dispatchers.IO) {
             val f = cacheFile(ctx, url)
             val at = cachedAt(ctx, url)
-            val fresh = at > 0 && System.currentTimeMillis() - at < TTL_MS
+            val fresh = isFresh(at, System.currentTimeMillis(), TTL_MS)
 
             if (!force && fresh && f.exists()) {
                 runCatching { f.inputStream().use { RssParser.parse(it) } }.getOrNull()?.let {

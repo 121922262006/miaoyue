@@ -22,14 +22,14 @@ import java.io.InputStream
  * 由调用方 fallback 成「这本打不开」而不是崩溃。
  */
 /**
- * 从非目录条目名单里筛出图片页并按自然序排好（纯函数，可 JVM 单测）。
+ * 从非目录条目里筛出图片页并按自然序排好（纯函数，可 JVM 单测）。
  *
- * 目录判定由调用方按 `FileHeader.isDirectory` 先过滤，这里只处理文件名：
- * 隐藏点文件 / 非图片扩展名剔除，剩余按 [NaturalOrder] 排序。
+ * 目录判定由调用方按 `FileHeader.isDirectory` 先过滤；这里只处理名字：
+ * 隐藏点文件 / 非图片扩展名剔除，剩余按 [NaturalOrder] 排序。同名重复条目全部保留。
  */
-internal fun selectPageNames(names: List<String>): List<String> =
-    names.filter { ZipArchive.isImage(it) }
-        .sortedWith(NaturalOrder)
+internal fun <T> selectPages(entries: List<T>, nameOf: (T) -> String): List<T> =
+    entries.filter { ZipArchive.isImage(nameOf(it)) }
+        .sortedWith { a, b -> NaturalOrder.compare(nameOf(a), nameOf(b)) }
 
 class RarArchive private constructor(
     private val archive: Archive,
@@ -42,11 +42,7 @@ class RarArchive private constructor(
     init {
         val heads = runCatching { archive.fileHeaders }.getOrNull().orEmpty()
             .filter { it != null && !it.isDirectory }
-        // 直接在 header 列表上筛选 + 自然序排序：同名重复条目必须全部保留，
-        // 不能按名字回挂首条（否则重复页被静默丢弃，read(index) 会偏差）。
-        pages = heads
-            .filter { ZipArchive.isImage(it.fileName ?: "") }
-            .sortedWith { a, b -> NaturalOrder.compare(a.fileName ?: "", b.fileName ?: "") }
+        pages = selectPages(heads) { it.fileName ?: "" }
         if (pages.isEmpty()) throw IOException("压缩包内没有图片：${heads.size} 个条目")
     }
 
