@@ -190,4 +190,37 @@ class ShelfSearchTest {
             )
         )
     }
+
+    @Test
+    fun shelfMatch_fallsBackToEntryAuthorWhenMetaAuthorEmpty() {
+        // ShelfMeta 没回填作者时，兜底用索引 Entry.author（本地 CBZ ComicInfo 落在索引）
+        assertTrue(
+            ShelfSearch.shelfMatch(
+                title = "某漫画", displayTitle = "", author = "",
+                collection = "", tags = emptyList(), uriSegment = "",
+                entryAuthor = "手冢治虫",
+                spec = ShelfSearch.parse("手冢治虫"),
+            )
+        )
+    }
+
+    @Test
+    fun shelfMatch_metaAuthorWinsOverEntryAuthor() {
+        // 两处都有作者时，ShelfMeta 作者优先；索引兜底作者不参与本次命中
+        val hit = ShelfSearch.shelfMatch(
+            title = "某漫画", displayTitle = "", author = "AYUMI",
+            collection = "", tags = emptyList(), uriSegment = "",
+            entryAuthor = "别的作者",
+            spec = ShelfSearch.parse("别的作者"),
+        )
+        assertFalse("兜底作者不该在 ShelfMeta 有作者时参与命中", hit)
+        assertTrue(
+            ShelfSearch.shelfMatch(
+                title = "某漫画", displayTitle = "", author = "AYUMI",
+                collection = "", tags = emptyList(), uriSegment = "",
+                entryAuthor = "别的作者",
+                spec = ShelfSearch.parse("ayumi"),
+            )
+        )
+    }
 }

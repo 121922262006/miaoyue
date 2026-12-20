@@ -4,6 +4,7 @@ import com.dsh.comic.source.Chapter
 import com.dsh.comic.source.ComicSource
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -109,5 +110,38 @@ class DownloadQueueTest {
         for (t in DownloadQueue.snapshot()) {
             assertTrue("每种状态的文案都不能为空", DownloadQueue.describe(t).isNotBlank())
         }
+    }
+
+    @Test
+    fun removeFailedTaskRemovesItFromQueue() {
+        DownloadQueue.enqueue(source("a"), "书A", chapters("/c1", "/c2"))
+        val (first, second) = DownloadQueue.snapshot().let { it[0] to it[1] }
+        first.state = DownloadQueue.State.FAILED
+
+        assertTrue(DownloadQueue.remove(first.id))
+        val left = DownloadQueue.snapshot()
+        assertTrue("失败条目已移除", left.none { it.id == first.id })
+        assertTrue("另一条不受影响", left.any { it.id == second.id })
+    }
+
+    @Test
+    fun removeDoesNotTouchPendingOrFinishedTasks() {
+        DownloadQueue.enqueue(source("a"), "书A", chapters("/c1", "/c2", "/c3"))
+        val tasks = DownloadQueue.snapshot()
+        tasks[0].state = DownloadQueue.State.RUNNING
+        tasks[1].state = DownloadQueue.State.DONE
+        // tasks[2] 保持 QUEUED
+        assertFalse("RUNNING 不能被 remove", DownloadQueue.remove(tasks[0].id))
+        assertFalse("QUEUED 不能被 remove", DownloadQueue.remove(tasks[2].id))
+        assertTrue("DONE 属终态可被 remove", DownloadQueue.remove(tasks[1].id))
+        assertEquals("在途两条都还在", 2, DownloadQueue.snapshot().size)
+        assertTrue(DownloadQueue.snapshot().none { it.id == tasks[1].id })
+        assertTrue(DownloadQueue.snapshot().any { it.id == tasks[0].id })
+        assertTrue(DownloadQueue.snapshot().any { it.id == tasks[2].id })
+    }
+
+    @Test
+    fun removeUnknownIdIsSafe() {
+        assertFalse(DownloadQueue.remove("dq-nonexistent"))
     }
 }

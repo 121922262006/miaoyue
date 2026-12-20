@@ -2860,7 +2860,9 @@ class ReaderActivity : AppCompatActivity() {
 
     /**
      * 从 Prefs 重新读取全部阅读设置并即时应用（设置抽屉里改完调这里）。
-     * 处理：模式/方向/适配/纵切/预载/分辨率/状态栏/指示栏/音量键/滑亮度。
+     * 处理：模式/方向/适配/纵切/分辨率/状态栏/指示栏/音量键/滑亮度。
+     * （「预载 N 页」档位已下线：邻页预取由 PageAdapter 内部跨度控制，不消费
+     * reader_preload_pages 键，兼容旧值见 Prefs.preloadPages 的注释。）
      */
     private fun applyReaderSettings() {
         continuous = Prefs.continuous(this)

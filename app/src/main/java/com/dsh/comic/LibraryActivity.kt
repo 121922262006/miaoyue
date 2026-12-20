@@ -1919,12 +1919,13 @@ class LibraryActivity : AppCompatActivity() {
      * 解析在 [applyFilter] 里做一次（[ShelfSearch.parse]），这里只拿着 [ShelfSearch.Spec] 做匹配；
      * 归一化（大小写/全角空格/空白折叠）由 [ShelfSearch] 统一处理，别在两边各写一套。
      */
-    private fun matches(c: Comic, spec: ShelfSearch.Spec): Boolean {
+    private fun matches(c: Comic, spec: ShelfSearch.Spec, entryAuthor: String): Boolean {
         val meta = ShelfMeta.get(this, c.key)
         return ShelfSearch.shelfMatch(
             title = c.title,
             displayTitle = meta.title,
             author = meta.author,
+            entryAuthor = entryAuthor,
             collection = meta.collection,
             tags = meta.tags,
             uriSegment = c.uri.lastPathSegment ?: "",
@@ -2455,6 +2456,7 @@ class LibraryActivity : AppCompatActivity() {
                             .setTitle(t.title)
                             .setMessage(DownloadQueue.describe(t))
                             .setPositiveButton("重试") { _, _ -> DownloadQueue.retry(t.id); showDownloadQueue() }
+                            .setNeutralButton("移除") { _, _ -> DownloadQueue.remove(t.id); showDownloadQueue() }
                             .setNegativeButton("关闭", null).show()
 
                     DownloadQueue.State.QUEUED, DownloadQueue.State.RUNNING ->
@@ -2622,6 +2624,9 @@ class LibraryActivity : AppCompatActivity() {
         // 这里取一份快照给「过滤 + 排序 + 报数」共用，stat 降到 3 次。
         // （快照只在本次调用内有效，不跨帧持有 —— 所以不存在"改了元数据书架不刷新"。）
         val metaMap = ShelfMeta.all(this)
+        // 索引条目作者兜底：ShelfMeta 没回填作者时，搜索仍能按 ComicInfo 落在索引里的作者命中。
+        val entryAuthorByKey = ComicCache.list(this)
+            .associateBy({ ComicCache.keyOfEntry(it) }, { it.author })
         val unlocked = PrivateShelfLock.isUnlocked()
         // 两个高频键（最近打开时间、读到第几页）**一次读完**，
         // 每本各 1 次 SP 读，之后全是内存查表。共用方有五处：
@@ -2650,8 +2655,8 @@ class LibraryActivity : AppCompatActivity() {
             if (shelfCollection.isNotEmpty() && meta?.collection != shelfCollection) {
                 return@filter false
             }
-            // 关键词：书名 / 标签 / 合集名（作者在扫描结果里不一定有，能匹配就匹配）
-            if (!spec.isEmpty && !matches(c, spec)) return@filter false
+            // 关键词：书名 / 显示标题 / 作者（ShelfMeta 优先，缺省兜底索引作者）/ 标签 / 合集名
+            if (!spec.isEmpty && !matches(c, spec, entryAuthorByKey[c.key].orEmpty())) return@filter false
             when (shelfTab) {
                 FILTER_RECENT -> openedAt(c.key) > 0
                 FILTER_UNREAD -> lastPageOf(c.key) == 0

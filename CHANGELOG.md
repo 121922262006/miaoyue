@@ -2,6 +2,20 @@
 
 本文件记录喵阅面向用户的变更（从 v0.13.343 起）。面向新用户的下载与上手说明见 [Release 说明模板](.github/RELEASE_NOTES.md)。
 
+## [v0.13.387] - 2026-12-20
+
+### 改进 / 修复
+
+- **下载队列失败任务可移除**：`DownloadQueue` 新增 `remove(id): Boolean`（只允许终态 FAILED/CANCELED/DONE 移除，在途 QUEUED/RUNNING 返回 false；移除前摘除并取消残留 job）；`LibraryActivity` 失败/已取消条目对话框新增「移除」按钮并刷新队列对话框
+- **书架搜索作者兜底索引作者**：`ShelfSearch.shelfHaystack/shelfMatch` 新增可选 `entryAuthor: String = ""`，作者口径改为 `ShelfMeta.author.ifEmpty { entryAuthor }`（ShelfMeta 优先）；`LibraryActivity.matches` 增 `entryAuthor` 透传，`applyFilter` 取一次 `ComicCache.list` 索引快照按 `c.key` 查兜底作者。未刮削的本地 CBZ（ComicInfo Writer 只写索引 `Entry.author`）现在可按作者搜到
+- **「预载 N 页」下线（占位开关从未接线）**：核实该键自 0.9.0 引入起 `PageLoader/PageAdapter/ReaderActivity` 均未消费（邻页预取由 `PageAdapter` 后台 `PageLoader.prefetch` + 设备自适应跨度、章级预读由 `ChapterPrefetch` 决定）；删除 `Pages.kt` 该设置行、`ReaderSettings` 的 `PRELOADS`/`preloadLabel`；`Prefs` 的 getter/setter 与 `Backup.ALL_GLOBAL_PREFS_KEYS` 中的 `reader_preload_pages` 保留兼容旧值/备份；`ReaderActivity.applyReaderSettings` KDoc 同步去除「预载」
+
+### 测试
+
+- `DownloadQueueTest` +3：FAILED 可移除、RUNNING/QUEUED 在途不可移除且 DONE 属终态可移除、未知 id 安全（首跑编译缺 `assertFalse` import，二跑测试断言与实现口径对齐后 1875 项全绿）
+- `ShelfSearchTest` +2：Meta 作者为空时兜底索引作者可命中、两处都有作者时 Meta 优先
+- `BackupSnapshotKeysTest` +1：`dormantPreloadKeyStaysInGlobalKeyListForCompat` 钉住下线键留在全局键清单
+
 ## [v0.13.386] - 2026-12-20
 
 ### 修复 / 改进

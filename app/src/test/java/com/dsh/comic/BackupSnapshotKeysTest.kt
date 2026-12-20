@@ -139,6 +139,19 @@ class BackupSnapshotKeysTest {
         }
     }
 
+    /**
+     * 「预载 N 页」开关已下线：阅读器邻页预取由 PageAdapter 内部跨度控制，不消费
+     * `reader_preload_pages` 键。该键留在全局清单里仅为兼容旧版本已存值与备份恢复，
+     * 新代码不要再读取（见 Prefs.preloadPages 的注释）。这里钉住它不会被清理掉。
+     */
+    @Test
+    fun dormantPreloadKeyStaysInGlobalKeyListForCompat() {
+        assertTrue(
+            "下线的预载键需留在全局清单，兼容旧值/备份恢复",
+            "reader_preload_pages" in Backup.ALL_GLOBAL_PREFS_KEYS
+        )
+    }
+
     @Test
     fun defaultRetainKeepsRetainedLocalExtra() {
         val local = setOf("fit_mode", "onboarded", "private_shelf_pin_hash")

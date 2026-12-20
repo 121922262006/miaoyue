@@ -182,15 +182,8 @@ object Pages {
             val n = (Prefs.sliceCount(a).coerceIn(0, SLICE_LABELS.size - 1) + 1) % SLICE_LABELS.size
             Prefs.setSliceCount(a, n); buildSettings(a, box); a.flash("纵切：" + SLICE_LABELS[n])
         })
-        box.addView(UiKit.rowValue(a, R.drawable.ic_download, "预载",
-            if (Prefs.preloadPages(a) <= 0) "关" else "预加载 ${Prefs.preloadPages(a)} 页") {
-            val opts = intArrayOf(0, 1, 3, 5, 10)
-            val cur = opts.indexOfFirst { it == Prefs.preloadPages(a) }.coerceAtLeast(0)
-            val n = opts[(cur + 1) % opts.size]
-            Prefs.setPreloadPages(a, n)
-            buildSettings(a, box)
-            a.flash(if (n <= 0) "预载：关" else "预载：$n 页")
-        })
+        // 「预载 N 页」开关已下线：阅读器邻页预取由 PageAdapter 内部跨度控制，
+        // 不消费 reader_preload_pages 键（兼容旧值见 Prefs.preloadPages 的注释）。
         box.addView(UiKit.rowSwitch(a, R.drawable.ic_volume, "音量键翻页", Prefs.volKeyPage(a)) { on ->
             Prefs.setVolKeyPage(a, on)
             a.flash(if (on) "音量键改为翻页" else "音量键恢复调音量")

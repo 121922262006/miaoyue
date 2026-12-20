@@ -200,12 +200,8 @@ object ReaderSettings {
                     Prefs.setGpuMinGainTenths(ctx, GPU_MIN_GAIN_TENTHS[idx])
                     notify()
                 })
-                box.addView(rowChoice(ctx, "预载", preloadLabel(ctx), arrayOf(
-                    "关", "预加载 1 页", "预加载 3 页", "预加载 5 页", "预加载 10 页"
-                )) { idx ->
-                    Prefs.setPreloadPages(ctx, PRELOADS[idx])
-                    notify()
-                })
+                // 「预载 N 页」开关已下线：阅读器邻页预取由 PageAdapter 内部跨度控制，
+                // 不消费 reader_preload_pages 键（兼容旧值见 Prefs.preloadPages 的注释）。
             }
 
             // - ----- ---- 操作与手势 - ----- ----
@@ -302,8 +298,6 @@ object ReaderSettings {
 
     // ================= 取值映射 =================
 
-    private val PRELOADS = intArrayOf(0, 1, 3, 5, 10)
-
     /** 点击翻页区预设（与 ReaderActivity.onPageTap 的 when 分支一一对应）。 */
     private val TAP_ZONES = arrayOf(
         "默认（左中右三分区）",
@@ -374,11 +368,6 @@ object ReaderSettings {
         return if (SuperRes.isGpuLevel(lv) && Anime4kGl.isSupportedCached() == false) {
             "$base（本机不可用，自动用增强）"
         } else base
-    }
-
-    fun preloadLabel(ctx: Activity): String {
-        val p = Prefs.preloadPages(ctx)
-        return if (p <= 0) "关" else "预加载 $p 页"
     }
 
     /** AI 档触发倍率选项（十分之一整数 ↔ 文案，与 Prefs.setGpuMinGainTenths 对应）。 */

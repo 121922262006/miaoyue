@@ -444,7 +444,14 @@ object Prefs {
     fun sliceCount(c: Context): Int = getIntSetting(c, K_SLICE, "slice", 0)
     fun setSliceCount(c: Context, v: Int) = setIntSetting(c, K_SLICE, "slice", v)
 
-    /** 预加载页数：翻页时向后预取多少页（0 = 关） */
+    /**
+     * 预加载页数（0 = 关）。
+     *
+     * ⚠ 当前版本阅读器**未消费**该档位：邻页预取由 [PageAdapter] 内部跨度（低内存机自适应）
+     * 控制，[ReaderActivity] / [PageLoader] / [PageAdapter] 都不读取本键。设置页入口已下线；
+     * 这里的 getter/setter 与备份白名单键 `reader_preload_pages` 仅为兼容旧版本已存值与备份恢复
+     * 而保留，新代码不要再读取。
+     */
     fun preloadPages(c: Context): Int = sp(c).getInt(K_PRELOAD, 1)
     fun setPreloadPages(c: Context, v: Int) { sp(c).edit().putInt(K_PRELOAD, v).apply() }
 

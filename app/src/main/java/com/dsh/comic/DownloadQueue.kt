@@ -177,6 +177,23 @@ object DownloadQueue {
     }
 
     /**
+     * 从队列移除一条**终态**任务（主要是永久失败：源失效 / 章节被删）。
+     *
+     * 只允许动 FAILED / CANCELED / DONE：在途（QUEUED / RUNNING）任务不受影响——
+     * 要停在途任务请用 [cancel]。移除前若残留 job 句柄一并摘除取消。
+     *
+     * @return 是否真的移除了一条（id 不存在或在途时返回 false）
+     */
+    @Synchronized
+    fun remove(id: String): Boolean {
+        val t = tasks[id] ?: return false
+        if (t.state == State.QUEUED || t.state == State.RUNNING) return false
+        jobs.remove(id)?.cancel()
+        tasks.remove(id)
+        return true
+    }
+
+    /**
      * 把 QUEUED 的任务真正跑起来（已经跑着的不重复启动）。
      *
      * ⚠ 锁语义（修正）：必须与 [enqueue]/[cancel]/[cancelAll] 的 `@Synchronized`

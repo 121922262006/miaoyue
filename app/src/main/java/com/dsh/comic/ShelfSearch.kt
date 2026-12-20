@@ -86,6 +86,9 @@ object ShelfSearch {
      *
      * 字段口径：书名 / 显示标题 / 作者 / 合集 / 标签 / URI 末段（本地文件名兜底）。
      * 书架绑定的字段在调用侧取，这里不读 Context，保持纯 JVM 可测。
+     *
+     * [entryAuthor] 兜底：`ShelfMeta.author` 为空时，退回索引条目 `Entry.author`
+     * （本地 CBZ 的 ComicInfo Writer/Penciller 落在索引，未必回填 ShelfMeta）。
      */
     internal fun shelfHaystack(
         title: String,
@@ -94,10 +97,11 @@ object ShelfSearch {
         collection: String,
         tags: List<String>,
         uriSegment: String,
+        entryAuthor: String = "",
     ): String = buildString {
         append(title).append(' ')
         append(displayTitle).append(' ')
-        append(author).append(' ')
+        append(author.ifEmpty { entryAuthor }).append(' ')
         append(collection).append(' ')
         append(tags.joinToString(" "))
         append(uriSegment).append(' ')
@@ -112,8 +116,9 @@ object ShelfSearch {
         tags: List<String>,
         uriSegment: String,
         spec: Spec,
+        entryAuthor: String = "",
     ): Boolean = match(
-        shelfHaystack(title, displayTitle, author, collection, tags, uriSegment),
+        shelfHaystack(title, displayTitle, author, collection, tags, uriSegment, entryAuthor),
         spec,
     )
 
