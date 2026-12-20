@@ -28,6 +28,13 @@ object TranslateQueue {
     private const val SP = "translate_queue"
     private const val KEY_ITEMS = "items"
 
+    /**
+     * 进程内读-改-写串行锁。队列 SP 同时被主线程（构建设置页/对话框）和
+     * [TranslateQueueRunner] 的 IO 协程读写；没有锁时两边 load→modify→save 会互相
+     * 覆盖丢更新。所有读-改-写入口都在这把锁内完成，load/save 作为锁内复用的辅助。
+     */
+    private val lock = Any()
+
     /** 队列里的一本书。 */
     data class Item(
         /** 书 key（= Comic.key，也就是章节 key / 术语表 key） */
@@ -107,17 +114,22 @@ object TranslateQueue {
 
     /** 更新队列里的某一本（按 bookKey），并把整表写回。 */
     fun update(ctx: Context, bookKey: String, block: (Item) -> Item) {
-        val list = load(ctx)
-        // 队列已被整体清空（「清除全部译文」）：收尾的取消/完成回写不得把条目重建出来。
-        if (list.isEmpty()) return
-        var changed = false
-        for (i in list.indices) {
-            if (list[i].bookKey == bookKey) {
-                list[i] = block(list[i])
-                changed = true
+        synchronized(lock) {
+            val list = load(ctx)
+            // 队列已被整体清空（「清除全部译文」）：收尾的取消/完成回写不得把条目重建出来。
+            if (list.isEmpty()) return
+            var changed = false
+            for (i in list.indices) {
+                if (list[i].bookKey == bookKey) {
+                    val next = block(list[i])
+                    if (next != list[i]) {
+                        list[i] = next
+                        changed = true
+                    }
+                }
             }
+            if (changed) save(ctx, list)
         }
-        if (changed) save(ctx, list)
     }
 
     /**
@@ -125,31 +137,48 @@ object TranslateQueue {
      * 语义是「再翻一遍」。
      */
     fun enqueue(ctx: Context, newItems: List<Item>) {
-        val list = load(ctx)
-        for (n in newItems) {
-            val idx = list.indexOfFirst { it.bookKey == n.bookKey }
-            if (idx >= 0) {
-                if (list[idx].isTerminal) list[idx] = n
-            } else {
-                list += n
+        synchronized(lock) {
+            val list = load(ctx)
+            var changed = false
+            for (n in newItems) {
+                val idx = list.indexOfFirst { it.bookKey == n.bookKey }
+                if (idx >= 0) {
+                    if (list[idx].isTerminal) {
+                        list[idx] = n
+                        changed = true
+                    }
+                } else {
+                    list += n
+                    changed = true
+                }
             }
+            if (changed) save(ctx, list)
         }
-        save(ctx, list)
     }
 
     fun clearFinished(ctx: Context) {
-        save(ctx, load(ctx).filter { !it.isTerminal })
+        synchronized(lock) {
+            val current = load(ctx)
+            val kept = current.filter { !it.isTerminal }
+            if (kept != current) save(ctx, kept)
+        }
     }
 
     fun clearAll(ctx: Context) {
-        sp(ctx).edit().remove(KEY_ITEMS).apply()
+        synchronized(lock) {
+            sp(ctx).edit().remove(KEY_ITEMS).apply()
+        }
     }
 
     /** 还没跑到终态的条目数（UI 用来决定要不要显示「开始」）。 */
-    fun pending(ctx: Context): Int = load(ctx).count { !it.isTerminal }
+    fun pending(ctx: Context): Int = synchronized(lock) {
+        load(ctx).count { !it.isTerminal }
+    }
 
     /** 队列是否还在推进（有没有 RUNNING 的条目）。 */
-    fun hasRunning(ctx: Context): Boolean = load(ctx).any { it.status == RUNNING }
+    fun hasRunning(ctx: Context): Boolean = synchronized(lock) {
+        load(ctx).any { it.status == RUNNING }
+    }
 
     /**
      * 队列条目的状态副标题（纯函数，便于单测）。
@@ -185,12 +214,15 @@ object TranslateQueue {
         }
 
     /**
-     * 对账并落盘：读 [load] → [reconcileStaleRunning] → [save]，返回对账后的条目供 UI 使用。
-     * 执行器在跑时对账结果与原样一致，重写一遍无副作用。
+     * 对账并落盘：读 [load] → [reconcileStaleRunning] → 仅在有变化时 [save]，返回对账后的条目供 UI 使用。
+     * 执行器在跑或没有残留 running 时结果与原样一致，不重复写 SP。
      */
     fun reconcile(ctx: Context, runningNow: Boolean): List<Item> {
-        val reconciled = reconcileStaleRunning(load(ctx), runningNow)
-        save(ctx, reconciled)
-        return reconciled
+        synchronized(lock) {
+            val original = load(ctx)
+            val reconciled = reconcileStaleRunning(original, runningNow)
+            if (reconciled != original) save(ctx, reconciled)
+            return reconciled
+        }
     }
 }

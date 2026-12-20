@@ -2,6 +2,18 @@
 
 本文件记录喵阅面向用户的变更（从 v0.13.343 起）。面向新用户的下载与上手说明见 [Release 说明模板](.github/RELEASE_NOTES.md)。
 
+## [v0.13.376] - 2026-12-20
+
+### 修复
+
+- **队列「停止/清除」后立刻再点「开始」会误伤新任务**：旧协程的 `finally` 原先无条件停保活服务并清 `currentIndex`，abort 后马上重新开始时会把新任务的保活服务停掉、索引清零。现在 `start()` 以 LAZY 方式先登记 Job 再启动，协程体捕获自身 Job，`finally` 只在「当前 job 仍是本次任务」时才收尾；`runAll` 的循环退出、状态写回与收尾通知也做同样的归属判断（写回只认从 RUNNING 回写，不覆盖新任务/已有终态）
+- **队列读-改-写竞态与无谓重写**：`TranslateQueue` 的 `update/enqueue/clearFinished/clearAll/pending/hasRunning/reconcile` 全部在进程内锁里串行化（主线程构建设置页与 IO 协程不再互相覆盖丢更新）；无实际变化时不写 SharedPreferences（`reconcile` 以前每次构建设置页都全量重写）
+
+### 测试
+
+- `TranslateQueueStatusTest` 新增 2 项（`shouldFinalizeJob` 同引用才收尾、`mayWriteBackFrom` 只认 RUNNING 基线）
+- `TranslateQueueTest` 新增 2 项（无残留 running 时对账不改条目；并发 update 标完成 与 reconcile 30 轮不互相覆盖丢更新）
+
 ## [v0.13.375] - 2026-12-20
 
 ### 修复

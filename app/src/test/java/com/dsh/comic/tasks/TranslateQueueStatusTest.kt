@@ -1,6 +1,7 @@
 package com.dsh.comic.tasks
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -201,5 +202,28 @@ class TranslateQueueStatusTest {
     fun `队列非空时收尾补发完成通知`() {
         assertTrue(TranslateQueueRunner.shouldAnnounceFinish(
             listOf(TranslateQueue.Item("k", "a", total = 16, status = TranslateQueue.DONE))))
+    }
+
+    // ---- finally 引用归属（shouldFinalizeJob）----
+
+    @Test
+    fun `同一 Job 引用才允许 finally 收尾`() {
+        val j1 = Job()
+        val j2 = Job()
+        assertTrue(TranslateQueueRunner.shouldFinalizeJob(j1, j1))
+        // 新 start 已把 job 换成别的任务 / abort 后置空：旧协程 finally 不得收尾
+        assertFalse(TranslateQueueRunner.shouldFinalizeJob(j1, j2))
+        assertFalse(TranslateQueueRunner.shouldFinalizeJob(null, j1))
+        assertFalse(TranslateQueueRunner.shouldFinalizeJob(j1, null))
+    }
+
+    // ---- 收尾写回基线（mayWriteBackFrom）----
+
+    @Test
+    fun `写回只认 RUNNING 基线 不覆盖终态条目`() {
+        assertTrue(TranslateQueueRunner.mayWriteBackFrom(TranslateQueue.RUNNING))
+        assertFalse(TranslateQueueRunner.mayWriteBackFrom(TranslateQueue.WAITING))
+        assertFalse(TranslateQueueRunner.mayWriteBackFrom(TranslateQueue.DONE))
+        assertFalse(TranslateQueueRunner.mayWriteBackFrom(TranslateQueue.FAILED))
     }
 }

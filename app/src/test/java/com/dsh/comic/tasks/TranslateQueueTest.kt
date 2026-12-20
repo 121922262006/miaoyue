@@ -179,4 +179,41 @@ class TranslateQueueTest {
         assertEquals(TranslateQueue.RUNNING, reconciled[0].status)
         assertEquals(11, reconciled[0].done)
     }
+
+    @Test
+    fun `无残留 running 时对账返回等价内容 不改条目`() {
+        TranslateQueue.enqueue(ctx, listOf(item("a", 50), item("b", 20)))
+        TranslateQueue.update(ctx, "a") { it.copy(status = TranslateQueue.DONE, done = 50) }
+
+        val before = TranslateQueue.load(ctx)
+        val after = TranslateQueue.reconcile(ctx, runningNow = false)
+        assertEquals(before, after)
+        assertEquals(TranslateQueue.DONE, TranslateQueue.load(ctx)[0].status)
+    }
+
+    @Test
+    @Throws(Exception::class)
+    fun `并发 update 标完成 与 reconcile 不互相覆盖丢更新`() {
+        // 复现主线程构建设置页（reconcile）与 IO 协程（update）同时读-改-写 SP 的窄竞态：
+        // 无锁时 reconcile 读到 RUNNING 映射成 WAITING 后落盘，会把刚标成 DONE 的条目盖掉。
+        repeat(30) {
+            TranslateQueue.clearAll(ctx)
+            TranslateQueue.enqueue(ctx, listOf(item("a", 16)))
+            TranslateQueue.update(ctx, "a") { it.copy(status = TranslateQueue.RUNNING, done = 11) }
+
+            val t1 = Thread {
+                TranslateQueue.update(ctx, "a") { it.copy(status = TranslateQueue.DONE, done = 16) }
+            }
+            val t2 = Thread { TranslateQueue.reconcile(ctx, runningNow = false) }
+            t1.start()
+            t2.start()
+            t1.join()
+            t2.join()
+
+            val left = TranslateQueue.load(ctx)
+            assertEquals(1, left.size)
+            assertEquals(TranslateQueue.DONE, left[0].status)
+            assertEquals(16, left[0].done)
+        }
+    }
 }

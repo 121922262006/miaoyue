@@ -11,7 +11,9 @@ import com.dsh.comic.Prefs
 import com.dsh.comic.TranslateKeepAliveService
 import com.dsh.comic.UiKit
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.launch
 
 /**
@@ -91,6 +93,23 @@ object TranslateQueueRunner {
     internal fun shouldAnnounceFinish(items: List<TranslateQueue.Item>): Boolean =
         items.isNotEmpty()
 
+    /**
+     * finally 收尾（停保活服务、清索引）是否只认本次协程。
+     *
+     * abort 后旧协程才收尾、或新 start 已把 [job] 换成新任务时，`current` 不再是
+     * `finished` 这次运行 —— 此时旧协程的 finally 不能停掉新任务的保活服务，也不能
+     * 把新任务的 currentIndex/totalBooks 清零。纯引用相等判断，便于单测钉住。
+     */
+    internal fun shouldFinalizeJob(current: Job?, finished: Job?): Boolean =
+        current === finished
+
+    /**
+     * 收尾写回的状态基线：自己跑之前把条目标成 RUNNING，只能从 RUNNING 回写。
+     * 条目已是别的终态（或被新任务接管后的状态）时，旧任务的收尾不覆盖它。
+     */
+    internal fun mayWriteBackFrom(prevStatus: String): Boolean =
+        prevStatus == TranslateQueue.RUNNING
+
     fun stop() {
         stopRequested = true
     }
@@ -121,17 +140,29 @@ object TranslateQueueRunner {
         val app = ctx.applicationContext
         stopRequested = false
         TranslateKeepAliveService.start(app)
-        job = AppScope.io.launch {
+        // LAZY：先把 Job 赋给 job 字段再启动协程。否则协程体（及其 finally 的
+        // shouldFinalizeJob(job, me) 归属判断）可能抢在 `job = launched` 之前跑完，
+        // 让收尾被跳过、保活服务停不掉。
+        val launched = AppScope.io.launch(start = CoroutineStart.LAZY) {
+            val me = coroutineContext[Job]
             try {
                 runAll(app)
             } finally {
-                TranslateKeepAliveService.stop(app)
-                TranslateQueueRunner.currentIndex = -1
+                // 只认本次协程：abort 后旧协程收尾、或新 start 已接管时，不能停掉新任务的
+                // 保活服务，也不能把新任务的 currentIndex/totalBooks 清零。
+                if (shouldFinalizeJob(job, me)) {
+                    TranslateKeepAliveService.stop(app)
+                    currentIndex = -1
+                    totalBooks = 0
+                }
             }
         }
+        job = launched
+        launched.start()
     }
 
     private suspend fun runAll(ctx: Context) {
+        val me = coroutineContext[Job]
         val items = TranslateQueue.load(ctx)
         totalBooks = items.size
         if (items.isEmpty()) return
@@ -168,9 +199,9 @@ object TranslateQueueRunner {
         for ((i, item) in ordered.withIndex()) {
             if (stopRequested) break
             // 外部作用域取消时，当前书异常被 runCatching 捕获后会继续往下走；这里再确认
-            // 协程仍活跃，不活跃就退出循环，避免把剩余条目逐个标成等待。主动停止仍走
-            // stopRequested 分支，语义不变（未跑的书退回 WAITING，断点可续）。
-            if (job?.isActive == false) break
+            // 协程仍是本次任务（没被 abort 置空、也没被新 start 接管），否则退出循环，
+            // 避免把剩余条目逐个标成等待或继续翻页。主动停止仍走 stopRequested 分支。
+            if (!shouldFinalizeJob(job, me)) break
             if (item.isTerminal) continue
             currentIndex = i
             TranslateQueue.update(ctx, item.bookKey) { it.copy(status = TranslateQueue.RUNNING, message = null) }
@@ -194,8 +225,9 @@ object TranslateQueueRunner {
                 // 重试同一本只会卡住整条队列（同 OfflineEnhanceWorker 的取舍）。
                 // 协作式取消退回 WAITING（断点可续），其余不可恢复错误才落 FAILED。
                 val st = statusForError(err, stopRequested)
-                TranslateQueue.update(ctx, item.bookKey) {
-                    it.copy(
+                TranslateQueue.update(ctx, item.bookKey) { prev ->
+                    if (!shouldFinalizeJob(job, me) || !mayWriteBackFrom(prev.status)) return@update prev
+                    prev.copy(
                         status = st,
                         message = if (st == TranslateQueue.WAITING) "已停止（可继续）" else (err.message ?: "未知错误"),
                     )
@@ -214,14 +246,16 @@ object TranslateQueueRunner {
             // `TranslateRunner` 的 task.json 断点还在），失败已经在上面处理掉了。
             val t = result.getOrNull()
             if (t == null) {
-                TranslateQueue.update(ctx, item.bookKey) {
-                    it.copy(status = TranslateQueue.FAILED, message = "没有拿到执行结果")
+                TranslateQueue.update(ctx, item.bookKey) { prev ->
+                    if (!shouldFinalizeJob(job, me) || !mayWriteBackFrom(prev.status)) return@update prev
+                    prev.copy(status = TranslateQueue.FAILED, message = "没有拿到执行结果")
                 }
                 continue
             }
-            TranslateQueue.update(ctx, item.bookKey) {
+            TranslateQueue.update(ctx, item.bookKey) { prev ->
+                if (!shouldFinalizeJob(job, me) || !mayWriteBackFrom(prev.status)) return@update prev
                 val st = statusFor(t.status)
-                it.copy(
+                prev.copy(
                     status = st,
                     done = queueDoneFor(t),
                     // 完成时清掉旧消息；被停止的留一句人话（否则队列里只显示"等待中"，
@@ -239,8 +273,9 @@ object TranslateQueueRunner {
         // 文案刻意写成「可以出门了」——这个队列的典型用法就是
         // 「出门前把书翻好，路上离线读」，用户需要的是一个明确的**可以走了**的信号。
         val after = TranslateQueue.load(ctx)
-        // 队列已被整体清空（「清除全部译文」+ abort）：不再补发完成/停止通知，避免误报。
-        if (!shouldAnnounceFinish(after)) return
+        // 队列已被整体清空（「清除全部译文」+ abort），或本任务已被新 start 接管：
+        // 不再补发完成/停止通知，避免误报。
+        if (!shouldFinalizeJob(job, me) || !shouldAnnounceFinish(after)) return
         val okBooks = after.count { it.status == TranslateQueue.DONE }
         val failBooks = after.count { it.status == TranslateQueue.FAILED }
         val waitBooks = after.count { !it.isTerminal }
