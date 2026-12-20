@@ -2,6 +2,19 @@
 
 本文件记录喵阅面向用户的变更（从 v0.13.343 起）。面向新用户的下载与上手说明见 [Release 说明模板](.github/RELEASE_NOTES.md)。
 
+## [v0.13.380] - 2026-12-20
+
+### 修复
+
+- **重复副本批量删除后翻译队列残留死条目**：`LibraryActivity.deleteDuplicates` 删副本成功后按 `ComicCache.keyOfEntry(e)` 联动 `TranslateQueue.remove`（删失败不清，留给 Runner 自愈）；`doRemove` 与新 helper `purgeTranslateQueue(bookKey)` 共用。「取消收藏」只清收藏位、不删文件，刻意不动队列
+- **译文缓存键只区分「有无跨页上下文」、不区分上下文内容**：跨页上下文（上一页末两句原文→译文）会拼进译文 prompt，但旧缓存键只记 `h`，同一句原文在不同前序上下文下会命中另一上下文产出的旧译。现在把上下文压成稳定短摘要（FNV-1a 32 位十六进制）拼进变体前缀 `h<digest>`：无上下文场景键与旧版逐字节一致（老缓存继续命中），有上下文的按内容隔离
+- **上色「测试连接」提示两处小瑕疵**：响应体为空/全空白时不再拼出悬空冒号（改为「服务端返回 HTTP N（无响应内容）」），超长原因仍截断 120；地址格式提示改为与实际判定一致的「地址要以 http:// 或 https:// 开头」（同步更新 `docs/云端上色自建指南.md` 排错表对应行）
+
+### 测试
+
+- `PageTranslatorCacheVariantTest`：签名更新到新 `cacheVariant(ver, history, suffix)`，新增 `historyDigest` 稳定性/隔离/组合用例（空上下文键与旧版逐字节一致、不同上下文不互命中、带后缀组合稳定）
+- `ServerColorizeBackendTest` 新增 2 项：空响应体去掉悬空冒号、保留原因并截断 120
+
 ## [v0.13.379] - 2026-12-20
 
 ### 修复

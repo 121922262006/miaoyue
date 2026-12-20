@@ -1787,7 +1787,7 @@ class LibraryActivity : AppCompatActivity() {
             val removed = ComicCache.removeFor(this, comic)
             // 删书成功后联动清掉翻译队列里同一本书的条目（bookKey = Comic.key，与入队口径一致）；
             // 队列没有这本书时 remove 是空操作。
-            if (removed) com.dsh.comic.tasks.TranslateQueue.remove(this, comic.key)
+            if (removed) purgeTranslateQueue(comic.key)
             Feedback.info(
                 this,
                 when {
@@ -1817,6 +1817,16 @@ class LibraryActivity : AppCompatActivity() {
             dlg.setNeutralButton("删除并取消收藏（书架也移除）") { _, _ -> doRemove(keepGhost = false) }
         }
         dlg.setNegativeButton("取消", null).show()
+    }
+
+    /**
+     * 书从书架消失 / 离线副本删除成功后，联动清掉翻译队列里同一本书的条目。
+     * bookKey 口径与入队一致（`Comic.key`；缓存条目用 [ComicCache.keyOfEntry] 算）；
+     * 队列没有这本书时 remove 是空操作。各删除入口共用，避免再漏。
+     */
+    private fun purgeTranslateQueue(bookKey: String) {
+        if (bookKey.isEmpty()) return
+        com.dsh.comic.tasks.TranslateQueue.remove(this, bookKey)
     }
 
     // ================= 导出 CBZ =================
@@ -2384,7 +2394,13 @@ class LibraryActivity : AppCompatActivity() {
                 // `remove` 失败时是**静默返回**（不抛异常），所以 isSuccess **恒为 true**
                 // → 弹窗里的「已删除 N 本重复」永远等于"打算删的数量"，即使一本都没删掉。
                 // 现在 remove 返回 Boolean，直接用它计数。
-                doomed.count { e -> ComicCache.remove(this@LibraryActivity, e.id) }
+                doomed.count { e ->
+                    val ok = ComicCache.remove(this@LibraryActivity, e.id)
+                    // 副本删掉后联动清掉翻译队列同一本书的条目（key 口径同入队）；
+                    // 删失败的不清，队列条目留给下一轮 runner 自愈。
+                    if (ok) purgeTranslateQueue(ComicCache.keyOfEntry(e))
+                    ok
+                }
             }
             loader.dismiss()
             mergeLibrary(scannedComics)

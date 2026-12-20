@@ -1158,20 +1158,44 @@ object PageTranslator {
     }
 
     /**
+     * 前文窗口的稳定摘要：空 history → ""；非空 → FNV-1a 32 位十六进制短串。
+     *
+     * 缓存键原来只记「有无 history」，不记内容；同一句原文在不同前序上下文下可能
+     * 命中另一上下文产出的旧译。这里把窗口内容压成确定性短哈希拼进变体前缀 ——
+     * 不把整段原文塞进键（键过长、且泄露原文）。FNV 是 JVM 上跨进程稳定的哈希，
+     * 不引新依赖。
+     */
+    internal fun historyDigest(history: List<String>): String {
+        if (history.isEmpty()) return ""
+        var h = 0x811c9dc5u.toInt()
+        for (line in history) {
+            for (ch in line) {
+                h = h xor ch.code
+                h = h * 0x01000193
+            }
+            h = h xor '\n'.code
+        }
+        return h.toUInt().toString(16)
+    }
+
+    /**
      * 句子缓存键的**变体前缀**（不含原句）。
      *
      * 三项都会改变同一段原文的产出，缺一项就等于对应开关"改了不生效"：
      * - `v<术语表版本>`：改术语表 → 旧译文必须失效；
-     * - `h`：开了跨页上下文（history）→ 译文不同，不能命中无 history 的缓存；
+     * - `h<historyDigest>`：开了跨页上下文（history）→ 按窗口内容隔离，不能命中无 history、
+     *   也不能命中别的上下文的缓存；
      * - `s<hash>`：翻译风格后缀 → 同上。
      *
-     * ★ 后缀为空时刻意**不加任何标记**：键与旧版本逐字节一致，老缓存继续命中。
+     * ★ 后缀 / 摘要为空时刻意**不加任何标记**：键与旧版本逐字节一致，老缓存继续命中。
      *   这条被 `PageTranslatorCacheVariantTest` 钉住——向后兼容是这个改动的前提。
      */
-    internal fun cacheVariant(ver: Long, hasHistory: Boolean, styleSuffix: String): String =
-        "v$ver" +
-            (if (hasHistory) "h" else "") +
+    internal fun cacheVariant(ver: Long, history: List<String>, styleSuffix: String): String {
+        val digest = historyDigest(history)
+        return "v$ver" +
+            (if (digest.isEmpty()) "" else "h$digest") +
             (if (styleSuffix.isEmpty()) "" else "s" + styleSuffix.hashCode().toUInt().toString(16))
+    }
 
     /** 内部缓存键：变体前缀 + 原句。对外返回的 Map 永远只用原句当 key。 */
     internal fun cacheKey(variant: String, s: String): String = "$variant|$s"
@@ -1188,7 +1212,7 @@ object PageTranslator {
     ): String {
         val ver = if (abOff) -1L else (bookKey?.let { GlossaryStore.version(ctx, it) } ?: 0L)
         val suffix = runCatching { Prefs.llmStyleSuffix(ctx) }.getOrDefault("")
-        return cacheVariant(ver, history.isNotEmpty(), suffix)
+        return cacheVariant(ver, history, suffix)
     }
 
     /**

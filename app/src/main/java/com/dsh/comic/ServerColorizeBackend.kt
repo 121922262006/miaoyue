@@ -293,7 +293,7 @@ object ServerColorizeBackend : EnhanceBackend {
         val base = rawUrl.trim().trimEnd('/')
         if (base.isEmpty()) return "地址是空的"
         if (!base.startsWith("http://", true) && !base.startsWith("https://", true)) {
-            return "地址要以 http:// 开头，例如 http://192.168.1.8:8765"
+            return "地址要以 http:// 或 https:// 开头，例如 http://192.168.1.8:8765"
         }
         // 明文策略检查放在最前面：http + 非白名单主机时，请求必然被系统拦，
         // 报错是 "CLEARTEXT communication ... not permitted"，用户看不懂。
@@ -303,13 +303,22 @@ object ServerColorizeBackend : EnhanceBackend {
         return try {
             probeHttp.newCall(req).execute().use { resp ->
                 val text = resp.body?.string().orEmpty()
-                if (!resp.isSuccessful) return "服务端返回 HTTP ${resp.code}：${text.take(120)}"
+                if (!resp.isSuccessful) return probeFailureReason(resp.code, text)
                 // 服务端 /status 返回 JSON；不解析，直接透出关键字段，避免两边结构强耦合
                 "连接成功 ✓ $text"
             }
         } catch (e: Exception) {
             NetErrors.friendly(e)
         }
+    }
+
+    /**
+     * 非成功探测的人话文案（纯函数：不碰网络、不打日志，可纯 JVM 单测）。
+     * 响应体为空/全空白时不拼悬空冒号；非空保留原因并截断 120。
+     */
+    internal fun probeFailureReason(code: Int, text: String?): String {
+        val t = text?.trim()?.take(120).orEmpty()
+        return "服务端返回 HTTP $code" + if (t.isEmpty()) "（无响应内容）" else "：$t"
     }
 
     /**

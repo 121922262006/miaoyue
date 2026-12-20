@@ -225,6 +225,35 @@ class ServerColorizeBackendTest {
     }
 
     /**
+     * `probe` 非成功分支的人话文案（纯函数，不碰网络/日志）：
+     * 响应体为空/全空白时不能拼出悬空冒号；非空保留原因并截断 120。
+     */
+    @Test
+    fun probeFailureReasonOmitsTrailingColonWhenBodyBlank() {
+        assertEquals(
+            "null 响应体不带悬空冒号",
+            "服务端返回 HTTP 204（无响应内容）",
+            ServerColorizeBackend.probeFailureReason(204, null),
+        )
+        assertEquals(
+            "全空白响应体不带悬空冒号",
+            "服务端返回 HTTP 500（无响应内容）",
+            ServerColorizeBackend.probeFailureReason(500, "   "),
+        )
+    }
+
+    @Test
+    fun probeFailureReasonKeepsReasonAndTruncatesTo120() {
+        val withBody = ServerColorizeBackend.probeFailureReason(500, "模型未就绪")
+        assertTrue("非空响应体要带原始原因：$withBody", withBody.startsWith("服务端返回 HTTP 500：模型未就绪"))
+
+        val long = "x".repeat(130)
+        val longReason = ServerColorizeBackend.probeFailureReason(500, long)
+        assertTrue("超长文本必须截断到 120：${longReason.length}", longReason.length <= "服务端返回 HTTP 500：".length + 120)
+        assertTrue("截断后仍带状态码前缀：$longReason", longReason.startsWith("服务端返回 HTTP 500："))
+    }
+
+    /**
      * 脚本桩：按调用次序返回队列里的 (code, text)，记录 /colorize 请求次数；退避置 0 不拖慢。
      * 队列耗尽后重复最后一条，便于测「连续 busy 耗尽重试」。
      */
