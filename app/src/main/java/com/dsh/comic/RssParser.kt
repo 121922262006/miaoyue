@@ -237,9 +237,9 @@ object RssParser {
         return null
     }
 
-    /** 合法 Unicode 码点：拒绝负数、越界（>U+10FFFF）与代理区（U+D800–U+DFFF）。 */
+    /** 合法 Unicode 码点：拒绝零/负数、越界（>U+10FFFF）与代理区（U+D800–U+DFFF）。 */
     private fun codePoint(cp: Int): Int? {
-        if (cp < 0 || cp > 0x10FFFF) return null
+        if (cp <= 0 || cp > 0x10FFFF) return null
         if (cp in 0xD800..0xDFFF) return null
         return cp
     }

@@ -274,6 +274,30 @@ object Backup {
     }
 
     /**
+     * 拼装「恢复完成」弹窗文案。纯函数便于单测。
+     *
+     * 锁定态（私密库未解锁，`unlocked = false`）不报离线副本 / 下载待办的具体条数，
+     * 避免借数字反推私密书副本；条数为 0 的行整行省略。
+     */
+    internal fun restoreSummaryText(res: Result, unlocked: Boolean): String {
+        val idxLine = if (unlocked)
+            "离线副本 ${res.index} 本（只恢复文件还在的）"
+        else "离线副本：已恢复（只恢复文件还在的）"
+        val missingLine = when {
+            res.missing <= 0 -> ""
+            unlocked -> "\n另有 ${res.missing} 本离线副本备份记录了但本机没有文件，未恢复"
+            else -> "\n另有部分备份记录在本机找不到文件，未恢复"
+        }
+        val dqLine = when {
+            res.downloadQueue <= 0 -> ""
+            unlocked -> "\n下载待办 ${res.downloadQueue} 条已恢复"
+            else -> "\n下载待办已恢复"
+        }
+        return "书源 ${res.sources} 个\n订阅 ${res.subs} 条\n$idxLine$missingLine$dqLine\n偏好 ${res.prefs} 项\n\n" +
+            "重启一次 App 让阅读设置完全生效。"
+    }
+
+    /**
      * 恢复：书源/订阅/偏好按备份**覆盖写入**，离线副本索引按 `id` 合并且只保留文件仍在的条目。
      *
      * 口径（刻意为「保留本机新增」，不是干净快照）：

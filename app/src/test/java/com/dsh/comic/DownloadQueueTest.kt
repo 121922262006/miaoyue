@@ -194,4 +194,18 @@ class DownloadQueueTest {
         assertEquals("手动重试应清零自动重试计数", 0, t.autoRetries)
         assertEquals(DownloadQueue.State.QUEUED, t.state)
     }
+
+    // ============ 异步恢复与取消交错竞态守卫 ============
+
+    @Test
+    fun shouldApplyRestore_epochUnchanged_appliesRestore() {
+        assertTrue(DownloadQueue.shouldApplyRestore(epochAtRead = 0, currentEpoch = 0))
+        assertTrue(DownloadQueue.shouldApplyRestore(epochAtRead = 3, currentEpoch = 3))
+    }
+
+    @Test
+    fun shouldApplyRestore_epochChanged_abandonsRestore() {
+        assertFalse("读盘窗口内被取消/清空：放弃按旧记录重建", DownloadQueue.shouldApplyRestore(0, 1))
+        assertFalse(DownloadQueue.shouldApplyRestore(3, 4))
+    }
 }

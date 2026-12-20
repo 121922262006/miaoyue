@@ -99,6 +99,19 @@ object DownloadQueue {
     private val seq = AtomicInteger(0)
 
     /**
+     * 队列代次：IO 读盘恢复窗口内发生取消 / 清空时递增，恢复线程据此放弃按旧记录重建，
+     * 避免把用户刚取消的任务复活回队列。
+     */
+    private val queueEpoch = AtomicInteger(0)
+
+    /**
+     * 恢复决策纯函数：读盘时记下的代次与锁内重建时一致才应用恢复；不一致（窗口内被取消/清空）
+     * 就放弃重建。抽成函数便于单测。
+     */
+    internal fun shouldApplyRestore(epochAtRead: Int, currentEpoch: Int): Boolean =
+        epochAtRead == currentEpoch
+
+    /**
      * 队列自己的作用域：**与任何 Activity 无关**，进程活多久它活多久。
      *
      * 原来用的是调用方传进来的 **Activity lifecycleScope**，
@@ -123,6 +136,12 @@ object DownloadQueue {
      * 恢复完才在对象锁内搬运内存并交 [pump] 接管。
      *
      * 重入守卫：内存非空或正在恢复则跳过；文件 IO 不持对象锁，避免与入队/收尾互锁。
+     *
+     * 竞态守卫：IO 读盘窗口内用户触发取消 / 清空（见 [cancel] / [cancelAll] /
+     * [cancelBySource]）会递增 [queueEpoch]；锁内重建前比对代次，不一致则放弃按旧记录
+     * 重建，并把当前内存队列覆盖落盘，避免复活已取消任务。`clearFinished` / `remove`
+     * 只动终态、不清在途，不递增代次。
+     *
      * 原 QUEUED 保持 QUEUED，原 RUNNING（中断在途）重置为 QUEUED 重新排队；
      * 书源已被删的记录直接跳过；损坏 JSON 由 [DownloadQueuePersist.load] 兜底为空。
      */
@@ -135,9 +154,15 @@ object DownloadQueue {
         }
         s.launch(Dispatchers.IO) {
             try {
+                val epoch0 = queueEpoch.get()
                 val records = DownloadQueuePersist.load(ctx)
                 val sources = runCatching { SourceStore.list(ctx) }.getOrDefault(emptyList())
                 synchronized(this@DownloadQueue) {
+                    if (!shouldApplyRestore(epoch0, queueEpoch.get())) {
+                        // 读盘窗口内队列被取消/清空：用当前内存覆盖旧文件，不再按旧记录重建。
+                        persist()
+                        return@synchronized
+                    }
                     for (r in records) {
                         val source = sources.firstOrNull { it.id == r.sourceId } ?: continue
                         val key = "${source.id}|${r.chapterUrl}"
@@ -223,6 +248,7 @@ object DownloadQueue {
             jobs.remove(id)?.cancel()
             t.state = State.CANCELED
             t.note = "已取消"
+            queueEpoch.incrementAndGet()
             persist()
         }
     }
@@ -236,6 +262,7 @@ object DownloadQueue {
                 t.note = "已取消"
             }
         }
+        queueEpoch.incrementAndGet()
         persist()
     }
 
@@ -257,6 +284,7 @@ object DownloadQueue {
                 n++
             }
         }
+        if (n > 0) queueEpoch.incrementAndGet()
         persist()
         return n
     }

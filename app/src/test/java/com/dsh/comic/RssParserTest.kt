@@ -46,7 +46,8 @@ class RssParserTest {
 
     @Test
     fun keepsInvalidNumericEntities() {
-        // 越界码点 / 非法十六进制：保留原文，不崩、不吞字符
+        // 零码点 / 越界码点 / 非法十六进制：保留原文，不崩、不吞字符
+        assertEquals("&#0;", RssParser.html("&#0;"))
         assertEquals("&#99999999;", RssParser.html("&#99999999;"))
         assertEquals("&#xZZ;", RssParser.html("&#xZZ;"))
     }

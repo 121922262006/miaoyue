@@ -75,6 +75,25 @@ if ($py) {
     Write-Host "[gate] ! 没找到 python，跳过技术债标记检查" -ForegroundColor DarkGray
 }
 
+# --- 区域划分校验：每个文件必须恰好归入一个区域（0 漏归 / 0 重归）---
+# 同技术债检查：没装 python 就跳过，不让门禁因环境缺东西拦住正常提交。
+# 解释器优先 python，兜底 py -3；脚本以仓库根（$root）为工作目录运行。
+$python = Get-Command python -ErrorAction SilentlyContinue
+$pyLauncher = if (-not $python) { Get-Command py -ErrorAction SilentlyContinue } else { $null }
+if ($python -or $pyLauncher) {
+    if ($python) {
+        & python (Join-Path $root 'scripts/check_areas.py')
+    } else {
+        & py -3 (Join-Path $root 'scripts/check_areas.py')
+    }
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "[gate] x 区域划分校验未通过：有漏归 / 重归文件，先补 docs/区域划分.md 与 scripts/check_areas.py 规则" -ForegroundColor Red
+        exit 1
+    }
+} else {
+    Write-Host "[gate] ! 没找到 python，跳过区域划分校验" -ForegroundColor DarkGray
+}
+
 # ★ 2026-11-16：不再写死工具链绝对路径。写死的后果是「换台机器门禁直接跑不起来」，
 #   而门禁最需要能跑的地方恰恰是别人的机器和 CI。
 #   顺序：已有环境变量 > 本机默认安装位置 > 报错让人自己设。

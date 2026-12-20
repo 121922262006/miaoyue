@@ -2,6 +2,21 @@
 
 本文件记录喵阅面向用户的变更（从 v0.13.343 起）。面向新用户的下载与上手说明见 [Release 说明模板](.github/RELEASE_NOTES.md)。
 
+## [v0.13.401] - 2026-12-20
+
+### 改进
+
+- **下载队列恢复与取消竞态防护**：新增队列代次 `queueEpoch`（`AtomicInteger`）与纯决策 `shouldApplyRestore`；`restoreAsync` 读盘前快照代次、锁内重建前复核，取消（`cancel`/`cancelAll`/`cancelBySource`）会抬代次使在飞恢复作废并以当前内存覆盖落盘，避免复活已取消任务
+- **备份恢复弹窗显示下载待办数**：`Backup.restoreSummaryText` 纯函数统一拼装恢复完成文案；解锁态有待办时追加「下载待办 N 条已恢复」，锁定态只提示「下载待办已恢复」不报条数（与离线副本口径一致）
+- **区域校验接入门禁**：`scripts/gate.ps1` 在技术债检查后调用 `scripts/check_areas.py`（`python` 缺失时兜底 `py -3`，都没有则提示跳过；校验失败退出 1），新增文件漏登记本地即挡
+- **RSS 数字实体拒零码点**：`RssParser.codePoint` 改为 `cp <= 0` 判非法，`&#0;` 保留原文不再写入 NUL
+
+### 测试
+
+- `DownloadQueueTest` +2：代次一致应用恢复、代次变化放弃恢复
+- 新增 `BackupRestoreSummaryTest` 5 项：无待办不显示、解锁态报条数、锁定态不报条数、0 缺失不显示、锁定态离线副本行不报数
+- `RssParserTest` 补 `&#0;` 保留原文
+
 ## [v0.13.400] - 2026-12-20
 
 ### 文档 / 维护

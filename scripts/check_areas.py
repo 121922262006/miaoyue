@@ -278,6 +278,7 @@ TEST_FILE_AREA = {
     "BackupDownloadQueueTest": "library",
     "BackupReadTest": "library",
     "BackupRestoreIndexTest": "library",
+    "BackupRestoreSummaryTest": "library",
     "BackupSnapshotKeysTest": "library",
     "BackupSourceRestoreTest": "library",
     "BackupValuesTest": "library",
