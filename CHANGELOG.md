@@ -2,6 +2,20 @@
 
 本文件记录喵阅面向用户的变更（从 v0.13.343 起）。面向新用户的下载与上手说明见 [Release 说明模板](.github/RELEASE_NOTES.md)。
 
+## [v0.13.381] - 2026-12-20
+
+### 修复
+
+- **上色客户端通用错误提示对空白响应体仍拼悬空冒号**：`serverSkipReason` 通用分支（其它非预期 HTTP 状态码）改为复用 `probeFailureReason` 同一套判定与截断：body 去空白后为空 →「服务端返回 HTTP N（无响应内容）」，非空截断 120（原 80 与「测试连接」的 120 对齐）；`-1`/`204`/`428`/`400`/`413`/`503` 分支文案不变
+- **清理重复副本后遗留该书离线预增强产物**：`deleteDuplicates` 删副本成功后除 `TranslateQueue.remove` 外，同步 `OfflineEnhanceStore.clearFor(this, key)` 清掉该书目录下的增强页 jpg、`.rejected` 标记与 Qc 报告（`doRemove` 走的 `ComicCache.removeFor` 内部原本已清）；书不存在时为空操作，只删该书目录不误伤别书
+- **备份恢复「只写不删」口径显式化**：确认恢复时只写入备份里有的键、本机新增的偏好/进度保留旧值（不按快照反删，因偏好键空间混杂全局设置/每本进度/运行态/凭据，没有可枚举的被管理键注册表，反删风险大）。恢复确认框补一句说明；`Backup.importJson` KDoc 写明口径与取舍；新增 `keysToRemoveForSnapshot(localKeys, backupKeys, retainKeys)` 纯函数作为将来真快照改造的可测接缝（当前刻意未接入恢复流程）
+
+### 测试
+
+- `ServerColorizeBackendTest` 新增 1 项：通用分支空白 body 不出悬空冒号（`(500, "   ")`、`(500, null)`），非空保留原因
+- 新增 `OfflineEnhanceStoreTest`（Robolectric）2 项：`clearFor` 只清该书保留别书、清理不存在的书幂等
+- 新增 `BackupSnapshotKeysTest`（纯 JVM）6 项：`keysToRemoveForSnapshot` 清理集/保留白名单（运行态、引导标记、设备 id、凭据、PIN salt/hash）/备份已含键保留/空集/去重
+
 ## [v0.13.380] - 2026-12-20
 
 ### 修复

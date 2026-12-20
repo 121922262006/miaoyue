@@ -254,6 +254,22 @@ class ServerColorizeBackendTest {
     }
 
     /**
+     * 通用分支与 [probeFailureReason] 同口径：非 null 但全空白的 body 不能拼出悬空冒号；
+     * null 同样走「（无响应内容）」；非空保留原因。503/busy 等分支不受影响。
+     */
+    @Test
+    fun serverSkipReasonGenericBlankBodyHasNoDanglingColon() {
+        val blank = ServerColorizeBackend.serverSkipReason(500, "   ")
+        assertEquals("全空白 body 不带悬空冒号", "服务端返回 HTTP 500（无响应内容）", blank)
+
+        val nullBody = ServerColorizeBackend.serverSkipReason(500, null)
+        assertEquals("null body 不带悬空冒号", "服务端返回 HTTP 500（无响应内容）", nullBody)
+
+        val withBody = ServerColorizeBackend.serverSkipReason(500, "boom")
+        assertEquals("非空 body 保留原因", "服务端返回 HTTP 500：boom", withBody)
+    }
+
+    /**
      * 脚本桩：按调用次序返回队列里的 (code, text)，记录 /colorize 请求次数；退避置 0 不拖慢。
      * 队列耗尽后重复最后一条，便于测「连续 busy 耗尽重试」。
      */

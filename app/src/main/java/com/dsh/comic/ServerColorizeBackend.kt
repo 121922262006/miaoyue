@@ -217,6 +217,9 @@ object ServerColorizeBackend : EnhanceBackend {
      * `-1` 不是服务端状态码，而是 `post()` 捕获网络异常后的占位：连不上 PC / 传输
      * 失败。必须单独给人话原因，不能落进 else 拼成「HTTP -1」——那会把传输问题
      * 错报成「服务端返回了一个状态码」。
+     *
+     * 通用分支与 [probeFailureReason] 共用同一套空白判定与截断（trim 后为空 →
+     * 「（无响应内容）」；非空截断 120），避免两处口径漂移。
      */
     internal fun serverSkipReason(code: Int, text: String?): String = when (code) {
         -1 -> "连接服务端失败：${text?.take(120) ?: "网络异常"}"
@@ -231,7 +234,7 @@ object ServerColorizeBackend : EnhanceBackend {
             if (body != null && body.startsWith("服务忙")) body
             else "服务端暂不可用：${body ?: "模型未就绪"}"
         }
-        else -> "服务端返回 HTTP $code${text?.let { "：${it.take(80)}" } ?: ""}"
+        else -> probeFailureReason(code, text)
     }
 
     /**

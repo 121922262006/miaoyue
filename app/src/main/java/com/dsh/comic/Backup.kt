@@ -120,7 +120,16 @@ object Backup {
     )
 
     /**
-     * 恢复：书源与偏好**直接覆盖**，离线副本索引按 `id` 合并且只保留文件仍在的条目。
+     * 恢复：书源/订阅/偏好按备份**覆盖写入**，离线副本索引按 `id` 合并且只保留文件仍在的条目。
+     *
+     * 口径（刻意为「保留本机新增」，不是干净快照）：
+     * - 备份里有的键 → 写回本机（覆盖本机当前值）；
+     * - 备份里没有的本机新增偏好 / 进度 → **保留旧值，不被清掉**。
+     *
+     * 原因：`comic_reader` 这份 prefs 混着全局设置、每本书进度、运行态 / 设备绑定键与加密
+     * 凭据，备份导出是整份 `all` 转储、没有可枚举的「被管理键」注册表；此时若按真快照
+     * 清掉本机多余键，白名单一旦漏列就会把用户设置弄丢。将来要改真快照恢复，用
+     * [keysToRemoveForSnapshot] 先把清理规则钉成单测，再在恢复前调用。
      *
      * @return 各项恢复条数；失败抛异常交给调用方提示。
      */
@@ -258,6 +267,22 @@ object Backup {
 
         return Result(nSources, nSubs, nIndex, nPrefs)
     }
+
+    /**
+     * 计算「真快照恢复」应从本机清掉的键：本机有、备份没有、且不在保留白名单内的键。
+     *
+     * 保留白名单 [retainKeys] 装**不该随备份回滚**的运行态 / 设备绑定 / 凭据 / 引导标记：
+     * 通知或权限申请标记、引导看过标记、本机设备 id、上次运行时间戳、上次结果摘要、
+     * 加密凭据与私密 PIN salt/hash。
+     *
+     * ⚠ 当前 [importJson] **刻意不调用**本函数（保留本机新增口径，见其 KDoc）；抽出纯函数
+     * 是为了将来若改真快照恢复，清理规则可以单测钉住，而不是散落在 SP 读写里。
+     */
+    internal fun keysToRemoveForSnapshot(
+        localKeys: Set<String>,
+        backupKeys: Set<String>,
+        retainKeys: Set<String>,
+    ): Set<String> = localKeys - backupKeys - retainKeys
 
     // - ----- ---- SharedPreferences 值的 JSON 化 - ----- ----
 

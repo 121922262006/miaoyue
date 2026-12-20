@@ -417,7 +417,7 @@ class LibraryActivity : AppCompatActivity() {
     fun restoreFrom() {
         android.app.AlertDialog.Builder(this)
             .setTitle("从备份恢复")
-            .setMessage("会用备份里的内容覆盖当前书源、订阅与偏好（阅读进度也在偏好里）。\n已下载的漫画文件不受影响。继续？")
+            .setMessage("会用备份里的内容覆盖当前书源、订阅与偏好（阅读进度也在偏好里）；备份里没有的本机新增设置会保留，不会被清掉。\n已下载的漫画文件不受影响。继续？")
             .setPositiveButton("选择备份文件") { _, _ -> openBackup.launch(arrayOf("application/json", "text/plain", "*/*")) }
             .setNegativeButton("取消", null)
             .show()
@@ -1829,6 +1829,16 @@ class LibraryActivity : AppCompatActivity() {
         com.dsh.comic.tasks.TranslateQueue.remove(this, bookKey)
     }
 
+    /**
+     * 副本删掉后联动清掉该书的离线预增强产物（jpg / `.rejected` 标记 / Qc 报告）。
+     * 与 [purgeTranslateQueue] 同口径、挂在同一个删除成功分支；书不存在时 [OfflineEnhanceStore.clearFor]
+     * 是空操作。key 来自 [ComicCache.keyOfEntry]，与落盘侧 `dirName(comicKey)` 一致。
+     */
+    private fun purgeOfflineEnhance(bookKey: String) {
+        if (bookKey.isEmpty()) return
+        runCatching { OfflineEnhanceStore.clearFor(this, bookKey) }
+    }
+
     // ================= 导出 CBZ =================
 
     /** 单本导出入口：PDF 没有"原始页字节"，直接说清原因，别导出个打不开的包 */
@@ -2398,7 +2408,11 @@ class LibraryActivity : AppCompatActivity() {
                     val ok = ComicCache.remove(this@LibraryActivity, e.id)
                     // 副本删掉后联动清掉翻译队列同一本书的条目（key 口径同入队）；
                     // 删失败的不清，队列条目留给下一轮 runner 自愈。
-                    if (ok) purgeTranslateQueue(ComicCache.keyOfEntry(e))
+                    if (ok) {
+                        val key = ComicCache.keyOfEntry(e)
+                        purgeTranslateQueue(key)
+                        purgeOfflineEnhance(key)
+                    }
                     ok
                 }
             }
