@@ -94,6 +94,14 @@ MAX_BODY_BYTES = 64 * 1024 * 1024
 # 合法客户端在端侧已先缩到 8MP 以内，这里只兜底畸形/直连请求。
 MAX_SOURCE_PIXELS = 8_000_000
 
+# 在途 + 排队总名额上限：ThreadingHTTPServer 一线程一连接，推理本就串行；超出名额的
+# 请求不排队、立刻 503，避免客户端干等到 socket 超时，也避免请求取消/超时后轮到自己
+# 还白跑一遍 GPU。留 1 个排队槽只为抹平瞬时抖动，不堆长队。
+MAX_INFLIGHT = 2
+# 拿到排队名额后等推理锁的最长时间（秒）：拿不到说明前面有长推理，别无限堆线程排队。
+# 超时即放弃这次推理、释放名额，回 503，绝不进入 e.colorize。
+LOCK_WAIT_TIMEOUT = 30.0
+
 
 def _fix_stdio() -> None:
     """把 stdout/stderr 固定成 UTF-8、errors=replace。
@@ -121,8 +129,16 @@ class SourceTooLargeError(ValueError):
     """解码后像素超上限 → 413（与「body 不是有效图片」的 400 区分开）。"""
 
 
+class ServerBusyError(Exception):
+    """在途/排队名额已满，或等推理锁超时 → 503（服务忙，请稍后再试），不是模型起不来。"""
+
+
 class ColorizeEngine:
     """模型单例 + 按书缓存的参考页（与 res 无关，一份彩页四档质量共用）。"""
+
+    # 准入上限 / 等锁超时（模块常量为默认值，测试可在实例上覆盖）。
+    MAX_INFLIGHT = MAX_INFLIGHT
+    LOCK_WAIT_TIMEOUT = LOCK_WAIT_TIMEOUT
 
     def __init__(self, cd_tools: Path, cd_root: Path, ckpt: Path, device: str | None):
         self.cd_tools = cd_tools
@@ -131,6 +147,8 @@ class ColorizeEngine:
         self.device = device
         self.model = None
         self.lock = threading.Lock()          # 串行推理：单卡并发会 OOM
+        # 在途 + 排队总名额：满额的新请求不排队、直接 503，避免线程无上限堆积。
+        self.slots = threading.BoundedSemaphore(self.MAX_INFLIGHT)
         # 参考页读写都走这把小锁（与推理锁分开：传参考页不必排在扩散循环后面）。
         self.ref_lock = threading.RLock()
         # key = book → ref RGB np.ndarray。彩页原图与推理分辨率无关（res 只决定
@@ -236,13 +254,26 @@ class ColorizeEngine:
         # 累加用 float32：单通道累加 ≤ 8×255=2040，float32 的 24 位尾数对整数
         # 到 2^24 都精确，精度足够；float64 在 8MP 页上是 192MB，翻倍的内存尖峰。
         canvas = np.zeros((h, w, 3), np.float32)
-        with self.lock:
-            for seed in range(ensemble):
-                one, _ = _colorize_panels_at(
-                    cd, self.model, page_rgb, ref, boxes, res,
-                    steps=STEPS, gs=CFG_SCALE, seed=seed,
-                )
-                canvas += one.astype(np.float32)
+
+        # 准入：先占「在途+排队」名额；满额直接放弃，不把线程堆进排队队列。
+        if not self.slots.acquire(blocking=False):
+            raise ServerBusyError("服务忙：已有请求在排队，请稍后再试")
+        try:
+            # 拿名额后再等推理锁；超时放弃这次推理，名额由外层 finally 统一释放，
+            # 绝不进入推理循环。锁没拿到就不能释放锁。
+            if not self.lock.acquire(timeout=self.LOCK_WAIT_TIMEOUT):
+                raise ServerBusyError("服务忙：等待超时，请稍后再试")
+            try:
+                for seed in range(ensemble):
+                    one, _ = _colorize_panels_at(
+                        cd, self.model, page_rgb, ref, boxes, res,
+                        steps=STEPS, gs=CFG_SCALE, seed=seed,
+                    )
+                    canvas += one.astype(np.float32)
+            finally:
+                self.lock.release()
+        finally:
+            self.slots.release()
         cd_page = np.clip(canvas / ensemble, 0, 255).astype(np.uint8)
 
         out, note = cd.finalize(page_rgb, cd_page, ref, gain=True, fix_paper=True)
@@ -514,6 +545,9 @@ class Handler(BaseHTTPRequestHandler):
         except RefMissingError:
             # 与前面的 has_ref 同口径：参考页被 LRU 挤掉，app 重传后再试一次。
             self._text(428, "这本书还没上传参考页")
+        except ServerBusyError as ex:
+            # 名额满 / 等锁超时：服务忙，不是模型起不来；body 已读完，直接回 503。
+            self._text(503, str(ex))
         except Exception as ex:                            # noqa: BLE001
             import traceback
             traceback.print_exc()

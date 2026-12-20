@@ -2,6 +2,21 @@
 
 本文件记录喵阅面向用户的变更（从 v0.13.343 起）。面向新用户的下载与上手说明见 [Release 说明模板](.github/RELEASE_NOTES.md)。
 
+## [v0.13.377] - 2026-12-20
+
+### 修复
+
+- **翻译队列 abort 后前台保活服务停不掉**：`v0.13.376` 的收尾归属判定把「abort 已把 job 置空」也算成「不是本次任务」，`finally` 被跳过，`TranslateKeepAliveService.stop` 永不调用，通知栏一直挂着。现在 `shouldFinalizeJob` 对 `current == null`（abort 认领且无新任务接管）返回 true，由本次收尾停掉保活服务；`runAll` 循环守卫改为显式判断 `job !== me || me?.isActive != true`（不复用收尾判定，避免 abort 后旧任务继续翻剩余条目）
+- **保活通知的页数/剩余页数是「本轮」口径**：断点续跑时实时通知只显示本轮翻的页数（16 页续跑显示 5/16），「还剩 N 页 · 约 M 分钟」用 loop 开头的旧快照算（续跑已翻页不计、失败条目没翻的页永远算在剩余里，整轮不动或虚高）。现在进度回调用累计 `cursor`（与队列 `done` 同口径），每本开始时按最新队列快照算剩余页（未完成条目 `total - done` 之和，终态条目不占剩余）
+- **上色服务端推理排队无上限、无限等待**：`colorize_server.py` 新增准入控制——在途 + 排队总名额 `MAX_INFLIGHT = 2`，超上限的新请求不排队直接回 503「服务忙：已有请求在排队，请稍后再试」；拿到名额后等推理锁最多 `LOCK_WAIT_TIMEOUT = 30` 秒，超时释放名额回 503「服务忙：等待超时，请稍后再试」，不再进入推理。428/413/204 等前置校验仍在排队前完成
+- **App 端「服务忙」503 文案被套前缀**：`serverSkipReason` 对「服务忙」开头的 503 原样透出，其余 503（模型未就绪 / 上色失败等）保持「服务端暂不可用：…」
+
+### 测试
+
+- `TranslateQueueStatusTest` 新增 5 项：`remainPagesFor`（空表、全未完成、续跑已翻不计、终态不占剩余、done>total 不为负）
+- `ServerColorizeBackendTest` 新增 1 项（3 条断言）：busy 503 原样透出、非 busy 503 带前缀、null 兜底
+- `tools/colorize_server_test.py` 新增 `ServerBusyAdmissionTest` 3 项（名额满 503 且不进推理、等锁超时 503 且不进推理、正常 200 且名额释放可续进），合计 **48 项全过**
+
 ## [v0.13.376] - 2026-12-20
 
 ### 修复

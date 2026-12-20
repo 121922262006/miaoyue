@@ -201,6 +201,24 @@ class ServerColorizeBackendTest {
         assertTrue("text 为 null 要有兜底文案：$fallback", fallback.contains("网络异常"))
     }
 
+    /**
+     * 503 的「服务忙」文案要原样透出，不再套「服务端暂不可用」前缀；
+     * 模型未就绪 / 上色失败等其它 503 仍带前缀，text 为 null 回兜底文案。
+     */
+    @Test
+    fun busy503MessageIsPassedThroughWithoutPrefix() {
+        val busy = ServerColorizeBackend.serverSkipReason(503, "服务忙：已有请求在排队，请稍后再试")
+        assertEquals("busy 文案必须原样透出、不带前缀", "服务忙：已有请求在排队，请稍后再试", busy)
+        assertTrue("busy 文案不该被套上「服务端暂不可用」：$busy", !busy.startsWith("服务端暂不可用"))
+
+        val other = ServerColorizeBackend.serverSkipReason(503, "显存不足，拒绝加载模型")
+        assertTrue("非 busy 503 仍要带前缀：$other", other.startsWith("服务端暂不可用："))
+        assertTrue("非 busy 503 要保留原始原因：$other", other.contains("显存不足"))
+
+        val fallback = ServerColorizeBackend.serverSkipReason(503, null)
+        assertEquals("text 为 null 回兜底文案", "服务端暂不可用：模型未就绪", fallback)
+    }
+
     /** 清一本不该误伤别的书（并发跑多本时靠 book key 隔离）。 */
     @Test
     fun forgettingOneBookKeepsOthers() {

@@ -211,9 +211,10 @@ class TranslateQueueStatusTest {
         val j1 = Job()
         val j2 = Job()
         assertTrue(TranslateQueueRunner.shouldFinalizeJob(j1, j1))
-        // 新 start 已把 job 换成别的任务 / abort 后置空：旧协程 finally 不得收尾
+        // 新 start 已把 job 换成别的任务：旧协程 finally 不得收尾
         assertFalse(TranslateQueueRunner.shouldFinalizeJob(j1, j2))
-        assertFalse(TranslateQueueRunner.shouldFinalizeJob(null, j1))
+        // abort 已把 job 置空且没有新任务接管：保活服务只能由本次收尾停掉
+        assertTrue(TranslateQueueRunner.shouldFinalizeJob(null, j1))
         assertFalse(TranslateQueueRunner.shouldFinalizeJob(j1, null))
     }
 
@@ -225,5 +226,48 @@ class TranslateQueueStatusTest {
         assertFalse(TranslateQueueRunner.mayWriteBackFrom(TranslateQueue.WAITING))
         assertFalse(TranslateQueueRunner.mayWriteBackFrom(TranslateQueue.DONE))
         assertFalse(TranslateQueueRunner.mayWriteBackFrom(TranslateQueue.FAILED))
+    }
+
+    // ---- 剩余页数（remainPagesFor）----
+
+    @Test
+    fun `remainPagesFor 空表为 0`() {
+        assertEquals(0, TranslateQueueRunner.remainPagesFor(emptyList()))
+    }
+
+    @Test
+    fun `remainPagesFor 全未完成按 total 求和`() {
+        val items = listOf(
+            TranslateQueue.Item("a", "甲", total = 16, done = 0, status = TranslateQueue.WAITING),
+            TranslateQueue.Item("b", "乙", total = 10, done = 0, status = TranslateQueue.WAITING),
+        )
+        assertEquals(26, TranslateQueueRunner.remainPagesFor(items))
+    }
+
+    @Test
+    fun `remainPagesFor 续跑条目已翻页不计入剩余`() {
+        val items = listOf(
+            TranslateQueue.Item("a", "甲", total = 16, done = 11, status = TranslateQueue.WAITING),
+            TranslateQueue.Item("b", "乙", total = 10, done = 0, status = TranslateQueue.WAITING),
+        )
+        assertEquals(15, TranslateQueueRunner.remainPagesFor(items))
+    }
+
+    @Test
+    fun `remainPagesFor 终态条目不占剩余`() {
+        val items = listOf(
+            TranslateQueue.Item("a", "甲", total = 16, done = 16, status = TranslateQueue.DONE),
+            TranslateQueue.Item("b", "乙", total = 8, done = 3, status = TranslateQueue.FAILED, message = "打不开"),
+            TranslateQueue.Item("c", "丙", total = 10, done = 4, status = TranslateQueue.WAITING),
+        )
+        assertEquals(6, TranslateQueueRunner.remainPagesFor(items))
+    }
+
+    @Test
+    fun `remainPagesFor done 超过 total 的脏档不产生负数`() {
+        val items = listOf(
+            TranslateQueue.Item("a", "甲", total = 16, done = 20, status = TranslateQueue.WAITING),
+        )
+        assertEquals(0, TranslateQueueRunner.remainPagesFor(items))
     }
 }

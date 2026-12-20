@@ -87,6 +87,14 @@ object TranslateQueueRunner {
         t.cursor.coerceIn(0, t.total)
 
     /**
+     * 队列当前还剩多少页没翻：未完成条目各自 `(total - done)` 之和，逐项夹到非负；
+     * 终态条目（已完成 / 失败）不再占“还剩”。续跑条目的 `done` 是累计口径，已翻页不重复算。
+     * 纯函数，便于单测钉住边界（空表、续跑、终态、done>total 脏档）。
+     */
+    internal fun remainPagesFor(items: List<TranslateQueue.Item>): Int =
+        items.filter { !it.isTerminal }.sumOf { (it.total - it.done).coerceAtLeast(0) }
+
+    /**
      * 收尾是否补发完成/停止通知。队列已被整体清空（「清除全部译文」）时不补发，
      * 避免取消后弹一条「全部完成 · 0 本 · 可以出门了」的误报。
      */
@@ -94,14 +102,16 @@ object TranslateQueueRunner {
         items.isNotEmpty()
 
     /**
-     * finally 收尾（停保活服务、清索引）是否只认本次协程。
+     * finally 收尾（停保活服务、清索引）是否该由本次协程来做。
      *
-     * abort 后旧协程才收尾、或新 start 已把 [job] 换成新任务时，`current` 不再是
-     * `finished` 这次运行 —— 此时旧协程的 finally 不能停掉新任务的保活服务，也不能
-     * 把新任务的 currentIndex/totalBooks 清零。纯引用相等判断，便于单测钉住。
+     * - `current === finished`：正常跑完 / 被 stop / 外部作用域取消 —— 自己收尾。
+     * - `current == null`：abort 已把 [job] 认领置空且**没有新任务接管** —— 保活服务
+     *   只能由本次收尾来停（否则 abort 后前台服务永远停不掉、通知栏一直挂着）。
+     * - 其它（新 start 已把 [job] 换成新任务）：旧协程不得停掉新任务的保活服务，
+     *   也不能把新任务的 currentIndex/totalBooks 清零。
      */
     internal fun shouldFinalizeJob(current: Job?, finished: Job?): Boolean =
-        current === finished
+        current == null || current === finished
 
     /**
      * 收尾写回的状态基线：自己跑之前把条目标成 RUNNING，只能从 RUNNING 回写。
@@ -198,19 +208,22 @@ object TranslateQueueRunner {
             items.filter { !it.isTerminal }.sortedBy { it.total }
         for ((i, item) in ordered.withIndex()) {
             if (stopRequested) break
-            // 外部作用域取消时，当前书异常被 runCatching 捕获后会继续往下走；这里再确认
-            // 协程仍是本次任务（没被 abort 置空、也没被新 start 接管），否则退出循环，
-            // 避免把剩余条目逐个标成等待或继续翻页。主动停止仍走 stopRequested 分支。
-            if (!shouldFinalizeJob(job, me)) break
+            // 退出循环的三个条件：主动停止（stopRequested，上一行）；job 已被 abort 置空
+            // 或被新 start 换成别的任务（job !== me）；或本协程已被外部取消（me 不再
+            // active，runCatching 会吞掉 CE，不自己退就会把剩余条目逐个标成等待）。
+            // 注意不能复用 shouldFinalizeJob：它对 job == null（abort 认领）返回 true 是
+            // 为了收尾停保活，用在这里反而不退循环。
+            if (job !== me || me?.isActive != true) break
             if (item.isTerminal) continue
             currentIndex = i
             TranslateQueue.update(ctx, item.bookKey) { it.copy(status = TranslateQueue.RUNNING, message = null) }
             // 通知里带**总进度 + 预计剩余时间**。
             // 场景是「出门前把书都翻好」：用户要的是「还要多久能走」，
             // 而不是「当前这本书第几页」。按实测 4 秒/页估算。
-            val totalPages = items.sumOf { it.total }
-            val donePages = items.filter { it.isTerminal }.sumOf { it.done }
-            val remainPages = (totalPages - donePages).coerceAtLeast(0)
+            // 剩余页按当时的最新队列快照算：续跑条目已翻的页不计、终态条目不占剩余；
+            // 不能用 loop 开头的 items 旧快照（整轮不动 / 虚高）。IO 协程里 load 一次开销可忽略。
+            val snapshot = TranslateQueue.load(ctx)
+            val remainPages = remainPagesFor(snapshot)
             val etaMin = (remainPages * 4 / 60)
             TranslateKeepAliveService.update(
                 ctx,
@@ -347,9 +360,11 @@ object TranslateQueueRunner {
             )
             val runner = TranslateRunner(ctx, loader, storeKey, glossaryBookKey = storeKey)
             val finalTask = runner.run(task) { t ->
+                // 已翻页数用累计口径（cursor，夹在 0..total），与队列写回的 done 一致；
+                // 不能用本轮 processed —— 断点续跑时上一轮已处理的页不计进本轮。
                 TranslateKeepAliveService.update(
                     ctx,
-                    "第 ${currentIndex + 1}/$totalBooks 本 · ${t.processed}/${t.total} 页" +
+                    "第 ${currentIndex + 1}/$totalBooks 本 · ${queueDoneFor(t)}/${t.total} 页" +
                         " · OCR ${com.dsh.comic.MangaOcr.lastOcrMode}",
                 )
                 if (stopRequested) runner.cancel()

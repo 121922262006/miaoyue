@@ -666,5 +666,108 @@ class ServerSocketTimeoutTest(unittest.TestCase):
             srv.server_close()
 
 
+class ServerBusyAdmissionTest(unittest.TestCase):
+    """推理准入：名额满 / 等锁超时都回 503 且不进推理；正常路径 200、名额释放后可再进。"""
+
+    class _Handler(cs.Handler):
+        pass
+
+    class _Server(ThreadingHTTPServer):
+        # handle_error 是服务端方法（不是 Handler）：默认会把连接复位当 traceback 打出来。
+        daemon_threads = True
+
+        def handle_error(self, request, client_address):
+            pass
+
+    def setUp(self):
+        # 与 StubEngineTest 同口径：桩 panel_split 注册进 sys.modules，供服务端线程 import。
+        self._old_panel = sys.modules.get("panel_split")
+        sys.modules["panel_split"] = _StubPanelSplit
+
+    def tearDown(self):
+        if self._old_panel is None:
+            sys.modules.pop("panel_split", None)
+        else:
+            sys.modules["panel_split"] = self._old_panel
+
+    def _start(self, stub: _StubCd):
+        engine = cs.ColorizeEngine(None, None, None, None)
+        engine.mod = stub
+        engine.model = object()
+        self._Handler.engine = engine
+        srv = self._Server(("127.0.0.1", 0), self._Handler)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        return engine, srv
+
+    def _post(self, srv, book: str = "bk") -> bytes:
+        # 灰度页：别走到 204（已彩色）分支，才能真正进推理准入。
+        payload = _png((128, 128, 128), (8, 8))
+        sock = socket.create_connection(srv.server_address, timeout=3)
+        try:
+            sock.sendall(
+                f"POST /colorize?book={book} HTTP/1.1\r\n"
+                f"Content-Length: {len(payload)}\r\n\r\n".encode() + payload
+            )
+            sock.settimeout(3)
+            return sock.recv(4096)
+        finally:
+            sock.close()
+
+    @staticmethod
+    def _status(resp: bytes) -> str:
+        return resp.split(b"\r\n", 1)[0].decode("utf-8", "replace")
+
+    def test_inflight_full_rejects_without_inference(self):
+        stub = _StubCd()
+        engine, srv = self._start(stub)
+        try:
+            engine.set_ref("bk", _png())
+            # 压到 1 个名额并占住（模拟正在推理的请求）：新请求不应再排队。
+            engine.slots = threading.BoundedSemaphore(1)
+            self.assertTrue(engine.slots.acquire(blocking=False))
+            try:
+                resp = self._post(srv)
+                self.assertIn(" 503", self._status(resp))
+                self.assertEqual(stub.calls, [])
+            finally:
+                engine.slots.release()
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+    def test_lock_wait_timeout_rejects_without_inference(self):
+        stub = _StubCd()
+        engine, srv = self._start(stub)
+        engine.LOCK_WAIT_TIMEOUT = 0.2
+        try:
+            engine.set_ref("bk", _png())
+            self.assertTrue(engine.lock.acquire(blocking=False))
+            try:
+                resp = self._post(srv)
+                self.assertIn(" 503", self._status(resp))
+                self.assertEqual(stub.calls, [])
+            finally:
+                engine.lock.release()
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+    def test_normal_path_succeeds_and_releases_slot(self):
+        stub = _StubCd()
+        engine, srv = self._start(stub)
+        try:
+            engine.set_ref("bk", _png())
+            r1 = self._post(srv)
+            self.assertIn(" 200", self._status(r1))
+            self.assertEqual(len(stub.calls), 1)
+            # 名额已释放：下一请求照样能进推理。
+            r2 = self._post(srv)
+            self.assertIn(" 200", self._status(r2))
+            self.assertEqual(len(stub.calls), 2)
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+
 if __name__ == "__main__":
     unittest.main()
