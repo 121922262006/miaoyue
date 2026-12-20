@@ -65,6 +65,10 @@ object Backup {
      * 不存在的臆造 / 拼写错误键；被管理键抽样也必须落在本清单内。新增全局键时在此登记，
      * 否则测试里的差集对照识别不出来。
      *
+     * ⚠ 写入口是分散的：除 [Prefs] 外，`SourceSubs`、`PageBookmarks`、`PrivateShelfLock`
+     * 等包装类也直接读写 `comic_reader` SP。任何新增全局键（包括落在这些非 Prefs 包装类里的）
+     * 都必须同步登记本清单，并由 `BackupSnapshotKeysTest` 的双向断言核对；前缀键照旧排除。
+     *
      * ⚠ 本清单只是核对基准，**不接入** [importJson] 的恢复流程（方案 B 只写不删不变）。
      */
     internal val ALL_GLOBAL_PREFS_KEYS: Set<String> = setOf(

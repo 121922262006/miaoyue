@@ -2,6 +2,19 @@
 
 本文件记录喵阅面向用户的变更（从 v0.13.343 起）。面向新用户的下载与上手说明见 [Release 说明模板](.github/RELEASE_NOTES.md)。
 
+## [v0.13.385] - 2026-12-20
+
+### 修复
+
+- **清进度/删书后残留总页数键**：`Prefs.clearProgress(bookKey)` 同步移除 `total_pages_<key>`；`clearAllProgress()` 清理前缀补入 `SyncEngine.TOTAL_PREFIX`（单一常量来源，`TOTAL_PREFIX` 改为 internal const）；私密书保留口径不变
+- **离线缓存批量任务部分失败给出源名**：`ImportController.cacheAllOffline` 用 `failedNames` 收集失败源名（名称为空退化到源 url，再退化「未命名源」），部分失败提示改为带名单的 `formatOfflineFailureSummary`（最多列 5 个，超出用「等 N 个」省略，保留「稍后再试」主干）；全失败仍保留「检查网络」主干
+
+### 文档 / 测试
+
+- `Backup.ALL_GLOBAL_PREFS_KEYS` KDoc 写明「全仓任何新增全局键（含非 Prefs 包装类）必须同步登记本清单」；`SourceSubs.kt`、`PrivateShelfLock.kt`、`PageBookmarks.kt` 类头补注释指向清单
+- `PrefsRobolectricTest` +2：`clearProgressAlsoRemovesTotalPagesKey`、`clearAllProgressAlsoRemovesTotalPagesKeys`
+- 新增 `ImportControllerTest`（4 项）：空名单空汇总、部分失败只列失败源、全失败格式化名单、超 5 个省略
+
 ## [v0.13.384] - 2026-12-20
 
 ### 改进

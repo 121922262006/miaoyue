@@ -8,6 +8,9 @@ import com.dsh.comic.source.Json
  *
  * 用途是「增量更新」：`检查更新` 时只拉 `meta` 比版本（几 KB），
  * 只有远端版本更大时才去拉全量 store。
+ *
+ * ⚠ 本类直接读写 `comic_reader` SP；确切全局键须登记 `Backup.ALL_GLOBAL_PREFS_KEYS`，
+ * 由 `BackupSnapshotKeysTest` 双向核对。
  */
 object SourceSubs {
 

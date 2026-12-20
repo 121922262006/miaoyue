@@ -126,9 +126,13 @@ object Prefs {
         return true
     }
 
-    /** 删除某一本的进度（换源出错时回滚用） */
+    /** 删除某一本的进度（换源出错时回滚用）；总量键一并清，避免残留旧总量 */
     fun clearProgress(c: Context, key: String) {
-        sp(c).edit().remove(K_LAST + key).remove(K_OPEN + key).apply()
+        sp(c).edit()
+            .remove(K_LAST + key)
+            .remove(K_OPEN + key)
+            .remove(SyncEngine.TOTAL_PREFIX + key)
+            .apply()
     }
 
     fun setOpenedAt(c: Context, key: String, ts: Long) {
@@ -161,12 +165,13 @@ object Prefs {
      */
     fun clearAllProgress(c: Context, mayRemove: ((String) -> Boolean)? = null) {
         val e = sp(c).edit()
+        val progressPrefixes = listOf(K_LAST, K_OPEN, SyncEngine.TOTAL_PREFIX)
         sp(c).all.keys
-            .filter { it.startsWith(K_LAST) || it.startsWith(K_OPEN) }
+            .filter { k -> progressPrefixes.any { k.startsWith(it) } }
             .filter { k ->
                 if (mayRemove == null) true
                 else {
-                    val bookKey = if (k.startsWith(K_LAST)) k.removePrefix(K_LAST) else k.removePrefix(K_OPEN)
+                    val bookKey = progressPrefixes.first { k.startsWith(it) }.let { p -> k.removePrefix(p) }
                     mayRemove(bookKey)
                 }
             }

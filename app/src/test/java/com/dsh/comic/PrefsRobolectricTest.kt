@@ -254,6 +254,40 @@ class PrefsRobolectricTest {
         assertEquals(0L, Prefs.openedAt(ctx, "书A"))
     }
 
+    private fun sp() = ctx.getSharedPreferences("comic_reader", Context.MODE_PRIVATE)
+
+    @Test
+    fun clearProgressAlsoRemovesTotalPagesKey() {
+        sp().edit()
+            .putInt("last_page_书A", 5)
+            .putLong("opened_at_书A", 100L)
+            .putInt("total_pages_书A", 42)
+            .putInt("last_page_书B", 9)
+            .commit()
+
+        Prefs.clearProgress(ctx, "书A")
+        val out = sp().all
+        assertFalse("页码键移除", out.containsKey("last_page_书A"))
+        assertFalse("时间键移除", out.containsKey("opened_at_书A"))
+        assertFalse("总量键移除", out.containsKey("total_pages_书A"))
+        assertTrue("别的书不受影响", out.containsKey("last_page_书B"))
+    }
+
+    @Test
+    fun clearAllProgressAlsoRemovesTotalPagesKeys() {
+        sp().edit()
+            .putInt("last_page_书A", 5)
+            .putLong("opened_at_书A", 100L)
+            .putInt("total_pages_书A", 42)
+            .commit()
+
+        Prefs.clearAllProgress(ctx)
+        val out = sp().all
+        assertFalse(out.containsKey("last_page_书A"))
+        assertFalse(out.containsKey("opened_at_书A"))
+        assertFalse(out.containsKey("total_pages_书A"))
+    }
+
     /**
      * `setProgress` 是「页码 + 时间」的**单次写**（见其 KDoc：两次 `apply()`
      * 会让整份 prefs 被序列化两遍）。这里钉住它确实两个键都写了 ——

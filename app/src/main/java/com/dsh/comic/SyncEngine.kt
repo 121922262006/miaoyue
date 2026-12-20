@@ -21,8 +21,8 @@ object SyncEngine {
     private const val TAG = "MiaoyueSync"
     private const val PREFIX = "progress-"
 
-    /** 进度总量（条目级页数）落盘前缀：`total_pages_<key>`，与 `last_page_` 同口径 */
-    private const val TOTAL_PREFIX = "total_pages_"
+    /** 进度总量（条目级页数）落盘前缀：`total_pages_<key>`，与 `last_page_` 同口径；Prefs 进度清理复用本常量 */
+    internal const val TOTAL_PREFIX = "total_pages_"
 
     data class Result(
         val uploaded: Int = 0,

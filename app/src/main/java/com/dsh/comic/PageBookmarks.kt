@@ -11,6 +11,9 @@ import android.content.Context
  * 存储沿用 [Prefs] 里的 SharedPreferences，键按 comic key 分册；整库备份本来就导出
  * 全部 SharedPreferences，所以换机备份自然包含书签，不另建同步格式。
  * 页索引 0-based（与 ReaderActivity.current / 进度一致），展示时统一 +1。
+ *
+ * ⚠ 本类的键是 `page_bookmarks_<comicKey>` 前缀键，按设计不进 `Backup.ALL_GLOBAL_PREFS_KEYS`；
+ * 若将来在本类新增确切全局键，须登记该清单并由 `BackupSnapshotKeysTest` 核对。
  */
 object PageBookmarks {
 

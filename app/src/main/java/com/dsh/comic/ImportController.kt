@@ -189,13 +189,17 @@ class ImportController(
         scope.launch {
             var items = 0
             var saved = 0
-            var failed = 0
+            val failedNames = ArrayList<String>()
             for ((idx, s) in srcs.withIndex()) {
                 loader.setText("正在缓存 ${idx + 1}/${srcs.size}：${s.name}")
                 val r = withContext(Dispatchers.IO) {
                     runCatching { FeedRepository.load(ctx, s.url, false) }.getOrNull()
                 }
-                if (r == null) { failed++; continue }
+                if (r == null) {
+                    // 名字为空时退化到源地址；地址也空才记「未命名源」
+                    failedNames.add(s.name.ifBlank { s.url.ifBlank { "未命名源" } })
+                    continue
+                }
                 for (it in r.feed.items) {
                     items++
                     // 与旧实现逐字一致：先看正文非空，再看 save 的返回值
@@ -208,10 +212,12 @@ class ImportController(
             loader.dismiss()
             when {
                 saved > 0 -> host.toastOk("离线缓存完成：新增 $saved 篇（扫描 $items 篇）")
-                failed == srcs.size -> host.toastErr("全部 ${srcs.size} 个源都抓取失败，检查网络")
+                failedNames.size == srcs.size -> host.toastErr("全部 ${srcs.size} 个源都抓取失败，检查网络")
                 else -> host.info("没有新内容可缓存（扫描 $items 篇）")
             }
-            if (failed > 0 && failed < srcs.size) host.warn("有 $failed 个源没抓到，稍后再试")
+            if (failedNames.isNotEmpty() && failedNames.size < srcs.size) {
+                host.warn(formatOfflineFailureSummary(failedNames))
+            }
             if (host.onCacheTab()) host.rebuildCachePage()
         }
     }
@@ -319,4 +325,21 @@ class ImportController(
             .show()
         return false
     }
+}
+
+/** 离线缓存失败名单最多在汇总里列前几个，超出用「等 N 个」省略 */
+internal const val OFFLINE_FAILURE_LIST_LIMIT = 5
+
+/**
+ * 汇总「离线缓存有哪些源没抓到」的失败名单（纯函数，便于单测）。
+ *
+ * 列出前 [OFFLINE_FAILURE_LIST_LIMIT] 个失败源名，过多用「等 N 个」省略；空名单返回空串。
+ * 全失败的主干文案（检查网络）由调用方保留，这里只补名单。
+ */
+internal fun formatOfflineFailureSummary(failedNames: List<String>): String {
+    if (failedNames.isEmpty()) return ""
+    val shown = failedNames.take(OFFLINE_FAILURE_LIST_LIMIT)
+    val names = shown.joinToString("、")
+    val tail = if (failedNames.size > OFFLINE_FAILURE_LIST_LIMIT) " 等 ${failedNames.size} 个" else ""
+    return "有 ${failedNames.size} 个源没抓到：$names$tail（稍后再试）"
 }

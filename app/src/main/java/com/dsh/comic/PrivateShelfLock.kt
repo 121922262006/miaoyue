@@ -16,6 +16,9 @@ import javax.crypto.spec.PBEKeySpec
  * - **不加密漫画文件、不防 root/ADB/文件管理器，也不防知道 PIN 的人**。这是"借手机时不让书架直接露出来"，不是保险柜。
  *
  * 解锁态只在进程内（不落盘）；进程重启 / App 切后台锁屏后都需要再输 PIN。
+ *
+ * ⚠ PIN salt/hash 落在全局 `comic_reader` SP，两个确切键已登记在 `Backup.ALL_GLOBAL_PREFS_KEYS`，
+ * 由 `BackupSnapshotKeysTest` 双向核对。
  */
 object PrivateShelfLock {
 
