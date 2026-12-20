@@ -50,11 +50,12 @@ object SourceResolver {
     /**
      * 容错解析源头五花八门的更新时间字符串："" / "10-17" / "3 小时前" / "昨天" / ""。
      * 解析不了返回 0（排序时当作最旧，不参与"新鲜"加分）。
+     *
+     * [now] 可注入以便确定性断言；默认当前时间，行为与原实现一致。
      */
-    fun parseTimeMs(raw: String): Long {
+    fun parseTimeMs(raw: String, now: Long = System.currentTimeMillis()): Long {
         val s = raw.trim()
         if (s.isEmpty()) return 0L
-        val now = System.currentTimeMillis()
         Regex("(\\d+)\\s*(分钟|小时|天)前").find(s)?.let { m ->
             val n = m.groupValues[1].toLongOrNull() ?: 0L
             val ms = when (m.groupValues[2]) {
@@ -91,11 +92,29 @@ object SourceResolver {
     }
 
     /** 更新新鲜度：7 天内接近 1，越久越趋 0。 */
-    private fun freshness(ms: Long, now: Long): Double {
+    internal fun freshness(ms: Long, now: Long): Double {
         if (ms <= 0) return 0.0
         val days = ((now - ms).coerceAtLeast(0L)) / 86_400_000.0
         return 1.0 / (1.0 + days / 7.0)
     }
+
+    /**
+     * 加权评分（口径与产品一致：章节多、更新近的排首位）：
+     * 0.45 × 章节数(归一) + 0.30 × 更新新鲜度 + 0.15 × 源健康分 + 0.10 × 本地热度 × 匹配度。
+     * [now] 可注入以便确定性断言；权重与归一上限未改。
+     */
+    internal fun score(
+        chapterCount: Int,
+        updatedAtMs: Long,
+        healthScore: Int,
+        hot: Int,
+        match: Double,
+        now: Long = System.currentTimeMillis(),
+    ): Double =
+        0.45 * (chapterCount.coerceAtMost(500) / 500.0) +
+            0.30 * freshness(updatedAtMs, now) +
+            0.15 * (healthScore.coerceIn(0, 100) / 100.0) +
+            0.10 * (hot.coerceAtMost(50) / 50.0) * match
 
     /** 找候选：并发搜索 + 并发探详情，返回按加权分降序的可用源（失败/不匹配已剔除）。 */
     suspend fun resolve(
@@ -132,12 +151,15 @@ object SourceResolver {
                     if (chapters.isEmpty()) return@withPermit null
                     val updated = chapters.mapNotNull { c -> parseTimeMs(c.time).takeIf { it > 0 } }.maxOrNull()
                         ?: parseTimeMs(b.updateTime)
-                    val score =
-                        0.45 * (chapters.size.coerceAtMost(500) / 500.0) +
-                            0.30 * freshness(updated, now) +
-                            0.15 * (s.healthScore.coerceIn(0, 100) / 100.0) +
-                            0.10 * (HotStats.hits(ctx, bookName).coerceAtMost(50) / 50.0) * m
-                    Candidate(s, b, chapters.size, updated, score)
+                    val finalScore = score(
+                        chapterCount = chapters.size,
+                        updatedAtMs = updated,
+                        healthScore = s.healthScore,
+                        hot = HotStats.hits(ctx, bookName),
+                        match = m,
+                        now = now,
+                    )
+                    Candidate(s, b, chapters.size, updated, finalScore)
                 }
             }
         }.awaitAll().filterNotNull().sortedByDescending { it.score }

@@ -2,6 +2,13 @@
 
 本文件记录喵阅面向用户的变更（从 v0.13.343 起）。面向新用户的下载与上手说明见 [Release 说明模板](.github/RELEASE_NOTES.md)。
 
+## [v0.13.406] - 2026-12-20
+
+### 测试 / 优化
+
+- 多源选源纯逻辑补 13 项测试：`SourceResolver.kt` 的 `parseTimeMs`/`freshness` 增加可注入 `now`（默认当前时间不变），加权公式抽为 `internal fun score(...)`（权重 0.45/0.30/0.15/0.10 原样）；新增 `SourceResolverTest`
+- 扩展宿主（mihon 区）首批 JVM 测试：`ChildFirstPathClassLoader` 抽 `PARENT_FIRST_PREFIXES`/`isParentFirst`，`MihonExtensionLoader` 抽 `resolveClassName`（相对类名补包名）；新增 `MihonClassLoadingTest` 4 例，行为不变
+
 ## [v0.13.405] - 2026-12-20
 
 ### 测试 / 优化

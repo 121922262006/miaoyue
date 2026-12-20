@@ -53,6 +53,13 @@ object MihonExtensionLoader {
         runCatching { apk.delete() }
     }
 
+    /**
+     * 扩展类名相对包名补全：以 '.' 开头时拼上包名（`.foo.Bar` + `com.ext` → `com.ext.foo.Bar`），
+     * 否则原样返回。纯函数，可 JVM 单测；口径与原有内联判定一致。
+     */
+    internal fun resolveClassName(raw: String, packageName: String): String =
+        if (raw.startsWith(".")) packageName + raw else raw
+
     fun loadAll(ctx: Context): Pair<List<LoadedSource>, List<ExtensionError>> {
         val loaded = mutableListOf<LoadedSource>()
         val errors = mutableListOf<ExtensionError>()
@@ -97,7 +104,7 @@ object MihonExtensionLoader {
             )
             val out = mutableListOf<LoadedSource>()
             for (raw in classes) {
-                val name = if (raw.startsWith(".")) info.packageName + raw else raw
+                val name = resolveClassName(raw, info.packageName)
                 val obj = Class.forName(name, false, loader)
                     .getDeclaredConstructor()
                     .newInstance()
