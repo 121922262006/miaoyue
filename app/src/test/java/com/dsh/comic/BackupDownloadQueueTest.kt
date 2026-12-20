@@ -59,4 +59,33 @@ class BackupDownloadQueueTest {
     fun encode_emptyListIsEmpty() {
         assertTrue(Backup.downloadQueueJson(emptyList()).length() == 0)
     }
+
+    @Test
+    fun filterPresentSources_emptySourceIds_filtersAll() {
+        val src = listOf(record(), record(sourceId = "src-b", chapterUrl = "/c2"))
+        assertTrue(Backup.filterPresentSources(src, emptySet()).isEmpty())
+    }
+
+    @Test
+    fun filterPresentSources_partialHit_keepsPresentAndOrder() {
+        val src = listOf(
+            record(sourceId = "src-a", chapterUrl = "/c1"),
+            record(sourceId = "src-b", chapterUrl = "/c2"),
+            record(sourceId = "src-a", chapterUrl = "/c3"),
+        )
+        val out = Backup.filterPresentSources(src, setOf("src-a"))
+        assertEquals(2, out.size)
+        assertEquals("/c1", out[0].chapterUrl)
+        assertEquals("/c3", out[1].chapterUrl)
+    }
+
+    @Test
+    fun filterPresentSources_allPresent_keepsOrder() {
+        val src = listOf(
+            record(sourceId = "src-a", chapterUrl = "/c1"),
+            record(sourceId = "src-b", chapterUrl = "/c2"),
+        )
+        val out = Backup.filterPresentSources(src, setOf("src-a", "src-b"))
+        assertEquals(src, out)
+    }
 }

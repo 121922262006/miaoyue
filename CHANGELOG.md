@@ -2,6 +2,18 @@
 
 本文件记录喵阅面向用户的变更（从 v0.13.343 起）。面向新用户的下载与上手说明见 [Release 说明模板](.github/RELEASE_NOTES.md)。
 
+## [v0.13.402] - 2026-12-20
+
+### 改进
+
+- **CI 门禁补区域校验**：`.github/workflows/gate.yml` 的 `unit-test` job 在技术债检查后新增 `python3 scripts/check_areas.py` 步骤，区域划分校验在 CI 同样生效
+- **备份合并待办过滤源已删记录**：`Backup.filterPresentSources` 纯函数按本机 `SourceStore` 的源 id 过滤备份中的下载待办，源已删的记录不再并入落盘；`Result.downloadQueue` 仍为过滤后实际并入条数
+- **`cancelAll` 空取消不抬代次**：`DownloadQueue.cancelAll` 仅实际取消在途任务（`n > 0`）时才递增 `queueEpoch`，与 `cancelBySource` 一致，避免无谓作废在飞恢复
+
+### 测试
+
+- `BackupDownloadQueueTest` +3：源 id 集合为空全过滤、部分命中保留且保序、全部存在原样返回
+
 ## [v0.13.401] - 2026-12-20
 
 ### 改进

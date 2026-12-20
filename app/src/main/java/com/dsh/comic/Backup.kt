@@ -274,6 +274,15 @@ object Backup {
     }
 
     /**
+     * 只保留源在本机仍存在的待办记录；源已被删的条目直接剔除，不残留落盘。
+     * 纯函数（源 id 集合由调用方读盘传入），保持原有顺序。
+     */
+    internal fun filterPresentSources(
+        records: List<DownloadQueuePersist.Record>,
+        sourceIds: Set<String>,
+    ): List<DownloadQueuePersist.Record> = records.filter { it.sourceId in sourceIds }
+
+    /**
      * 拼装「恢复完成」弹窗文案。纯函数便于单测。
      *
      * 锁定态（私密库未解锁，`unlocked = false`）不报离线副本 / 下载待办的具体条数，
@@ -373,11 +382,13 @@ object Backup {
             }
         }
 
-        // 3.6) 下载待办：与本机现有待办按 源+章 合并去重（本机已有优先，不覆盖在途任务）；
-        // 坏记录/缺字段/非在途状态先过滤。源已被删的记录留到下次 attach 恢复时由队列跳过。
+        // 3.6) 下载待办：先剔除源已被删的记录，再与本机现有待办按 源+章 合并去重
+        //（本机已有优先，不覆盖在途任务）；坏记录/缺字段/非在途状态先过滤。
         var nDq = 0
         root.optJSONArray("downloadQueue")?.let { arr ->
-            val incoming = downloadQueueRecords(arr)
+            val sourceIds = runCatching { SourceStore.list(ctx) }.getOrDefault(emptyList())
+                .map { it.id }.toSet()
+            val incoming = filterPresentSources(downloadQueueRecords(arr), sourceIds)
             val local = DownloadQueuePersist.load(ctx)
             val merged = DownloadQueuePersist.merge(local, incoming)
             DownloadQueuePersist.save(ctx, merged)

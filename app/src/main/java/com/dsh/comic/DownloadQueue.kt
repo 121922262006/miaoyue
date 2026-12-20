@@ -255,14 +255,18 @@ object DownloadQueue {
 
     @Synchronized
     fun cancelAll() {
+        var n = 0
         for (t in tasks.values) {
             if (t.state == State.QUEUED || t.state == State.RUNNING) {
                 jobs.remove(t.id)?.cancel()
                 t.state = State.CANCELED
                 t.note = "已取消"
+                n++
             }
         }
-        queueEpoch.incrementAndGet()
+        // 没有在途任务可取消时不抬代次：避免无谓作废正在飞的盘上恢复（与 cancelBySource 口径一致）。
+        // 落盘照旧调用：persist 只写在途任务，空队列写空清单，保证文件与内存一致。
+        if (n > 0) queueEpoch.incrementAndGet()
         persist()
     }
 

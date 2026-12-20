@@ -34,6 +34,11 @@ jobs:
       - name: 技术债标记检查
         run: python3 scripts/check_debt.py
 
+      # 区域划分校验：每个文件必须恰好归入一个区域（0 漏归 / 0 重归）。
+      # 与技术债同一步位：归属不合规就没必要再装 JDK / 拉 SDK；脚本只依赖标准库 + git。
+      - name: 区域划分校验
+        run: python3 scripts/check_areas.py
+
       # CI 在海外：settings.gradle 里的阿里云镜像在国内本地是加速，
       # 在 runner 上反而解析失败（Could not download ... Skipped due to earlier error）。
       # 与 wrapper 换官方源同理，删掉镜像行，直连 google()/mavenCentral()。
