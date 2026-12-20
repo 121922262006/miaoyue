@@ -784,7 +784,7 @@ class OnlineActivity : AppCompatActivity() {
                             "· 部分可用 ${partial.get()} 个（搜索能出结果，但目录/取图有问题）\n" +
                             "· 失败 ${deadIds.size} 个（已自动禁用，可在书源管理里重新启用）\n" +
                             (if (unreachable.get() > 0)
-                                "· 跳过 ${unreachable.get()} 个（网络到不了，**没有**禁用；连上网再体检一次）\n"
+                                "· 跳过 ${unreachable.get()} 个（网络到不了，没有禁用；连上网再体检一次）\n"
                             else "") +
                             if (deadNotes.isEmpty()) "" else "\n失败原因示例：\n" + deadNotes.take(5).joinToString("\n")
                     )
@@ -921,7 +921,7 @@ class OnlineActivity : AppCompatActivity() {
         val sizeKb = json.toByteArray(Charsets.UTF_8).size / 1024
         AlertDialog.Builder(this)
             .setTitle("导出全部书源")
-            .setMessage("${all.size} 个源，约 $sizeKb KB。\n导出的是**你自己设备上的源**，喵阅不内置也不代发任何源。")
+            .setMessage("${all.size} 个源，约 $sizeKb KB。\n导出的是你自己设备上的源，喵阅不内置也不代发任何源。")
             .setPositiveButton("复制到剪贴板") { _, _ ->
                 copyToClipboard(json)
                 Feedback.ok(this, "已复制 ${all.size} 个源（$sizeKb KB）", 24)

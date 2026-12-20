@@ -426,7 +426,7 @@ class GlossaryActivity : AppCompatActivity() {
             }
             if (dropped > 0) {
                 sb.append("有 $dropped 行只填了日文、中文留空，保存时会被忽略。\n")
-                sb.append("（只有**内置表里已有**的词条，留空才表示「停用」。）")
+                sb.append("（只有内置表里已有的词条，留空才表示「停用」。）")
             }
             AlertDialog.Builder(this)
                 .setTitle("保存前检查")
@@ -490,7 +490,7 @@ class GlossaryActivity : AppCompatActivity() {
             if (pages.isEmpty()) {
                 AlertDialog.Builder(this@GlossaryActivity)
                     .setTitle("还没有语料")
-                    .setMessage("自动抽取只读**已翻译页面**的原文。请先在阅读器里翻几页（「翻译本页」或长按→「翻译整本」），再回来抽取。")
+                    .setMessage("自动抽取只读已翻译页面的原文。请先在阅读器里翻几页（「翻译本页」或长按→「翻译整本」），再回来抽取。")
                     .setPositiveButton(android.R.string.ok, null)
                     .show()
                 return@launch

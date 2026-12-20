@@ -1086,7 +1086,7 @@ object Pages {
             pad.addView(fallback)
             pad.addView(android.widget.TextView(a).apply {
                 text = "PC 上的 comic-text-detector + manga-ocr。\n" +
-                    "按 ①②③ 顺序**自动切换**：① 用 3 秒短超时（不在家就别等），" +
+                    "按 ①②③ 顺序自动切换：① 用 3 秒短超时（不在家就别等），" +
                     "② 给 12 秒连接超时。\n\n" +
                     "两个都留空 = 只用本机 ML Kit（识别率低很多）。"
                 textSize = 11f
@@ -3263,7 +3263,7 @@ object Pages {
                         a, "压缩离线副本？",
                         "将把 ${s.compressiblePages} 页重编码为 WebP（质量 ${ComicCompress.QUALITY}），" +
                             "预计省 ${fmt(s.estimatedSaving)}。\n\n" +
-                            "· 只动**喵阅自己的离线副本**，原漫画文件都不受影响；\n" +
+                            "· 只动喵阅自己的离线副本，原漫画文件都不受影响；\n" +
                             "· 动图（GIF）与已压过的页会跳过；转完更大的页保留原样；\n" +
                             "· 用的是原子替换，中途没电/退出也不会留下坏页；\n" +
                             "· 压完可以继续用 App，随时能停，下次接着压。",
@@ -3594,7 +3594,7 @@ object Pages {
                     append("⚠ 这台设备系统过旧（低于 Android 6），密码只能明文保存。\n")
                 }
                 append("提示：http:// 是明文传输，账号密码会被同一网络的人看到；能开 https 就用 https。")
-                append("公网地址现在**只允许 https**（局域网/本机的 192.168.x.x、10.x.x.x 仍可用 http）。")
+                append("公网地址现在只允许 https（局域网/本机的 192.168.x.x、10.x.x.x 仍可用 http）。")
                 append("目录需要你事先在网盘里建好。密码本身在本机是加密存储的，且不会随备份离开本机。")
             }
             textSize = 11f

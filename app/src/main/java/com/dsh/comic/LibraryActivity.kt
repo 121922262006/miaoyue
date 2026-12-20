@@ -417,7 +417,7 @@ class LibraryActivity : AppCompatActivity() {
     fun restoreFrom() {
         android.app.AlertDialog.Builder(this)
             .setTitle("从备份恢复")
-            .setMessage("会用备份里的内容**覆盖**当前书源、订阅与偏好（阅读进度也在偏好里）。\n已下载的漫画文件不受影响。继续？")
+            .setMessage("会用备份里的内容覆盖当前书源、订阅与偏好（阅读进度也在偏好里）。\n已下载的漫画文件不受影响。继续？")
             .setPositiveButton("选择备份文件") { _, _ -> openBackup.launch(arrayOf("application/json", "text/plain", "*/*")) }
             .setNegativeButton("取消", null)
             .show()
@@ -1684,7 +1684,7 @@ class LibraryActivity : AppCompatActivity() {
                 "系统已经收回了对「$name」的访问权限。\n\n" +
                     "重装 App、清除数据、或者在系统设置里撤销授权之后会这样。" +
                     "重新选一次同一个文件夹就好 —— 已经下载到本机的书不受影响，" +
-                    "但**这个目录里新放进去的书扫不出来**。"
+                    "但这个目录里新放进去的书扫不出来。"
             )
             .setPositiveButton("重新选择文件夹") { _, _ ->
                 regrantAskedFor = null

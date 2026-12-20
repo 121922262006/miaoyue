@@ -14,9 +14,12 @@ from __future__ import annotations
 
 import io
 import json
+import socket
 import sys
 import threading
+import time
 import unittest
+from http.server import ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -615,6 +618,52 @@ class HttpHandlerTest(unittest.TestCase):
                     s.reconfigure(encoding=enc, errors=err)  # type: ignore[attr-defined]
                 except Exception:  # noqa: BLE001
                     pass
+
+
+class ServerSocketTimeoutTest(unittest.TestCase):
+    """真实起一个本地临时端口的小 server：验证挂起客户端会被读超时关掉、端口仍可用。"""
+
+    class _TimeoutHandler(cs.Handler):
+        timeout = 0.3  # 测试用短超时；生产值见 cs.Handler.timeout
+
+        def handle_error(self, request, client_address):  # 静默基类默认的 traceback 打印
+            pass
+
+    def _start_server(self) -> ThreadingHTTPServer:
+        engine = cs.ColorizeEngine(None, None, None, None)
+        self._TimeoutHandler.engine = engine
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), self._TimeoutHandler)
+        srv.daemon_threads = True
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        return srv
+
+    def test_idle_client_connection_is_closed_on_timeout(self):
+        srv = self._start_server()
+        try:
+            # 只发请求头 + Content-Length，不发 body：模拟半开/挂起客户端。
+            sock = socket.create_connection(srv.server_address, timeout=2)
+            try:
+                sock.sendall(b"POST /colorize?book=bk HTTP/1.1\r\nContent-Length: 100\r\n\r\n")
+                sock.settimeout(2.0)
+                start = time.time()
+                while sock.recv(4096):
+                    pass
+                elapsed = time.time() - start
+                self.assertLess(elapsed, 1.0, f"挂起连接应在 ~0.3s 被关，实际 {elapsed:.2f}s")
+            finally:
+                sock.close()
+
+            # 超时关掉一条连接后，同一端口仍能接受正常请求：GET /status 回 200。
+            sock2 = socket.create_connection(srv.server_address, timeout=2)
+            try:
+                sock2.sendall(b"GET /status HTTP/1.1\r\nConnection: close\r\n\r\n")
+                resp = sock2.recv(4096)
+                self.assertTrue(resp.startswith(b"HTTP/1.1 200"), resp[:80])
+            finally:
+                sock2.close()
+        finally:
+            srv.shutdown()
+            srv.server_close()
 
 
 if __name__ == "__main__":

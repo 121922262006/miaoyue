@@ -330,6 +330,13 @@ class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     engine: ColorizeEngine
 
+    # 每连接 socket 读写超时（秒）。ThreadingHTTPServer 一线程一连接，半开/挂起的
+    # 客户端若永久占住读，线程会泄漏；这里给单次 socket 读写操作设上限。注意它约束的
+    # 是每次 read/write 系统调用本身，不是两次 IO 之间的推理耗时 —— 冷加载 / 长推理
+    # 期间并没有阻塞在 socket 读上，不会被这个超时打断。读超时由基类
+    # handle_one_request 收尾关连接，不会把半截请求留给下一条连接。
+    timeout = 30.0
+
     def log_message(self, fmt, *args):                     # 默认日志太吵
         pass
 

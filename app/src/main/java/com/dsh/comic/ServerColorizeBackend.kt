@@ -198,8 +198,13 @@ object ServerColorizeBackend : EnhanceBackend {
      *
      * 413（页面过大）必须与 400（编码异常）分开：前者是尺寸问题、缩小/拆分可解，
      * 后者是 body 解不开、重试无意义；旧实现把 413 一并报成「编码异常」，错因被归错类。
+     *
+     * `-1` 不是服务端状态码，而是 `post()` 捕获网络异常后的占位：连不上 PC / 传输
+     * 失败。必须单独给人话原因，不能落进 else 拼成「HTTP -1」——那会把传输问题
+     * 错报成「服务端返回了一个状态码」。
      */
     internal fun serverSkipReason(code: Int, text: String?): String = when (code) {
+        -1 -> "连接服务端失败：${text?.take(120) ?: "网络异常"}"
         204 -> "服务端判定这页是彩页，原样保留"
         428 -> "服务端仍未收到参考页（上传可能失败），先跳过这一页"
         400 -> "服务端说原页不是有效图片（编码异常）"
@@ -354,7 +359,9 @@ object ServerColorizeBackend : EnhanceBackend {
                 android.util.Log.i("ColorizeSrv", "参考页已上传 book=${book.take(12)} 彩度=%.0f".format(refCh))
                 return true
             }
-            android.util.Log.w("ColorizeSrv", "上传参考页失败 HTTP ${r.code}${r.text?.let { "：${it.take(60)}" } ?: ""}")
+            // -1 = 网络异常占位，日志别写成「HTTP -1」；只有真实状态码才带 HTTP 前缀。
+            val statusLabel = if (r.code == -1) "连接服务端" else "HTTP ${r.code}"
+            android.util.Log.w("ColorizeSrv", "上传参考页失败 $statusLabel${r.text?.let { "：${it.take(60)}" } ?: ""}")
         }
         return false
     }

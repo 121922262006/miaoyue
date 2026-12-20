@@ -63,7 +63,7 @@ object NetErrors {
             val host = Regex("""to\s+([^\s]+)\s+not permitted""")
                 .find(m)?.groupValues?.getOrNull(1) ?: "该主机"
             return "被明文(HTTP)策略拦了：$host 不在 network_security_config 白名单里。" +
-                "白名单只认**精确 IP 或域名后缀**，不支持网段 —— " +
+                "白名单只认精确 IP 或域名后缀，不支持网段 —— " +
                 "要么把服务端换成 https，要么在 res/xml/network_security_config.xml 里" +
                 "把这个 IP 原样加一行 <domain includeSubdomains=\"false\">$host</domain>"
         }

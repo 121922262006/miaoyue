@@ -2,6 +2,20 @@
 
 本文件记录喵阅面向用户的变更（从 v0.13.343 起）。面向新用户的下载与上手说明见 [Release 说明模板](.github/RELEASE_NOTES.md)。
 
+## [v0.13.374] - 2026-12-20
+
+### 修复
+
+- **上色服务端连接失败被报成「服务端返回 HTTP -1」**：`ServerColorizeBackend.post()` 把网络异常记成占位码 `-1`，`serverSkipReason` 原先落进 else 拼出「服务端返回 HTTP -1：Connection reset / 连接超时…」，把「连不上 PC」错报成「服务端返回了状态码」。现在 `-1` 单独分支报「连接服务端失败：<原因>」，参考页上传失败日志同样不再出现 `HTTP -1`
+- **上色服务端对挂起/半开客户端没有读超时**：`Handler` 设 30 秒 socket 读写超时（只约束单次 socket 读写系统调用，不影响两次 IO 之间的冷加载/推理耗时），超时由基类收尾关连接，不再让一个不再说话的客户端永久占住线程
+- **更多对话框里残留字面 Markdown 星号 `**`**：GlossaryActivity（2 处）、LibraryActivity（2 处）、ImportController（3 处）、NetErrors（明文策略提示）、OnlineActivity（2 处）、Pages（OCR / 压缩离线副本 / 远程添加 3 处）共 13 处纯文本展示文案去掉 `**`。UpdateChecker 里剥 Release 正文 Markdown 的常量保留
+
+### 测试
+
+- `ServerColorizeBackendTest` 新增 1 项：传输失败（`-1`）不再出现 `HTTP -1`、带原因文本与兜底文案
+- `tools/colorize_server_test.py` 新增 1 项：挂起客户端（只发头不发 body）在超时后被关连接，随后同端口正常请求仍 200；合计 **45 项全过**
+- 新增 `UserFacingTextStarTest`：静态扫描 `app/src/main/java` 的字符串字面量，防回归字面 `**` 再进入用户可见文案
+
 ## [v0.13.373] - 2026-12-20
 
 ### 修复

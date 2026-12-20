@@ -95,7 +95,7 @@ class ImportController(
             val groups = todo.groupBy { it.file.parentFile?.name ?: "（根目录）" }
                 .toList().sortedByDescending { it.second.size }
             val msg = buildString {
-                append("找到 ${found.size} 本，其中 **${todo.size} 本**还没在书架里。\n\n")
+                append("找到 ${found.size} 本，其中 ${todo.size} 本还没在书架里。\n\n")
                 append("按位置分布：\n")
                 groups.take(8).forEach { (g, v) -> append("  · $g：${v.size} 本\n") }
                 if (groups.size > 8) append("  · …另有 ${groups.size - 8} 个位置\n")
@@ -105,11 +105,11 @@ class ImportController(
                 val dirs = todo.size - single
                 append("\n收进书架的方式：\n")
                 if (dirs > 0) {
-                    append("  · **目录类 $dirs 本**：只登记路径，不复制不移动，")
+                    append("  · 目录类 $dirs 本：只登记路径，不复制不移动，")
                     append("阅读时直接读原目录（原目录被删/移走会提示失效）\n")
                 }
                 if (single > 0) {
-                    append("  · **单文件 $single 本**：**移动**进应用私有目录，")
+                    append("  · 单文件 $single 本：移动进应用私有目录，")
                     append("原文件会被删除（不占双份空间）\n")
                 }
             }

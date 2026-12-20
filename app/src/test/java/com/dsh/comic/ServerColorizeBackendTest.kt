@@ -186,6 +186,21 @@ class ServerColorizeBackendTest {
         assertTrue("400 仍是编码异常：$encoding", encoding.contains("编码异常"))
     }
 
+    /**
+     * -1 是网络异常占位（连不上 PC / 传输失败），不是服务端状态码：理由必须说人话，
+     * 不能出现「HTTP -1」；text 为 null 时要有兜底文案。
+     */
+    @Test
+    fun transportFailureIsNotReportedAsHttpMinusOne() {
+        val reason = ServerColorizeBackend.serverSkipReason(-1, "连接超时")
+        assertTrue("-1 不能写成 HTTP -1：$reason", !reason.contains("HTTP -1"))
+        assertTrue("-1 要带连接失败原因：$reason", reason.contains("连接服务端失败"))
+        assertTrue("-1 要带原始原因文本：$reason", reason.contains("连接超时"))
+
+        val fallback = ServerColorizeBackend.serverSkipReason(-1, null)
+        assertTrue("text 为 null 要有兜底文案：$fallback", fallback.contains("网络异常"))
+    }
+
     /** 清一本不该误伤别的书（并发跑多本时靠 book key 隔离）。 */
     @Test
     fun forgettingOneBookKeepsOthers() {
