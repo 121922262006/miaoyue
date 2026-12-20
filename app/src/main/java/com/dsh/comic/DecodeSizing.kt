@@ -59,6 +59,16 @@ object DecodeSizing {
         return (heapMaxBytes / div).coerceIn(lo * m, hi * m).toInt()
     }
 
+    /**
+     * 邻页预取跨度（R8 弱机自适应）：低内存机 1，普通机 2。
+     *
+     * 与 [cacheBudget] 共用同一套 lowRam 信号（系统 `ActivityManager.isLowRamDevice`，
+     * 见 `UiKit.isLowRam`），本函数不另按堆大小造阈值。跨度每多一页就多一张几十 MB
+     * 的位图压在缓存里，弱机上宁可翻页时现解。返回值恒在 1..2；调用方再按既有
+     * 60% 缓存守卫与边界裁剪兜底，不要据此加大预取。
+     */
+    fun prefetchSpan(lowRam: Boolean): Int = if (lowRam) 1 else 2
+
     /** 按采样率解出来会占多少字节 */
     fun decodedBytes(w: Int, h: Int, sample: Int, bpp: Int = BYTES_ARGB): Long {
         val s = sample.coerceAtLeast(1)

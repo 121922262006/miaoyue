@@ -444,7 +444,7 @@ class ReaderActivity : AppCompatActivity() {
             { Prefs.dualSwap(this) },
             { Prefs.dualCoverAlone(this) },
             // R8：低内存机预取跨度收到 ±1（每页几十 MB，弱机上多预取一页就可能被 LMK 盯上）
-            { if (UiKit.isLowRam(this)) 1 else 2 },
+            DecodeSizing.prefetchSpan(UiKit.isLowRam(this)),
             // F2：滚动中先上低清预览（见 fastScrolling）
             { fastScrolling },
             // 跨章槽位空间。只有「连续滚动 + 单列 + 目录里有多章」时才非 null，

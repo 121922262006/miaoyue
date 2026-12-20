@@ -447,10 +447,11 @@ object Prefs {
     /**
      * 预加载页数（0 = 关）。
      *
-     * ⚠ 当前版本阅读器**未消费**该档位：邻页预取由 [PageAdapter] 内部跨度（低内存机自适应）
-     * 控制，[ReaderActivity] / [PageLoader] / [PageAdapter] 都不读取本键。设置页入口已下线；
-     * 这里的 getter/setter 与备份白名单键 `reader_preload_pages` 仅为兼容旧版本已存值与备份恢复
-     * 而保留，新代码不要再读取。
+     * ⚠ 当前版本阅读器**未消费**该档位：邻页预取跨度由宿主按系统 lowRam 信号经
+     * [DecodeSizing.prefetchSpan] 给定（低内存 1 / 普通 2），[ReaderActivity] /
+     * [PageLoader] / [PageAdapter] 都不读取本键。设置页入口已下线；这里的 getter/setter
+     * 与备份白名单键 `reader_preload_pages` 仅为兼容旧版本已存值与备份恢复而保留，
+     * 新代码不要再读取。
      */
     fun preloadPages(c: Context): Int = sp(c).getInt(K_PRELOAD, 1)
     fun setPreloadPages(c: Context, v: Int) { sp(c).edit().putInt(K_PRELOAD, v).apply() }

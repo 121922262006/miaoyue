@@ -112,6 +112,25 @@ class DecodeSizingTest {
     }
 
     @Test
+    fun prefetchSpan_lowRamDropsToOne() {
+        assertEquals("低内存机只预取相邻 1 页", 1, DecodeSizing.prefetchSpan(lowRam = true))
+    }
+
+    @Test
+    fun prefetchSpan_regularKeepsTwo() {
+        assertEquals("普通机预取相邻 2 页", 2, DecodeSizing.prefetchSpan(lowRam = false))
+    }
+
+    @Test
+    fun prefetchSpanResultStaysInLegalBand() {
+        // 跨度恒在 1..2；调用方再按既有 60% 缓存守卫与边界裁剪兜底，不允许越出档位
+        for (lowRam in listOf(true, false)) {
+            val span = DecodeSizing.prefetchSpan(lowRam)
+            assertTrue("lowRam=$lowRam 跨度应在 1..2", span in 1..2)
+        }
+    }
+
+    @Test
     fun neverGoesBeyondThirtyTwo() {
         // 极端输入（超长条漫）也要在有限步内收敛
         val s = DecodeSizing.sampleSize(4000, 200000, 2560, 1440, byteCap = 1)

@@ -77,8 +77,10 @@ class PageAdapter(
     /**
      * 顺带预取的内容页跨度（R8 弱机自适应）：普通机 2（覆盖下一对的开头），
      * 低内存机 1——每多预取一页就多一张几十 MB 的位图压在缓存里，弱机上宁可翻页时现解。
+     * 取值由宿主在构造时按 [DecodeSizing.prefetchSpan] 算好传入（同一 lowRam 信号），
+     * 不在绑帧时重算。
      */
-    private val prefetchSpan: () -> Int = { 2 },
+    private val prefetchSpan: Int = 2,
     /**
      * F2：用户是否**正在快速滚动**（宿主从滚动状态回调里读）。
      * 为 true 时先上低清预览，消掉滚动过程中的整屏黑；停稳/或已缓存全清时直接解全清。
@@ -420,7 +422,7 @@ class PageAdapter(
                 // 预取/邻页预热仍异步：挂在本站位名下，重绑/回收时随之取消（F1 语义不变）
                 holder.decodeJob = activity.lifecycleScope.launch {
                     launch(DECODE_DISPATCHER) {
-                        val span = prefetchSpan().coerceIn(1, 3)
+                        val span = prefetchSpan.coerceIn(1, 3)
                         for (d in 1..span) {
                             l.prefetch(shown + d)
                             l.prefetch(shown - d)
@@ -486,7 +488,7 @@ class PageAdapter(
                         "离线预增强页: key=${l.comicKey} level=$lvl index=$shown"
                     )
                     launch(DECODE_DISPATCHER) {
-                        val span = prefetchSpan().coerceIn(1, 3)
+                        val span = prefetchSpan.coerceIn(1, 3)
                         for (d in 1..span) {
                             l.prefetch(shown + d)
                             l.prefetch(shown - d)
@@ -538,7 +540,7 @@ class PageAdapter(
             // ⚠ 作为本次任务的**子协程**：本 VH 被重绑/回收时预取随之取消，
             // 否则快速滑动会留下大量"已翻过去"的页还在排队解码。
             launch(DECODE_DISPATCHER) {
-                val span = prefetchSpan().coerceIn(1, 3)
+                val span = prefetchSpan.coerceIn(1, 3)
                 for (d in 1..span) {
                     l.prefetch(shown + d)
                     l.prefetch(shown - d)

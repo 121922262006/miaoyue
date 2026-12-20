@@ -2,6 +2,18 @@
 
 本文件记录喵阅面向用户的变更（从 v0.13.343 起）。面向新用户的下载与上手说明见 [Release 说明模板](.github/RELEASE_NOTES.md)。
 
+## [v0.13.388] - 2026-12-20
+
+### 改进
+
+- **书架条目补无障碍（TalkBack）语义**：新增 `LibraryA11y.coverDescription(title, isPrivate, isNew, badgeText, isGhost)` 纯函数（书名 → 私密 → 新书 → 无离线副本 → 角标进度，空书名兜底「未命名」）；`LibraryAdapter` 给封面设 `contentDescription`（多选态与可见角标口径一致），`new_dot`/`ghost_box`/`lock_badge` 装饰节点标 `IMPORTANT_FOR_ACCESSIBILITY_NO` 避免重复播报
+- **邻页预取跨度收进 `DecodeSizing.prefetchSpan(lowRam)` 纯函数**：核实跨度本就按系统 `UiKit.isLowRam` 降档（低内存 1 / 普通 2，与 `PageLoader` 缓存预算同源），本轮把内联映射收进 `DecodeSizing` 单一来源；`PageAdapter` 构造参数由 `() -> Int` 改为 `Int`（构造时算一次，不每帧重算），三处消费点改读字段，`coerceIn(1,3)`/60% 守卫/边界裁剪不变；`Prefs` 中预载键注释口径同步修正
+
+### 测试
+
+- 新增 `LibraryA11yTest` 8 项纯 JVM：普通书、私密、新书、收藏位无离线副本、角标并入（已读 / 12/40）、空标题兜底、多状态顺序、空白角标省略
+- `DecodeSizingTest` +3：低内存→1、普通→2、合法区间 1..2
+
 ## [v0.13.387] - 2026-12-20
 
 ### 改进 / 修复

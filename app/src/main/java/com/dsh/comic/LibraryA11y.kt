@@ -1,0 +1,37 @@
+package com.dsh.comic
+
+/**
+ * 书架格子封面的无障碍描述组装（纯逻辑，便于单测）。
+ *
+ * 封面图在布局里是零描述（`contentDescription=@null`），读屏用户只能听到书名 TextView；
+ * 私密 / 新书 / 收藏位 / 进度角标这些状态也需要在描述里带上。装饰性子树（虚线空框、
+ * 新书圆点）由绑定代码标为 `IMPORTANT_FOR_ACCESSIBILITY_NO`，不重复播报。
+ */
+internal object LibraryA11y {
+
+    /**
+     * 组装封面内容描述。
+     *
+     * @param title 书名（空串兜底「未命名」）
+     * @param isPrivate 是否私密书
+     * @param isNew 是否「新书」标记（7 天内加入且未读）
+     * @param badgeText 右下角进度角标文案（已读 / 12/40 / 已选 等；空白则不带）
+     * @param isGhost 是否收藏位（无离线副本）
+     */
+    fun coverDescription(
+        title: String,
+        isPrivate: Boolean,
+        isNew: Boolean,
+        badgeText: String,
+        isGhost: Boolean,
+    ): String {
+        val base = title.trim().ifEmpty { "未命名" }
+        val parts = ArrayList<String>(5)
+        parts += base
+        if (isPrivate) parts += "私密"
+        if (isNew) parts += "新书"
+        if (isGhost) parts += "无离线副本"
+        if (badgeText.isNotBlank()) parts += badgeText.trim()
+        return parts.joinToString("，")
+    }
+}

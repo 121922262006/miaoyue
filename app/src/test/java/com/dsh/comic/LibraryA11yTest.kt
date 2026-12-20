@@ -1,0 +1,84 @@
+package com.dsh.comic
+
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+/**
+ * [LibraryA11y.coverDescription] 的纯 JVM 测试：核对各状态后缀的拼装与空标题兜底。
+ */
+class LibraryA11yTest {
+
+    @Test
+    fun normalBookDescriptionIsJustTitle() {
+        assertEquals(
+            "火影忍者",
+            LibraryA11y.coverDescription("火影忍者", isPrivate = false, isNew = false, badgeText = "", isGhost = false),
+        )
+    }
+
+    @Test
+    fun privateBookAppendsPrivateMarker() {
+        assertEquals(
+            "火影忍者，私密",
+            LibraryA11y.coverDescription("火影忍者", isPrivate = true, isNew = false, badgeText = "", isGhost = false),
+        )
+    }
+
+    @Test
+    fun newBookAppendsNewMarker() {
+        assertEquals(
+            "某漫画，新书",
+            LibraryA11y.coverDescription("某漫画", isPrivate = false, isNew = true, badgeText = "", isGhost = false),
+        )
+    }
+
+    @Test
+    fun ghostBoxAppendsNoOfflineCopyMarker() {
+        assertEquals(
+            "某漫画，无离线副本",
+            LibraryA11y.coverDescription("某漫画", isPrivate = false, isNew = false, badgeText = "", isGhost = true),
+        )
+    }
+
+    @Test
+    fun badgeTextIsIncluded() {
+        assertEquals(
+            "某漫画，已读",
+            LibraryA11y.coverDescription("某漫画", isPrivate = false, isNew = false, badgeText = "已读", isGhost = false),
+        )
+        assertEquals(
+            "某漫画，12/40",
+            LibraryA11y.coverDescription("某漫画", isPrivate = false, isNew = false, badgeText = "12/40", isGhost = false),
+        )
+    }
+
+    @Test
+    fun emptyTitleFallsBackToUnnamed() {
+        assertEquals(
+            "未命名",
+            LibraryA11y.coverDescription("  ", isPrivate = false, isNew = false, badgeText = "", isGhost = false),
+        )
+    }
+
+    @Test
+    fun combinationMarkersAssembledInOrder() {
+        assertEquals(
+            "标题，私密，新书，无离线副本，12/40",
+            LibraryA11y.coverDescription(
+                title = "标题",
+                isPrivate = true,
+                isNew = true,
+                badgeText = "12/40",
+                isGhost = true,
+            ),
+        )
+    }
+
+    @Test
+    fun blankBadgeTextIsOmitted() {
+        assertEquals(
+            "某漫画",
+            LibraryA11y.coverDescription("某漫画", isPrivate = false, isNew = false, badgeText = "   ", isGhost = false),
+        )
+    }
+}

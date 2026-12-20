@@ -114,6 +114,20 @@ class LibraryAdapter(
             }
         }
 
+        // 无障碍：封面描述带上私密 / 新书 / 收藏位 / 进度角标状态；纯装饰的圆点与虚影
+        // 子树不进读屏播报，避免和封面描述重复。后缀口径与上面的可见分支一致
+        // （多选态这些角标被让位隐藏，描述里也不带）。
+        holder.cover.contentDescription = LibraryA11y.coverDescription(
+            title = titleOf(comic),
+            isPrivate = !multi && privateOf(comic),
+            isNew = !multi && isNewOf(comic),
+            badgeText = holder.badge.text?.toString().orEmpty(),
+            isGhost = !multi && ghost,
+        )
+        holder.lockBadge.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        holder.newDot.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        holder.ghostBox.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+
         holder.cover.tag = comic.key
 
         // **先查缓存，再决定要不要清空**。
