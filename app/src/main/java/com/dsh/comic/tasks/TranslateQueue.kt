@@ -70,7 +70,7 @@ object TranslateQueue {
     private fun sp(ctx: Context) =
         ctx.applicationContext.getSharedPreferences(SP, Context.MODE_PRIVATE)
 
-    fun load(ctx: Context): MutableList<Item> {
+    internal fun load(ctx: Context): MutableList<Item> {
         val raw = sp(ctx).getString(KEY_ITEMS, "").orEmpty()
         if (raw.isEmpty()) return ArrayList()
         val out = ArrayList<Item>()
@@ -94,7 +94,7 @@ object TranslateQueue {
         return out
     }
 
-    fun save(ctx: Context, items: List<Item>) {
+    internal fun save(ctx: Context, items: List<Item>) {
         val arr = JSONArray()
         for (it in items) {
             arr.put(JSONObject().apply {
@@ -178,6 +178,25 @@ object TranslateQueue {
     /** 队列是否还在推进（有没有 RUNNING 的条目）。 */
     fun hasRunning(ctx: Context): Boolean = synchronized(lock) {
         load(ctx).any { it.status == RUNNING }
+    }
+
+    /** 加锁的只读快照：Runner/UI 读队列走这里，不绕 [lock] 直读 SP。 */
+    fun snapshot(ctx: Context): List<Item> = synchronized(lock) {
+        load(ctx)
+    }
+
+    /**
+     * 按 bookKey 删掉队列条目（书架删书 / 书源重建失败时联动）。
+     * 找不到条目则不写盘；队列已被清空或被新任务接管时调用也无害。
+     */
+    fun remove(ctx: Context, bookKey: String) {
+        synchronized(lock) {
+            val list = load(ctx)
+            val idx = list.indexOfFirst { it.bookKey == bookKey }
+            if (idx < 0) return
+            list.removeAt(idx)
+            save(ctx, list)
+        }
     }
 
     /**

@@ -124,6 +124,21 @@ object ServerColorizeBackend : EnhanceBackend {
      */
     private const val READ_TIMEOUT_MS = 180_000L
 
+    /**
+     * 「服务忙」503 最多重试次数（总尝试 = 1 + 此值）。
+     * 服务端排队名额满 / 等锁超时时才会回 busy；有界重试避免批量上色时漏页，也避免无限刷请求。
+     */
+    internal var maxBusyRetries: Int = 2
+
+    /**
+     * 第 n 次重试前的退避间隔（ms）：1s → 2s。测试可改 0 不拖慢；
+     * 退避只包住推理 POST，不重复上传参考页。
+     */
+    internal var busyBackoffDelaysMs: LongArray = longArrayOf(1_000, 2_000)
+
+    /** 测试桩：替换推理 POST；为 null 时走真实 [post]。仅测试注入，生产保持 null。 */
+    internal var busyPostStub: ((url: String, body: ByteArray) -> Resp)? = null
+
     /** 上传/下载都是图片，PNG 无损；JPEG 会在服务端的灰度引导上留下块状伪影。 */
     private const val IMAGE_MIME = "image/png"
 
@@ -220,6 +235,38 @@ object ServerColorizeBackend : EnhanceBackend {
     }
 
     /**
+     * 是否为「服务忙」503：只有排队名额满 / 等锁超时的人话文案才触发退避重试。
+     * 模型未就绪 / 上色失败等其它 503，以及 428 / 413 / 204 / 400 / 网络错误(-1) 一律不重试。
+     */
+    internal fun isBusy503(code: Int, text: String?): Boolean =
+        code == 503 && text?.trim()?.startsWith("服务忙") == true
+
+    /**
+     * 推理 POST 的有界退避重试：只包 `/colorize` 这次请求，不重复上传参考页。
+     *
+     * 每次重试前响应都已由 [post] 读完并关闭；退避在本方法内休眠。若被外部中断，
+     * 恢复中断标志并返回当前响应，走原有 skip 路径，不继续重试。
+     */
+    internal fun postColorizeWithBusyRetry(url: String, body: ByteArray): Resp {
+        var attempt = 0
+        while (true) {
+            val r = busyPostStub?.invoke(url, body) ?: post(url, body)
+            if (!isBusy503(r.code, r.text)) return r
+            if (attempt >= maxBusyRetries) return r
+            val delay = busyBackoffDelaysMs.getOrElse(attempt) { busyBackoffDelaysMs.last() }
+            // 纯 JVM 单测里 android.util.Log 未实现（会抛 "not mocked"），包一层 runCatching 不拖垮重试流程
+            runCatching { android.util.Log.i("ColorizeSrv", "服务忙，第 ${attempt + 1} 次重试（${delay}ms 后）") }
+            try {
+                Thread.sleep(delay)
+            } catch (e: InterruptedException) {
+                Thread.currentThread().interrupt()
+                return r
+            }
+            attempt++
+        }
+    }
+
+    /**
      * 能不能用。
      *
      * ★ 必须**廉价**：`EnhanceBackends.current` 会对每个注册后端都问一遍，
@@ -306,8 +353,8 @@ object ServerColorizeBackend : EnhanceBackend {
         val quality = Quality.ofPrefs(ctx)
         val pageBytes = encodePng(src) ?: return skip("源页编码 PNG 失败（内存不足）")
 
-        // ② 先直接请求；428 = 本书还没参考页
-        var r = post(colorizeUrl(base, book, quality), pageBytes)
+        // ② 先直接请求；428 = 本书还没参考页；busy 503 由重试方法做有界退避
+        var r = postColorizeWithBusyRetry(colorizeUrl(base, book, quality), pageBytes)
         if (r.code == 428) {
             // ★ 服务端明确说没有这本书的参考页 → 本地标记已失效（被 LRU 挤掉 / 服务端重启），
             //   必须清掉，否则 ensureRef 短路返回 true、这次重传变成空操作，
@@ -320,7 +367,7 @@ object ServerColorizeBackend : EnhanceBackend {
                         "准则一：没有书内彩页就不上色（避免发色全错却看不出是错的）"
                 )
             }
-            r = post(colorizeUrl(base, book, quality), pageBytes)
+            r = postColorizeWithBusyRetry(colorizeUrl(base, book, quality), pageBytes)
         }
 
         when (r.code) {
@@ -382,8 +429,8 @@ object ServerColorizeBackend : EnhanceBackend {
     internal fun colorizeUrl(base: String, book: String, q: Quality): String =
         "$base/colorize?book=${enc(book)}&res=${q.res}&ensemble=${q.ensemble}"
 
-    /** 一次 POST 的结果（只保留这个后端用得到的部分）。 */
-    private class Resp(val code: Int, val bytes: ByteArray?, val text: String?)
+    /** 一次 POST 的结果（只保留这个后端用得到的部分）。internal 仅供重试桩构造。 */
+    internal class Resp(val code: Int, val bytes: ByteArray?, val text: String?)
 
     private fun post(url: String, body: ByteArray): Resp {
         val req = Request.Builder().url(url)

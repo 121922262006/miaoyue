@@ -1,6 +1,7 @@
 package com.dsh.comic
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.After
@@ -31,6 +32,10 @@ class ServerColorizeBackendTest {
     @After
     fun tearDown() {
         ServerColorizeBackend.refUploaded.clear()
+        // 重试桩与退避参数复位，避免串到同 JVM 的其它用例。
+        ServerColorizeBackend.busyPostStub = null
+        ServerColorizeBackend.maxBusyRetries = 2
+        ServerColorizeBackend.busyBackoffDelaysMs = longArrayOf(1_000, 2_000)
     }
 
     /**
@@ -217,6 +222,84 @@ class ServerColorizeBackendTest {
 
         val fallback = ServerColorizeBackend.serverSkipReason(503, null)
         assertEquals("text 为 null 回兜底文案", "服务端暂不可用：模型未就绪", fallback)
+    }
+
+    /**
+     * 脚本桩：按调用次序返回队列里的 (code, text)，记录 /colorize 请求次数；退避置 0 不拖慢。
+     * 队列耗尽后重复最后一条，便于测「连续 busy 耗尽重试」。
+     */
+    private fun scriptedStub(queue: List<Pair<Int, String?>>): MutableList<String> {
+        val urls = mutableListOf<String>()
+        var i = 0
+        ServerColorizeBackend.busyPostStub = { url, _ ->
+            urls.add(url)
+            val (code, text) = queue[i.coerceAtMost(queue.size - 1)]
+            i++
+            ServerColorizeBackend.Resp(code, null, text)
+        }
+        ServerColorizeBackend.busyBackoffDelaysMs = longArrayOf(0, 0)
+        return urls
+    }
+
+    /**
+     * busy 503 有界退避：前两次排队忙、第三次 200 → 最终成功，/colorize 共 3 次；
+     * 参考页上传不参与这条重试路径。
+     */
+    @Test
+    fun busy503RetriesThenSucceeds() {
+        val urls = scriptedStub(
+            listOf(
+                503 to "服务忙：已有请求在排队，请稍后再试",
+                503 to "服务忙：等待超时，请稍后再试",
+                200 to null,
+            )
+        )
+        val r = ServerColorizeBackend.postColorizeWithBusyRetry(
+            "http://h:1/colorize?book=bk", ByteArray(0),
+        )
+        assertEquals("第三次应成功", 200, r.code)
+        assertEquals("共 3 次 /colorize 请求", 3, urls.size)
+        assertTrue("全部走 /colorize：$urls", urls.all { it.contains("/colorize") })
+    }
+
+    /**
+     * 连续 busy 503：重试耗尽仍回 busy，理由原样「服务忙：…」；总尝试有界（3 次），不无限重试。
+     */
+    @Test
+    fun busy503ExhaustsRetriesWithoutLooping() {
+        val urls = scriptedStub(listOf(503 to "服务忙：已有请求在排队，请稍后再试"))
+        val r = ServerColorizeBackend.postColorizeWithBusyRetry(
+            "http://h:1/colorize?book=bk", ByteArray(0),
+        )
+        assertEquals("耗尽仍回 busy 503", 503, r.code)
+        assertEquals("有界：总尝试 3 次", 3, urls.size)
+        val reason = ServerColorizeBackend.serverSkipReason(r.code, r.text)
+        assertTrue("理由原样透出「服务忙」：$reason", reason.startsWith("服务忙"))
+    }
+
+    /**
+     * 非 busy 503（显存不足 / 模型未就绪 / 上色失败）不重试：只发 1 次，理由仍带「服务端暂不可用」前缀。
+     */
+    @Test
+    fun nonBusy503DoesNotRetry() {
+        val urls = scriptedStub(listOf(503 to "显存不足，拒绝加载模型"))
+        val r = ServerColorizeBackend.postColorizeWithBusyRetry(
+            "http://h:1/colorize?book=bk", ByteArray(0),
+        )
+        assertEquals("非 busy 503 直接返回", 503, r.code)
+        assertEquals("不重试：只 1 次请求", 1, urls.size)
+        val reason = ServerColorizeBackend.serverSkipReason(r.code, r.text)
+        assertTrue("非 busy 仍带前缀：$reason", reason.startsWith("服务端暂不可用："))
+        assertTrue("非 busy 保留原始原因：$reason", reason.contains("显存不足"))
+    }
+
+    /** busy 判定只认「服务忙」前缀：其它 503 文本、null、非 503 都不算 busy。 */
+    @Test
+    fun busyPredicateOnlyMatchesServiceBusyText() {
+        assertTrue(ServerColorizeBackend.isBusy503(503, " 服务忙：等待超时，请稍后再试"))
+        assertFalse(ServerColorizeBackend.isBusy503(503, "显存不足，拒绝加载模型"))
+        assertFalse(ServerColorizeBackend.isBusy503(503, null))
+        assertFalse(ServerColorizeBackend.isBusy503(428, "服务忙：x"))
     }
 
     /** 清一本不该误伤别的书（并发跑多本时靠 book key 隔离）。 */

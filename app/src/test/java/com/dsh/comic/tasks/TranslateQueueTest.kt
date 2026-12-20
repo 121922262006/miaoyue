@@ -216,4 +216,33 @@ class TranslateQueueTest {
             assertEquals(16, left[0].done)
         }
     }
+
+    // ---- remove 死条目 ----
+
+    @Test
+    fun `remove 存在条目 删除并落盘`() {
+        TranslateQueue.enqueue(ctx, listOf(item("a", 16), item("b", 10)))
+        TranslateQueue.remove(ctx, "a")
+        val left = TranslateQueue.load(ctx)
+        assertEquals(1, left.size)
+        assertEquals("b", left[0].bookKey)
+    }
+
+    @Test
+    fun `remove 不存在的条目 无变化不落盘`() {
+        TranslateQueue.enqueue(ctx, listOf(item("a", 16)))
+        TranslateQueue.remove(ctx, "ghost")
+        val left = TranslateQueue.load(ctx)
+        assertEquals(1, left.size)
+        assertEquals("a", left[0].bookKey)
+    }
+
+    @Test
+    fun `remove 后 update 不会把条目重建出来`() {
+        TranslateQueue.enqueue(ctx, listOf(item("a", 16)))
+        TranslateQueue.remove(ctx, "a")
+        // 收尾回写命中已删除的条目：空表防线 / 不匹配，都不得重建
+        TranslateQueue.update(ctx, "a") { it.copy(status = TranslateQueue.DONE, done = 16) }
+        assertTrue(TranslateQueue.load(ctx).isEmpty())
+    }
 }

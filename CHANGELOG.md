@@ -2,6 +2,20 @@
 
 本文件记录喵阅面向用户的变更（从 v0.13.343 起）。面向新用户的下载与上手说明见 [Release 说明模板](.github/RELEASE_NOTES.md)。
 
+## [v0.13.378] - 2026-12-20
+
+### 修复
+
+- **书架删书后翻译队列残留死条目**：`LibraryActivity.removeOffline` 删本地副本成功后，按 `comic.key`（与入队 `bookKey` 同口径）调用新增的 `TranslateQueue.remove` 同步清掉队列条目；执行器跑到书源已删、无法重建的条目时也先移除再报错，不再长期留成「失败 · 书上找不到这本书」的死条目
+- **书页数变化后队列 `total` 仍是入队快照**：成功写回时用执行器实际页数（`t.total`）刷新条目总页数，进度显示不再错位
+- **上色服务端「服务忙」503 端侧直接跳过整页**：`ServerColorizeBackend` 对「503 且文案以『服务忙』开头」做有界退避重试（最多重试 2 次，间隔 1s → 2s，只重发推理 POST、不重复上传参考页；被中断则恢复中断标志并走原 skip 路径）；其它 503（模型未就绪 / 上色失败）与 428/413/204/400/网络错误不重试；重试耗尽仍 busy 时仍原样提示「服务忙：…」
+- **队列读写入口收口**：`TranslateQueue.load/save` 收窄为 `internal`，新增加锁只读入口 `snapshot(ctx)`，Runner 三处直读改走 `snapshot`，不再绕过锁
+
+### 测试
+
+- `TranslateQueueTest` 新增 3 项（Robolectric）：remove 存在条目删除并落盘、remove 不存在无变化、remove 后 update 不重建条目
+- `ServerColorizeBackendTest` 新增 4 项：busy 503 重试两次后成功（`/colorize` 共 3 次）、连续 busy 有界重试后仍 skip 且文案原样、非 busy 503 不重试、`isBusy503` 判定边界
+
 ## [v0.13.377] - 2026-12-20
 
 ### 修复

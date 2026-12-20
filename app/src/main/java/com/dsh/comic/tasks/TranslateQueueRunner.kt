@@ -173,7 +173,7 @@ object TranslateQueueRunner {
 
     private suspend fun runAll(ctx: Context) {
         val me = coroutineContext[Job]
-        val items = TranslateQueue.load(ctx)
+        val items = TranslateQueue.snapshot(ctx)
         totalBooks = items.size
         if (items.isEmpty()) return
 
@@ -222,7 +222,7 @@ object TranslateQueueRunner {
             // 而不是「当前这本书第几页」。按实测 4 秒/页估算。
             // 剩余页按当时的最新队列快照算：续跑条目已翻的页不计、终态条目不占剩余；
             // 不能用 loop 开头的 items 旧快照（整轮不动 / 虚高）。IO 协程里 load 一次开销可忽略。
-            val snapshot = TranslateQueue.load(ctx)
+            val snapshot = TranslateQueue.snapshot(ctx)
             val remainPages = remainPagesFor(snapshot)
             val etaMin = (remainPages * 4 / 60)
             TranslateKeepAliveService.update(
@@ -270,6 +270,8 @@ object TranslateQueueRunner {
                 val st = statusFor(t.status)
                 prev.copy(
                     status = st,
+                    // total 用执行器实际页数刷新，避免入队时快照陈旧（章节页数后来变了）。
+                    total = t.total.coerceAtLeast(0),
                     done = queueDoneFor(t),
                     // 完成时清掉旧消息；被停止的留一句人话（否则队列里只显示"等待中"，
                     // 用户不知道是自己停的还是没跑过）；失败用执行器给的原因。
@@ -285,7 +287,7 @@ object TranslateQueueRunner {
         // 全部跑完：留一条完成通知。
         // 文案刻意写成「可以出门了」——这个队列的典型用法就是
         // 「出门前把书翻好，路上离线读」，用户需要的是一个明确的**可以走了**的信号。
-        val after = TranslateQueue.load(ctx)
+        val after = TranslateQueue.snapshot(ctx)
         // 队列已被整体清空（「清除全部译文」+ abort），或本任务已被新 start 接管：
         // 不再补发完成/停止通知，避免误报。
         if (!shouldFinalizeJob(job, me) || !shouldAnnounceFinish(after)) return
@@ -329,7 +331,12 @@ object TranslateQueueRunner {
                     cached = false,
                 )
             }.getOrNull()
-            ?: error("书上找不到这本书（可能已删除）")
+            ?: run {
+                // 书源已删 / 不可读：别把条目留成 FAILED 死条目，先把它从队列移除，再抛错。
+                // 队列已被清空 / 被新任务接管时 remove 也是无害的空操作。
+                TranslateQueue.remove(ctx, item.bookKey)
+                error("书上找不到这本书（可能已删除）")
+            }
         val session = ComicSession.open(ctx, comic)
         return session.use { s ->
             val dm = ctx.resources.displayMetrics

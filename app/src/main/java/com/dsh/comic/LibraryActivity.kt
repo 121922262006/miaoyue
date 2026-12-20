@@ -1785,6 +1785,9 @@ class LibraryActivity : AppCompatActivity() {
         fun doRemove(keepGhost: Boolean) {
             if (keepGhost) ShelfGhosts.keepFromEntry(this, entry)
             val removed = ComicCache.removeFor(this, comic)
+            // 删书成功后联动清掉翻译队列里同一本书的条目（bookKey = Comic.key，与入队口径一致）；
+            // 队列没有这本书时 remove 是空操作。
+            if (removed) com.dsh.comic.tasks.TranslateQueue.remove(this, comic.key)
             Feedback.info(
                 this,
                 when {
