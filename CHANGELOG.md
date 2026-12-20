@@ -2,6 +2,29 @@
 
 本文件记录喵阅面向用户的变更（从 v0.13.343 起）。面向新用户的下载与上手说明见 [Release 说明模板](.github/RELEASE_NOTES.md)。
 
+## [v0.13.372] - 2026-12-20
+
+### 修复
+
+- **术语表版本号去掉取模截断**：`GlossaryStore.version` / `composeVersion` 原先把书级术语文件的内容哈希压到 0..99999 再拼版本（理论碰撞会让两条不同术语表得到同一个缓存键）；改为内置版本占高 32 位、完整 32 位内容哈希占低 32 位（Long）。旧缓存键（`v<旧数字>`）与新键字符串永不重合，旧译文自然失效重译、不会误命中
+- **云端 LLM / 彩云翻译会吞掉协程取消**：`cloudLlmOnce` 的 `catch (Exception)` 与 `caiyunOnce` 的 `catch (Throwable)` 之前先单独捕获 `CancellationException` 原样重抛（与已修的 gtx / 整章路径口径统一）
+- **Google gtx 兜底连接不释放**：`HttpURLConnection` 改为 try/finally `disconnect()`，与云端 LLM / 彩云 / 云端 OCR 的断连口径一致
+- **云端 OCR 端点配置重复时会连撞同一 URL 两次**：`cloudOcrEndpoints` 结果保序去重（LAN/WAN 配成同一地址时不再先 3s 再 12s 白等一轮）
+- **上色服务端「页面过大」改独立状态码 413**：此前 `/colorize`、`/set_ref` 超 8MP 都回 400，App 端把 400 一律报成「编码异常」；现在超限回 **413**，App 端单独映射为「页面过大（超过 800 万像素）」，与编码异常分开。`/colorize` 解码失败分支补齐 `_close_after()` 收尾
+- **两个在途守卫协程结束后未清引用**：单页翻译 / AI 上色预览的 Job 在 finally 里置空，不在 Activity 上长期挂着已完成 Job
+
+### 改进
+
+- **设置页加「翻译诊断日志」开关**：翻译分组内的低调开关（默认关），排查 OCR / 译文问题时不用再改 SharedPreferences
+
+### 测试
+
+- 新增 `GlossaryStoreVersionTest` 碰撞边界用例（同余哈希 100_000 与 0、负哈希、内置版本高位区分）
+- 新增 `CloudLlmAssemblyTest` 3 项（硬/软失败记账分流、鉴权冷却与传输三次退避、全硬错误聚合口径）
+- 新增 `TermMaskerPropertyTest` 5 项（往返还原、非术语段保留、占位符与 legend 一一对应、同句重复术语、空串/空术语表）
+- 新增 `ServerColorizeBackendTest.oversizedPageMapsToSizeErrorNotEncodingError`（413 映射页面过大、400 仍归编码异常）
+- `tools/colorize_server_test.py` 新增 2 项（`/colorize` 8MP 上限 handler 桩测回 413 且未触发推理；参考页 LRU 并发逐出后局部引用存活），合计 **41 项全过**；`test_fix_stdio_sets_replace_errors` 测试后还原进程级流设置
+
 ## [v0.13.371] - 2026-12-20
 
 ### 修复

@@ -443,7 +443,8 @@ object MangaOcr {
     private suspend fun cloudOcr(ctx: Context, page: Bitmap): List<Bubble>? {
         // **三级端点**（在家 LAN → 短暂外出 WAN → 都不行就回退本机）。
         // 顺序由 Prefs.cloudOcrEndpoints 给；任意一个返回非空就用它。
-        val endpoints = Prefs.cloudOcrEndpoints(ctx)
+        // distinct：LAN/WAN 配成同一 URL 时不要把同一端点连撞两次（先 3s 再 12s 白等一轮）。
+        val endpoints = Prefs.cloudOcrEndpoints(ctx).distinct()
         if (endpoints.isEmpty()) return null
 
         // **上传前缩图**。
@@ -958,6 +959,12 @@ object PageTranslator {
     internal fun cloudFatalAll(results: List<Boolean>): Boolean =
         results.isNotEmpty() && results.all { it }
 
+    /** 单端点失败的记账分类：鉴权/配置硬错误走鉴权冷却，其余走传输退避。纯函数便于单测。 */
+    internal enum class FailoverCharge { AUTH, TRANSPORT }
+
+    internal fun chargeFor(fatal: Boolean): FailoverCharge =
+        if (fatal) FailoverCharge.AUTH else FailoverCharge.TRANSPORT
+
     /**
      * 最近一页**实际用的识别通道**，给通知栏/日志显示。
      *
@@ -1161,7 +1168,7 @@ object PageTranslator {
      * ★ 后缀为空时刻意**不加任何标记**：键与旧版本逐字节一致，老缓存继续命中。
      *   这条被 `PageTranslatorCacheVariantTest` 钉住——向后兼容是这个改动的前提。
      */
-    internal fun cacheVariant(ver: Int, hasHistory: Boolean, styleSuffix: String): String =
+    internal fun cacheVariant(ver: Long, hasHistory: Boolean, styleSuffix: String): String =
         "v$ver" +
             (if (hasHistory) "h" else "") +
             (if (styleSuffix.isEmpty()) "" else "s" + styleSuffix.hashCode().toUInt().toString(16))
@@ -1179,7 +1186,7 @@ object PageTranslator {
         history: List<String>,
         abOff: Boolean,
     ): String {
-        val ver = if (abOff) -1 else (bookKey?.let { GlossaryStore.version(ctx, it) } ?: 0)
+        val ver = if (abOff) -1L else (bookKey?.let { GlossaryStore.version(ctx, it) } ?: 0L)
         val suffix = runCatching { Prefs.llmStyleSuffix(ctx) }.getOrDefault("")
         return cacheVariant(ver, history.isNotEmpty(), suffix)
     }
@@ -1394,10 +1401,9 @@ object PageTranslator {
             // 前者换个模型才会好，冷却 30 分钟；后者是端点不可用，指数退避。
             // 分类只认本次返回的 fatal，不读跨批次共享字段。
             fatalFlags += res.fatal
-            if (res.fatal) {
-                CloudFailover.onAuthFailure(ep.id)
-            } else {
-                CloudFailover.onTransportFailure(ep.id)
+            when (chargeFor(res.fatal)) {
+                FailoverCharge.AUTH -> CloudFailover.onAuthFailure(ep.id)
+                FailoverCharge.TRANSPORT -> CloudFailover.onTransportFailure(ep.id)
             }
             if (idx < tryOrder.size - 1) {
                 android.util.Log.w("Translate", "端点 ${prof.name} 失败（${lastCloudError}），换下一个")
@@ -1487,6 +1493,9 @@ object PageTranslator {
                     if (zh.isNotEmpty()) m[originals[i]] = zh
                 }
                 return@withContext CloudAttemptResult(m.takeIf { it.isNotEmpty() }, false)
+            } catch (e: CancellationException) {
+                // 协程取消必须原样上抛：不能被下面的 Exception 当普通失败吞掉降级。
+                throw e
             } catch (e: SocketTimeoutException) {
                 lastCloudError = "云端 LLM 超时"
                 if (attempt <= 1) { backoff(attempt); continue }
@@ -1619,6 +1628,9 @@ object PageTranslator {
                     if (zh.isNotEmpty()) m[originals[i]] = zh
                 }
                 return@withContext m
+            } catch (t: CancellationException) {
+                // 协程取消必须原样上抛：不能被下面的 Throwable 当普通失败吞掉降级。
+                throw t
             } catch (t: SocketTimeoutException) {
                 if (attempt == MAX_ATTEMPTS - 1) return@withContext null
                 backoff(attempt)
@@ -1654,8 +1666,9 @@ object PageTranslator {
                 val url = "$GOOGLE_ENDPOINT?client=gtx&sl=ja&tl=zh-CN&dt=t&q=" +
                     URLEncoder.encode(key, "UTF-8")
                 for (attempt in 0 until MAX_ATTEMPTS) {
+                    var conn: HttpURLConnection? = null
                     try {
-                        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                        conn = (URL(url).openConnection() as HttpURLConnection).apply {
                             requestMethod = "GET"
                             connectTimeout = 8_000
                             readTimeout = 8_000
@@ -1688,6 +1701,8 @@ object PageTranslator {
                         // 非 IO 异常（畸形数据/解析等）只记本句失败，不连累本批后面的句子；
                         // 通道是否不通只由重试耗尽的 IO 异常判定。
                         break
+                    } finally {
+                        runCatching { conn?.disconnect() }
                     }
                 }
             }

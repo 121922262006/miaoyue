@@ -170,6 +170,22 @@ class ServerColorizeBackendTest {
         )
     }
 
+    /**
+     * 413（页面过大）必须单独归类，不能落进 400 的「编码异常」。
+     *
+     * 服务端把超 8MP 的页回 413；旧 enhance 把所有超限一并说成"不是有效图片（编码异常）"，
+     * 页面太大这种尺寸问题被归成文件坏了，错因不成立。纯函数契约测试钉住这个分叉。
+     */
+    @Test
+    fun oversizedPageMapsToSizeErrorNotEncodingError() {
+        val reason = ServerColorizeBackend.serverSkipReason(413, "页面过大（超过 8000000 像素）")
+        assertTrue("413 必须点出页面过大：$reason", reason.contains("页面过大"))
+        assertTrue("413 不能归成编码异常：$reason", !reason.contains("编码异常"))
+
+        val encoding = ServerColorizeBackend.serverSkipReason(400, "not an image")
+        assertTrue("400 仍是编码异常：$encoding", encoding.contains("编码异常"))
+    }
+
     /** 清一本不该误伤别的书（并发跑多本时靠 book key 隔离）。 */
     @Test
     fun forgettingOneBookKeepsOthers() {

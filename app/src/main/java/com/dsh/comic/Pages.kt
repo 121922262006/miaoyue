@@ -261,6 +261,16 @@ object Pages {
             Prefs.setCrossPageContext(a, on)
             a.flash(if (on) "翻译带上一页末两句：更连贯，但更耗 prefill" else "跨页上下文已关")
         })
+        // 翻译诊断日志：默认关，只在排查 OCR/译文问题时临时开；记录的数据不参与翻译/渲染决策。
+        val (diagRow, _) = UiKit.rowSwitchSub(
+            a, R.drawable.ic_translate, "翻译诊断日志",
+            "仅排查问题时开启，不影响翻译结果",
+            Prefs.translateDiag(a),
+        ) { on ->
+            Prefs.setTranslateDiag(a, on)
+            a.flash(if (on) "诊断日志已开（复盘后请关闭）" else "诊断日志已关")
+        }
+        box.addView(diagRow)
         // 翻译风格后缀（只追加一句要求，三条硬规则锁死）。
         // 不开放完整 system prompt：那是反复踩坑调出来的（删"要求："→ 模型复述整段 → 整页降级）。
         box.addView(UiKit.rowValue(a, R.drawable.ic_translate, "翻译风格（自定义）",

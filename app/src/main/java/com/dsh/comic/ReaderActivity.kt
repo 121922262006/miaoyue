@@ -1499,6 +1499,8 @@ class ReaderActivity : AppCompatActivity() {
             } finally {
                 // 只回收 getForOcr 自己新建的那张（renderPage 已产出独立副本，original 不再被持有）
                 hiRes?.recycle()
+                // 结束即清引用：不在 Activity 上长期挂着已完成的 Job
+                pageTranslateJob = null
             }
         }
     }
@@ -3324,6 +3326,8 @@ class ReaderActivity : AppCompatActivity() {
                 throw c
             } finally {
                 runCatching { if (progress.isShowing) progress.dismiss() }
+                // 结束即清引用：不在 Activity 上长期挂着已完成的 Job
+                colorizePreviewJob = null
             }
             val ms = System.currentTimeMillis() - t0
             if (isFinishing || isDestroyed) {

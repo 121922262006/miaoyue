@@ -33,10 +33,11 @@ import okhttp3.RequestBody.Companion.toRequestBody
  * | `POST /set_ref?book=KEY` | body = 彩页图片字节；重复上传同一本会重建条件 |
  * | `POST /colorize?book=KEY` | body = 原页字节 → **200** 成图 PNG |
  *
- * `/colorize` 的三个特殊状态码是本后端的**控制流**，不是错误：
+ * `/colorize` 的特殊状态码是本后端的**控制流**，不是错误：
  * - **428** = 服务端还没收到这本书的参考页 → 上传彩页后**重试一次**；
  * - **204** = 这页本身是彩页（服务端判定）→ 原样保留，`enhance` 返回 null；
- * - **400** = body 不是有效图片（编码问题，重试无意义）。
+ * - **400** = body 不是有效图片（编码问题，重试无意义）；
+ * - **413** = 解码后像素超 8MP（页面过大），与 400 的编码异常分开归类。
  *
  * ## 准则一：没有参考页就**绝不**上色
  * 不退回"通用参考图"。理由与端侧 `PaletteStore` 的注释同源：用错参考比不校准更糟，
@@ -193,6 +194,21 @@ object ServerColorizeBackend : EnhanceBackend {
     }
 
     /**
+     * 服务端状态码 → 给用户的跳过理由。抽成纯函数是为了不碰 Context / 网络也能单测。
+     *
+     * 413（页面过大）必须与 400（编码异常）分开：前者是尺寸问题、缩小/拆分可解，
+     * 后者是 body 解不开、重试无意义；旧实现把 413 一并报成「编码异常」，错因被归错类。
+     */
+    internal fun serverSkipReason(code: Int, text: String?): String = when (code) {
+        204 -> "服务端判定这页是彩页，原样保留"
+        428 -> "服务端仍未收到参考页（上传可能失败），先跳过这一页"
+        400 -> "服务端说原页不是有效图片（编码异常）"
+        413 -> "页面过大（超过 800 万像素），请拆分或降低分辨率后再试"
+        503 -> "服务端暂不可用：${text?.take(120) ?: "模型未就绪"}"
+        else -> "服务端返回 HTTP $code${text?.let { "：${it.take(80)}" } ?: ""}"
+    }
+
+    /**
      * 能不能用。
      *
      * ★ 必须**廉价**：`EnhanceBackends.current` 会对每个注册后端都问一遍，
@@ -298,14 +314,10 @@ object ServerColorizeBackend : EnhanceBackend {
 
         when (r.code) {
             200 -> Unit
-            204 -> return skip("服务端判定这页是彩页，原样保留")
-            428 -> return skip("服务端仍未收到参考页（上传可能失败），先跳过这一页")
-            400 -> return skip("服务端说原页不是有效图片（编码异常）")
             // 503 = 服务端**自己**起不来（显存不足拒绝加载 / 权重缺失），不是网络问题。
             // 必须把服务端那句话原样带给用户：那里面写了"关掉什么、要多少显存"，
             // 是唯一能让人自救的信息。笼统报"网络异常"会让人去查 Wi-Fi。
-            503 -> return skip("服务端暂不可用：${r.text?.take(120) ?: "模型未就绪"}")
-            else -> return skip("服务端返回 HTTP ${r.code}${r.text?.let { "：${it.take(80)}" } ?: ""}")
+            else -> return skip(serverSkipReason(r.code, r.text))
         }
 
         val body = r.bytes ?: return skip("服务端返回空响应")

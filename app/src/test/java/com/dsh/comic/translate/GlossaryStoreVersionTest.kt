@@ -96,6 +96,19 @@ class GlossaryStoreVersionTest {
         // 同一内置版本、书级内容哈希不同 → 也必须不同
         val c = GlossaryStore.composeVersion(builtin = 1, contentHash = 99_999)
         assertNotEquals("书级内容变了，合成版本必须跟着变", a, c)
-        assertEquals(0, GlossaryStore.composeVersion(0, 0))
+        assertEquals(0L, GlossaryStore.composeVersion(0, 0))
+    }
+
+    @Test
+    fun `取模截断已去除 同余哈希也必须得到不同版本`() {
+        // 旧实现 floorMod(hash, 100_000) 会把 100_000 与 0 压到同一尾部分量；新编码保留完整 32 位哈希。
+        val a = GlossaryStore.composeVersion(builtin = 1, contentHash = 100_000)
+        val b = GlossaryStore.composeVersion(builtin = 1, contentHash = 0)
+        assertNotEquals("完整哈希不同就不能落到同一 version", a, b)
+        val neg = GlossaryStore.composeVersion(builtin = 1, contentHash = -1)
+        assertNotEquals("负哈希（符号位）也不能与 0 碰撞", neg, b)
+        // 内置版本占高位：同一哈希、builtin 不同仍可区分
+        val c = GlossaryStore.composeVersion(builtin = 2, contentHash = 0)
+        assertNotEquals(b, c)
     }
 }

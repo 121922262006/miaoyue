@@ -7,14 +7,15 @@
 ## 接口（与 app 端 `ServerColorizeBackend` 的契约严格对应，不要单方面改）
 
     GET  /status                       → {"ok":true,"model_loaded":...,"books":[...]}
-    POST /set_ref?book=KEY             body = 彩页 PNG bytes → 200 / 400 / 503
+    POST /set_ref?book=KEY             body = 彩页 PNG bytes → 200 / 400 / 413 / 503
     POST /colorize?book=KEY&res=576&ensemble=1
-                                       body = 原页 PNG bytes → 200 PNG / 428 / 204 / 400 / 503
+                                       body = 原页 PNG bytes → 200 PNG / 428 / 204 / 400 / 413 / 503
 
 `/colorize` 的 428/204/400 是**控制流**不是错误：
   - 428 = 这本书还没上传参考页 → app 会自动上传彩页后重试一次
   - 204 = 这页本身是彩页 → app 原样保留
-  - 400 = body 不是有效图片
+  - 400 = body 不是有效图片（编码问题，重试无意义）
+  - 413 = 解码后像素超 8MP（页面过大，不是编码问题）
   - 503 = 服务端起不来（显存不足/权重缺失）→ body 是给用户的自救提示
 
 ## 推理管线（复用个人版 comic_reader/tools/，不复制模型代码）
@@ -116,6 +117,10 @@ class RefMissingError(Exception):
     """这本书的参考页已被 LRU 逐出（或从未上传）→ 走 428 控制流，不是 503。"""
 
 
+class SourceTooLargeError(ValueError):
+    """解码后像素超上限 → 413（与「body 不是有效图片」的 400 区分开）。"""
+
+
 class ColorizeEngine:
     """模型单例 + 按书缓存的参考页（与 res 无关，一份彩页四档质量共用）。"""
 
@@ -175,7 +180,7 @@ class ColorizeEngine:
         if not _within_source_pixels(im):
             # 与 /colorize 页面路径同口径：高压缩比 PNG 解出几十 MP 时，uint8 数组
             # 按 H×W×3 常驻两个 LRU 槽位，先挡在入缓存之前。
-            raise ValueError("页面过大（超过 %d 像素）" % MAX_SOURCE_PIXELS)
+            raise SourceTooLargeError("页面过大（超过 %d 像素）" % MAX_SOURCE_PIXELS)
         with self.ref_lock:
             self.refs[book] = np.asarray(im, np.uint8)
             self.refs.move_to_end(book)
@@ -419,6 +424,9 @@ class Handler(BaseHTTPRequestHandler):
         try:
             e.set_ref(book, data)
             self._text(200, "ok")
+        except SourceTooLargeError as ex:
+            self._close_after()
+            self._text(413, str(ex))
         except ValueError as ex:
             self._close_after()
             self._text(400, str(ex))
@@ -455,11 +463,12 @@ class Handler(BaseHTTPRequestHandler):
         try:
             page = _decode(data)            # 只解一次：彩页判定与上色共用
         except ValueError as ex:
+            self._close_after()
             self._text(400, str(ex))
             return
         if not _within_source_pixels(page):
             self._close_after()
-            self._text(400, "页面过大（超过 %d 像素）" % MAX_SOURCE_PIXELS)
+            self._text(413, "页面过大（超过 %d 像素）" % MAX_SOURCE_PIXELS)
             return
         if _is_colored(page):
             # 204 = 本来就是彩页，app 原样保留

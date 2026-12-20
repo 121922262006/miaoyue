@@ -48,7 +48,7 @@ object GlossaryStore {
 
     @Volatile private var effSnap: Snap? = null
 
-    @Volatile private var verSnap: Pair<String, Int>? = null
+    @Volatile private var verSnap: Pair<String, Long>? = null
 
     private fun stampOf(f: File): String = "${f.absolutePath}|${f.lastModified()}|${f.length()}"
 
@@ -60,11 +60,11 @@ object GlossaryStore {
      * 缓存键里的版本分量是个死数字。后果：用户改一条译法再整章翻译，每一句都命中
      * 旧译文，改动完全没生效。
      *
-     * 现在的口径：`内置表版本 * 100000 + 书级文件内容哈希（0..99999）`。改任何一条
-     * 译法、加/删条目 → 哈希变 → 旧缓存不再命中，那句话会重翻。内置版本分量仍然
-     * 保留：内置表更新时所有书一起失效。
+     * 现在的口径：内置表版本占高 32 位，书级文件内容哈希（完整 32 位 hashCode）占低 32 位，
+     * 64 位内拼接、不再做取模截断。改任何一条译法、加/删条目 → 哈希变 → 旧缓存不再命中。
+     * 内置版本分量保留：内置表更新时所有书一起失效。
      */
-    fun version(ctx: android.content.Context, bookKey: String): Int {
+    fun version(ctx: android.content.Context, bookKey: String): Long {
         val f = file(ctx, bookKey)
         // 内置表版本走 `DefaultGlossary.load` 的进程内缓存，取它几乎零成本。
         val builtin = DefaultGlossary.version(ctx)
@@ -78,11 +78,11 @@ object GlossaryStore {
     }
 
     /**
-     * 合成术语版本号：内置表版本是主分量（内置表更新时所有书一起失效），书级内容哈希
-     * 落在 0..99999 的尾部分量。纯函数，便于单测钉住「内置表版本/书级内容变化 → 版本变化」。
+     * 合成术语版本号：内置表版本占高 32 位，书级内容哈希完整放进低 32 位（无取模）。
+     * 纯函数，便于单测钉住「内置表版本 / 书级内容变化 → 版本变化」。
      */
-    internal fun composeVersion(builtin: Int, contentHash: Int): Int =
-        builtin * 100_000 + Math.floorMod(contentHash, 100_000)
+    internal fun composeVersion(builtin: Int, contentHash: Int): Long =
+        (builtin.toLong() shl 32) or (contentHash.toLong() and 0xFFFFFFFFL)
 
     /**
      * **实际参与翻译**的术语表：内置通用术语 + 本书术语，书级优先。

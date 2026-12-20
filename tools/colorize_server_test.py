@@ -120,6 +120,31 @@ class RefLruTest(unittest.TestCase):
             t.join()
         self.assertEqual(errors, [])
 
+    def test_concurrent_local_ref_survives_eviction(self):
+        # 并发路径显式钉住：缓存被新槽位挤占、x 被逐出后，推理线程手里持有的
+        # 局部 refs 数组仍完整可读，缓存里已是新槽位。
+        e = _engine()
+        e.set_ref("x", _png())
+        local = e.get_ref("x")
+        errors: list[Exception] = []
+
+        def evictor() -> None:
+            try:
+                for i in range(50):
+                    e.set_ref(f"slot-{i}", _png())
+            except Exception as ex:  # noqa: BLE001
+                errors.append(ex)
+
+        t = threading.Thread(target=evictor)
+        t.start()
+        for _ in range(50):
+            self.assertEqual(local.shape, (2, 2, 3))
+            self.assertEqual(local.dtype, np.uint8)
+        t.join()
+        self.assertEqual(errors, [])
+        self.assertFalse(e.has_ref("x"))
+        self.assertEqual(local.shape, (2, 2, 3))
+
 
 class ParseParamsTest(unittest.TestCase):
     def test_res_falls_back_to_default(self):
@@ -329,7 +354,7 @@ class StubEngineTest(unittest.TestCase):
 
     def test_oversize_ref_rejected_before_cache(self):
         e = self._engine(_StubCd())
-        with self.assertRaises(ValueError):
+        with self.assertRaises(cs.SourceTooLargeError):
             e.set_ref("big", _oversize_png())
         # 超限参考页必须在入缓存之前拦下，LRU 槽位不被占
         self.assertFalse(e.has_ref("big"))
@@ -372,6 +397,7 @@ class StubEngineTest(unittest.TestCase):
         h = self._handler(e, {"Content-Length": str(len(payload))}, payload)
         cs.Handler._colorize(h, e, {"book": ["book"]})
         self.assertEqual(h.responses[0][0], 400)
+        self.assertTrue(h.close_connection)
 
     def test_handler_colorize_400_missing_book(self):
         stub = _StubCd()
@@ -380,6 +406,20 @@ class StubEngineTest(unittest.TestCase):
         h = self._handler(e, {"Content-Length": str(len(payload))}, payload)
         cs.Handler._colorize(h, e, {})
         self.assertEqual(h.responses[0][0], 400)
+
+    def test_handler_colorize_413_oversize_page(self):
+        # 8MP 上限的 handler 路径桩测：解压 >8MP 的小体积 PNG，必须回 413、
+        # 关连接，且推理未被触发。
+        stub = _StubCd()
+        e = self._engine(stub)
+        e.set_ref("book", _png())
+        payload = _oversize_png()
+        h = self._handler(e, {"Content-Length": str(len(payload))}, payload)
+        cs.Handler._colorize(h, e, {"book": ["book"]})
+        self.assertEqual(h.responses[0][0], 413)
+        self.assertIn("像素", h.responses[0][1].decode("utf-8"))
+        self.assertTrue(h.close_connection)
+        self.assertEqual(stub.calls, [])
 
 
 class HttpHandlerTest(unittest.TestCase):
@@ -452,13 +492,13 @@ class HttpHandlerTest(unittest.TestCase):
         cs.Handler._set_ref(h, e, {"book": ["bk"]})
         self.assertEqual(h.responses[0][1], 503)
 
-    def test_set_ref_oversize_400_not_cached(self):
+    def test_set_ref_oversize_413_not_cached(self):
         stub = _StubCd()
         e = self._engine(stub)
         payload = _oversize_png()
         h = self._handler(e, {"Content-Length": str(len(payload))}, payload)
         cs.Handler._set_ref(h, e, {"book": ["bk"]})
-        self.assertEqual(h.responses[0][1], 400)
+        self.assertEqual(h.responses[0][1], 413)
         self.assertIn("像素", h.responses[0][2].decode("utf-8"))
         self.assertTrue(h.close_connection)
         # 超限参考页不进 LRU 缓存
@@ -527,9 +567,18 @@ class HttpHandlerTest(unittest.TestCase):
         self.assertFalse(any(k == "Connection" for k, _ in headers))
 
     def test_fix_stdio_sets_replace_errors(self):
-        cs._fix_stdio()
-        self.assertEqual(sys.stdout.errors, "replace")
-        self.assertEqual(sys.stderr.errors, "replace")
+        # 保存原 encoding/errors，断言后在 finally 还原，别把进程级 stdio 永久改成 replace。
+        saved = [(s.encoding, s.errors) for s in (sys.stdout, sys.stderr)]
+        try:
+            cs._fix_stdio()
+            self.assertEqual(sys.stdout.errors, "replace")
+            self.assertEqual(sys.stderr.errors, "replace")
+        finally:
+            for s, (enc, err) in zip((sys.stdout, sys.stderr), saved):
+                try:
+                    s.reconfigure(encoding=enc, errors=err)  # type: ignore[attr-defined]
+                except Exception:  # noqa: BLE001
+                    pass
 
 
 if __name__ == "__main__":
