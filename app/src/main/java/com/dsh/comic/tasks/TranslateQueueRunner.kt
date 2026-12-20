@@ -10,7 +10,6 @@ import com.dsh.comic.PageLoader
 import com.dsh.comic.Prefs
 import com.dsh.comic.TranslateKeepAliveService
 import com.dsh.comic.UiKit
-import com.dsh.comic.ZoomImageView
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
@@ -49,6 +48,22 @@ object TranslateQueueRunner {
         private set
 
     val isRunning: Boolean get() = job?.isActive == true
+
+    /**
+     * 执行器的终态 → 队列条目状态（纯函数，单测直接钉）。
+     *
+     * ★ **取消不是完成**。原来 `runAll` 里一律写死 `DONE`，于是用户点「停止」之后
+     * 那本书被标成完成 —— 而队列只跑 `!isTerminal` 的条目，剩下没翻的页从此再也
+     * 不会被翻，界面上还显示「完成 37/158」。
+     *
+     * 取消要退回 [TranslateQueue.WAITING]：`TranslateRunner` 的 task.json 断点还在，
+     * 下次点「开始」会从断点续上，语义与「上次跑到一半退出去了」完全一致。
+     */
+    internal fun statusFor(status: TaskStatus): String = when (status) {
+        TaskStatus.CANCELLED -> TranslateQueue.WAITING
+        TaskStatus.FAILED -> TranslateQueue.FAILED
+        else -> TranslateQueue.DONE
+    }
 
     fun stop() {
         stopRequested = true
@@ -126,7 +141,7 @@ object TranslateQueueRunner {
                     " · OCR ${com.dsh.comic.MangaOcr.lastOcrMode}",
             )
 
-            val result = runCatching { runOne(ctx, item) }
+            val result = runCatching { runOne(ctx, item, byKey[item.bookKey]) }
             val err = result.exceptionOrNull()
             if (err != null) {
                 // 打不开/解码失败 = 这本书自己的问题，跳过它继续下一本。
@@ -137,27 +152,72 @@ object TranslateQueueRunner {
                 android.util.Log.w("TranslateQueue", "第 ${i + 1} 本失败，跳过: ${item.title}", err)
                 continue
             }
-            val done = result.getOrDefault(0)
+            // ★【被取消的书不能标 DONE】。
+            //
+            // 原来这里无条件写 `status = DONE`，于是用户点「停止」之后，正在跑的
+            // 那本被标成**完成** —— 而队列只跑 `!isTerminal` 的条目，这本书剩下的页
+            // 从此再也不会被翻，界面上还显示「完成 37/158」。用户唯一的办法是重新
+            // 加一遍队列（等于从头再来）。
+            //
+            // 现在按执行器返回的**真实终态**分流：取消就退回 WAITING（可续跑，
+            // `TranslateRunner` 的 task.json 断点还在），失败已经在上面处理掉了。
+            val t = result.getOrNull()
+            if (t == null) {
+                TranslateQueue.update(ctx, item.bookKey) {
+                    it.copy(status = TranslateQueue.FAILED, message = "没有拿到执行结果")
+                }
+                continue
+            }
             TranslateQueue.update(ctx, item.bookKey) {
-                it.copy(status = TranslateQueue.DONE, done = done, message = null)
+                val st = statusFor(t.status)
+                it.copy(
+                    status = st,
+                    done = t.processed,
+                    // 完成时清掉旧消息；被停止的留一句人话（否则队列里只显示"等待中"，
+                    // 用户不知道是自己停的还是没跑过）；失败用执行器给的原因。
+                    message = when (st) {
+                        TranslateQueue.DONE -> null
+                        TranslateQueue.WAITING -> "已停止（可继续）"
+                        else -> t.message
+                    },
+                )
             }
         }
 
         // 全部跑完：留一条完成通知。
         // 文案刻意写成「可以出门了」——这个队列的典型用法就是
         // 「出门前把书翻好，路上离线读」，用户需要的是一个明确的**可以走了**的信号。
-        val okBooks = TranslateQueue.load(ctx).count { it.status == TranslateQueue.DONE }
-        val failBooks = TranslateQueue.load(ctx).count { it.status == TranslateQueue.FAILED }
+        val after = TranslateQueue.load(ctx)
+        val okBooks = after.count { it.status == TranslateQueue.DONE }
+        val failBooks = after.count { it.status == TranslateQueue.FAILED }
+        val waitBooks = after.count { !it.isTerminal }
         val tail = if (failBooks > 0) "（$failBooks 本失败，可单独重跑）" else ""
-        TranslateKeepAliveService.update(ctx, "全部完成 · $okBooks 本$tail · 可以出门了")
+        if (waitBooks > 0) {
+            // 用户按了「停止」：没跑的书已退回等待（不是完成），断点都还在，
+            // 再点一次「开始」就从断点续上 —— 别报「全部完成」骗人。
+            TranslateKeepAliveService.update(ctx, "已停止 · 完成 $okBooks 本 · 还有 $waitBooks 本可继续")
+        } else {
+            TranslateKeepAliveService.update(ctx, "全部完成 · $okBooks 本$tail · 可以出门了")
+        }
     }
 
-    /** 跑一本，返回已完成页数。 */
-    private suspend fun runOne(ctx: Context, item: TranslateQueue.Item): Int {
+    /**
+     * 跑一本，返回执行器给出的**最终任务状态**。
+     *
+     * ★ 原来返回「完成页数」，把终态丢了 —— 调用方只能假设"没抛异常就是
+     *   跑完了"，于是用户点停止时这本书被标成 DONE（见 runAll 里的说明）。
+     *   现在把 [TranslateTask] 原样带出去，由调用方按 `status` 决定落什么队列状态。
+     */
+    private suspend fun runOne(
+        ctx: Context,
+        item: TranslateQueue.Item,
+        known: Comic? = null,
+    ): TranslateTask {
         // 先在缓存里找，找不到就**用入队时存的原始信息重建** ——
         // 书架上大多是直接读外部存储（SAF）的书，它们不在 ComicCache 里；
         // 只查缓存会导致「书架有书但队列一本都跑不了」。
-        val comic = ComicCache.comics(ctx).firstOrNull { it.key == item.bookKey }
+        // `known` 由 runAll 一次性解析好的 map 传入，省掉每本一次全表解析。
+        val comic = known
             ?: runCatching {
                 Comic(
                     uri = android.net.Uri.parse(item.uri),
@@ -172,7 +232,6 @@ object TranslateQueueRunner {
         val session = ComicSession.open(ctx, comic)
         return session.use { s ->
             val dm = ctx.resources.displayMetrics
-            val fitWidth = Prefs.fitMode(ctx) == ZoomImageView.FitMode.FIT_WIDTH.ordinal
             val loader = PageLoader(
                 s,
                 dm.widthPixels,
@@ -199,9 +258,7 @@ object TranslateQueueRunner {
                 status = TaskStatus.RUNNING,
             )
             val runner = TranslateRunner(ctx, loader, storeKey, glossaryBookKey = storeKey)
-            var processed = 0
             val finalTask = runner.run(task) { t ->
-                processed = t.processed
                 TranslateKeepAliveService.update(
                     ctx,
                     "第 ${currentIndex + 1}/$totalBooks 本 · ${t.processed}/${t.total} 页" +
@@ -209,7 +266,7 @@ object TranslateQueueRunner {
                 )
                 if (stopRequested) runner.cancel()
             }
-            processed.coerceAtLeast(finalTask.processed)
+            finalTask
         }
     }
 }

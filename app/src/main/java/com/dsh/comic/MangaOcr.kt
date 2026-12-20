@@ -952,6 +952,17 @@ object PageTranslator {
     /** A/B 度量日志文件名（JSONL，逐批追加；见 [logAbMeasure]）。 */
     const val AB_LOG_NAME = "translate_ab_log.jsonl"
 
+    /** 句子缓存落盘的最小间隔（见 [save]）。 */
+    private const val SAVE_MIN_INTERVAL_MS = 3_000L
+
+    /** 上次成功落盘的时刻（0 = 本次进程还没写过）。 */
+    @Volatile
+    private var lastSaveAt = 0L
+
+    /** 节流窗口内有过未落盘的写入。 */
+    @Volatile
+    private var cacheDirty = false
+
     @Volatile
     private var cache: MutableMap<String, String>? = null
 
@@ -1036,7 +1047,7 @@ object PageTranslator {
         }
     }
 
-    private fun save(ctx: Context) {
+    private fun save(ctx: Context, force: Boolean = false) {
         // 锁内只做内存操作（修剪 + 拷快照），磁盘写入移到锁外，
         // 不阻塞并发的翻译请求。
         val snapshot: List<Pair<String, String>> = synchronized(cacheLock) {
@@ -1052,9 +1063,33 @@ object PageTranslator {
             }
             c.map { it.key to it.value }
         }
+        // ★【节流】：原来是**每页一次**全量落盘。一本 200 页的书就是
+        //   200 次「序列化 8000 条 JSON（~1MB）→ AtomicWrite 先 readText 比对旧内容
+        //   → 再写 1MB」。而且 AtomicWrite 的内容比对本身要读一遍旧文件，
+        //   等于每页 2MB 的磁盘 IO 纯粹为了"把刚翻好的几句存下来"。
+        //
+        //   现在 3 秒内的多次写入合并成一次；`flushCache` 在整章结束/取消时补最后一次。
+        //   代价：进程在节流窗口里被杀，最近 ≤3 秒的**句子缓存**没落盘 —— 那些译文
+        //   本身已经写进 TranslateStore 的 manifest（每页一次、原子写），只是下次
+        //   别的书遇到同一句要重新请求一次。缓存是加速手段，不是数据，可以丢。
+        val now = System.currentTimeMillis()
+        if (!force && now - lastSaveAt < SAVE_MIN_INTERVAL_MS) {
+            cacheDirty = true
+            return
+        }
         val obj = org.json.JSONObject()
         for ((k, v) in snapshot) obj.put(k, v)
-        runCatching { AtomicWrite.write(cacheFile(ctx), obj.toString()) }
+        val ok = runCatching { AtomicWrite.write(cacheFile(ctx), obj.toString()) }.getOrDefault(false)
+        if (ok) {
+            lastSaveAt = now
+            cacheDirty = false
+        }
+    }
+
+    /** 把节流窗口里还没落盘的句子缓存立刻写掉（整章翻译结束、取消时调）。 */
+    fun flushCache(ctx: Context) {
+        if (!cacheDirty) return
+        runCatching { save(ctx, force = true) }
     }
 
     /** 译一句；失败返回 null（调用方显示原文 + 提示）。 */
@@ -1544,7 +1579,19 @@ object PageTranslator {
     private suspend fun googleGtx(lines: List<String>): Map<String, String>? =
         withContext(Dispatchers.IO) {
             val m = LinkedHashMap<String, String>()
+            // ★【别把整页预算烧在一句句的超时上】。
+            //
+            //   这个端点在**国内网络下必然全句超时**（真机实测，与用户同网）。
+            //   原来的写法对每一句各重试 3 次 × 8 秒：一页 10 句 = 30 次连接 × 8 秒
+            //   ≈ 4 分钟，直接把 `TranslateRunner.PAGE_BUDGET_MS`（120 秒）吃穿，
+            //   整页变成"超时失败"，而且下一句照样从头再撞一遍。
+            //
+            //   现在：某一句**彻底失败**（重试耗尽）就认为这条通道不通，放弃本批剩下的。
+            //   语义不变（返回已成功的那几句），但把最坏情况从「N 句 × 24 秒」压到
+            //   「1 句 × 24 秒」。这条通道本来就是最后的兜底，不通就该快点交差。
+            var gaveUp = false
             for (key in lines) {
+                if (gaveUp) break
                 val url = "$GOOGLE_ENDPOINT?client=gtx&sl=ja&tl=zh-CN&dt=t&q=" +
                     URLEncoder.encode(key, "UTF-8")
                 for (attempt in 0 until MAX_ATTEMPTS) {
@@ -1570,9 +1617,13 @@ object PageTranslator {
                         if (zh.isNotEmpty()) m[key] = zh
                         break
                     } catch (t: IOException) {
-                        if (attempt == MAX_ATTEMPTS - 1) break
+                        if (attempt == MAX_ATTEMPTS - 1) {
+                            gaveUp = true
+                            break
+                        }
                         backoff(attempt)
                     } catch (t: Throwable) {
+                        gaveUp = true
                         break
                     }
                 }

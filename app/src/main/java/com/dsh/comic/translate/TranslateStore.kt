@@ -111,12 +111,45 @@ object TranslateStore {
         return out.toList()
     }
 
+    /**
+     * 读路径的进程内快照。
+     *
+     * ## 为什么需要
+     * `savePage` 是「读全表 → 改一页 → 写全表」，而 [load] 每次都要把整份
+     * `manifest.json` 解析回对象。整章翻译时这就是 **O(页数²)** 的解析量：
+     * 一本 500 页的书，第 500 页那次写入要先把前面 499 页的 JSON 全部重新
+     * `JSONObject()` 一遍（含每个气泡的 Rect、原文、译文）。真机上翻到后半本
+     * 越来越慢，一部分就是这个。
+     *
+     * ## 失效判据
+     * `写代数 + 绝对路径 + mtime + length`。写代数（[writeGen]）是必需的 ——
+     * 同一毫秒内连写两次、内容长度又恰好相同的话，`mtime + length` 会误判"没变"。
+     * 写路径（[writeManifest]）成功后立刻预填快照，所以"写完再读"也不需要解析。
+     *
+     * 只留最近一份：阅读器一次只看一章，翻译队列串行，没有多本并发的场景。
+     */
+    private class Snap(val stamp: String, val pages: Map<Int, PageTranslation>)
+
+    @Volatile private var snap: Snap? = null
+
+    /** 本进程内对该文件的写入次数（见 [Snap]）。 */
+    private val writeGen = java.util.concurrent.atomic.AtomicLong()
+
+    private fun stampOf(f: File): String =
+        "${writeGen.get()}|${f.absolutePath}|${f.lastModified()}|${f.length()}"
+
     /** 读出全书已翻译页（只读 manifest，不碰图片）。 */
     fun load(ctx: Context, bookKey: String): Map<Int, PageTranslation> {
         val f = manifest(ctx, bookKey)
-        if (!f.exists()) return emptyMap()
+        val stamp = stampOf(f)
+        snap?.let { if (it.stamp == stamp) return it.pages }
+        if (!f.exists()) {
+            val empty = emptyMap<Int, PageTranslation>()
+            snap = Snap(stamp, empty)
+            return empty
+        }
         val txt = runCatching { f.readText() }.getOrNull() ?: return emptyMap()
-        return runCatching {
+        val pages = runCatching {
             val root = JSONObject(txt)
             val pages = root.optJSONObject("pages") ?: return@runCatching emptyMap()
             val out = HashMap<Int, PageTranslation>()
@@ -135,6 +168,8 @@ object TranslateStore {
             }
             out
         }.getOrDefault(emptyMap())
+        snap = Snap(stamp, pages)
+        return pages
     }
 
 /**
@@ -321,7 +356,19 @@ object TranslateStore {
             )
         }
         root.put("pages", pageObj)
-        runCatching { AtomicWrite.write(manifest(ctx, bookKey), root.toString()) }
+        val ok = runCatching { AtomicWrite.write(manifest(ctx, bookKey), root.toString()) }
+            .getOrDefault(false)
+        // ★ 写成功之后**立刻预填快照** —— 下一次 `load()` 不必把刚写出去
+        //   的整份 JSON 再解析回来（这是 savePage 的必经路径，等于省掉一半解析）。
+        //   写失败就不预填：宁可下次重新读盘，也不要让内存里有一份磁盘上没有的数据。
+        //   `writeGen` 必须推进：同一毫秒连写两次、长度又相同的话，
+        //   光靠 mtime + length 会误判"没变"，读到上一版。
+        if (ok) {
+            writeGen.incrementAndGet()
+            // `toMap()` 是浅拷贝（只复制引用），价格可忽略，但能防止调用方之后继续改
+            // 传入的 map 时污染快照。
+            snap = Snap(stampOf(manifest(ctx, bookKey)), pages.toMap())
+        }
     }
 
     private fun parseBubbles(arr: JSONArray?): List<Bubble> {

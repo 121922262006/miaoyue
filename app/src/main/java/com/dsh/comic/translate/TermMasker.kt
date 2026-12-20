@@ -43,14 +43,31 @@ object TermMasker {
     ): Pair<List<String>, Map<String, String>> {
         // 没填译文的条目不参与掩码（填了才代表"译法已锁定"）
         val usable = glossary.filter { it.ja.isNotBlank() && it.zh.isNotBlank() }
-        if (usable.isEmpty()) return lines to emptyMap()
+        if (usable.isEmpty() || lines.isEmpty()) return lines to emptyMap()
+
+        // ★【只扫本批真正出现的词】。
+        //
+        //   内置表 2000+ 条，而原来对**每一行**都跑整张表（一次 contains + 一次
+        //   replace）。一页 10 行 = 2 万次子串搜索，其中真正出现的通常不到 10 条
+        //   —— 批量翻译里每页都要付这笔账。
+        //
+        //   先用「整批文本」筛一遍（2000 次，与行数无关），再逐行只在命中的那几条上
+        //   替换。两者**完全等价**：术语只可能出现在某一行内部，不可能跨越换行符，
+        //   所以"整批 contains"是"某行 contains"的必要条件。
+        //
+        //   编号仍在筛完之后按长度降序重排（长词优先，避免「佐藤さん」被
+        //   「佐藤」先切碎）—— token 换了一套数字，但 legend 与之一一对应，
+        //   unmask 只认 legend，语义不变。
+        val batch = if (lines.size == 1) lines[0] else lines.joinToString("\n")
+        val relevant = usable.filter { batch.contains(it.ja) }
+            .sortedByDescending { it.ja.length }
+        if (relevant.isEmpty()) return lines to emptyMap()
 
         val legend = LinkedHashMap<String, String>()
-        val sorted = usable.sortedByDescending { it.ja.length }
         val out = ArrayList<String>(lines.size)
         for (raw in lines) {
             var s = raw
-            sorted.forEachIndexed { i, e ->
+            relevant.forEachIndexed { i, e ->
                 val token = tokenFor(i)
                 if (s.contains(e.ja)) {
                     s = s.replace(e.ja, token)
@@ -94,10 +111,15 @@ object TermMasker {
      * 整表塞进 prompt 会把刚压到 150 token 的提示词直接顶爆（`LlmPrompt.build`）。
      * 掩码仍然用整张表（机械替换，不吃 token）。
      */
-    fun entriesUsed(lines: List<String>, glossary: List<GlossaryEntry>): List<GlossaryEntry> =
-        glossary.filter { e ->
-            e.ja.isNotBlank() && e.zh.isNotBlank() && lines.any { it.contains(e.ja) }
+    fun entriesUsed(lines: List<String>, glossary: List<GlossaryEntry>): List<GlossaryEntry> {
+        if (lines.isEmpty() || glossary.isEmpty()) return emptyList()
+        // ★ 先拼一次再看，别对每行各跑一遍整张表（同 [mask] 的说明）。
+        //   join 必须提到 filter 外面 —— 写进条件里就变成"每条术语都重新拼一次整批"。
+        val batch = if (lines.size == 1) lines[0] else lines.joinToString("\n")
+        return glossary.filter { e ->
+            e.ja.isNotBlank() && e.zh.isNotBlank() && e.ja in batch
         }
+    }
 
     /**
      * 敬称剥离：把「田中さん」「佐藤くん」里的敬称去掉，只留名字。

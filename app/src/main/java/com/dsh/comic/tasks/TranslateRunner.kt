@@ -273,6 +273,8 @@ class TranslateRunner(
                 if (!progress.state.status.isTerminal) progress.finish()
                 persist(progress.state)
                 listener?.onUpdate(progress.state)
+                // 整章结束：把句子缓存的节流窗口补掉（见 PageTranslator.save 的说明）
+                PageTranslator.flushCache(ctx)
                 progress.state
             } catch (e: CancellationException) {
                 // 外部作用域取消：状态照常收尾落盘（NonCancellable —— 已取消的协程里
@@ -280,6 +282,7 @@ class TranslateRunner(
                 progress.cancel()
                 withContext(NonCancellable) {
                     persist(progress.state)
+                    PageTranslator.flushCache(ctx)
                     listener?.onUpdate(progress.state)
                 }
                 throw e
