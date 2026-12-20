@@ -317,6 +317,43 @@ class ComicCacheRobolectricTest {
         assertTrue(ComicCache.list(ctx).isEmpty())
     }
 
+    /**
+     * 回归：bulk 清空（[ComicCache.clear]）不能绕过统一 purge —— 清完索引后，
+     * 缓存里这些书的队列条目与离线增强产物都要回收；不在缓存里的外部书队列条目不受影响。
+     */
+    @Test
+    fun clearPurgesQueueEntriesAndEnhanceArtifactsOfCachedBooks() {
+        val a = comic("Comics/清掉的书甲", "清掉的书甲")
+        val b = comic("Comics/清掉的书乙", "清掉的书乙")
+        ComicCache.replaceIndex(ctx, listOf(entryFor(a), entryFor(b)))
+        val entryA = ComicCache.list(ctx).first { it.id == ComicCache.idOf(a) }
+        val entryB = ComicCache.list(ctx).first { it.id == ComicCache.idOf(b) }
+        val keyA = ComicCache.keyOfEntry(entryA)
+        val keyB = ComicCache.keyOfEntry(entryB)
+
+        // 缓存内两本 + 一本不在缓存的外部书（SAF 直读，没有离线副本）
+        val externalKey = "外部书-未缓存"
+        TranslateQueue.enqueue(ctx, listOf(
+            TranslateQueue.Item(bookKey = keyA, title = a.title, total = 3),
+            TranslateQueue.Item(bookKey = keyB, title = b.title, total = 2),
+            TranslateQueue.Item(bookKey = externalKey, title = "外部书", total = 1),
+        ))
+        enhanceDir(ctx, keyA).mkdirs()
+        java.io.File(enhanceDir(ctx, keyA), "00000.jpg").writeBytes(ByteArray(16))
+        enhanceDir(ctx, keyB).mkdirs()
+        java.io.File(enhanceDir(ctx, keyB), "00000.jpg").writeBytes(ByteArray(32))
+
+        ComicCache.clear(ctx)
+
+        val queue = TranslateQueue.snapshot(ctx).map { it.bookKey }
+        assertFalse("缓存内书甲的队列条目应被清掉", queue.contains(keyA))
+        assertFalse("缓存内书乙的队列条目应被清掉", queue.contains(keyB))
+        assertTrue("不在缓存里的外部书队列条目不受影响", queue.contains(externalKey))
+        assertFalse("书甲的增强产物目录应被回收", enhanceDir(ctx, keyA).exists())
+        assertFalse("书乙的增强产物目录应被回收", enhanceDir(ctx, keyB).exists())
+        assertEquals(0, ComicCache.count(ctx))
+    }
+
     // ---------- 体积账：bytes=0 的存量自愈（2026-10-25 真机抓到）----------
 
     /**

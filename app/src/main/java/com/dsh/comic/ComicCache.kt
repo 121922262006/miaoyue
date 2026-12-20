@@ -798,24 +798,35 @@ object ComicCache {
 
     // - ----- ----- ----- 删除 - ----- ----- -----
 
-    @Synchronized
+    /**
+     * 删除一条离线副本。
+     *
+     * 锁边界（候选 3）：对象锁内只做「查索引、删文件、落盘索引、算出待清理条目」；
+     * 翻译队列 SP 读写与离线增强目录删除放到锁外执行，避免批量删除时阻塞书架列表 /
+     * 详情读取。[removeByOrigin] / [removeFor] 仍可在自己的同步上下文里调用本函数，
+     * 内在锁可重入；产物清理在退出本函数前于锁外完成。
+     *
+     * 找不到就**返回 false**，别再静默 return。
+     * 原先返回 Unit 时，调用方（书架的「删除离线副本」）传了个错的 id 也照样
+     * 弹「已删除」—— 用户看到的是"提示成功但书还在"，是最难排查的一类反馈。
+     */
     fun remove(ctx: Context, id: String): Boolean {
-        val list = list(ctx)
-        // 找不到就**返回 false**，别再静默 return。
-        // 原先返回 Unit 时，调用方（书架的「删除离线副本」）传了个错的 id 也照样
-        // 弹「已删除」—— 用户看到的是"提示成功但书还在"，是最难排查的一类反馈。
-        val e = list.firstOrNull { it.id == id } ?: return false
-        runCatching {
-            // ⚠ 引用模式**绝不能**删原目录 —— 那里面是用户自己的 84 GB 文件。
-            // 只把索引条目去掉即可。
-            if (isRef(e)) return@runCatching
-            if (e.isDir) File(dir(ctx), e.id).deleteRecursively()
-            else localFile(ctx, e).delete()
+        val e = synchronized(this) {
+            val list = list(ctx)
+            val found = list.firstOrNull { it.id == id } ?: return false
+            runCatching {
+                // ⚠ 引用模式**绝不能**删原目录 —— 那里面是用户自己的 84 GB 文件。
+                // 只把索引条目去掉即可。
+                if (isRef(found)) return@runCatching
+                if (found.isDir) File(dir(ctx), found.id).deleteRecursively()
+                else localFile(ctx, found).delete()
+            }
+            saveIndex(ctx, list.filter { it.id != id })
+            found
         }
-        saveIndex(ctx, list.filter { it.id != id })
         // 条目删掉后统一收口联动清理：翻译队列条目 + 离线预增强产物。
-        // 单本 / 批量 / 去重 / 删章 / 体检等所有删除入口都走本函数，避免某条链路
-        // 漏清，让队列条目残留到下一轮 runner 自愈、增强产物留在磁盘成孤儿。
+        // 放在对象锁外执行：队列 SP 读写与目录递归删除不占用 ComicCache 锁，
+        // 批量删除时其它线程读索引 / 详情不会被长时间阻塞。
         purgeBookArtifacts(ctx, e)
         return true
     }
@@ -824,6 +835,8 @@ object ComicCache {
      * 条目删除成功后的联动清理：按 [keyOfEntry] 算出书架键，删掉翻译队列里同一本书的条目，
      * 并回收离线预增强产物（jpg / `.rejected` 标记 / 报告）。两侧都做空操作兜底，
      * 队列 / 产物不存在时不抛异常；各删除入口不必再各自重复这套调用。
+     *
+     * ⚠ 本方法在 ComicCache 对象锁**之外**执行（见 [remove] 的锁边界说明），内部不持锁。
      */
     private fun purgeBookArtifacts(ctx: Context, e: Entry) {
         val key = keyOfEntry(e)
@@ -837,6 +850,9 @@ object ComicCache {
      *
      * 章节缓存每章是一条独立 Entry，`origin = SourceEngine.originOf(...)`。
      * 删除章节缓存时调用方手上通常只有 origin、没有 Entry.id，故提供这个入口。
+     *
+     * 本函数保留自身同步段（内在锁可重入）；队列 / 产物清理在 [remove] 的锁外区域完成，
+     * 不在 ComicCache 对象锁内做目录递归删除与 SP 读写。
      */
     @Synchronized
     fun removeByOrigin(ctx: Context, origin: String): Long {
@@ -880,22 +896,34 @@ object ComicCache {
         return ok
     }
 
-    @Synchronized
+    /**
+     * 清空全部离线副本。
+     *
+     * 锁边界与 [remove] 一致：对象锁内完成文件删除与空索引落盘，并收集待清理条目；
+     * 队列条目与离线增强产物在锁外逐条回收，避免 bulk 清理长时间占用 ComicCache 锁。
+     */
     fun clear(ctx: Context): Long {
+        val toPurge: List<Entry>
         var freed = 0L
-        list(ctx).forEach { e ->
-            freed += runCatching {
-                if (e.isDir) {
-                    val d = File(dir(ctx), e.id)
-                    val s = d.walkBottomUp().filter { it.isFile }.sumOf { it.length() }
-                    d.deleteRecursively(); s
-                } else {
-                    val f = localFile(ctx, e)
-                    val s = f.length(); f.delete(); s
-                }
-            }.getOrDefault(0L)
+        synchronized(this) {
+            val entries = list(ctx)
+            toPurge = entries
+            entries.forEach { e ->
+                freed += runCatching {
+                    if (e.isDir) {
+                        val d = File(dir(ctx), e.id)
+                        val s = d.walkBottomUp().filter { it.isFile }.sumOf { it.length() }
+                        d.deleteRecursively(); s
+                    } else {
+                        val f = localFile(ctx, e)
+                        val s = f.length(); f.delete(); s
+                    }
+                }.getOrDefault(0L)
+            }
+            saveIndex(ctx, emptyList())
         }
-        saveIndex(ctx, emptyList())
+        // 与单条删除同口径：索引 / 文件清空后，锁外逐条清队列条目与离线增强产物。
+        toPurge.forEach { purgeBookArtifacts(ctx, it) }
         return freed
     }
 }

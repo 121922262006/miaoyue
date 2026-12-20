@@ -2,6 +2,19 @@
 
 本文件记录喵阅面向用户的变更（从 v0.13.343 起）。面向新用户的下载与上手说明见 [Release 说明模板](.github/RELEASE_NOTES.md)。
 
+## [v0.13.383] - 2026-12-20
+
+### 修复
+
+- **`ComicCache.clear()` 清空缓存绕过统一清理**：bulk 清空原先只删条目与文件，翻译队列条目与离线增强产物全残留。现在锁内收集条目、删文件、落盘空索引，锁外逐条 `purgeBookArtifacts`（清 `TranslateQueue` + `OfflineEnhanceStore`），不在缓存里的书队列条目不受影响
+- **删书时持 `ComicCache` 对象锁做磁盘删除与 SharedPreferences 读写**：`remove(ctx, id)` 去掉 `@Synchronized` 改为显式 `synchronized(this)` 只包索引/文件/索引落盘与待清理条目收集，`purgeBookArtifacts`（队列 SP 读写、产物目录递归删除）移到锁外执行，批量删 N 本时不再阻塞其它线程读书架；`removeByOrigin`/`removeFor` 仍保留自身同步段（内在锁可重入），返回语义不变
+- **备份保留白名单补漏并全量反向核对**：按 `Prefs.kt` 全量键名核对，补入遗漏的凭据键 `cloud_profiles`（云端 LLM 多套配置 JSON，含 API key；白名单 20 → 21 个）；KDoc 写明核对日期与「被管理键不收（全局设置/进度/书源/统计等）」口径
+
+### 测试
+
+- `ComicCacheRobolectricTest` 新增 1 项：`clear` 后缓存内书的队列条目与增强目录被清、未缓存书的队列条目保留、索引归零
+- `BackupSnapshotKeysTest` 新增 2 项：白名单 ⊆ 人工核对的真实全局键清单（防拼错/臆造键）、抽样被管理键（全局设置/进度/书源/统计）不在白名单；已知键清单纳入 `cloud_profiles`
+
 ## [v0.13.382] - 2026-12-20
 
 ### 修复
