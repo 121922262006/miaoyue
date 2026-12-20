@@ -64,6 +64,9 @@ object TranslationQuality {
     /** 含任意半角/全角数字（用来判断「译文里的数字是不是原文就有的」）。 */
     private val HAS_DIGIT = Regex("[0-9０-９]")
 
+    /** 连续两个以上空白（repair 里反复用，提成常量避免每次重建 Regex）。 */
+    private val MULTI_SPACE = Regex("[ \\t]{2,}")
+
     /**
      * 可疑的凭空数字：中文标点后紧跟一个孤立 ASCII 数字。
      *
@@ -83,7 +86,7 @@ object TranslationQuality {
      */
     fun repair(zh: String): String = zh.trim()
         .replace(EDGE_DECORATION, "")
-        .replace(Regex("[ \\t]{2,}"), " ")
+        .replace(MULTI_SPACE, " ")
         .trim()
 
     /**

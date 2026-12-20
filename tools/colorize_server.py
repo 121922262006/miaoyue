@@ -40,7 +40,9 @@
 
   res 是**真的作用到推理**：cd_colorize 的 EVAL_SIZE 是模块级全局量，见
   `_colorize_panels_at`（只改 EVAL_SIZE 不改 unletterbox 会让 letterbox 几何错位）。
-  参考页按书存一份（与 res 无关），改质量档不需要 app 重传彩页。
+  参考页按书存一份（与 res 无关），改质量档不需要 app 重传彩页。缓存是
+  LRU：按书只留最近 `MAX_REF_BOOKS` 本，超出逐出最久未用的那本（逐出不影响
+  正在处理的请求 —— 它手里持有的是局部数组引用，引用计数还在）。
 
   推理串行：单卡并发会 OOM，`ColorizeEngine.lock` 包住整段扩散循环。
 
@@ -59,6 +61,7 @@ import os
 import sys
 import threading
 import time
+from collections import OrderedDict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -79,10 +82,15 @@ STEPS = 8                       # 步数无效（实测 ΔE 平的），固定 8
 CFG_SCALE = 5.0
 VALID_RES = (448, 512, 576)     # 与 app Quality 枚举逐值一致
 MAX_ENSEMBLE = 8
+MAX_REF_BOOKS = 2               # 参考页 LRU：按书只留最近 2 本，防缓存一直涨内存
 STYLE_GRAY = 245                # 近白像素阈值（paper_bias 用）
 MIN_PAPER_PX = 2000
 
 # ---------------------------------------------------------------- 引擎
+
+
+class RefMissingError(Exception):
+    """这本书的参考页已被 LRU 逐出（或从未上传）→ 走 428 控制流，不是 503。"""
 
 
 class ColorizeEngine:
@@ -95,10 +103,12 @@ class ColorizeEngine:
         self.device = device
         self.model = None
         self.lock = threading.Lock()          # 串行推理：单卡并发会 OOM
+        # 参考页读写都走这把小锁（与推理锁分开：传参考页不必排在扩散循环后面）。
+        self.ref_lock = threading.RLock()
         # key = book → ref RGB np.ndarray。彩页原图与推理分辨率无关（res 只决定
         # 这次推理把控制图缩到多大），所以一份就够四档质量共用 —— 改档位不需要
-        # app 再上传一遍彩页。
-        self.refs: dict[str, np.ndarray] = {}
+        # app 再上传一遍彩页。OrderedDict 顺便当 LRU 序：最近访问的排到末尾。
+        self.refs: OrderedDict[str, np.ndarray] = OrderedDict()
         self.ref_bytes: dict[str, bytes] = {}
         self.mod = None                       # 动态 import 的 cd_colorize
         self.load_error: str | None = None
@@ -140,12 +150,38 @@ class ColorizeEngine:
         # 冷启动 90s 推迟到第一个 /colorize 真正推理时，用户感知更连贯
         # （428 → 上传 → 第一次上色才等一次，而不是上传就卡住）。
         im = _decode(data)                    # 解一次：校验 + 取像素同一份
-        self.ref_bytes[book] = data
-        self.refs[book] = np.asarray(im, np.uint8)
+        with self.ref_lock:
+            self.refs[book] = np.asarray(im, np.uint8)
+            self.ref_bytes[book] = data
+            self.refs.move_to_end(book)
+            self._evict_refs()
         print(f"[color] set_ref book={book[:12]} {im.size}", flush=True)
 
+    def _evict_refs(self) -> None:
+        """超出 `MAX_REF_BOOKS` 逐出最久未用的参考页（调用方必须持有 `ref_lock`）。
+
+        正在处理的请求拿到的是局部数组引用，逐出 dict 里的条目不会把它毁掉
+        —— 引用计数还在，数组照样存活到这次推理结束。
+        """
+        while len(self.refs) > MAX_REF_BOOKS:
+            old = next(iter(self.refs))
+            self.refs.pop(old, None)
+            self.ref_bytes.pop(old, None)
+
     def has_ref(self, book: str) -> bool:
-        return book in self.refs
+        with self.ref_lock:
+            if book not in self.refs:
+                return False
+            self.refs.move_to_end(book)        # 访问也算最近在用，别把热书挤掉
+            return True
+
+    def get_ref(self, book: str) -> np.ndarray | None:
+        """取这本书的参考页（局部引用）；没有则返回 None（→ 428 控制流）。"""
+        with self.ref_lock:
+            if book not in self.refs:
+                return None
+            self.refs.move_to_end(book)
+            return self.refs[book]
 
     # ---- 上色 ----------------------------------------------------
     def colorize(self, book: str, res: int, ensemble: int, page: Image.Image) -> bytes:
@@ -153,7 +189,10 @@ class ColorizeEngine:
         self.ensure_model()
         cd = self.mod
         page_rgb = np.asarray(page, np.uint8)
-        ref = self.refs[book]
+        ref = self.get_ref(book)
+        if ref is None:
+            # 参考页被 LRU 逐出（或从未上传）：428 控制流，app 会重传后重试一次。
+            raise RefMissingError(book)
         h, w = page_rgb.shape[:2]
 
         # 逐格：整页喂 CD 会重画分格、换五官、连台词重编（取色度时错位 → 蓝脸）
@@ -277,11 +316,13 @@ class Handler(BaseHTTPRequestHandler):
             self._json(404, {"error": "not found"})
             return
         e = self.engine
+        with e.ref_lock:
+            books = sorted(e.refs)
         self._json(200, {
             "ok": e.load_error is None,
             "model_loaded": e.model is not None,
             "error": e.load_error,
-            "books": sorted(e.refs),
+            "books": books,
             "device": "cuda" if e.model is not None else "pending",
         })
 
@@ -345,6 +386,9 @@ class Handler(BaseHTTPRequestHandler):
         try:
             png = e.colorize(book, res, ensemble, page)
             self._send(200, png, "image/png")
+        except RefMissingError:
+            # 与前面的 has_ref 同口径：参考页被 LRU 挤掉，app 重传后再试一次。
+            self._text(428, "这本书还没上传参考页")
         except Exception as ex:                            # noqa: BLE001
             import traceback
             traceback.print_exc()

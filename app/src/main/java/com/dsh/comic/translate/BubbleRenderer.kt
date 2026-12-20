@@ -180,13 +180,20 @@ object BubbleRenderer {
      * 为什么用众数而不是均值：均值会被文字墨迹拉暗，导致擦除后是一片灰。
      */
     private fun sampleFillColor(bmp: Bitmap, rect: Rect): Int {
-        val step = max(1, min(rect.width(), rect.height()) / 40)
+        val w = rect.width()
+        val h = rect.height()
+        if (w <= 0 || h <= 0) return Color.WHITE
+        val step = max(1, min(w, h) / 40)
         val bins = HashMap<Int, Int>()
+        // 按行一次读一整行（`getPixels` 一次 JNI 拿 w 个像素），避免逐点 `getPixel`
+        // 每次都走一次 JNI；采样点不变，调用次数从 W×H 降到最多 H 行。临时数组只有一行宽。
+        val row = IntArray(w)
         var y = rect.top
         while (y < rect.bottom) {
-            var x = rect.left
-            while (x < rect.right) {
-                val c = bmp.getPixel(x, y)
+            bmp.getPixels(row, 0, w, rect.left, y, w, 1)
+            var x = 0
+            while (x < w) {
+                val c = row[x]
                 val lum = luminance(c)
                 // 只统计偏亮的像素（底色候选）
                 if (lum >= 0.72f) {

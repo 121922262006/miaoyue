@@ -248,7 +248,10 @@ object MangaOcr {
                     return@withContext null
                 }
                 val ocrMs = android.os.SystemClock.elapsedRealtime() - tOcr
-                runCatching {
+                // 诊断开关默认关：这条覆盖写每页一次，而耗时在转储里也能间接看到，
+                // 不参与翻译/渲染决策（见 Prefs.translateDiag）。
+                val diag = Prefs.translateDiag(ctx)
+                if (diag) runCatching {
                     java.io.File(ctx.filesDir, "ocr_last.txt").writeText(
                         "ocrMs=$ocrMs\n" +
                             "page=${page.width}x${page.height} input=${bmp.width}x${bmp.height} " +
@@ -264,10 +267,10 @@ object MangaOcr {
                 // 5 个块，却一个都没进译文，而这页看起来是有对白的。旧 dump 只写活下来的
                 // 气泡，被丢弃的块（以及为什么丢）完全不可见，于是只能猜是"OCR 不行"还是
                 // "过滤太狠"。埋点补上这一半，才能用数据回答。
-                val rejected = ArrayList<org.json.JSONObject>()
+                val rejected = if (diag) ArrayList<org.json.JSONObject>() else null
                 for (block in text.textBlocks) {
                     val box = block.boundingBox
-                    if (box == null) { rejected.add(reject("noBox", block.text, null)); continue }
+                    if (box == null) { rejected?.add(reject("noBox", block.text, null)); continue }
                     val rect: Rect = box
                     val vertical = isVertical(block)
                     // 竖排必须按「右→左」重排再拼文本。ML Kit 给的 lines 顺序是按横排
@@ -294,10 +297,10 @@ object MangaOcr {
                     // 装饰符（ML Kit 把收笔笔画认成尖括号），会一路进译文变成「勃起吧>」。
                     // 只删不改字 —— 小假名误认（やつと→やっと）不在这里修，理由见 OcrText。
                     val all = OcrText.clean(raw)
-                    if (all.isEmpty() || !OcrText.hasContent(all)) { rejected.add(reject("empty", raw, rect)); continue }
+                    if (all.isEmpty() || !OcrText.hasContent(all)) { rejected?.add(reject("empty", raw, rect)); continue }
                     // 关键：只认含假名的文本。纯汉字块多半是中文（双语页的译文层），
                     // 送去日→中翻译只会得到音译式乱码。
-                    if (!isJapanese(all)) { rejected.add(reject("notJapanese", all, rect)); continue }
+                    if (!isJapanese(all)) { rejected?.add(reject("notJapanese", all, rect)); continue }
                     // 试过并已回退：局部放大二次识别（裁块 ×2 再认一遍）。
                     // 5 页实测改动 25 处 / 18 个气泡，其中改好 5、改坏 11 —— 净负。
                     // 典型坏法：`俺が → が俺`、`ねえだろ! → えなろねだ`（字符顺序倒置）、
@@ -319,9 +322,17 @@ object MangaOcr {
                 // 这里只统计「第二遍能新增多少不重叠的气泡」，**不参与渲染**：
                 // 先量化救回率，够本才改真逻辑（历史上「局部放大二次识别」因为
                 // **替换**旧结果而净负：改好 5 / 改坏 11，见下方注释）。
-                val pass2 = measureSecondPass(bmp, scale, merged)
-                dumpOcr(ctx, page, bmp, ocrMs, text.textBlocks.size, merged, rejected, pass2,
-                    bookKey = bookKey, pageIndex = pageIndex)
+                //
+                // 两步都收进诊断开关（默认关）：
+                // `measureSecondPass` 对第一遍 ≤3 个气泡的页再跑一遍 ML Kit 并放大临时
+                // 位图，结果只进 dump、不参与渲染；`dumpOcr` 每页序列化全部气泡几何 +
+                // 被丢弃的块并写 JSONL。它们不参与翻译/渲染决策，留在生产路径上等于让
+                // 每一本漫画替这个实验付代价。
+                if (diag) {
+                    val pass2 = measureSecondPass(bmp, scale, merged)
+                    dumpOcr(ctx, page, bmp, ocrMs, text.textBlocks.size, merged, rejected.orEmpty(), pass2,
+                        bookKey = bookKey, pageIndex = pageIndex)
+                }
                 merged
             } finally {
                 // 缩放副本是一次性的（ARGB_8888 下约 24MB），不回收的话每次翻译

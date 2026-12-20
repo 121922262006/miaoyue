@@ -329,14 +329,28 @@ class DefaultGlossaryTest {
     fun `保存只落差异 内置条目不入盘`() {
         val c = ctx()
         val key = "test:glossary:diff"
-        // 编辑区拿到的是「内置 + 覆盖」全量；保存时应把与内置相同的都丢掉
+        // 即便调用方把「内置 + 覆盖」全量传进来，与内置相同的也必须丢掉
         val edited = GlossaryStore.effective(c, key)
         assertTrue(edited.size >= 300)
         assertTrue(GlossaryStore.saveOverrides(c, key, edited))
         assertEquals("与内置一致的条目不该落盘", 0, GlossaryStore.load(c, key).size)
 
-        // 用户删掉一条内置 → 落一条空译文当停用标记
+        // 编辑区只列书级覆盖，内置条目根本不在里面 ——
+        // "没出现在 edited 里" 不等于 "用户删掉了"，不能补停用标记。
+        // （旧实现补了，导致用户保存任意一条自定义术语就把内置全部停用。）
         assertTrue(GlossaryStore.saveOverrides(c, key, edited.filterNot { it.ja == "ギルド" }))
+        assertEquals(
+            "删掉内置条目不应产生停用标记",
+            0, GlossaryStore.load(c, key).size,
+        )
+        assertTrue(
+            "内置条目仍然生效",
+            GlossaryStore.effective(c, key).any { it.ja == "ギルド" },
+        )
+
+        // 显式停用：编辑区里保留该条、中文留空（collectEditable 会生成 note=停用）
+        val disabled = edited.map { if (it.ja == "ギルド") it.copy(zh = "") else it }
+        assertTrue(GlossaryStore.saveOverrides(c, key, disabled))
         val saved = GlossaryStore.load(c, key)
         assertEquals(1, saved.size)
         assertEquals("ギルド", saved.first().ja)

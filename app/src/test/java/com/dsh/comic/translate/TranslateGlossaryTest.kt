@@ -334,4 +334,42 @@ class TranslateGlossaryTest {
         // 幂等：再清一次没有失效项，返回 0（不重复写盘）
         assertEquals(0, GlossaryStore.pruneStale(ctx, key))
     }
+
+    /**
+     * 真机数据事故：编辑区只列**书级覆盖**，内置词根本不在里面。
+     * `saveOverrides` 原来把"没出现在 edited 里"当成"用户删掉了"，
+     * 于是保存任意一条自定义术语 → 给全部内置词写停用标记 →
+     * **整张内置表对这本书失效**。这条测试钉住"只保存用户真正编辑过的内容"。
+     */
+    @Test
+    fun `保存自定义术语不会连带停用内置表`() {
+        val key = "glossary-regression-" + System.nanoTime()
+        val ok = GlossaryStore.saveOverrides(
+            ctx(), key,
+            listOf(GlossaryEntry(ja = "カイ", zh = "kai")),
+        )
+        assertTrue("写盘应成功", ok)
+
+        val loaded = GlossaryStore.load(ctx(), key)
+        assertEquals("只应落用户那一条", listOf("カイ"), loaded.map { it.ja })
+        assertTrue(
+            "保存自定义词绝不能产生停用标记（否则内置表整表失效）",
+            loaded.none { it.note.contains("停用") },
+        )
+    }
+
+    /** 显式停用（编辑器里「填日文、中文留空」）必须仍然保留 —— 修 bug 不能把正常语义一起删掉。 */
+    @Test
+    fun `显式停用内置词仍然保留`() {
+        val key = "glossary-disable-" + System.nanoTime()
+        val builtin = DefaultGlossary.load(ctx()).byJa.keys.first()
+        val ok = GlossaryStore.saveOverrides(
+            ctx(), key,
+            listOf(GlossaryEntry(ja = builtin, zh = "", note = "停用内置术语")),
+        )
+        assertTrue(ok)
+        val loaded = GlossaryStore.load(ctx(), key)
+        assertEquals(listOf(builtin), loaded.map { it.ja })
+        assertEquals("", loaded[0].zh)
+    }
 }

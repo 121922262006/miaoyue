@@ -31,15 +31,50 @@ object GlossaryStore {
     private fun sanitize(key: String): String =
         key.replace(Regex("[^A-Za-z0-9._-]"), "_").take(80)
 
-    /** 当前术语表版本号，用作翻译缓存键的一部分。 */
+    /**
+     * 读路径的进程内快照。
+     *
+     * [version] 与 [effective] 是**每一页**都要调的（`PageTranslator.translateBatch`
+     * 开头取一次版本、一次术语表）。而它们各自要读盘解析，[effective] 还要合并内置表
+     * 两千多条并整体排序。一本 200 页的书 = 200 次「读盘 + 解析 + 排序」，术语表在
+     * 一次整章翻译里根本不会变，真机上这是每页几十毫秒的固定税。
+     *
+     * 失效判据：`绝对路径 + mtime + length + 内置表版本 + 文件内容哈希`。写路径
+     * （[save]/[dropOverride]/[pruneStale]）都走 `AtomicWrite`（临时文件 + rename），
+     * 新文件 mtime 必然变化，不需要在写侧手动清缓存。只留最近一本书的快照：翻译
+     * 队列串行，一本跑完换下一本，淘汰旧的正好。
+     */
+    private class Snap(val stamp: String, val entries: List<GlossaryEntry>)
+
+    @Volatile private var effSnap: Snap? = null
+
+    @Volatile private var verSnap: Pair<String, Int>? = null
+
+    private fun stampOf(f: File): String = "${f.absolutePath}|${f.lastModified()}|${f.length()}"
+
+    /**
+     * 术语表**内容版本**，用作翻译缓存键的一部分。
+     *
+     * 原来这里算的是 `内置版本 * 100 + 文件里的 schemaVersion`。而 `schemaVersion`
+     * 是格式版本常量（恒为 1，只有字段结构变了才动），术语内容怎么改它都不变 ——
+     * 缓存键里的版本分量是个死数字。后果：用户改一条译法再整章翻译，每一句都命中
+     * 旧译文，改动完全没生效。
+     *
+     * 现在的口径：`内置表版本 * 100000 + 书级文件内容哈希（0..99999）`。改任何一条
+     * 译法、加/删条目 → 哈希变 → 旧缓存不再命中，那句话会重翻。内置版本分量仍然
+     * 保留：内置表更新时所有书一起失效。
+     */
     fun version(ctx: android.content.Context, bookKey: String): Int {
-        val txt = runCatching { file(ctx, bookKey).takeIf { it.exists() }?.readText() }.getOrNull()
-        val schema = if (txt == null) SCHEMA_VERSION else runCatching {
-            JSONObject(txt).optInt(K_SCHEMA, SCHEMA_VERSION)
-        }.getOrDefault(SCHEMA_VERSION)
-        // ★ 内置表也在改：它的 version 必须进缓存键，否则内置术语改了旧译文不重翻。
-        // 编成 `内置版本 * 100 + 书级 schema`，两者任一变化都会让缓存失效。
-        return DefaultGlossary.version(ctx) * 100 + schema
+        val f = file(ctx, bookKey)
+        // 内置表版本走 `DefaultGlossary.load` 的进程内缓存，取它几乎零成本。
+        val builtin = DefaultGlossary.version(ctx)
+        val txt = runCatching { f.takeIf { it.exists() }?.readText() }.getOrNull()
+        val contentHash = txt?.hashCode() ?: 0
+        val stamp = "${stampOf(f)}|$builtin|$contentHash"
+        verSnap?.let { if (it.first == stamp) return it.second }
+        val v = builtin * 100_000 + Math.floorMod(contentHash, 100_000)
+        verSnap = stamp to v
+        return v
     }
 
     /**
@@ -51,6 +86,12 @@ object GlossaryStore {
      * 3. 书级里没有 → 用内置
      */
     fun effective(ctx: android.content.Context, bookKey: String): List<GlossaryEntry> {
+        val f = file(ctx, bookKey)
+        // 失效判据用 [version]：它已经含「内置表版本 + 文件内容哈希」，比单纯的
+        // mtime/len 更严（同毫秒同长度不同内容也能分辨），且有进程内缓存。
+        val stamp = stampOf(f) + "|" + version(ctx, bookKey)
+        effSnap?.let { if (it.stamp == stamp) return it.entries }
+
         val user = load(ctx, bookKey).associateBy { it.ja }
         val out = LinkedHashMap<String, GlossaryEntry>()
         for (d in DefaultGlossary.entries(ctx)) {
@@ -66,11 +107,13 @@ object GlossaryStore {
             if (u.zh.isBlank()) continue
             out[u.ja] = u
         }
-        return out.values.sortedByDescending { it.ja.length }
+        val result = out.values.sortedByDescending { it.ja.length }
+        effSnap = Snap(stamp, result)
+        return result
     }
 
     /**
-     * 只把**与内置表不同**的条目落盘（外加"停用内置"的空译文条目）。
+     * 只把**与内置表不同**的条目落盘。
      *
      * 这样书级文件保持精简，内置表的后续更新也能继续惠及本书 ——
      * 若把整张内置表抄进每本书，内置表以后改了就再也追不上。
@@ -81,7 +124,6 @@ object GlossaryStore {
         edited: List<GlossaryEntry>,
     ): Boolean {
         val defaults = DefaultGlossary.load(ctx).byJa
-        val editedByJa = edited.associateBy { it.ja.trim() }
         val out = ArrayList<GlossaryEntry>(edited.size)
         for (e in edited) {
             val ja = e.ja.trim()
@@ -92,12 +134,9 @@ object GlossaryStore {
             if (d != null && d.zh == zh) continue
             out += e.copy(ja = ja, zh = zh)
         }
-        // 内置条目被用户删掉 → 落一条空译文当"停用"标记
-        for (d in defaults.values) {
-            if (!editedByJa.containsKey(d.ja)) {
-                out += GlossaryEntry(ja = d.ja, zh = "", type = d.type, note = "停用内置术语")
-            }
-        }
+        // 注意：编辑区只加载书级覆盖，内置条目根本不在里面 —— 不能把"没出现在
+        // edited 里"当成"用户删掉了"。显式停用仍由编辑区手工加一行「日文原文」、
+        // 中文留空表达（`collectEditable` 转成停用标记随 edited 传进来）。
         return save(ctx, bookKey, out)
     }
 

@@ -81,7 +81,7 @@ object CjkWrap {
             }
             if (i >= para.length) {
                 out += para.substring(start).trimEnd()
-                emitted = true
+                // 这里直接 return，下面的兜底分支读不到 emitted，无需再置位。
                 return
             }
             // 退回本行最后一个合法断点；一个都没有就硬断（超长单词/URL）

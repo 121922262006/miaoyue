@@ -423,6 +423,15 @@ class PrefsRobolectricTest {
     }
 
     @Test
+    fun translateDiagDefaultsOffAndRoundTrip() {
+        assertFalse("默认关：诊断转储/二次测量不留在生产路径上", Prefs.translateDiag(ctx))
+        Prefs.setTranslateDiag(ctx, true)
+        assertTrue("打开后必须能读回 true", Prefs.translateDiag(ctx))
+        Prefs.setTranslateDiag(ctx, false)
+        assertFalse(Prefs.translateDiag(ctx))
+    }
+
+    @Test
     fun detailFieldVisibilityDefaultsOnAndRoundTrip() {
         assertTrue("详情页字段默认全显（保持旧行为）", Prefs.detailFieldVisible(ctx, Prefs.DETAIL_AUTHOR))
         Prefs.setDetailFieldVisible(ctx, Prefs.DETAIL_AUTHOR, false)

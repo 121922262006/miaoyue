@@ -7,6 +7,7 @@ import com.dsh.comic.FailureLog
 import com.dsh.comic.MangaOcr
 import com.dsh.comic.PageLoader
 import com.dsh.comic.PageTranslator
+import com.dsh.comic.Prefs
 import com.dsh.comic.translate.BubbleRenderer
 import com.dsh.comic.translate.PageTranslation
 import com.dsh.comic.translate.TranslateStore
@@ -337,7 +338,13 @@ class TranslateRunner(
                 // 而且只在**本来就要算失败/跳过**的页上发生。
                 var res = PageTranslator.translateBubbles(ctx, bmp, glossaryBookKey, history, index)
                 var attempts = 1
-                if (res == null || res.first.isEmpty()) {
+                // 本机路径的「0 气泡」不再无脑重试：ML Kit 认不到字，基本就是这页真的
+                // 没有文字（跨页插图、纯背景、网点扉页），重试只会再花一次 OCR + 等待。
+                // `res == null`（OCR 真的失败/超时）两种路径都要重试，保持原语义。
+                // 判据用「配没配云端端点」而不是 lastSource：云端返回空会回退本机，
+                // lastSource 这时是 "local"，可重试的意义恰恰在于"第二次云端可能就好了"。
+                val worthRetry = res == null || Prefs.cloudOcrEndpoints(ctx).isNotEmpty()
+                if (worthRetry && (res == null || res.first.isEmpty())) {
                     val why = if (res == null) (MangaOcr.lastError() ?: "OCR 失败") else "没认到日文"
                     android.util.Log.i(
                         "TranslateRetry",
@@ -364,7 +371,9 @@ class TranslateRunner(
                 // 已有线索：整本跑的时候 OCR 记录能达到 68~101 页/分钟（真实 OCR 一页
                 // 要 200~350ms，这个量级不可能），且大量页气泡数只有 0~2（正常页 5~10）。
                 // 所以要看**每页进来的位图到底是什么**：尺寸对不对、识别出几块。
-                runCatching {
+                // 这段随诊断开关（Prefs.translateDiag，默认关）走：它定位到问题之后，
+                // 留在生产路径上等于每页一次 append + 一次 JSON 序列化，关掉不影响翻译行为。
+                if (Prefs.translateDiag(ctx)) runCatching {
                     val dir = ctx.getExternalFilesDir(null) ?: ctx.filesDir
                     if (!dir.exists()) dir.mkdirs()
                     val line = org.json.JSONObject().apply {

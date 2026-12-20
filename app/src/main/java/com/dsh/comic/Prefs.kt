@@ -31,6 +31,7 @@ object Prefs {
     private const val K_AUTO_TRIM = "cache_auto_trim"
     private const val K_SYNC_SUMMARY = "sync_last_summary"
     private const val K_HEALTH_KEY = "source_health_keyword"
+    private const val K_TRANSLATE_DIAG = "translate_diag"
 
     // 排序模式
     const val SORT_NAME_ASC = 0
@@ -719,6 +720,20 @@ object Prefs {
      */
     fun glossaryAbOff(c: Context): Boolean = sp(c).getBoolean(K_GLOSSARY_AB_OFF, false)
     fun setGlossaryAbOff(c: Context, v: Boolean) { sp(c).edit().putBoolean(K_GLOSSARY_AB_OFF, v).apply() }
+
+    /**
+     * 翻译诊断开关（默认**关**）。
+     *
+     * 收进来的是排查期加的三类观测：OCR 二次测量、逐块/逐页 JSONL 转储、
+     * 耗时覆盖写。它们当初定位过问题，但**每一页都跑**的代价是实打实的：
+     * 二次测量会对第一遍几乎没认到字的页再跑一遍 ML Kit 并放大临时位图，
+     * 转储每页一次序列化 + 同步写盘。这些数据不参与翻译/渲染的任何决策，
+     * 关掉之后功能一点不少；需要复盘时再打开即可。
+     */
+    fun translateDiag(c: Context): Boolean = sp(c).getBoolean(K_TRANSLATE_DIAG, false)
+    fun setTranslateDiag(c: Context, v: Boolean) {
+        sp(c).edit().putBoolean(K_TRANSLATE_DIAG, v).apply()
+    }
 
     /** 跨源搜索并发度：1..12，默认 6（实测较稳；越大越快、越易被源站限流）。 */
     fun searchConcurrency(c: Context): Int = sp(c).getInt(K_SEARCH_CONCURRENCY, 6).coerceIn(1, 12)
