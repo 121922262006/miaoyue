@@ -112,4 +112,105 @@ class SourceStoreTest {
         assertTrue(SourceStore.parseImport("{broken json").isEmpty())
         assertTrue(SourceStore.parseImport("").isEmpty())
     }
+
+    // ============ A3：健康回报 / 体检结论落源矩阵 ============
+
+    private fun sourceWithHistory() = ComicSource(id = "s1", name = "源一").apply {
+        failCount = 2
+        lastError = "旧错"
+        lastFailedAt = 888L
+        lastOkAt = 999L
+    }
+
+    @Test
+    fun health_successResetsFailCountAndError() {
+        val s = sourceWithHistory()
+        SourceStore.applyHealthReport(s, ok = true, error = "", now = 1000L)
+        assertEquals(1000L, s.lastOkAt)
+        assertEquals("", s.lastError)
+        assertEquals(0, s.failCount)
+        // 未涉及的旧时间保留
+        assertEquals(888L, s.lastFailedAt)
+    }
+
+    @Test
+    fun health_failureIncrementsCountAndStoresError() {
+        val s = sourceWithHistory()
+        SourceStore.applyHealthReport(s, ok = false, error = "新错", now = 1000L)
+        assertEquals(1000L, s.lastFailedAt)
+        assertEquals("新错", s.lastError)
+        assertEquals(3, s.failCount)
+        // 未涉及的旧成功时间保留
+        assertEquals(999L, s.lastOkAt)
+    }
+
+    @Test
+    fun health_repeatedReportsLastWins() {
+        // 同一次批次多次回报：最后一次定状态，失败计数不按次数累加
+        val s = sourceWithHistory()
+        SourceStore.applyHealthReport(s, ok = true, error = "", now = 1000L)
+        SourceStore.applyHealthReport(s, ok = false, error = "末态错", now = 1001L)
+        assertEquals(1, s.failCount)
+        assertEquals("末态错", s.lastError)
+        assertEquals(1001L, s.lastFailedAt)
+
+        val s2 = sourceWithHistory()
+        SourceStore.applyHealthReport(s2, ok = false, error = "先失败", now = 1000L)
+        SourceStore.applyHealthReport(s2, ok = true, error = "", now = 1001L)
+        assertEquals(0, s2.failCount)
+        assertEquals("", s2.lastError)
+        assertEquals(1001L, s2.lastOkAt)
+    }
+
+    @Test
+    fun probe_fullSuccessClearsErrorAndCount() {
+        val s = sourceWithHistory()
+        SourceStore.applyProbeReport(s, score = 10, total = 10, note = "", now = 1000L)
+        assertEquals(10, s.healthScore)
+        assertEquals(10, s.healthTotal)
+        assertEquals(1000L, s.healthCheckedAt)
+        assertEquals(1000L, s.lastOkAt)
+        assertEquals("", s.lastError)
+        assertEquals(0, s.failCount)
+    }
+
+    @Test
+    fun probe_partialSuccessKeepsNoteButZeroesCount() {
+        val s = sourceWithHistory()
+        SourceStore.applyProbeReport(s, score = 4, total = 10, note = "部分章节失效", now = 1000L)
+        assertEquals(4, s.healthScore)
+        assertEquals(10, s.healthTotal)
+        assertEquals(1000L, s.lastOkAt)
+        assertEquals("部分章节失效", s.lastError)
+        assertEquals(0, s.failCount)
+    }
+
+    @Test
+    fun probe_allFailIncrementsCountAndStoresNote() {
+        val s = sourceWithHistory()
+        SourceStore.applyProbeReport(s, score = 0, total = 10, note = "全站打不开", now = 1000L)
+        assertEquals(0, s.healthScore)
+        assertEquals(10, s.healthTotal)
+        assertEquals(1000L, s.lastFailedAt)
+        assertEquals("全站打不开", s.lastError)
+        assertEquals(3, s.failCount)
+    }
+
+    @Test
+    fun probe_repeatedReportsLastWins() {
+        // 重复回报：末态覆盖；半成功/全失败计数口径以最后一次为准
+        val s = sourceWithHistory()
+        SourceStore.applyProbeReport(s, score = 10, total = 10, note = "", now = 1000L)
+        SourceStore.applyProbeReport(s, score = 0, total = 10, note = "末态全挂", now = 1001L)
+        assertEquals(0, s.healthScore)
+        assertEquals(1, s.failCount)
+        assertEquals("末态全挂", s.lastError)
+
+        val s2 = sourceWithHistory()
+        SourceStore.applyProbeReport(s2, score = 0, total = 10, note = "先全挂", now = 1000L)
+        SourceStore.applyProbeReport(s2, score = 10, total = 10, note = "", now = 1001L)
+        assertEquals(10, s2.healthScore)
+        assertEquals(0, s2.failCount)
+        assertEquals("", s2.lastError)
+    }
 }

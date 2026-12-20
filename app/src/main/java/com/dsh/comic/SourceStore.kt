@@ -132,17 +132,25 @@ object SourceStore {
             ctx,
             list(ctx).map { s ->
                 val hits = byId[s.id] ?: return@map s
-                s.apply {
-                    // 同一源在一次批次里多次回报时，按「最后一次」定状态
-                    val last = hits.last()
-                    if (last.second) {
-                        lastOkAt = now; lastError = ""; failCount = 0
-                    } else {
-                        lastFailedAt = now; lastError = last.third; failCount += 1
-                    }
-                }
+                val last = hits.last()
+                applyHealthReport(s, last.second, last.third, now)
+                s
             }
         )
+    }
+
+    /** 单条健康回报落到源上（纯状态更新，不碰存储；由批量方法委托）。 */
+    internal fun applyHealthReport(s: ComicSource, ok: Boolean, error: String, now: Long) {
+        // 同一源在一次批次里多次回报时，按「最后一次」定状态
+        if (ok) {
+            s.lastOkAt = now
+            s.lastError = ""
+            s.failCount = 0
+        } else {
+            s.lastFailedAt = now
+            s.lastError = error
+            s.failCount += 1
+        }
     }
 
     /** 批量启用/禁用（体检后一键收拾失效源）。 */
@@ -195,22 +203,26 @@ object SourceStore {
             list(ctx).map { s ->
                 val hits = byId[s.id] ?: return@map s
                 val last = hits.last()
-                s.apply {
-                    healthScore = last.score
-                    healthTotal = last.total
-                    healthCheckedAt = now
-                    if (last.score > 0) {
-                        lastOkAt = now
-                        lastError = if (last.score < last.total) last.note else ""
-                        failCount = 0
-                    } else {
-                        lastFailedAt = now
-                        lastError = last.note
-                        failCount += 1
-                    }
-                }
+                applyProbeReport(s, last.score, last.total, last.note, now)
+                s
             }
         )
+    }
+
+    /** 单条体检结论落到源上（纯状态更新，不碰存储；由批量方法委托）。 */
+    internal fun applyProbeReport(s: ComicSource, score: Int, total: Int, note: String, now: Long) {
+        s.healthScore = score
+        s.healthTotal = total
+        s.healthCheckedAt = now
+        if (score > 0) {
+            s.lastOkAt = now
+            s.lastError = if (score < total) note else ""
+            s.failCount = 0
+        } else {
+            s.lastFailedAt = now
+            s.lastError = note
+            s.failCount += 1
+        }
     }
 
     fun enabled(ctx: Context): List<ComicSource> = list(ctx).filter { it.enabled }

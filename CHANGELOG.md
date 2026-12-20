@@ -2,6 +2,14 @@
 
 本文件记录喵阅面向用户的变更（从 v0.13.343 起）。面向新用户的下载与上手说明见 [Release 说明模板](.github/RELEASE_NOTES.md)。
 
+## [v0.13.414] - 2026-12-20
+
+### 测试 / 优化
+
+- 追更名单 JSON 解析抽纯函数：`Follow` 新增 `internal fun parseList(json)`/`parseItem(m)`，`list` 委托之（缺字段/空 sid·url 跳过、数值错配兜底 -1/0、缺 key 派生 `sourceId|bookUrl` 不变）；新增 `FollowTest` 10 例
+- `OnlineBooksTest` +4：`select` 边界（未来时间戳跳过、`lastCheckAt=0` 优先、间隔 `>=` 边界、`minIntervalMs<=0` 全选）
+- 书源回写抽纯函数：`SourceStore` 新增 `applyHealthReport`/`applyProbeReport`（`reportHealthBatch`/`reportProbeBatch` 委托，行为不变）；`SourceStoreTest` +7 覆盖健康/体检两路径成功、全失败、半成功与重复回报
+
 ## [v0.13.413] - 2026-12-20
 
 ### 修复 / 优化

@@ -65,6 +65,38 @@ class OnlineBooksTest {
         assertTrue(OnlineBooks.select(emptyList(), 10_000).isEmpty())
     }
 
+    @Test
+    fun futureTimestampIsSkipped() {
+        val now = 10_000L
+        val items = listOf(item("未来", now + 1_000), item("旧", now - 5_000))
+        // 距现在为负，不满足距今 >= minIntervalMs，跳过
+        assertEquals(listOf("旧"), OnlineBooks.select(items, now, minIntervalMs = 5_000).map { it.title })
+    }
+
+    @Test
+    fun uncheckedZeroTimestampIsPickedFirst() {
+        val now = 10_000L
+        val items = listOf(item("检查过", now - 5_000), item("没检查过", 0))
+        // lastCheckAt=0 视为最久没检查，排在最前；距今 now >= minIntervalMs，入选
+        assertEquals(listOf("没检查过", "检查过"), OnlineBooks.select(items, now, minIntervalMs = 5_000).map { it.title })
+    }
+
+    @Test
+    fun intervalBoundaryIsInclusive() {
+        val now = 10_000L
+        // 距今恰好等于 minIntervalMs：>= 边界，入选；未到期的跳过
+        val items = listOf(item("到期", now - 5_000), item("未到期", now - 1_000))
+        assertEquals(listOf("到期"), OnlineBooks.select(items, now, minIntervalMs = 5_000).map { it.title })
+    }
+
+    @Test
+    fun nonPositiveIntervalSelectsAll() {
+        val now = 10_000L
+        val items = listOf(item("新", now - 1_000), item("旧", now - 9_000), item("未来", now + 500))
+        assertEquals(listOf("旧", "新", "未来"), OnlineBooks.select(items, now, minIntervalMs = 0).map { it.title })
+        assertEquals(listOf("旧", "新", "未来"), OnlineBooks.select(items, now, minIntervalMs = -1).map { it.title })
+    }
+
     // ---------- 新章判定 ----------
 
     @Test
