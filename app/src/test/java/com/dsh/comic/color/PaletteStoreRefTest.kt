@@ -99,7 +99,7 @@ class PaletteStoreRefTest {
         assertNotNull(got)
         assertEquals(blue, got!!.refRgb)
         assertTrue(got.refTried)
-        assertEquals(5, got.schemaVersion)
+        assertEquals(6, got.schemaVersion)
         PaletteStore.clear(ctx, key)
     }
 
@@ -262,7 +262,9 @@ class PaletteStoreRefTest {
 
     @Test
     fun refColorFromPagesSkipsPagesThatAreNotColor() {
-        // 前两页是黑白页，第三页才是彩页 —— 必须继续往后找，而不是在首页就放弃
+        // 前两页是黑白页，第三页才是彩页 —— 必须继续往后找，而不是在首页就放弃。
+        // 2026-12-20 起是「扫完整窗口、按分择优」：窗口里每页都会看一遍（8 页），
+        // 只是同分时不换人（靠前优先），所以结果仍是第三页的蓝。
         PaletteStore.clear(ctx, key)
         val gray = solid(160, 160, 0xFF8A8A8A.toInt())
         val color = solid(160, 160, blue)
@@ -272,7 +274,7 @@ class PaletteStoreRefTest {
             if (i < 2) gray else color
         }
         assertNotNull("第三页是彩页，应该找得到", ref)
-        assertEquals("应该正好看了 3 页", 3, loaded)
+        assertEquals("择优要扫完整窗口", PaletteStore.REF_PAGES, loaded)
         assertEquals("基准色就是第三页的蓝", 324f, hueOf(ref!!), 8f)
         PaletteStore.clear(ctx, key)
     }
@@ -288,8 +290,54 @@ class PaletteStoreRefTest {
             if (i == 8) color else gray
         }
         assertNotNull("第 8 页是彩页，skip 窗口内应找到", ref)
-        assertEquals("skip=8 时 load 应收到绝对页号 8", listOf(8), loaded)
+        assertEquals(
+            "skip=8 时应扫窗口 8..15（绝对页号）",
+            (8 until 8 + PaletteStore.REF_PAGES).toList(),
+            loaded,
+        )
         PaletteStore.clear(ctx, key)
+    }
+
+    // ------------------------------------------------------------------
+    //  窗口择优（2026-12-20）：多张合格彩页里挑分高的，不再「第一张就停」
+    // ------------------------------------------------------------------
+
+    /** 画一页「带人物主体」的彩页：淡暖底 + 一大块红发（与 RefPageTest.cover 同构）。 */
+    private fun subjectPage(n: Int = 200): Bitmap {
+        val b = solid(n, n, 0xFFF0D7BE.toInt())
+        val c = Canvas(b)
+        val p = Paint()
+        p.isAntiAlias = false
+        p.color = 0xFFDC2832.toInt()
+        c.drawRect(n * 0.35f, n * 0.3f, n * 0.65f, n * 0.7f, p)
+        return b
+    }
+
+    @Test
+    fun refPageFromPagesPicksTheHigherScoringColorPageNotTheFirst() {
+        // 第 0 页是「合格但没人物的淡彩页」（subjectScore=0 → 分 0），第 1 页是带人物主体的彩页。
+        // 老行为停在首页（封面常常就是这样）；择优应该取第 1 页。
+        val plain = solid(200, 200, 0xFFF0D7BE.toInt())   // 中位饱和 0.196 过闸，但无主体
+        val withSubject = subjectPage()
+        val picked = PaletteStore.refPageFromPages(2) { i -> if (i == 0) plain else withSubject }
+        assertNotNull("窗口里有合格彩页，应选出一页", picked)
+        assertTrue("应取带人物主体的第 1 页，而不是首页的淡彩页", picked === withSubject)
+        val stats = PaletteStore.refStatsFromPages(2) { i -> if (i == 0) plain else withSubject }
+        assertNotNull(stats)
+        assertEquals(
+            "基准统计必须与参考页取自同一页",
+            PaletteStore.refStatsFrom(withSubject)!!.rgb,
+            stats!!.rgb,
+        )
+    }
+
+    @Test
+    fun refPickTieKeepsTheEarlierPage() {
+        // 两页同样好 → 取靠前的（同分不换人，保持「靠前优先」）
+        val a = subjectPage()
+        val b = subjectPage()
+        val picked = PaletteStore.refPageFromPages(2) { i -> if (i == 0) a else b }
+        assertTrue("同分应保留靠前的页", picked === a)
     }
 
     // ------------------------------------------------------------------
@@ -329,10 +377,10 @@ class PaletteStoreRefTest {
         assertEquals("缓存生效，provider 只跑一次", 1, calls)
         assertEquals(blue, again!!.rgb)
         assertEquals(0.17f, again.chroma!!, 1e-6f)
-        // 落盘 roundtrip：v5 必须把鲜艳度读回来
+        // 落盘 roundtrip：v6 必须把鲜艳度读回来
         val got = PaletteStore.load(ctx, key)
         assertEquals(0.17f, got!!.refChroma!!, 1e-6f)
-        assertEquals(5, got.schemaVersion)
+        assertEquals(6, got.schemaVersion)
         PaletteStore.clear(ctx, key)
     }
 

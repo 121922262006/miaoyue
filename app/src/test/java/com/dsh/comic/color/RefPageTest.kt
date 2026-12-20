@@ -159,4 +159,20 @@ class RefPageTest {
         // 红发 4800 + 蓝标题 1600 = 6400 / 40000 = 0.16
         assertTrue("高彩占比应 ≈0.16：${crop.hiFrac}", crop.hiFrac in 0.12f..0.20f)
     }
+
+    @Test
+    fun subjectScoreIsPositiveOnlyWhenSubjectIsCropped() {
+        // 主体分 = 主体连通域的「平均饱和 × √面积」——窗口择优（PaletteStore.refQuality）拿它当「人物」一项。
+        val crop = RefPage.crop(cover(), 200, 200)!!
+        // 红发 60×80=4800 px、饱和 0.706 → 0.706×√4800 ≈ 49（5×5 闭运算后面积略涨）
+        assertTrue("有主体时应带出主体分：${crop.subjectScore}", crop.subjectScore in 30f..80f)
+
+        val tiny = IntArray(200 * 200) { paperWarm }
+        for (y in 100 until 105) {
+            for (x in 100 until 105) tiny[y * 200 + x] = redHair
+        }
+        val fallback = RefPage.crop(tiny, 200, 200)!!
+        assertTrue("主体太小 → 整页回退", !fallback.cropped)
+        assertEquals("整页回退时主体分为 0（择优时不当作「有角色」）", 0f, fallback.subjectScore, 0f)
+    }
 }

@@ -81,12 +81,14 @@ object PaletteStore {
      * 5：准则一落地（[RefPage] 真彩页筛选 + 主体裁切，0.13.56）—— **必须作废全部旧基准**：
      * 旧文件里的 refRgb 是"整页彩度加权平均"算的，红发会被背景/标题中和成中间色；
      * 不作废的话，升级后的老书永远用错基准（三态缓存不会自动重算）。
+     * 6：参考页从「第一张合格彩页」改为「窗口内择优」（见 [pickRefInWindow]）——
+     * 基准可能换一页（比如从封面换成带角色的卷头彩页），同样作废重取。
      *
      * 版本一变旧文件 `load` 直接返回 null → 重新提取，不会读出错色的基准。
      * 代价只是每本书重解一次彩页（一次 IO，几毫秒），可以接受。
      * ★ 以后每次改"基准色怎么算"，都要把这里 +1 —— 这是色板自动失效的唯一开关。
      */
-    private const val SCHEMA_VERSION = 5
+    private const val SCHEMA_VERSION = 6
 
     /**
      * 找彩页最多试几次（每次发生在"上色一页"的时候）。
@@ -280,6 +282,24 @@ object PaletteStore {
     /** 一本书的彩页基准：招牌色（色相校准用）+ 作者鲜艳度（彩度校准用）。 */
     data class BookRef(val rgb: Int?, val chroma: Float?)
 
+    /** 一张合格彩页的统计 + 窗口择优分（[refQuality]）。 */
+    private class RefHit(val ref: BookRef, val quality: Float)
+
+    /**
+     * 参考页择优分 = `sat × col × 主体分`（窗口里有好几张合格彩页时，谁高取谁）。
+     *
+     * 这是 PC `auto_ref` 选页公式 `sat × col × 面积 × 位置` 在端侧拿得到的三项：
+     * - `sat`  = 整页中位饱和度 [RefPage.Crop.medianS]（"是不是真彩页"的那道闸）
+     * - `col`  = 高彩像素占比 [RefPage.Crop.hiFrac]（与 PC 的 col 同口径）
+     * - `主体分` = 最大高饱和连通域的「平均饱和 × √面积」[RefPage.Crop.subjectScore]
+     *   —— [RefPage.crop] 挑人物主体用的就是它。没有合格主体 = 0：无人物的纯场景页
+     *   不该抢过有角色的彩页（PC `tools/ref_audit.py` 把「无人物」列为警告）。
+     * - 「位置」不另设权重：同分不换人（严格大于才替换），位置只做平手裁决 ——
+     *   保持"靠前的页优先"的原行为，也免得为微小分差把卷首的官方彩页换掉。
+     */
+    private fun refQuality(crop: RefPage.Crop): Float =
+        crop.medianS * crop.hiFrac * crop.subjectScore
+
     /**
      * 从一张**彩页**里取基准统计（招牌色 + 鲜艳度）。
      *
@@ -293,7 +313,10 @@ object PaletteStore {
      * @return 不是彩页（中位饱和不够 / 高彩像素太少）时返回 null。
      * 调用方据此继续找下一页，**绝不退回通用参考图**。
      */
-    fun refStatsFrom(page: Bitmap): BookRef? {
+    fun refStatsFrom(page: Bitmap): BookRef? = refHitFrom(page)?.ref
+
+    /** [refStatsFrom] 的完整形态：顺带把这一页的择优分 [refQuality] 带回来。 */
+    private fun refHitFrom(page: Bitmap): RefHit? {
         val small = halveToLongEdge(page, REF_LONG_EDGE)
         val w = small.width
         val h = small.height
@@ -313,15 +336,15 @@ object PaletteStore {
         val chroma = HueRef.chromaTargetFrom(crop.px) ?: HueRef.chromaTargetFrom(px)
         android.util.Log.i(
             "Colorize",
-            "准则一：书内彩页 sat=%.2f col=%.2f｜%s → 基准色 #%06X"
+            "准则一：书内彩页 sat=%.2f col=%.2f 主体分=%.1f｜%s → 基准色 #%06X"
                 .format(
-                    crop.medianS, crop.hiFrac,
+                    crop.medianS, crop.hiFrac, crop.subjectScore,
                     if (crop.cropped) "主体裁切 ${crop.box!![0]},${crop.box[1]}..${crop.box[2]},${crop.box[3]}"
                     else "无合格主体，整页统计",
                     base.rgb and 0xFFFFFF,
                 ),
         )
-        return BookRef(base.rgb, chroma)
+        return RefHit(BookRef(base.rgb, chroma), refQuality(crop))
     }
 
     /** 兼容壳：只要招牌色的旧入口。 */
@@ -343,40 +366,63 @@ object PaletteStore {
      * @param count 看几页（一般传 [REF_PAGES]）
      * @param skip 从第几页开始看（重试窗口递进，见 [resolveBookRef]；默认 0）
      * @param load 取第 i 页；**返回的位图所有权归 [load] 自己，这里只读不回收**
-     * @return 第一个能当彩页的基准色；都没有返回 null
+     * @return 窗口内择优那一页的基准色；窗口里没有合格彩页返回 null
      */
     fun refColorFromPages(count: Int, skip: Int = 0, load: (Int) -> Bitmap?): Int? =
         refStatsFromPages(count, skip, load)?.rgb
 
-    /** 同 [refColorFromPages]，但把同一页算出的鲜艳度一起带回来。 */
-    fun refStatsFromPages(count: Int, skip: Int = 0, load: (Int) -> Bitmap?): BookRef? {
-        for (i in skip until skip + count) {
-            val b = runCatching { load(i) }.getOrNull() ?: continue
-            val ref = runCatching { refStatsFrom(b) }.getOrNull()
-            if (ref != null) return ref
-        }
-        return null
-    }
+    /** 同 [refColorFromPages]，但把同一页算出的鲜艳度一起带回来。窗口内按 [refQuality] 择优。 */
+    fun refStatsFromPages(count: Int, skip: Int = 0, load: (Int) -> Bitmap?): BookRef? =
+        pickRefInWindow(count, skip, load)?.ref
 
     /**
-     * 从一本书里找**第一张彩页本身**（不是统计量）。
+     * 从一本书的窗口里找**择优的那张彩页本身**（不是统计量）。
      *
      * 为什么需要它：端侧模型只需要"基准色"（[refStatsFromPages] 给的 `rgb`/`chroma`），
      * 但服务端上色要把**参考页原图**发给 PC —— 那边用 `precompute_context` 把彩页
      * 编码进扩散条件（准则一），统计量喂不进去。
      *
-     * 判据复用 [refStatsFrom]（与基准色完全同一套），所以"哪一页算彩页"在两条路径上
-     * 不会有第二种答案 —— 否则会出现"基准色取自第 3 页、参考图取自第 5 页"的错位。
+     * 与 [refStatsFromPages] 走**同一个** [pickRefInWindow]（同一套判据、同一个分数、
+     * 同一份窗口），所以"哪一页算彩页"在两条路径上不会有第二种答案 ——
+     * 否则会出现"基准色取自第 3 页、参考图取自第 5 页"的错位。
      *
      * @param load 取第 i 页；**返回的位图所有权归 [load] 自己，这里只读不回收**
      * （通常是 `PageLoader.preview`，位图归 previewCache 所有）
      */
-    fun refPageFromPages(count: Int, skip: Int = 0, load: (Int) -> Bitmap?): Bitmap? {
+    fun refPageFromPages(count: Int, skip: Int = 0, load: (Int) -> Bitmap?): Bitmap? =
+        pickRefInWindow(count, skip, load)?.bitmap
+
+    /** 窗口择优的结果：选中的那张位图（归 load 所有）+ 它的统计/页号/分数。 */
+    private class RefPick(val bitmap: Bitmap, val ref: BookRef, val page: Int, val quality: Float)
+
+    /**
+     * 扫完窗口 [skip, skip + count) 里的每一页，取 [refQuality] 最高的合格彩页
+     * （同分不换人 → 取靠前的页）。
+     *
+     * 2026-12-20 之前是「找到第一张合格彩页就停」：封面通常最先合格，但封面往往
+     * 是海报式插画、没有人物主体，不如带角色的卷头彩页适合当参考。现在扫完整窗口
+     * 择优 —— 窗口上限只有 [REF_PAGES] 页，且只在本书第一次找参考页时发生一次。
+     */
+    private fun pickRefInWindow(count: Int, skip: Int, load: (Int) -> Bitmap?): RefPick? {
+        var best: RefPick? = null
+        var eligible = 0
         for (i in skip until skip + count) {
             val b = runCatching { load(i) }.getOrNull() ?: continue
-            if (runCatching { refStatsFrom(b) }.getOrNull() != null) return b
+            val hit = runCatching { refHitFrom(b) }.getOrNull() ?: continue
+            eligible++
+            if (best == null || hit.quality > best.quality) {
+                best = RefPick(b, hit.ref, i, hit.quality)
+            }
         }
-        return null
+        val win = best ?: return null
+        if (eligible > 1) {
+            android.util.Log.i(
+                "Colorize",
+                "参考页择优：窗口 $skip..${skip + count - 1} 共 $eligible 张合格彩页，取第 ${win.page} 页（分 %.3f）"
+                    .format(win.quality),
+            )
+        }
+        return win
     }
 
     /**

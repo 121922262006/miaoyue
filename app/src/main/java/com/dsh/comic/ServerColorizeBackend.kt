@@ -3,6 +3,7 @@ package com.dsh.comic
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import com.dsh.comic.color.PaletteStore
 import java.io.ByteArrayOutputStream
 import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
@@ -128,11 +129,12 @@ object ServerColorizeBackend : EnhanceBackend {
     /** 源页像素上限（与 [ColorizeBackend] 同口径）：只挡离谱尺寸，避免传输/内存炸掉。 */
     private const val MAX_SOURCE_PIXELS = 8_000_000L
 
-    /** 参考页重试窗口的步长：每次重试往后挪这么多页再找彩页。 */
-    private const val REF_WINDOW_STEP = 4
-
-    /** 参考页最多试几次（与 `PaletteStore.REF_MAX_TRIES` 同思路：坏页不该永久关掉整本书）。 */
-    private const val REF_MAX_TRIES = 4
+    // 参考页重试的窗口步长 / 最多次数直接复用 PaletteStore 的常量：provider 是
+    // PaletteStore.refPageFromPages 封出来的，窗口宽度就是 PaletteStore.REF_PAGES。
+    // （2026-12-20 之前这里另抄了 4 / 4：步长只有窗口的一半，相邻两次重试重扫半个窗口，
+    //  还会把刚被彩度闸拒掉的同一页又送回来。）
+    private const val REF_WINDOW_STEP = PaletteStore.REF_PAGES
+    private const val REF_MAX_TRIES = PaletteStore.REF_MAX_TRIES
 
     private val PNG = IMAGE_MIME.toMediaType()
 

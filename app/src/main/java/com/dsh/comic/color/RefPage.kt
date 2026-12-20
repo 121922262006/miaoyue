@@ -33,8 +33,11 @@ import kotlin.math.sqrt
  * ## 与 PC 侧的差异（端侧折中，必须知道）
  *
  * PC 扫**整本**彩页并按 `sat × col × 面积 × 位置` 选最佳页；端侧只在
- * [PaletteStore.REF_PAGES] 页内找第一个合格彩页。原因是端侧每多扫一页就要多解一次
- * 位图，而取基准只在本书第一次上色时发生一次；卷首 8 页已覆盖绝大多数单行本的彩页。
+ * [PaletteStore.REF_PAGES] 页窗口内择优（打分见 `PaletteStore.refQuality`：
+ * `medianS × hiFrac × subjectScore`；位置只做平手裁决）。2026-12-20 之前是
+ * 「找到第一张合格彩页就停」—— 封面通常最先合格，但带人物主体的卷头彩页才是更好的
+ * 参考（`tools/ref_audit.py` 的「无人物 / 海报风」都算警告）。代价是窗口里每页都要
+ * 裁一遍（只看 preview 低清位图，且只在本书第一次找参考页时发生一次）。
  * 规格筛选（PC 的严档/宽档靠「与正文同面积/画幅」）在端侧用「主体连通域面积下限」
  * 近似 —— 端侧拿到的是单页 Bitmap，没有整本页尺寸中位数可比。
  *
@@ -70,6 +73,9 @@ object RefPage {
      * @param box 裁切框 `[x0, y0, x1, y1)`；null = 没裁（找不到主体 / 主体太小）
      * @param medianS 全页中位饱和度，日志/排障用
      * @param hiFrac 全页 `s > 0.2` 的占比，与 PC 的 `col` 同口径
+     * @param subjectScore 主体连通域的「平均饱和 × √面积」（就是下面选主体用的那个分数）。
+     *   没裁到合格主体（整页回退）时为 0 —— [PaletteStore] 的窗口择优把它当「人物」一项用：
+     *   有角色的彩页应该赢过无人物的纯场景页（ref_audit 的「无人物」警告）。
      */
     data class Crop(
         val px: IntArray,
@@ -78,6 +84,7 @@ object RefPage {
         val box: IntArray?,
         val medianS: Float,
         val hiFrac: Float,
+        val subjectScore: Float = 0f,
     ) {
         val cropped: Boolean get() = box != null
     }
@@ -200,7 +207,7 @@ object RefPage {
         for (y in 0 until ch) {
             System.arraycopy(px, (y0 + y) * w + x0, sub, y * cw, cw)
         }
-        return Crop(sub, cw, ch, intArrayOf(x0, y0, x1, y1), medianS, hiFrac)
+        return Crop(sub, cw, ch, intArrayOf(x0, y0, x1, y1), medianS, hiFrac, subjectScore = bestScore)
     }
 
     /** 5×5 闭运算：先膨胀后腐蚀，横纵分离，各 O(n·r)。全程用 Int 局部变量，避免 Byte/Int 转换坑。 */
