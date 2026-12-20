@@ -44,15 +44,15 @@ class CollectionController(
             .setView(input)
             .setPositiveButton("创建") { _, _ ->
                 val name = input.text.toString().trim()
-                when {
-                    name.isEmpty() -> Feedback.warn(ctx, "合集名不能为空", 20)
-                    ShelfMeta.collections(ctx).contains(name) ->
-                        Feedback.warn(ctx, "已有同名合集", 20)
-                    ShelfMeta.declareCollection(ctx, name) -> {
-                        Feedback.ok(ctx, "已创建空合集「$name」", 20)
-                        host.collectionsChanged()
-                    }
-                    else -> Feedback.err(ctx, "创建失败", 20)
+                ShelfMeta.collectionNameError(ShelfMeta.collections(ctx), name)?.let {
+                    Feedback.warn(ctx, it, 20)
+                    return@setPositiveButton
+                }
+                if (ShelfMeta.declareCollection(ctx, name)) {
+                    Feedback.ok(ctx, "已创建空合集「$name」", 20)
+                    host.collectionsChanged()
+                } else {
+                    Feedback.err(ctx, "创建失败", 20)
                 }
             }
             .setNegativeButton("取消", null)
@@ -84,9 +84,9 @@ class CollectionController(
                         .setView(input)
                         .setPositiveButton("创建") { _, _ ->
                             val name = input.text.toString().trim()
-                            if (name.isEmpty()) {
-                                // 静默什么都不做最容易被当成「点了没反应」
-                                Feedback.warn(ctx, "合集名不能为空", 20)
+                            val err = ShelfMeta.collectionNameError(ShelfMeta.collections(ctx), name)
+                            if (err != null) {
+                                Feedback.warn(ctx, err, 20)
                                 return@setPositiveButton
                             }
                             ShelfMeta.assign(ctx, keys, name)
@@ -125,27 +125,36 @@ class CollectionController(
                     createEmpty()
                     return@setItems
                 }
-                val name = cols[which - 1]
-                val n = PrivateShelf.visibleCountIn(ctx, name)
+                val current = cols[which - 1]
+                val n = PrivateShelf.visibleCountIn(ctx, current)
                 AlertDialog.Builder(ctx)
-                    .setTitle("$name（$n 本）")
+                    .setTitle("$current（$n 本）")
                     .setItems(arrayOf("重命名", "解散合集")) { _, op ->
                         if (op == 0) {
-                            val input = EditText(ctx).apply { setText(name) }
+                            val input = EditText(ctx).apply { setText(current) }
                             val dlg = AlertDialog.Builder(ctx)
                                 .setTitle("重命名合集")
                                 .setView(input)
                                 .setPositiveButton("保存") { _, _ ->
-                                    ShelfMeta.renameCollection(ctx, name, input.text.toString())
-                                    host.collectionsChanged()
+                                    val target = input.text.toString().trim()
+                                    val err = ShelfMeta.collectionNameError(
+                                        ShelfMeta.collections(ctx), target, self = current,
+                                    )
+                                    if (err != null) {
+                                        Feedback.warn(ctx, err, 20)
+                                        return@setPositiveButton
+                                    }
+                                    if (ShelfMeta.renameCollection(ctx, current, target)) {
+                                        host.collectionsChanged()
+                                    }
                                 }
                                 .setNegativeButton("取消", null)
                                 .create()
                             dlg.setOnShowListener { host.focusInput(input) }
                             dlg.show()
                         } else {
-                            ShelfMeta.deleteCollection(ctx, name)
-                            Feedback.ok(ctx, "已解散「$name」（书还在）", 22)
+                            ShelfMeta.deleteCollection(ctx, current)
+                            Feedback.ok(ctx, "已解散「$current」（书还在）", 22)
                             host.collectionsChanged()
                         }
                     }

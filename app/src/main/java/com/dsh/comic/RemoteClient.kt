@@ -259,13 +259,25 @@ object RemoteClient {
         for (f in arrayOf(
             "EEE, dd MMM yyyy HH:mm:ss zzz",
             "EEE, dd MMM yyyy HH:mm:ss 'GMT'",
-            "yyyy-MM-dd'T'HH:mm:ss'Z'"
+            "yyyy-MM-dd'T'HH:mm:ss'Z'",
+            // 带毫秒的 ISO 偏移排在前面；配合整串消费校验，避免无毫秒行部分匹配后
+            // 把 .123+08:00 当尾部忽略
+            "yyyy-MM-dd'T'HH:mm:ss.SSSXXX",
+            "yyyy-MM-dd'T'HH:mm:ssXXX"
         )) {
             runCatching {
-                // 统一按 GMT 解析：ISO8601 里的 'Z' 是字面量，不设时区会被当成本机时间
-                return SimpleDateFormat(f, Locale.US).apply {
+                // 统一按 GMT 解析：ISO8601 里的 'Z' 是字面量，不设时区会被当成本机时间；
+                // XXX 行的数字偏移由解析器取出，返回值一律 UTC 毫秒。
+                // 时区口径：只认 GMT / UTC 与数字偏移（平台 JVM 不识别 UT 令牌，落 0）；
+                // PST / CST / EST 等三字母缩写
+                // 跨平台歧义大（CST 可指中国标准时间 +8 或美中 -6），不做固定偏移归一，
+                // 格式表匹配不上即落 0。
+                val fmt = SimpleDateFormat(f, Locale.US).apply {
                     timeZone = java.util.TimeZone.getTimeZone("GMT")
-                }.parse(s)?.time ?: 0L
+                }
+                val pos = java.text.ParsePosition(0)
+                val date = fmt.parse(s, pos)
+                if (date != null && pos.index == s.length) return date.time
             }
         }
         return 0L

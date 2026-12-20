@@ -2,6 +2,13 @@
 
 本文件记录喵阅面向用户的变更（从 v0.13.343 起）。面向新用户的下载与上手说明见 [Release 说明模板](.github/RELEASE_NOTES.md)。
 
+## [v0.13.417] - 2026-12-20
+
+### 修复 / 优化
+
+- 合集新建/重命名前置校验：`ShelfMeta` 新增 `collectionNameError`（空名「合集名不能为空」、重名「已有同名合集」、改名到自身名忽略）；`renameCollection` 改为返回 Boolean 并拒绝静默合并到另一合集；`CollectionController` 新建空合集、归入流程新建、重命名三处入口统一 `Feedback.warn` 提示；新增 `ShelfMetaTest` 6 例
+- `RemoteClient.parseHttpDate` 支持 ISO8601 数字偏移（`+08:00`/`-05:00`、带毫秒 `.SSS`），改为 `ParsePosition` 整串消费校验，返回值统一 UTC；三字母缩写（PST/CST/EST）不做固定偏移归一；`RemoteClientTest` +4（其中 UT 令牌在平台 JVM 不可识别，已删该例）、删旧 ISO 偏移落 0 取证例
+
 ## [v0.13.416] - 2026-12-20
 
 ### 修复 / 优化

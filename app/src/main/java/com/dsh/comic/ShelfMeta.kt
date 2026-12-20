@@ -243,11 +243,30 @@ object ShelfMeta {
     fun keysIn(ctx: Context, collection: String): Set<String> =
         all(ctx).filterValues { it.collection == collection }.keys
 
-    /** 重命名合集（空/同名直接忽略）。书上的引用与手动声明层一起改。 */
+    /**
+     * 合集名前置校验纯函数（对话框提交前调用，不落盘）。
+     *
+     * @param existing 现有合集名；@param name 用户输入（内部再 trim）；
+     * @param self 正在重命名的合集名，新建传 null。
+     * @return 错误文案；null = 通过。重命名到自身名视为通过，调用方不动即可。
+     */
+    internal fun collectionNameError(existing: List<String>, name: String, self: String? = null): String? {
+        val n = name.trim()
+        if (n.isEmpty()) return "合集名不能为空"
+        if (self != null && n == self) return null
+        if (existing.any { it.trim() == n }) return "已有同名合集"
+        return null
+    }
+
+    /**
+     * 重命名合集（空/同名直接忽略；目标名已是另一个合集则拒绝合并）。
+     * 书上的引用与手动声明层一起改。返回是否实际改名成功。
+     */
     @Synchronized
-    fun renameCollection(ctx: Context, from: String, to: String) {
+    fun renameCollection(ctx: Context, from: String, to: String): Boolean {
         val name = to.trim()
-        if (from.isEmpty() || name.isEmpty() || from == name) return
+        if (from.isEmpty() || name.isEmpty() || from == name) return false
+        if (collections(ctx).contains(name)) return false
         val map = LinkedHashMap(all(ctx))
         for ((k, m) in map) if (m.collection == from) map[k] = m.copy(collection = name)
         save(ctx, map)
@@ -256,6 +275,7 @@ object ShelfMeta {
             undeclareCollection(ctx, from)
             declareCollection(ctx, name)
         }
+        return true
     }
 
     /** 解散合集（书本身不动，只是不再分组）。声明层一并撤掉。 */

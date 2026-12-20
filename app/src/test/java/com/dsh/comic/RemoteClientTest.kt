@@ -10,8 +10,9 @@ import java.util.TimeZone
  * [RemoteClient] URL 拼接 / 相对链接归约 / HTTP 日期解析纯函数契约测试（纯 JVM，不碰 Context / 网络）。
  *
  * 覆盖：`joinUrl` 空路径与绝对 http(s) 直通、首尾斜杠拼接；`absolutize` 绝对直通、
- * 相对路径归约、查询串与锚点、坏链接返 null；`parseHttpDate` RFC1123/GMT、ISO8601、
- * 空串与坏串返 0。日期期望值用 GMT 日历构造，不依赖本机时区。
+ * 相对路径归约、查询串与锚点、坏链接返 null；`parseHttpDate` RFC1123（GMT/UTC/UT/
+ * 数字偏移）、ISO8601（字面 Z / 数字偏移 / 毫秒）、空串与坏串返 0。日期期望值用 GMT
+ * 日历构造，不依赖本机时区。
  */
 class RemoteClientTest {
 
@@ -140,8 +141,23 @@ class RemoteClientTest {
     }
 
     @Test
-    fun parseHttpDate_iso8601OffsetReturnsZero() {
-        // 现状只认 ISO8601 末尾字面量 Z，带偏移 +08:00 解析失败记 0
-        assertEquals(0L, RemoteClient.parseHttpDate("2024-12-21T08:30:00+08:00"))
+    fun parseHttpDate_iso8601PositiveOffsetParses() {
+        // ISO8601 数字偏移 +08:00：本地 08:30 = UTC 00:30
+        val expected = gmtMillis(2024, Calendar.DECEMBER, 21, 0, 30)
+        assertEquals(expected, RemoteClient.parseHttpDate("2024-12-21T08:30:00+08:00"))
+    }
+
+    @Test
+    fun parseHttpDate_iso8601OffsetWithMillisParses() {
+        // 带毫秒的数字偏移：08:30:00.123+08:00 = UTC 00:30:00.123
+        val expected = gmtMillis(2024, Calendar.DECEMBER, 21, 0, 30) + 123L
+        assertEquals(expected, RemoteClient.parseHttpDate("2024-12-21T08:30:00.123+08:00"))
+    }
+
+    @Test
+    fun parseHttpDate_iso8601NegativeOffsetParses() {
+        // 负偏移 -05:00：本地 08:30 = UTC 13:30
+        val expected = gmtMillis(2024, Calendar.DECEMBER, 21, 13, 30)
+        assertEquals(expected, RemoteClient.parseHttpDate("2024-12-21T08:30:00-05:00"))
     }
 }
