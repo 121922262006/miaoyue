@@ -133,6 +133,10 @@ object TranslateQueueRunner {
             items.filter { !it.isTerminal }.sortedBy { it.total }
         for ((i, item) in ordered.withIndex()) {
             if (stopRequested) break
+            // 外部作用域取消时，当前书异常被 runCatching 捕获后会继续往下走；这里再确认
+            // 协程仍活跃，不活跃就退出循环，避免把剩余条目逐个标成等待。主动停止仍走
+            // stopRequested 分支，语义不变（未跑的书退回 WAITING，断点可续）。
+            if (job?.isActive == false) break
             if (item.isTerminal) continue
             currentIndex = i
             TranslateQueue.update(ctx, item.bookKey) { it.copy(status = TranslateQueue.RUNNING, message = null) }

@@ -17,6 +17,7 @@ import sys
 import threading
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 # 兼容 `python -m unittest tools.colorize_server_test` 这种从仓库根目录跑的方式：
 # 此时脚本目录不在 sys.path 上，先把 tools 目录补上再 import 被测模块。
@@ -50,7 +51,6 @@ class RefLruTest(unittest.TestCase):
         self.assertTrue(e.has_ref("b"))
         self.assertTrue(e.has_ref("c"))
         self.assertEqual(sorted(e.refs), ["b", "c"])
-        self.assertEqual(sorted(e.ref_bytes), ["b", "c"])
 
     def test_touch_keeps_hot_book(self):
         e = _engine()
@@ -178,6 +178,192 @@ class BodyReaderTest(unittest.TestCase):
         # 声明 5 字节只到 2 字节：必须判成不完整，不能把半截 body 往下传
         with self.assertRaises(ValueError):
             self._read({"Content-Length": "5"}, b"ab")
+
+
+# ---------------------------------------------------------------- 桩模型测试
+
+
+class _StubCd:
+    """桩的 cd_colorize：不依赖真实权重，钉住 res/seed/全局量还原与平均口径。"""
+
+    EVAL_SIZE = 512
+    LATENT = 64
+    unletterbox = True
+
+    def __init__(self):
+        self.calls: list[dict] = []
+        self.boom_on_seed: int | None = None
+
+    def colorize_panels(self, model, page_rgb, ref_rgb, boxes, steps=8, gs=5.0,
+                        seed=0, verbose=False):
+        h, w = page_rgb.shape[:2]
+        canvas = np.full((h, w, 3), 255, np.uint8)
+        for (x0, y0, x1, y1) in boxes:
+            v = (60 + seed * 40) % 256
+            canvas[y0:y1, x0:x1] = (v, v // 2, 255 - v)
+        self.calls.append({
+            "seed": seed, "size": self.EVAL_SIZE,
+            "unletterbox": self.unletterbox, "boxes": boxes,
+        })
+        if self.boom_on_seed == seed:
+            raise RuntimeError("stub boom")
+        return canvas, {}
+
+    def finalize(self, page_rgb, cd_page, ref_rgb, gain=True, fix_paper=True):
+        return cd_page.copy(), "stub"
+
+    def content_box(self, w, h, size):
+        return 0, 0, w, h
+
+
+class _StubPanelSplit:
+    @staticmethod
+    def find_panels(page_rgb):
+        return [(0, 0, page_rgb.shape[1], page_rgb.shape[0])]
+
+
+class StubEngineTest(unittest.TestCase):
+    """桩模型端到端：不依赖 cd_colorize / 权重是否可导入，钉住引擎与 handler 逻辑。"""
+
+    def setUp(self):
+        self._old_panel = sys.modules.get("panel_split")
+        sys.modules["panel_split"] = _StubPanelSplit
+
+    def tearDown(self):
+        if self._old_panel is None:
+            sys.modules.pop("panel_split", None)
+        else:
+            sys.modules["panel_split"] = self._old_panel
+
+    def _engine(self, stub: _StubCd) -> cs.ColorizeEngine:
+        e = cs.ColorizeEngine(None, None, None, None)
+        e.mod = stub
+        e.model = object()
+        return e
+
+    def _handler(self, engine, headers: dict, payload: bytes):
+        h = cs.Handler.__new__(cs.Handler)
+        h.engine = engine
+        h.headers = headers
+        h.rfile = io.BytesIO(payload)
+        h.command = "POST"
+        h.wfile = io.BytesIO()
+        h.responses = []
+        h.close_connection = False
+
+        def _send(code, body, ctype):
+            h.responses.append((code, body, ctype))
+
+        def _text(code, s):
+            h.responses.append((code, s.encode("utf-8", "replace"),
+                               "text/plain; charset=utf-8"))
+
+        def _close_after():
+            h.close_connection = True
+
+        h._send = _send
+        h._text = _text
+        h._close_after = _close_after
+        return h
+
+    # ---- 引擎 ----------------------------------------------------
+
+    def test_colorize_averages_seeds_and_restores_globals(self):
+        stub = _StubCd()
+        e = self._engine(stub)
+        e.set_ref("book", _png())
+        page = Image.new("RGB", (8, 8), (128, 128, 128))
+        png = e.colorize("book", 576, 2, page)
+
+        self.assertEqual(len(stub.calls), 2)
+        # res 真生效：swap 期间 EVAL_SIZE=576；退出后还原成桩初值
+        self.assertEqual(stub.calls[0]["size"], 576)
+        self.assertEqual(stub.EVAL_SIZE, 512)
+        self.assertEqual(stub.LATENT, 64)
+        self.assertIs(stub.unletterbox, True)
+
+        # 两个 seed 的 raw 输出逐通道平均：seed0 (60,30,195)、seed1 (100,50,155) → (80,40,175)
+        out = np.asarray(Image.open(io.BytesIO(png)).convert("RGB"))
+        np.testing.assert_allclose(out[0, 0], [80, 40, 175], atol=1)
+
+    def test_missing_ref_raises_with_stub_model(self):
+        # 不依赖"环境里 cd_colorize 导入失败"这条路径：模型已就位，缺参考页照样 428。
+        stub = _StubCd()
+        e = self._engine(stub)
+        with self.assertRaises(cs.RefMissingError):
+            e.colorize("nobook", 576, 1, Image.new("RGB", (4, 4)))
+
+    def test_inference_exception_restores_globals(self):
+        stub = _StubCd()
+        stub.boom_on_seed = 0
+        e = self._engine(stub)
+        e.set_ref("book", _png())
+        with self.assertRaises(RuntimeError):
+            e.colorize("book", 576, 1, Image.new("RGB", (4, 4)))
+        # 推理抛异常走 finally：全局量必须还原，不能把 576/LATENT 留在模块上
+        self.assertEqual(stub.EVAL_SIZE, 512)
+        self.assertEqual(stub.LATENT, 64)
+        self.assertIs(stub.unletterbox, True)
+
+    def test_ref_cache_keys_stay_consistent(self):
+        stub = _StubCd()
+        e = self._engine(stub)
+        e.set_ref("a", _png())
+        e.set_ref("b", _png())
+        e.set_ref("c", _png())
+        self.assertEqual(sorted(e.refs), ["b", "c"])
+        # 参考页只存解码后的像素数组，不再留一份只写不读的原始字节副本
+        self.assertFalse(hasattr(e, "ref_bytes"))
+
+    def test_source_pixel_cap(self):
+        self.assertTrue(cs._within_source_pixels(SimpleNamespace(width=2000, height=2000)))
+        self.assertFalse(cs._within_source_pixels(SimpleNamespace(width=4000, height=2001)))
+
+    # ---- handler 端到端 ------------------------------------------
+
+    def test_handler_colorize_200_with_stub_engine(self):
+        stub = _StubCd()
+        e = self._engine(stub)
+        e.set_ref("book", _png())
+        payload = _png((128, 128, 128), (8, 8))
+        h = self._handler(e, {"Content-Length": str(len(payload))}, payload)
+        cs.Handler._colorize(h, e, {"book": ["book"]})
+        self.assertEqual(h.responses[0][0], 200)
+        self.assertTrue(h.responses[0][2].startswith("image/"))
+
+    def test_handler_colorize_428_when_no_ref(self):
+        stub = _StubCd()
+        e = self._engine(stub)
+        payload = _png((128, 128, 128), (8, 8))
+        h = self._handler(e, {"Content-Length": str(len(payload))}, payload)
+        cs.Handler._colorize(h, e, {"book": ["nobook"]})
+        self.assertEqual(h.responses[0][0], 428)
+
+    def test_handler_colorize_204_colored_page(self):
+        stub = _StubCd()
+        e = self._engine(stub)
+        e.set_ref("book", _png())
+        payload = _png((255, 0, 0), (8, 8))  # 红页 → 204，原样保留
+        h = self._handler(e, {"Content-Length": str(len(payload))}, payload)
+        cs.Handler._colorize(h, e, {"book": ["book"]})
+        self.assertEqual(h.responses[0][0], 204)
+
+    def test_handler_colorize_400_bad_body(self):
+        stub = _StubCd()
+        e = self._engine(stub)
+        e.set_ref("book", _png())
+        payload = b"not-an-image"
+        h = self._handler(e, {"Content-Length": str(len(payload))}, payload)
+        cs.Handler._colorize(h, e, {"book": ["book"]})
+        self.assertEqual(h.responses[0][0], 400)
+
+    def test_handler_colorize_400_missing_book(self):
+        stub = _StubCd()
+        e = self._engine(stub)
+        payload = _png((128, 128, 128), (8, 8))
+        h = self._handler(e, {"Content-Length": str(len(payload))}, payload)
+        cs.Handler._colorize(h, e, {})
+        self.assertEqual(h.responses[0][0], 400)
 
 
 if __name__ == "__main__":

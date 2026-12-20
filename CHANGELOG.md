@@ -2,6 +2,28 @@
 
 本文件记录喵阅面向用户的变更（从 v0.13.343 起）。面向新用户的下载与上手说明见 [Release 说明模板](.github/RELEASE_NOTES.md)。
 
+## [v0.13.370] - 2026-12-20
+
+### 修复
+
+- **多端点云端 LLM 混合失败时，整页降级被跳过**：v0.13.369 把各端点的「配置类硬错误」做了「任一即真」的聚合 —— 首选端点 401/403/404、备用端点只是 503/429/超时时，会被首选的硬错误连累，彩云与 gtx 降级整体跳过，这一页 0 条译文。现在改为**只有所有尝试过的端点都是配置类硬错误**才判定为配置问题、不降级（单端点 401 仍不降级；任一传输类失败或成功就允许降级）
+- **OCR 文本清理对多颗行尾顿号/逗号不幂等**：`OcrText.clean` 的尾部句读正则每次只剥一颗（`これ、、、` 要调三次才干净），与「一次清理即可」的约定不符；改为 `+` 一次剥掉整串，与行首清理口径一致
+- **Google gtx 兜底会吞掉协程取消**：上轮把「非 IO 异常只跳过本句」改对后，`CancellationException` 也落进了该分支被吞；现在先原样抛出取消
+- **翻译队列外部取消后仍继续扫剩余条目**：作用域被取消时当前书异常被捕获后会 `continue`，把后面的书逐个标状态；循环顶部增加协程活跃性检查后即退出
+- **「清除本书译文 / 清空全部译文」在目录不存在时没有作废内存快照**：提前返回发生在 `snap = null` 之前，失效窗口里快照仍持有旧页；现在先丢快照再判断目录
+
+### 改进
+
+- **服务端上色省内存**：去掉只写不读的参考页原始字节重复副本 `ref_bytes`（参考页只留解码后的像素数组）；`ensemble` 累加画布由 float64 改 float32（8MP 页省约 96 MB 峰值，8 个 seed 累加上限 2040 在 float32 精确范围内）；解码后增加 8MP 像素上限兜底（与 app 端 `MAX_SOURCE_PIXELS` 同口径，超限回 400，只挡畸形/直连请求）
+- **测试卫生**：`ServerColorizeBackendTest` 每个用例前后清空进程级 `refUploaded` 标记，避免用例串扰
+
+### 测试
+
+- 新增 1 项 `OcrTextTest`（整串尾部顿号逗号一次剥掉且幂等）
+- 新增 1 项 `PageTranslatorCacheVariantTest`（`cloudFatalAll`：全部端点都是硬错误才 fatal，混合/空列表不 fatal）
+- `TranslateStoreSnapTest` 新增 1 项 `clearAllDropsSnapshotAndLoadsEmpty`，并改写 `contentFingerprintDetectsRewriteKeepingMtime` 为**等长**替换串 + 恢复 mtime，真正隔离内容指纹
+- `tools/colorize_server_test.py` 新增 `StubEngineTest` 10 项（桩模型/桩处理器：多 seed 平均与全局量还原、异常路径 finally 还原、无参考页 `RefMissingError`、LRU 键一致、像素上限、隐藏 200/428/204/400/缺参分支），合计 27 项全过
+
 ## [v0.13.369] - 2026-12-20
 
 ### 修复

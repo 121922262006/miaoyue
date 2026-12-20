@@ -68,6 +68,15 @@ class OcrTextTest {
     }
 
     @Test
+    fun `整串尾部顿号逗号一次剥掉且幂等`() {
+        // 多颗尾随逗号若逐颗剥，第二轮还会再剥一颗，违反 clean 的幂等约定。
+        assertEquals("あ", OcrText.clean("あ、、"))
+        assertEquals("これ", OcrText.clean("これ、、、"))
+        val once = OcrText.clean("これ、、、")
+        assertEquals(once, OcrText.clean(once))
+    }
+
+    @Test
     fun `全是噪声时返回空串`() {
         assertEquals("", OcrText.clean(">|^"))
         assertEquals("", OcrText.clean("   "))

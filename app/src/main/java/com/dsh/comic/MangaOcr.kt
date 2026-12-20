@@ -21,6 +21,7 @@ import com.google.mlkit.vision.text.Text
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.TextRecognizer
 import com.google.mlkit.vision.text.japanese.JapaneseTextRecognizerOptions
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -932,6 +933,19 @@ object PageTranslator {
     internal fun cloudFatalStatus(code: Int): Boolean = code == 401 || code == 403 || code == 404
 
     /**
+     * 多端点聚合口径：**只有所有尝试过的端点都是配置类硬错误**，才判本通道 fatal、
+     * 不降级到彩云/gtx。
+     *
+     * 为什么不是 anyFatal（任一硬错误就不降级）：混合失败很常见 —— 首选 401/403/404，
+     * 备用 503/429/超时。按 anyFatal 会被首选的硬错误连累，把整页的降级兜底跳过，
+     * 页面 0 条译文；而备用端点只是传输不通，彩云/gtx 仍有机会出结果。
+     * 单一端点 401 仍是 fatal（`[true] -> true`），保持 368 的原意；只要有任一传输类
+     * 失败或成功就不算 fatal、允许降级；一次都没尝试也不算 fatal。
+     */
+    internal fun cloudFatalAll(results: List<Boolean>): Boolean =
+        results.isNotEmpty() && results.all { it }
+
+    /**
      * 最近一页**实际用的识别通道**，给通知栏/日志显示。
      *
      * 起因：三级 OCR 自动切换后，第②条（公网隧道）失败会静默退回本机 ML Kit ——
@@ -1354,7 +1368,7 @@ object PageTranslator {
         val tryOrder = CloudFailover.order(endpoints, Prefs.cloudProfileIndex(ctx))
         if (tryOrder.isEmpty()) return@withContext CloudAttemptResult(null, false)
 
-        var anyFatal = false
+        val fatalFlags = ArrayList<Boolean>()
         for ((idx, ep) in tryOrder.withIndex()) {
             val prof = profiles.getOrNull(ep.index) ?: continue
             val res = cloudLlmOnce(ctx, prof.url, prof.key, prof.model, glossary, masked, originals, legend, history)
@@ -1366,8 +1380,8 @@ object PageTranslator {
             // 鉴权/配置类硬错误（401/403/404）与传输失败分开记：
             // 前者换个模型才会好，冷却 30 分钟；后者是端点不可用，指数退避。
             // 分类只认本次返回的 fatal，不读跨批次共享字段。
+            fatalFlags += res.fatal
             if (res.fatal) {
-                anyFatal = true
                 CloudFailover.onAuthFailure(ep.id)
             } else {
                 CloudFailover.onTransportFailure(ep.id)
@@ -1376,7 +1390,7 @@ object PageTranslator {
                 android.util.Log.w("Translate", "端点 ${prof.name} 失败（${lastCloudError}），换下一个")
             }
         }
-        CloudAttemptResult(null, anyFatal)
+        CloudAttemptResult(null, cloudFatalAll(fatalFlags))
     }
 
     /** 打**单个**端点；返回 null 表示这个端点不行（原因写 [lastCloudError]）。 */
@@ -1654,6 +1668,9 @@ object PageTranslator {
                             break
                         }
                         backoff(attempt)
+                    } catch (t: CancellationException) {
+                        // 协程取消必须原样抛出，不能被当成普通失败吞掉，否则当前任务停不下来。
+                        throw t
                     } catch (t: Throwable) {
                         // 非 IO 异常（畸形数据/解析等）只记本句失败，不连累本批后面的句子；
                         // 通道是否不通只由重试耗尽的 IO 异常判定。

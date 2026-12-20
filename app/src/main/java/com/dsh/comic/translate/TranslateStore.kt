@@ -422,12 +422,13 @@ object TranslateStore {
     /** 清空一本书的译文（**只删我们自己的目录**，不碰源书）。 */
     fun clear(ctx: Context, bookKey: String): Int {
         val d = dir(ctx, bookKey)
+        // 先丢快照：目录不存在的提前返回不能让旧页留在内存快照里，否则下次 load
+        // 会按旧 mtime/length 命中缓存，读到已删的页。
+        snap = null
         if (!d.exists()) return 0
         var freed = 0L
         d.listFiles()?.forEach { f -> freed += f.length(); f.delete() }
         d.delete()
-        // 删掉目录后必须丢快照：否则下次 load 会按旧 mtime/length 命中缓存，读到已删的页。
-        snap = null
         return (freed / 1024).toInt()
     }
 
@@ -450,14 +451,14 @@ object TranslateStore {
      */
     fun clearAll(ctx: Context): Int {
         val root = File(ctx.filesDir, "translate")
+        // 整目录删除后进程内快照一并作废：目录不存在的提前返回也不能留旧页。
+        snap = null
         if (!root.exists()) return 0
         var freed = 0L
         runCatching {
             root.walkTopDown().filter { it.isFile }.forEach { freed += it.length() }
         }
         root.deleteRecursively()
-        // 整目录删除后进程内快照一并作废，避免读到已删的页。
-        snap = null
         return (freed / 1024).toInt()
     }
 

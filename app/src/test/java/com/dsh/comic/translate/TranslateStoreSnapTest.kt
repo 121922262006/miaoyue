@@ -73,23 +73,46 @@ class TranslateStoreSnapTest {
 
     @Test
     fun contentFingerprintDetectsRewriteKeepingMtime() {
-        TranslateStore.savePage(ctx, book, 0, listOf(bubble(0, 0, "おはよう")), mapOf("おはよう" to "早上好"))
+        val f = TranslateStore.manifest(ctx, book)
+        f.parentFile?.mkdirs()
+        val original = """
+            {"schemaVersion":1,"bookKey":"$book","pages":{
+              "0":{"bubbles":[{"l":0,"t":0,"r":100,"b":100,"v":false,"ja":"おはよう"}],
+                   "zh":{"おはよう":"早上好"},"rendered":"","updatedAt":1}}}
+        """.trimIndent()
+        f.writeText(original)
         assertNotNull(TranslateStore.load(ctx, book)[0])
 
-        val f = TranslateStore.manifest(ctx, book)
         val mtime = f.lastModified()
+        val originalBytes = f.length()
+        // 等长替换：译文换成同长度的「晚上好」，mtime 也还原成原值。这条改写只能靠
+        // 内容指纹被检出 —— mtime + length 都没变，length 这条路帮不上忙。
         val rewritten = """
             {"schemaVersion":1,"bookKey":"$book","pages":{
-              "3":{"bubbles":[{"l":0,"t":0,"r":100,"b":100,"v":false,"ja":"こんばんは"}],
-                   "zh":{"こんばんは":"晚上好"},"rendered":"","updatedAt":1}}}
+              "0":{"bubbles":[{"l":0,"t":0,"r":100,"b":100,"v":false,"ja":"おはよう"}],
+                   "zh":{"おはよう":"晚上好"},"rendered":"","updatedAt":1}}}
         """.trimIndent()
+        assertEquals("替换串必须与原文等长，否则这条用例隔离不出内容哈希", originalBytes, rewritten.toByteArray(Charsets.UTF_8).size.toLong())
         f.writeText(rewritten)
-        // 刻意把 mtime 还原成原值：这条改写只能靠内容指纹被检出（不能只靠 mtime + length）。
         f.setLastModified(mtime)
 
         val loaded = TranslateStore.load(ctx, book)
-        assertTrue("内容变了必须重新解析，不能返回快照里的旧页", loaded.containsKey(3))
-        assertFalse("旧页 0 不能残留在快照结果里", loaded.containsKey(0))
+        assertTrue("内容变了必须重新解析，不能返回快照里的旧页", loaded.containsKey(0))
+        assertEquals("晚上好", loaded[0]!!.zh["おはよう"])
+    }
+
+    @Test
+    fun clearAllDropsSnapshotAndLoadsEmpty() {
+        val allBook = "snap-clear-all-book"
+        TranslateStore.savePage(ctx, allBook, 0, listOf(bubble(0, 0, "おはよう")), mapOf("おはよう" to "早上好"))
+        assertNotNull(TranslateStore.load(ctx, allBook)[0])
+
+        TranslateStore.clearAll(ctx)
+
+        assertTrue(
+            "清空所有书译文后不能再从快照里读到已删的页",
+            TranslateStore.load(ctx, allBook).isEmpty(),
+        )
     }
 
     @Test

@@ -45,12 +45,14 @@ object OcrText {
     private val LEAD_PUNCT = Regex("^[、,，．.・：:；;\\s]+")
 
     /**
-     * 行尾孤立的顿号/逗号。
+     * 行尾孤立的顿号/逗号（连同末尾空白一并剥掉）。
      *
      * 句末真正的标点是 `。！？…`，顿号/逗号出现在**末尾**说明后面还有内容被截断了，
-     * 留着只会让模型以为句子没说完。
+     * 留着只会让模型以为句子没说完。量词 `+` 一次剥掉整串尾部句读：多颗逗号若只剥
+     * 一颗，`clean(clean(x))` 就不等于 `clean(x)`，与本文件的幂等约定不符（行首那条
+     * 用的就是 `+`）。
      */
-    private val TRAIL_PUNCT = Regex("[、,，]\\s*$")
+    private val TRAIL_PUNCT = Regex("[、,，]+\\s*$")
 
     private val MULTI_SPACE = Regex("[ \\t]{2,}")
 

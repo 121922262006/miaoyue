@@ -76,4 +76,14 @@ class PageTranslatorCacheVariantTest {
         assertFalse(PageTranslator.cloudFatalStatus(500))
         assertFalse(PageTranslator.cloudFatalStatus(503))
     }
+
+    @Test
+    fun cloudFatalAllOnlyTreatsEveryEndpointAsFatal() {
+        // 多端点聚合：只有全部尝试过的端点都是配置类硬错误才 fatal；任一传输类失败/成功
+        // 都算可降级，不能被首选端点的 401 连累把整页兜底跳过。
+        assertTrue("单端点硬错误仍是 fatal（保持 368 原意）", PageTranslator.cloudFatalAll(listOf(true)))
+        assertFalse("混合失败：有传输类失败就不算 fatal，允许降级", PageTranslator.cloudFatalAll(listOf(true, false)))
+        assertFalse("纯传输失败不拦降级", PageTranslator.cloudFatalAll(listOf(false)))
+        assertFalse("一次都没尝试不算 fatal", PageTranslator.cloudFatalAll(emptyList()))
+    }
 }

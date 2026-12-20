@@ -3,6 +3,8 @@ package com.dsh.comic
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
+import org.junit.After
+import org.junit.Before
 import org.junit.Test
 
 /**
@@ -16,6 +18,20 @@ import org.junit.Test
  *    不是可以随手"调优"的超参 —— 改了就等于换了一档，必须同步文档与实测。
  */
 class ServerColorizeBackendTest {
+
+    /**
+     * 全局 `refUploaded` 是进程级单例状态：每个用例前后都清空，避免上一个用例
+     * 留下的标记串扰（例如 428 自愈用例没收尾时，后面判"缓存为空"的用例会红）。
+     */
+    @Before
+    fun setUp() {
+        ServerColorizeBackend.refUploaded.clear()
+    }
+
+    @After
+    fun tearDown() {
+        ServerColorizeBackend.refUploaded.clear()
+    }
 
     /**
      * 四档必须与文档 §22.3 那张表**逐值一致**。

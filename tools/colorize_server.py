@@ -88,6 +88,10 @@ MIN_PAPER_PX = 2000
 # 单请求 body 上限：源页 ≤ 8MP 线稿 PNG 通常几 MB，64MB 留足余量；
 # 挡畸形 Content-Length / 超大上传把进程内存打满。
 MAX_BODY_BYTES = 64 * 1024 * 1024
+# 解码后像素上限：与 app 端 MAX_SOURCE_PIXELS 同口径。body 已限 64MB，但一张
+# 高压缩比 PNG 解出来可能是几十 MP，叠加推理画布/中间张量会把 PC 内存顶爆 ——
+# 合法客户端在端侧已先缩到 8MP 以内，这里只兜底畸形/直连请求。
+MAX_SOURCE_PIXELS = 8_000_000
 
 # ---------------------------------------------------------------- 引擎
 
@@ -112,7 +116,6 @@ class ColorizeEngine:
         # 这次推理把控制图缩到多大），所以一份就够四档质量共用 —— 改档位不需要
         # app 再上传一遍彩页。OrderedDict 顺便当 LRU 序：最近访问的排到末尾。
         self.refs: OrderedDict[str, np.ndarray] = OrderedDict()
-        self.ref_bytes: dict[str, bytes] = {}
         self.mod = None                       # 动态 import 的 cd_colorize
         self.load_error: str | None = None
 
@@ -149,13 +152,12 @@ class ColorizeEngine:
 
     # ---- 参考页 --------------------------------------------------
     def set_ref(self, book: str, data: bytes) -> None:
-        # 不在这里 ensure_model()：上传彩页只是存字节，秒回即可。
+        # 不在这里 ensure_model()：上传彩页只是解一份像素数组存着，秒回即可。
         # 冷启动 90s 推迟到第一个 /colorize 真正推理时，用户感知更连贯
         # （428 → 上传 → 第一次上色才等一次，而不是上传就卡住）。
         im = _decode(data)                    # 解一次：校验 + 取像素同一份
         with self.ref_lock:
             self.refs[book] = np.asarray(im, np.uint8)
-            self.ref_bytes[book] = data
             self.refs.move_to_end(book)
             self._evict_refs()
         print(f"[color] set_ref book={book[:12]} {im.size}", flush=True)
@@ -169,7 +171,6 @@ class ColorizeEngine:
         while len(self.refs) > MAX_REF_BOOKS:
             old = next(iter(self.refs))
             self.refs.pop(old, None)
-            self.ref_bytes.pop(old, None)
 
     def has_ref(self, book: str) -> bool:
         with self.ref_lock:
@@ -207,14 +208,16 @@ class ColorizeEngine:
         # ensemble：多 seed 对 raw CD 画布取平均，再走后处理（顺序不能反：
         # finalize 里有 p75 增益等非线性，先平均会抵消掉随机误差而非信息）
         # 锁包住整个推理循环：单卡并发会 OOM（注释说的串行就是这里）。
-        canvas = np.zeros((h, w, 3), np.float64)
+        # 累加用 float32：单通道累加 ≤ 8×255=2040，float32 的 24 位尾数对整数
+        # 到 2^24 都精确，精度足够；float64 在 8MP 页上是 192MB，翻倍的内存尖峰。
+        canvas = np.zeros((h, w, 3), np.float32)
         with self.lock:
             for seed in range(ensemble):
                 one, _ = _colorize_panels_at(
                     cd, self.model, page_rgb, ref, boxes, res,
                     steps=STEPS, gs=CFG_SCALE, seed=seed,
                 )
-                canvas += one.astype(np.float64)
+                canvas += one.astype(np.float32)
         cd_page = np.clip(canvas / ensemble, 0, 255).astype(np.uint8)
 
         out, note = cd.finalize(page_rgb, cd_page, ref, gain=True, fix_paper=True)
@@ -265,6 +268,11 @@ def _decode(data: bytes) -> Image.Image:
         return im.convert("RGB")
     except Exception as e:                                # noqa: BLE001
         raise ValueError("不是有效图片：%s" % e) from e
+
+
+def _within_source_pixels(im: Image.Image) -> bool:
+    """解码后像素数是否在 [MAX_SOURCE_PIXELS] 以内（与 app 端同口径）。"""
+    return im.width * im.height <= MAX_SOURCE_PIXELS
 
 
 def _is_colored(im: Image.Image) -> bool:
@@ -422,6 +430,10 @@ class Handler(BaseHTTPRequestHandler):
             page = _decode(data)            # 只解一次：彩页判定与上色共用
         except ValueError as ex:
             self._text(400, str(ex))
+            return
+        if not _within_source_pixels(page):
+            self._close_after()
+            self._text(400, "页面过大（超过 %d 像素）" % MAX_SOURCE_PIXELS)
             return
         if _is_colored(page):
             # 204 = 本来就是彩页，app 原样保留
