@@ -2,6 +2,13 @@
 
 本文件记录喵阅面向用户的变更（从 v0.13.343 起）。面向新用户的下载与上手说明见 [Release 说明模板](.github/RELEASE_NOTES.md)。
 
+## [v0.13.407] - 2026-12-20
+
+### 测试 / 优化
+
+- 动画 WebP 头部检测补 13 项测试：新增 `WebpAnimTest`，覆盖 null/短包/非 RIFF/非 WEBP、VP8 静态帧/VP8L、VP8X 动画位 0/1、坏 chunk 长度不越界、奇数长度对齐步进；主代码未改
+- RAR/CBR 条目筛选与自然序排序抽纯函数：`RarArchive.kt` 新增 `internal fun selectPageNames(names)`（复用 `ZipArchive.isImage` + `NaturalOrder`，目录判定仍按 `FileHeader.isDirectory`），新增 `RarArchiveTest` 5 例
+
 ## [v0.13.406] - 2026-12-20
 
 ### 测试 / 优化

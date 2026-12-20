@@ -21,6 +21,16 @@ import java.io.InputStream
  * 注意：junrar 对 **加密的 rar**、**RAR5 的分卷**支持有限，遇到会抛异常，
  * 由调用方 fallback 成「这本打不开」而不是崩溃。
  */
+/**
+ * 从非目录条目名单里筛出图片页并按自然序排好（纯函数，可 JVM 单测）。
+ *
+ * 目录判定由调用方按 `FileHeader.isDirectory` 先过滤，这里只处理文件名：
+ * 隐藏点文件 / 非图片扩展名剔除，剩余按 [NaturalOrder] 排序。
+ */
+internal fun selectPageNames(names: List<String>): List<String> =
+    names.filter { ZipArchive.isImage(it) }
+        .sortedWith(NaturalOrder)
+
 class RarArchive private constructor(
     private val archive: Archive,
     private val tmp: File?          // content:// 时落盘的临时文件，close 时删掉
@@ -32,9 +42,8 @@ class RarArchive private constructor(
     init {
         val heads = runCatching { archive.fileHeaders }.getOrNull().orEmpty()
             .filter { it != null && !it.isDirectory }
-        pages = heads
-            .filter { ZipArchive.isImage(it.fileName ?: "") }
-            .sortedWith { a, b -> NaturalOrder.compare(a.fileName ?: "", b.fileName ?: "") }
+        val selected = selectPageNames(heads.map { it.fileName ?: "" })
+        pages = selected.mapNotNull { n -> heads.firstOrNull { (it.fileName ?: "") == n } }
         if (pages.isEmpty()) throw IOException("压缩包内没有图片：${heads.size} 个条目")
     }
 
