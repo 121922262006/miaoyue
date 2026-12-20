@@ -64,6 +64,9 @@ class ReaderActivity : AppCompatActivity() {
         const val EXTRA_SOURCE_ID = "ch_source_id"
         const val EXTRA_BOOK_NAME = "ch_book_name"
 
+        /** Bundle 键：进程重建时临时保存的阅读器现场（不落盘）。 */
+        private const val KEY_SCENE = "reader_scene"
+
         /** 统计打点间隔：只有 RESUMED 时计时（切后台不计）。 */
         private const val STATS_TICK_MS = 10_000L
 
@@ -286,6 +289,12 @@ class ReaderActivity : AppCompatActivity() {
     private var currentChapter = -1
 
     /**
+     * 进程重建时从 Bundle 恢复的现场（书 key/章/页/比例）；普通打开（savedInstanceState == null）为 null。
+     * 现场章与入口章不一致时不采用，退回落盘恢复路径。
+     */
+    private var pendingScene: ReaderScene? = null
+
+    /**
      * 上一次写书级进度的章（2.6）。
      *
      * 只为"要不要写盘"去重：连续滚动下 [onPositionChanged] 每帧都跑，
@@ -382,6 +391,8 @@ class ReaderActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // 进程重建：先把 Bundle 里的现场读出来；会话/章节还没加载，值留到 openComic 就绪后再应用。
+        pendingScene = savedInstanceState?.getString(KEY_SCENE)?.let { ReaderScene.decode(it) }
         setContentView(R.layout.activity_reader)
         applyKeepScreenOn()
 
@@ -658,8 +669,20 @@ class ReaderActivity : AppCompatActivity() {
             adapter.pageCount = pageCount
             syncWindow()
             seek.max = (pageCount - 1).coerceAtLeast(0)
-            val resume = Prefs.lastPage(this@ReaderActivity, s.comic.key).coerceIn(0, (pageCount - 1).coerceAtLeast(0))
-            val resumeOffset = Prefs.pageOffset(this@ReaderActivity, s.comic.key)
+            // 进程重建且现场书 key/章节与入口一致时，优先用 Bundle 现场；否则退回落盘（lastPage + 页内偏移）。
+            val restoredScene = pendingScene?.takeIf {
+                ReaderScene.matches(it, bookKeyOf().orEmpty()) && (chIndex < 0 || it.chIndex == chIndex)
+            }
+            val resume: Int
+            val resumeOffset: Float
+            if (restoredScene != null) {
+                resume = restoredScene.pageIndex.coerceIn(0, (pageCount - 1).coerceAtLeast(0))
+                resumeOffset = restoredScene.ratio
+            } else {
+                resume = Prefs.lastPage(this@ReaderActivity, s.comic.key)
+                    .coerceIn(0, (pageCount - 1).coerceAtLeast(0))
+                resumeOffset = Prefs.pageOffset(this@ReaderActivity, s.comic.key)
+            }
             goTo(resume, resumeOffset)
             onPositionChanged()
             // 进入时短暂显示当前阅读模式/方向。
@@ -3774,6 +3797,18 @@ class ReaderActivity : AppCompatActivity() {
             // App 进入后台后会锁私密库；若用户回到了仍存活的私密阅读页，不继续露内容。
             finish()
         }
+    }
+
+    /**
+     * 进程重建前把内存现场写进 Bundle：书 key / 章 / 页 / 页内比例。
+     * 这一层只活过 Activity 重建，不落盘；onPause 的落盘兜底照旧。
+     */
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        val bk = bookKeyOf() ?: return
+        val ratio = chapterKeyOf()?.let { Prefs.pageOffset(this, it) } ?: 0f
+        val scene = ReaderScene(bk, currentChapter, current, ratio)
+        outState.putString(KEY_SCENE, scene.encode())
     }
 
     override fun onPause() {

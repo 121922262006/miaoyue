@@ -125,11 +125,12 @@ object ComicMeta {
     /**
      * 解析用户手动输入的标签串（长按「编辑标签」）。
      *
-     * 分隔集：逗号 `,`/`，`、分号 `;`/`；`、顿号 `、`；拆完 trim、忽略空项，
-     * 忽略大小写去重并保留首次出现的原始大小写。留空（全空白）返回空列表 = 清空标签。
+     * 分隔集：逗号 `,`/`，`、分号 `;`/`；`、顿号 `、`、竖线 `|`/`｜`（半全角都认）；
+     * 拆完 trim、忽略空项，忽略大小写去重并保留首次出现的原始大小写。留空（全空白）返回空列表 = 清空标签。
      */
     internal fun parseManualTags(input: String): List<String> {
-        val raw = input.split(',', '，', ';', '；', '、').map { it.trim() }.filter { it.isNotEmpty() }
+        val raw = input.split(',', '，', ';', '；', '、', '|', '｜')
+            .map { it.trim() }.filter { it.isNotEmpty() }
         return dedupPreserveCasing(raw)
     }
 

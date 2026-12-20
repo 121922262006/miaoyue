@@ -2234,7 +2234,7 @@ class LibraryActivity : AppCompatActivity() {
         items += "编辑标签" to {
             val input = android.widget.EditText(this).apply {
                 setText(meta.tags.joinToString("、"))
-                hint = "多个标签用逗号或顿号分隔；留空则清空标签"
+                hint = "多个标签用逗号、顿号或竖线分隔；留空则清空标签"
             }
             val dlg = android.app.AlertDialog.Builder(this)
                 .setTitle("编辑标签")

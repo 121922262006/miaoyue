@@ -94,4 +94,10 @@ class ComicMetaTagsTest {
         assertTrue(ComicMeta.parseManualTags("   ").isEmpty())
         assertTrue(ComicMeta.parseManualTags("").isEmpty())
     }
+
+    @Test
+    fun manualTagsAlsoSplitByHalfAndFullWidthPipe() {
+        val tags = ComicMeta.parseManualTags("A | B｜C")
+        assertEquals(listOf("A", "B", "C"), tags)
+    }
 }

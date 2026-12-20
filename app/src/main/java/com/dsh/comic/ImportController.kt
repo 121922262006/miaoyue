@@ -155,21 +155,23 @@ class ImportController(
     fun importFolder(tree: Uri) {
         val loader = Feedback.loading(ctx, "正在扫描文件夹…")
         scope.launch {
-            val list = withContext(Dispatchers.IO) {
-                runCatching { LibraryScanner.scan(ctx, tree) }.getOrDefault(emptyList())
+            // 扫描、索引读取与重复分类都在 IO：`ComicCache.list` 要解析索引 JSON，
+            // 大书架时落在主线程会卡顿；主线程只做弹提示与导入编排。
+            val (scanned, classified) = withContext(Dispatchers.IO) {
+                val list = runCatching { LibraryScanner.scan(ctx, tree) }.getOrDefault(emptyList())
+                val existingIds = ComicCache.list(ctx).map { it.id }.toSet()
+                val c = classifyImportCandidates(existingIds, list) { ComicCache.idOf(it) }
+                list to c
             }
-            if (list.isEmpty()) {
+            if (scanned.isEmpty()) {
                 loader.dismiss()
                 host.warn("这个文件夹里没找到漫画")
                 return@launch
             }
             loader.dismiss()
-            // 导入前按确定性 key 预判重复：已在书架的副本跳过并计数。
-            // 只做 key 命中（与底层去重口径一致），首图指纹近重复比对二期再做。
-            val existingIds = ComicCache.list(ctx).map { it.id }.toSet()
-            val classified = classifyImportCandidates(existingIds, list) { ComicCache.idOf(it) }
+            // 全重复：已在书架的副本跳过并计数，主线程只弹汇总提示。
             if (classified.fresh.isEmpty()) {
-                host.info(importNoNewSummary(list.size, classified.duplicates))
+                host.info(importNoNewSummary(scanned.size, classified.duplicates))
                 return@launch
             }
             importAll(

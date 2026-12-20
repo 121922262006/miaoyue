@@ -2,6 +2,19 @@
 
 本文件记录喵阅面向用户的变更（从 v0.13.343 起）。面向新用户的下载与上手说明见 [Release 说明模板](.github/RELEASE_NOTES.md)。
 
+## [v0.13.395] - 2026-12-20
+
+### 改进
+
+- **阅读器进程重建保留当前现场**：新增 `ReaderScene`（`encode`/`decode`/`matches` 纯编解码，容错坏串），`ReaderActivity` 在 `onSaveInstanceState` 写入当前书 key、章节下标、页下标与页内比例；进程被系统回收后重建且书 key 与入口章一致时优先用现场页号/比例恢复，普通打开与落盘进度恢复路径不变（跨章现场仍靠落盘兜底）
+- **导入分类读索引移入 IO 线程**：SAF 导入路径把 `ComicCache.list` 读索引与重复候选分类并入既有 `withContext(Dispatchers.IO)` 块，书架条目多时不再于主线程解析索引 JSON
+- **手动标签识别竖线分隔**：`parseManualTags` 分隔集补半角/全角竖线 `|`/`｜`，与自动标签口径一致，编辑标签提示文案同步
+
+### 测试
+
+- 新增 `ReaderSceneTest` 7 项：编解码往返（书 key 含特殊字符）、坏串/空串/段数不符/非数值/越界返回 null、比例夹回 [0,1]、无章目录 -1 接受、`matches` 拒绝不匹配或空书 key
+- `ComicMetaTagsTest` +1：半全角竖线混合拆分去空白
+
 ## [v0.13.394] - 2026-12-20
 
 ### 改进
