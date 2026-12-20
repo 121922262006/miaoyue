@@ -77,8 +77,8 @@ object ServerColorizeBackend : EnhanceBackend {
      * 收益接近 1/√N，且**不能被任何全局颜色变换复现**（留一法拟合 per-channel 仿射只
      * 拿回 7%），所以只能靠真的多跑几遍 —— 这也解释了为什么 LoRA 学不到它。
      *
-     * @param res 服务端扩散分辨率。会改变 PC 侧 context 缓存键（参考图按 SIZE 缩放），
-     * 但**不需要重新上传彩页**——服务端按 `(book, res)` 分桶建 ctx。
+     * @param res 服务端扩散分辨率（448 / 512 / 576 三档真生效：决定控制图输入尺寸）。
+     * 参考页按书存一份（与 res 无关），改档位不需要重新上传彩页。
      * @param ensemble 同页跑的 seed 数，对 raw 输出取平均后再走后处理
      * （顺序不能反：后处理有非线性）。
      */
@@ -146,13 +146,35 @@ object ServerColorizeBackend : EnhanceBackend {
         .build()
 
     /**
+     * 探活专用客户端：用户点「测试连接」是要**当场拿到结论**，不能用 [http] 的 180 秒。
+     *
+     * 那个长超时是给 [enhance] 里首次冷加载 1.7 GB 权重准备的；探活 /status 只是读一个
+     * JSON，连不上就该几秒内报错。共用一个客户端时，服务端占着连接不放会让设置页卡三分钟。
+     */
+    private const val PROBE_READ_TIMEOUT_MS = 8_000L
+    private val probeHttp: OkHttpClient = http.newBuilder()
+        .readTimeout(PROBE_READ_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+        .build()
+
+    /**
      * 已经上传过参考页的书。
      *
      * 为什么要缓存：服务端按书缓存条件（LRU 2 本），但**每次翻页都先撞一次 428 再上传**
      * 会白白多一次往返 + 一次条件重建（每次 ~0.5 GB 显存级）。这里记一笔，
-     * 正常情况下每本书只在上传一次；服务端把书挤掉了会再回 428，那时自然重传。
+     * 正常情况下每本书只在上传一次。
+     *
+     * ★ 这个标记**不是**"服务端一定还有"的证明：服务端 LRU 只留 2 本、重启全丢。
+     *   所以 [enhance] 一旦收到 428（服务端明确说没有），必须先 [forgetRef] 清掉标记，
+     *   否则 [ensureRef] 会直接短路返回 true，第二次 /colorize 又是 428 ——
+     *   这本书从此每页都跳过、永远不自愈，直到 App 重启。
      */
-    private val refUploaded: MutableSet<String> = Collections.newSetFromMap(ConcurrentHashMap())
+    internal val refUploaded: MutableSet<String> = Collections.newSetFromMap(ConcurrentHashMap())
+
+    /** 收到 428 后清掉本地标记，强制 [ensureRef] 真去重传。见 [enhance] 的 428 分支。 */
+    internal fun forgetRef(book: String) { refUploaded.remove(book) }
+
+    /** 仅供单测钉住缓存生命周期：本地是否记着这本书已上传参考页。 */
+    internal fun hasRefUploaded(book: String): Boolean = book in refUploaded
 
     /**
      * 上一次 [enhance] 为什么没出结果；null = 上一次是成功的。
@@ -190,7 +212,8 @@ object ServerColorizeBackend : EnhanceBackend {
      * （一页都没落盘、也没报错），用户根本分不清是 PC 没开、地址填错、还是被明文策略拦了。
      * 探活把这三件事在设置页里当场区分开。
      *
-     * ⚠ **必须**在 IO 线程调用（同步阻塞，最长 CONNECT_TIMEOUT）。
+     * ⚠ **必须**在 IO 线程调用（同步阻塞，最长 连接超时 + [PROBE_READ_TIMEOUT_MS] ≈ 12 秒，
+     * 绝不会像 [enhance] 那样等 180 秒冷启动）。
      */
     fun probe(rawUrl: String): String {
         val base = rawUrl.trim().trimEnd('/')
@@ -204,7 +227,7 @@ object ServerColorizeBackend : EnhanceBackend {
 
         val req = Request.Builder().url("$base/status").get().build()
         return try {
-            http.newCall(req).execute().use { resp ->
+            probeHttp.newCall(req).execute().use { resp ->
                 val text = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) return "服务端返回 HTTP ${resp.code}：${text.take(120)}"
                 // 服务端 /status 返回 JSON；不解析，直接透出关键字段，避免两边结构强耦合
@@ -259,6 +282,10 @@ object ServerColorizeBackend : EnhanceBackend {
         // ② 先直接请求；428 = 本书还没参考页
         var r = post(colorizeUrl(base, book, quality), pageBytes)
         if (r.code == 428) {
+            // ★ 服务端明确说没有这本书的参考页 → 本地标记已失效（被 LRU 挤掉 / 服务端重启），
+            //   必须清掉，否则 ensureRef 短路返回 true、这次重传变成空操作，
+            //   这本书从此每页都卡在 428 直到 App 重启。
+            forgetRef(book)
             val uploaded = ensureRef(req, base, book)
             if (!uploaded) {
                 return skip(

@@ -132,4 +132,38 @@ class ServerColorizeBackendTest {
         assertTrue(url.contains("res=576"))
         assertTrue(url.contains("ensemble=1"))
     }
+
+    /**
+     * 428 必须让本地"已上传参考页"标记失效。
+     *
+     * 真缺陷回归：服务端 LRU 只留 2 本，书被挤掉后再上色会回 428。旧实现里 ensureRef
+     * 一看到 `book in refUploaded` 就直接 return true（不重传），于是这本书每一页都
+     * 428、每一页都跳过，直到 App 重启 —— 而注释却写着"那时自然重传"。
+     * 现在 enhance 的 428 分支先 forgetRef，单测钉住这个清标记的动作。
+     */
+    @Test
+    fun missingReferenceInvalidatesLocalUploadMark() {
+        val book = "test-selfheal-book"
+        ServerColorizeBackend.refUploaded.add(book)
+        assertTrue("前置条件：标记应已写入", ServerColorizeBackend.hasRefUploaded(book))
+
+        ServerColorizeBackend.forgetRef(book)
+        assertTrue(
+            "收到 428 后必须清掉标记，否则重传被短路、这本书永久 428",
+            !ServerColorizeBackend.hasRefUploaded(book),
+        )
+    }
+
+    /** 清一本不该误伤别的书（并发跑多本时靠 book key 隔离）。 */
+    @Test
+    fun forgettingOneBookKeepsOthers() {
+        val a = "selfheal-a"
+        val b = "selfheal-b"
+        ServerColorizeBackend.refUploaded.add(a)
+        ServerColorizeBackend.refUploaded.add(b)
+        ServerColorizeBackend.forgetRef(a)
+        assertTrue(!ServerColorizeBackend.hasRefUploaded(a))
+        assertTrue("只清目标书，另一本的标记要保留", ServerColorizeBackend.hasRefUploaded(b))
+        ServerColorizeBackend.forgetRef(b)   // 收尾，别污染同 JVM 的其它用例
+    }
 }

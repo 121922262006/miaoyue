@@ -38,6 +38,12 @@
   ensemble: 1 或 8（同页跑 N 个 seed，对 raw 输出取平均后再走后处理 —— 顺序不能反）
   steps 固定 8（实测步数无效：8/16/32 步 ΔE 17.42/17.64/17.42）
 
+  res 是**真的作用到推理**：cd_colorize 的 EVAL_SIZE 是模块级全局量，见
+  `_colorize_panels_at`（只改 EVAL_SIZE 不改 unletterbox 会让 letterbox 几何错位）。
+  参考页按书存一份（与 res 无关），改质量档不需要 app 重传彩页。
+
+  推理串行：单卡并发会 OOM，`ColorizeEngine.lock` 包住整段扩散循环。
+
 ## 依赖 / 启动
 
 跑在 colorize 的 venv 上（torch 2.8+cu128 / numpy / PIL）：
@@ -80,7 +86,7 @@ MIN_PAPER_PX = 2000
 
 
 class ColorizeEngine:
-    """模型单例 + 按 (book, res) 分桶的参考页缓存。"""
+    """模型单例 + 按书缓存的参考页（与 res 无关，一份彩页四档质量共用）。"""
 
     def __init__(self, cd_tools: Path, cd_root: Path, ckpt: Path, device: str | None):
         self.cd_tools = cd_tools
@@ -89,10 +95,11 @@ class ColorizeEngine:
         self.device = device
         self.model = None
         self.lock = threading.Lock()          # 串行推理：单卡并发会 OOM
-        # key = (book, res) → ref RGB np.ndarray。res 改变要重建条件，
-        # 但不需要 app 重新上传彩页（彩页原件存在这里）。
-        self.refs: dict[tuple[str, int], np.ndarray] = {}
-        self.ref_bytes: dict[tuple[str, int], bytes] = {}
+        # key = book → ref RGB np.ndarray。彩页原图与推理分辨率无关（res 只决定
+        # 这次推理把控制图缩到多大），所以一份就够四档质量共用 —— 改档位不需要
+        # app 再上传一遍彩页。
+        self.refs: dict[str, np.ndarray] = {}
+        self.ref_bytes: dict[str, bytes] = {}
         self.mod = None                       # 动态 import 的 cd_colorize
         self.load_error: str | None = None
 
@@ -128,51 +135,81 @@ class ColorizeEngine:
                 print(f"[color] 加载失败：{self.load_error}", flush=True)
 
     # ---- 参考页 --------------------------------------------------
-    def set_ref(self, book: str, res: int, data: bytes) -> None:
+    def set_ref(self, book: str, data: bytes) -> None:
         # 不在这里 ensure_model()：上传彩页只是存字节，秒回即可。
         # 冷启动 90s 推迟到第一个 /colorize 真正推理时，用户感知更连贯
         # （428 → 上传 → 第一次上色才等一次，而不是上传就卡住）。
-        img = _decode(data)
-        rgb = np.asarray(Image.open(io.BytesIO(data)).convert("RGB"), np.uint8)
-        key = (book, res)
-        self.ref_bytes[key] = data
-        self.refs[key] = rgb
-        print(f"[color] set_ref book={book[:12]} res={res} {img.size}", flush=True)
+        im = _decode(data)                    # 解一次：校验 + 取像素同一份
+        self.ref_bytes[book] = data
+        self.refs[book] = np.asarray(im, np.uint8)
+        print(f"[color] set_ref book={book[:12]} {im.size}", flush=True)
 
-    def has_ref(self, book: str, res: int) -> bool:
-        return (book, res) in self.refs
+    def has_ref(self, book: str) -> bool:
+        return book in self.refs
 
     # ---- 上色 ----------------------------------------------------
-    def colorize(self, book: str, res: int, ensemble: int, data: bytes) -> bytes:
+    def colorize(self, book: str, res: int, ensemble: int, page: Image.Image) -> bytes:
+        """page: 已经解好的原页 RGB 图像（调用方解一次，别在这里重复解码）。"""
         self.ensure_model()
         cd = self.mod
-        page = np.asarray(Image.open(io.BytesIO(data)).convert("RGB"), np.uint8)
-        ref = self.refs[(book, res)]
-        h, w = page.shape[:2]
+        page_rgb = np.asarray(page, np.uint8)
+        ref = self.refs[book]
+        h, w = page_rgb.shape[:2]
 
         # 逐格：整页喂 CD 会重画分格、换五官、连台词重编（取色度时错位 → 蓝脸）
         from panel_split import find_panels
-        boxes = find_panels(page)
+        boxes = find_panels(page_rgb)
         if not boxes:
             boxes = [(0, 0, w, h)]
 
         # ensemble：多 seed 对 raw CD 画布取平均，再走后处理（顺序不能反：
         # finalize 里有 p75 增益等非线性，先平均会抵消掉随机误差而非信息）
+        # 锁包住整个推理循环：单卡并发会 OOM（注释说的串行就是这里）。
         canvas = np.zeros((h, w, 3), np.float64)
-        for seed in range(ensemble):
-            one, _ = cd.colorize_panels(
-                self.model, page, ref, boxes, steps=STEPS, gs=CFG_SCALE,
-                seed=seed, verbose=False,
-            )
-            canvas += one.astype(np.float64)
+        with self.lock:
+            for seed in range(ensemble):
+                one, _ = _colorize_panels_at(
+                    cd, self.model, page_rgb, ref, boxes, res,
+                    steps=STEPS, gs=CFG_SCALE, seed=seed,
+                )
+                canvas += one.astype(np.float64)
         cd_page = np.clip(canvas / ensemble, 0, 255).astype(np.uint8)
 
-        out, note = cd.finalize(page, cd_page, ref, gain=True, fix_paper=True)
+        out, note = cd.finalize(page_rgb, cd_page, ref, gain=True, fix_paper=True)
         print(f"[color] colorize book={book[:12]} res={res} ens={ensemble} "
               f"{w}x{h} 格={len(boxes)} {note}", flush=True)
         buf = io.BytesIO()
         Image.fromarray(out).save(buf, format="PNG")
         return buf.getvalue()
+
+
+def _colorize_panels_at(cd, model, page_rgb, ref, boxes, res, steps, gs, seed):
+    """按指定推理分辨率 `res` 逐格上色（等价于 cd.colorize_panels，但 res 真生效）。
+
+    为什么不能直接调 cd.colorize_panels：`cd_colorize` 的 EVAL_SIZE 是模块级
+    全局量、`content_box` 的默认参数在 def 时就绑定成了 512 —— 只改 EVAL_SIZE
+    不改 `unletterbox` 的话，letterbox 还原的几何会按 512 算，整格错位。
+    这里在锁内临时把 EVAL_SIZE / LATENT / unletterbox 一起换掉，退出时还原。
+    """
+    prev_size = cd.EVAL_SIZE
+    prev_latent = cd.LATENT
+    prev_unletter = cd.unletterbox
+    if res != prev_size:
+        def unletterbox_at(cd_out, w, h, _size=res):
+            x, y, cw, ch = cd.content_box(w, h, _size)
+            crop = Image.fromarray(cd_out).crop((x, y, x + cw, y + ch))
+            return np.asarray(crop.resize((w, h), Image.BICUBIC), np.uint8)
+        cd.EVAL_SIZE = res
+        cd.LATENT = res // 8
+        cd.unletterbox = unletterbox_at
+    try:
+        return cd.colorize_panels(
+            model, page_rgb, ref, boxes, steps=steps, gs=gs, seed=seed, verbose=False,
+        )
+    finally:
+        cd.EVAL_SIZE = prev_size
+        cd.LATENT = prev_latent
+        cd.unletterbox = prev_unletter
 
 
 # ---------------------------------------------------------------- HTTP
@@ -188,9 +225,11 @@ def _decode(data: bytes) -> Image.Image:
         raise ValueError("不是有效图片：%s" % e) from e
 
 
-def _is_colored(data: bytes) -> bool:
-    """彩页判定：与 cd_colorize.is_color_page 同口径（服务端返回 204 用）。"""
-    im = _decode(data)
+def _is_colored(im: Image.Image) -> bool:
+    """彩页判定：与 cd_colorize.is_color_page 同口径（服务端返回 204 用）。
+
+    im 是已解好的 RGB 图（调用方解一次，彩页判定与上色共用同一份像素）。
+    """
     a = np.asarray(im.resize((160, 226)), np.float64)
     cb = (-0.168736 * a[..., 0] - 0.331264 * a[..., 1] + 0.5 * a[..., 2]) / 255.0
     cr = (0.5 * a[..., 0] - 0.418688 * a[..., 1] - 0.081312 * a[..., 2]) / 255.0
@@ -242,8 +281,7 @@ class Handler(BaseHTTPRequestHandler):
             "ok": e.load_error is None,
             "model_loaded": e.model is not None,
             "error": e.load_error,
-            "books": sorted({b for b, _ in e.refs}),
-            "res_buckets": sorted({r for _, r in e.refs}),
+            "books": sorted(e.refs),
             "device": "cuda" if e.model is not None else "pending",
         })
 
@@ -270,13 +308,10 @@ class Handler(BaseHTTPRequestHandler):
             self._text(400, "空请求体")
             return
         try:
-            _decode(data)
+            e.set_ref(book, data)
+            self._text(200, "ok")
         except ValueError as ex:
             self._text(400, str(ex))
-            return
-        try:
-            e.set_ref(book, _parse_res(q), data)
-            self._text(200, "ok")
         except Exception as ex:                            # noqa: BLE001
             self._text(503, f"参考页处理失败：{type(ex).__name__}: {ex}")
 
@@ -290,7 +325,7 @@ class Handler(BaseHTTPRequestHandler):
         if e.load_error:
             self._text(503, e.load_error)
             return
-        if not e.has_ref(book, res):
+        if not e.has_ref(book):
             # 428 是控制流：app 收到后会上传彩页再重试一次
             self._text(428, "这本书还没上传参考页")
             return
@@ -299,16 +334,16 @@ class Handler(BaseHTTPRequestHandler):
             self._text(400, "空请求体")
             return
         try:
-            if _is_colored(data):
-                # 204 = 本来就是彩页，app 原样保留
-                self._send(204, b"", "text/plain")
-                return
-            _decode(data)
+            page = _decode(data)            # 只解一次：彩页判定与上色共用
         except ValueError as ex:
             self._text(400, str(ex))
             return
+        if _is_colored(page):
+            # 204 = 本来就是彩页，app 原样保留
+            self._send(204, b"", "text/plain")
+            return
         try:
-            png = e.colorize(book, res, ensemble, data)
+            png = e.colorize(book, res, ensemble, page)
             self._send(200, png, "image/png")
         except Exception as ex:                            # noqa: BLE001
             import traceback
