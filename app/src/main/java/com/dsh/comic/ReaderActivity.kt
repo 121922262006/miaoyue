@@ -242,6 +242,12 @@ class ReaderActivity : AppCompatActivity() {
     /** 整章翻译的协程；非 null 表示有任务在跑（防重复触发）。 */
     private var chapterJob: Job? = null
 
+    /** 单页翻译的协程；非 null 且 active 表示本页正在翻译（防重复触发）。 */
+    private var pageTranslateJob: Job? = null
+
+    /** 上色预览的协程；非 null 且 active 表示上次预览还在跑（防连点并发）。 */
+    private var colorizePreviewJob: Job? = null
+
     private var session: ComicSession? = null
     private var loader: PageLoader? = null
 
@@ -1406,7 +1412,13 @@ class ReaderActivity : AppCompatActivity() {
             Feedback.ok(this, "已切回原文", 20)
             return
         }
-        lifecycleScope.launch {
+        // 单页翻译在途守卫：连点两次会并发两路 OCR/LLM/落盘，弹窗与计费都可能交错。
+        // 放在「切回原文」分支之后：切回原文是纯本地状态切换，不能被守卫挡掉。
+        if (pageTranslateJob?.isActive == true) {
+            Feedback.ok(this, "本页正在翻译中", 24)
+            return
+        }
+        pageTranslateJob = lifecycleScope.launch {
             val dlg = Feedback.loading(this@ReaderActivity, "正在识别这一页的文字…")
             // getForOcr 返回新建位图（不进缓存），必须自己回收；get 返回缓存位图，绝不能回收。
             // hiRes 只记"我们自己拥有的那张"，finally 里按需释放。
@@ -1475,6 +1487,11 @@ class ReaderActivity : AppCompatActivity() {
                 }
                 dlg.dismiss()
                 showTranslatedOnPage(bmp, rendered, bubbles, zh, hits, allCached)
+            } catch (e: CancellationException) {
+                // Activity 销毁 / 协程取消：取消不是失败，关掉遮罩后按惯例向上抛，
+                // 不弹「翻译失败」。必须排在 Exception 之前（CE 是 Exception 子类）。
+                runCatching { dlg.dismiss() }
+                throw e
             } catch (e: Exception) {
                 // 兜底：任何一步抛异常都不能让 loading 遮罩卡死在屏幕上
                 runCatching { dlg.dismiss() }
@@ -3201,6 +3218,12 @@ class ReaderActivity : AppCompatActivity() {
      * 所有权归调用方，用完自己 recycle。上色是"整页处理"，用高清版才看得出效果。
      */
     private fun previewColorize() {
+        // 预览在途守卫：连点会并发两路 enhance（端侧重复解码、服务端排队），
+        // 两路结果弹窗也会先后盖在一起。与整章翻译（chapterJob）/单页翻译同口径。
+        if (colorizePreviewJob?.isActive == true) {
+            Feedback.info(this, "正在上色预览中，请稍候", 24)
+            return
+        }
         // 跨章时 loader 要取当前章的那一个（与整章翻译同一口径，见 :1172）
         val l = chapterLoaders[currentChapter] ?: loader
         if (l == null) {
@@ -3225,7 +3248,6 @@ class ReaderActivity : AppCompatActivity() {
             if (cBackend === ServerColorizeBackend) ({ ServerColorizeBackend.lastSkipReason })
             else ({ ColorizeBackend.lastSkipReason })
 
-        var job: Job? = null
         val progress = androidx.appcompat.app.AlertDialog.Builder(this)
             .setTitle("AI 上色预览")
             .setMessage(
@@ -3239,12 +3261,12 @@ class ReaderActivity : AppCompatActivity() {
                     else
                         "首次使用要先部署 61 MB 模型，可能要十几秒；之后每页约 20~30 秒（视机型而定）。"
             )
-            .setNegativeButton("取消") { _, _ -> job?.cancel() }
-            .setOnCancelListener { job?.cancel() }
+            .setNegativeButton("取消") { _, _ -> colorizePreviewJob?.cancel() }
+            .setOnCancelListener { colorizePreviewJob?.cancel() }
             .create()
         progress.show()
 
-        job = lifecycleScope.launch {
+        colorizePreviewJob = lifecycleScope.launch {
             val t0 = System.currentTimeMillis()
             var out: EnhanceOutput? = null
             // 在 IO 线程里**紧接着**读，避免别的线程（并发的离线任务）把它改掉

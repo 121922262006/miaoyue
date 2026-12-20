@@ -93,6 +93,22 @@ MAX_BODY_BYTES = 64 * 1024 * 1024
 # 合法客户端在端侧已先缩到 8MP 以内，这里只兜底畸形/直连请求。
 MAX_SOURCE_PIXELS = 8_000_000
 
+
+def _fix_stdio() -> None:
+    """把 stdout/stderr 固定成 UTF-8、errors=replace。
+
+    服务端日志常被重定向到文件（见自建指南）；Windows 下重定向到文件时 Python 会回落
+    到系统 ANSI 代码页（本机 GBK），请求路径里某条日志一旦含 GBK 外字符（少见汉字、
+    emoji、非 ASCII 书号）就抛 UnicodeEncodeError，异常一路上抛变成 500。重配成
+    UTF-8 + replace 后，写不进去的字符只被替换成占位符，绝不会把正在处理的请求打崩。
+    """
+    for s in (sys.stdout, sys.stderr):
+        try:
+            s.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[attr-defined]
+        except Exception:  # noqa: BLE001  个别被包装的流上不可用，能跑就行
+            pass
+
+
 # ---------------------------------------------------------------- 引擎
 
 
@@ -156,6 +172,10 @@ class ColorizeEngine:
         # 冷启动 90s 推迟到第一个 /colorize 真正推理时，用户感知更连贯
         # （428 → 上传 → 第一次上色才等一次，而不是上传就卡住）。
         im = _decode(data)                    # 解一次：校验 + 取像素同一份
+        if not _within_source_pixels(im):
+            # 与 /colorize 页面路径同口径：高压缩比 PNG 解出几十 MP 时，uint8 数组
+            # 按 H×W×3 常驻两个 LRU 槽位，先挡在入缓存之前。
+            raise ValueError("页面过大（超过 %d 像素）" % MAX_SOURCE_PIXELS)
         with self.ref_lock:
             self.refs[book] = np.asarray(im, np.uint8)
             self.refs.move_to_end(book)
@@ -316,6 +336,11 @@ class Handler(BaseHTTPRequestHandler):
     # ---- 响应工具 ------------------------------------------------
     def _send(self, code: int, body: bytes, ctype: str) -> None:
         self.send_response(code)
+        # 走 _close_after 主动关连接的响应必须显式告知客户端：否则按 HTTP/1.1
+        # keep-alive 约定，客户端会复用这条即将被服务端关掉的 socket，下一个请求
+        # 直接撞 EOF/RST。
+        if self.close_connection:
+            self.send_header("Connection", "close")
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
@@ -395,6 +420,7 @@ class Handler(BaseHTTPRequestHandler):
             e.set_ref(book, data)
             self._text(200, "ok")
         except ValueError as ex:
+            self._close_after()
             self._text(400, str(ex))
         except Exception as ex:                            # noqa: BLE001
             self._text(503, f"参考页处理失败：{type(ex).__name__}: {ex}")
@@ -478,11 +504,15 @@ def main() -> None:
     ap.add_argument("--device", default=None, help="cuda / cpu（默认 CUDA 优先）")
     a = ap.parse_args()
 
+    _fix_stdio()
     ckpt = a.ckpt or (a.cd_root / "v2-full.safetensors")
     # 让个人版脚本的默认路径也跟着 --cd-root 走（它内部有 os.environ.get('CD_ROOT')）
     os.environ["CD_ROOT"] = str(a.cd_root)
     Handler.engine = ColorizeEngine(a.cd_tools, a.cd_root, ckpt, a.device)
     srv = ThreadingHTTPServer((a.host, a.port), Handler)
+    # 工作线程设为守护线程：单卡推理串行、没有需要在退出后保活的后台任务，
+    # 退出进程时不应被一条在途推理拖住。
+    srv.daemon_threads = True
     print(f"[color] listening http://{a.host}:{a.port}/status", flush=True)
     print(f"[color] cd_tools={a.cd_tools}", flush=True)
     srv.serve_forever()

@@ -133,4 +133,17 @@ class TranslateQueueTest {
             TranslateQueue.load(ctx)[0].message,
         )
     }
+
+    @Test
+    fun `clearAll 清空所有队列条目（含完成失败等待）`() {
+        // 「清除全部译文」除了删译文目录，也要把队列 SP 里残留的 DONE/FAILED/陈旧计数清掉；
+        // 否则重进设置页还能看到旧条目。这里钉住 clearAll 是整表清空，而不是只清终态。
+        TranslateQueue.enqueue(ctx, listOf(item("a"), item("b"), item("c")))
+        TranslateQueue.update(ctx, "a") { it.copy(status = TranslateQueue.DONE, done = 100) }
+        TranslateQueue.update(ctx, "b") { it.copy(status = TranslateQueue.FAILED, message = "打不开") }
+        assertEquals(3, TranslateQueue.load(ctx).size)
+
+        TranslateQueue.clearAll(ctx)
+        assertTrue(TranslateQueue.load(ctx).isEmpty())
+    }
 }

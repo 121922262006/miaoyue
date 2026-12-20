@@ -310,4 +310,13 @@ class LlmPromptTest {
         // 截断在思考过程里 → 没有可用译文，宁可降级也不把思考当译文
         assertNull(LlmPrompt.parseOutput("<think>先分析一下\n你好", 1))
     }
+
+    @Test
+    fun `编号列表译文前缀连续叠加也都剥掉`() {
+        // 三类前缀可能叠加（模型先编号、再列列表符、再写「译文：」），循环剥到剥不动为止
+        val got = LlmPrompt.parseOutput("1. - 译文：早上好", expected = 1)
+        assertEquals(listOf("早上好"), got)
+        val stacked = LlmPrompt.parseOutput("2、• 译文：你要去哪", expected = 1)
+        assertEquals(listOf("你要去哪"), stacked)
+    }
 }

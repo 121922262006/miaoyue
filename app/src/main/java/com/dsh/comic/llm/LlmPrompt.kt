@@ -155,6 +155,18 @@ object LlmPrompt {
      */
     private val SECTION_PREFIXES = listOf("【术语表】", "【上文】", "【占位符对照】", "【待译】")
 
+    /** 编号前缀：`1.` `2、)` `3．：` 等。提成常量：[stripPrefix] 逐行调用，避免每行重建 Regex。 */
+    private val NUM_PREFIX = Regex("^\\d{1,3}\\s*[.、)．：:]\\s*")
+
+    /** 列表符前缀：`-` `•` `*` 后带空白。 */
+    private val BULLET_PREFIX = Regex("^[-•*]\\s+")
+
+    /** 「译文：」前缀。 */
+    private val TRANSLATION_PREFIX = Regex("^译文[:：]\\s*")
+
+    /** 未闭合/闭合的 `<think>…</think>` 思考块（DOTALL）。 */
+    private val THINK_BLOCK = Regex("(?is)<think>.*?</think>")
+
     /**
      * 组装一次翻译的 prompt。
      *
@@ -328,7 +340,7 @@ object LlmPrompt {
         // 兜底剥 <think>…</think> 块：Qwen3 系模型若 thinking 没关干净会把思考过程
         // 一起吐出来，行数直接超 → 整页降级。剥掉不影响正常译文。
         val body = if (raw.contains("<think>", ignoreCase = true)) {
-            raw.replace(Regex("(?is)<think>.*?</think>"), "").trim()
+            raw.replace(THINK_BLOCK, "").trim()
         } else raw
 
         val out = ArrayList<String>(expected)
@@ -349,9 +361,9 @@ object LlmPrompt {
         var cur = s
         while (true) {
             val next = cur
-                .replaceFirst(Regex("^\\d{1,3}\\s*[.、)．：:]\\s*"), "")
-                .replaceFirst(Regex("^[-•*]\\s+"), "")
-                .replaceFirst(Regex("^译文[:：]\\s*"), "")
+                .replaceFirst(NUM_PREFIX, "")
+                .replaceFirst(BULLET_PREFIX, "")
+                .replaceFirst(TRANSLATION_PREFIX, "")
             if (next == cur) return cur
             cur = next.trim()
         }

@@ -13,6 +13,7 @@ res·ensemble 参数钳制 / 彩页判定灰度与彩色 / 请求体长度校验
 from __future__ import annotations
 
 import io
+import json
 import sys
 import threading
 import unittest
@@ -32,6 +33,13 @@ import colorize_server as cs
 def _png(pixel=(200, 120, 90), size=(2, 2)) -> bytes:
     buf = io.BytesIO()
     Image.new("RGB", size, pixel).save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def _oversize_png() -> bytes:
+    """单色大图 PNG：解压后 > MAX_SOURCE_PIXELS，纯色压缩后只有几十 KB，不新增依赖。"""
+    buf = io.BytesIO()
+    Image.new("RGB", (2830, 2830), (200, 120, 90)).save(buf, format="PNG")
     return buf.getvalue()
 
 
@@ -319,6 +327,14 @@ class StubEngineTest(unittest.TestCase):
         self.assertTrue(cs._within_source_pixels(SimpleNamespace(width=2000, height=2000)))
         self.assertFalse(cs._within_source_pixels(SimpleNamespace(width=4000, height=2001)))
 
+    def test_oversize_ref_rejected_before_cache(self):
+        e = self._engine(_StubCd())
+        with self.assertRaises(ValueError):
+            e.set_ref("big", _oversize_png())
+        # 超限参考页必须在入缓存之前拦下，LRU 槽位不被占
+        self.assertFalse(e.has_ref("big"))
+        self.assertEqual(len(e.refs), 0)
+
     # ---- handler 端到端 ------------------------------------------
 
     def test_handler_colorize_200_with_stub_engine(self):
@@ -364,6 +380,156 @@ class StubEngineTest(unittest.TestCase):
         h = self._handler(e, {"Content-Length": str(len(payload))}, payload)
         cs.Handler._colorize(h, e, {})
         self.assertEqual(h.responses[0][0], 400)
+
+
+class HttpHandlerTest(unittest.TestCase):
+    """/set_ref、/status、load_error 503 与连接头的桩端到端：不碰模型，钉住 handler 分支。"""
+
+    def _engine(self, stub: _StubCd) -> cs.ColorizeEngine:
+        e = cs.ColorizeEngine(None, None, None, None)
+        e.mod = stub
+        e.model = object()
+        return e
+
+    def _handler(self, engine, headers=None, payload=b"", command="POST", path="/"):
+        h = cs.Handler.__new__(cs.Handler)
+        h.engine = engine
+        h.headers = headers or {}
+        h.rfile = io.BytesIO(payload)
+        h.command = command
+        h.path = path
+        h.wfile = io.BytesIO()
+        h.responses = []
+        h.close_connection = False
+
+        def _send(code, body, ctype):
+            h.responses.append(("send", code, body, ctype))
+
+        def _text(code, s):
+            h.responses.append(("text", code, s.encode("utf-8", "replace"),
+                               "text/plain; charset=utf-8"))
+
+        def _close_after():
+            h.close_connection = True
+
+        h._send = _send
+        h._text = _text
+        h._close_after = _close_after
+        return h
+
+    # ---- /set_ref -------------------------------------------------
+
+    def test_set_ref_success_caches_book(self):
+        stub = _StubCd()
+        e = self._engine(stub)
+        payload = _png((10, 200, 200))
+        h = self._handler(e, {"Content-Length": str(len(payload))}, payload)
+        cs.Handler._set_ref(h, e, {"book": ["bk"]})
+        self.assertEqual(h.responses[0][1], 200)
+        self.assertTrue(e.has_ref("bk"))
+
+    def test_set_ref_missing_book_400(self):
+        stub = _StubCd()
+        e = self._engine(stub)
+        h = self._handler(e, {"Content-Length": "0"}, b"")
+        cs.Handler._set_ref(h, e, {})
+        self.assertEqual(h.responses[0][1], 400)
+        self.assertTrue(h.close_connection)
+
+    def test_set_ref_bad_image_400(self):
+        stub = _StubCd()
+        e = self._engine(stub)
+        payload = b"not-an-image"
+        h = self._handler(e, {"Content-Length": str(len(payload))}, payload)
+        cs.Handler._set_ref(h, e, {"book": ["bk"]})
+        self.assertEqual(h.responses[0][1], 400)
+
+    def test_set_ref_load_error_503(self):
+        stub = _StubCd()
+        e = self._engine(stub)
+        e.load_error = "显存不足"
+        h = self._handler(e, {"Content-Length": "0"}, b"")
+        cs.Handler._set_ref(h, e, {"book": ["bk"]})
+        self.assertEqual(h.responses[0][1], 503)
+
+    def test_set_ref_oversize_400_not_cached(self):
+        stub = _StubCd()
+        e = self._engine(stub)
+        payload = _oversize_png()
+        h = self._handler(e, {"Content-Length": str(len(payload))}, payload)
+        cs.Handler._set_ref(h, e, {"book": ["bk"]})
+        self.assertEqual(h.responses[0][1], 400)
+        self.assertIn("像素", h.responses[0][2].decode("utf-8"))
+        self.assertTrue(h.close_connection)
+        # 超限参考页不进 LRU 缓存
+        self.assertFalse(e.has_ref("bk"))
+        self.assertEqual(len(e.refs), 0)
+
+    # ---- /status --------------------------------------------------
+
+    def test_status_lists_sorted_books(self):
+        stub = _StubCd()
+        e = self._engine(stub)
+        e.set_ref("z", _png())
+        e.set_ref("a", _png())
+        h = self._handler(e, command="GET", path="/status")
+        cs.Handler.do_GET(h)
+        _, code, body, ctype = h.responses[0]
+        self.assertEqual(code, 200)
+        self.assertIn("application/json", ctype)
+        obj = json.loads(body.decode("utf-8"))
+        self.assertEqual(obj["books"], ["a", "z"])
+        self.assertTrue(obj["ok"])
+        self.assertIsNotNone(obj["model_loaded"])
+
+    def test_status_unknown_path_404(self):
+        stub = _StubCd()
+        e = self._engine(stub)
+        h = self._handler(e, command="GET", path="/nope")
+        cs.Handler.do_GET(h)
+        self.assertEqual(h.responses[0][1], 404)
+
+    # ---- load_error → /colorize 503 -------------------------------
+
+    def test_colorize_load_error_503(self):
+        stub = _StubCd()
+        e = self._engine(stub)
+        e.load_error = "权重缺失"
+        payload = _png((128, 128, 128), (8, 8))
+        h = self._handler(e, {"Content-Length": str(len(payload))}, payload)
+        cs.Handler._colorize(h, e, {"book": ["bk"]})
+        self.assertEqual(h.responses[0][1], 503)
+
+    # ---- 连接响应头 -----------------------------------------------
+
+    def test_send_advertises_close_on_close_after(self):
+        h = cs.Handler.__new__(cs.Handler)
+        h.command = "POST"
+        h.close_connection = True
+        h.wfile = io.BytesIO()
+        headers: list[tuple[str, str]] = []
+        h.send_response = lambda code: None
+        h.send_header = lambda k, v: headers.append((k, v))
+        h.end_headers = lambda: None
+        h._send(200, b"x", "image/png")
+        self.assertIn(("Connection", "close"), headers)
+
+    def test_send_keep_alive_has_no_close_header(self):
+        h = cs.Handler.__new__(cs.Handler)
+        h.command = "POST"
+        h.close_connection = False
+        h.wfile = io.BytesIO()
+        headers: list[tuple[str, str]] = []
+        h.send_response = lambda code: None
+        h.send_header = lambda k, v: headers.append((k, v))
+        h.end_headers = lambda: None
+        h._send(200, b"x", "image/png")
+        self.assertFalse(any(k == "Connection" for k, _ in headers))
+
+    def test_fix_stdio_sets_replace_errors(self):
+        cs._fix_stdio()
+        self.assertEqual(sys.stdout.errors, "replace")
+        self.assertEqual(sys.stderr.errors, "replace")
 
 
 if __name__ == "__main__":

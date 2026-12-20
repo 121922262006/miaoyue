@@ -1001,13 +1001,16 @@ object Pages {
                 androidx.appcompat.app.AlertDialog.Builder(a)
                     .setTitle("清除全部译文")
                     .setMessage(
-                        "会删除**所有书**的译文、渲染图和整本翻译断点" +
+                        "会删除**所有书**的译文、渲染图、整本翻译断点和待翻译队列条目" +
                             "（${books} 本，约 ${kb / 1024} MB）。\n\n" +
                             "原始漫画文件不受影响；清除后需要重新翻译。\n\n" +
                             "适用场景：旧版本留下的重复/低质量译文，想一次性重来。"
                     )
                     .setPositiveButton("全部清除") { _, _ ->
                         val freed = com.dsh.comic.translate.TranslateStore.clearAll(a)
+                        // 断点 task.json 已随译文目录删除，队列 SP 里残留的 DONE/陈旧计数也要清掉，
+                        // 否则重进设置页还能看到已完成/失败的旧条目。
+                        com.dsh.comic.tasks.TranslateQueue.clearAll(a)
                         buildSettings(a, box)
                         a.flash("已清除，释放 ${freed / 1024} MB")
                     }

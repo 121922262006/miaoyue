@@ -515,8 +515,7 @@ object MangaOcr {
             val out = ArrayList<Bubble>(arr.length())
             for (i in 0 until arr.length()) {
                 val o = arr.optJSONObject(i) ?: continue
-                val text = o.optString("text", "").trim()
-                if (text.isEmpty()) continue
+                val text = normalizeCloudText(o.optString("text", "")) ?: continue
                 val r = o.optJSONArray("rect") ?: continue
                 if (r.length() < 4) continue
                 // 云端给的就是**原页坐标**（服务端按原图返回），不需要换算
@@ -743,6 +742,20 @@ object MangaOcr {
      * 而 MangaOcr 依赖 ML Kit，JVM 单测跑不起来。
      */
     private fun isJapanese(s: String): Boolean = JapaneseText.looksJapanese(s)
+
+    /**
+     * 云端 OCR 文本与本机同一套归一化/闸门：先清 OCR 噪声，再判有内容、再判含假名。
+     * 返回清洗后的文本；任一闸门不过返回 null。纯函数，JVM 单测可直接调。
+     *
+     * 两条链路必须同口径：本机路径在 [recognize] 里走 clean → hasContent → isJapanese，
+     * 云端路径原先只 `trim()` + 判空，装饰符/中文层噪声会一路进译文与缓存。
+     */
+    internal fun normalizeCloudText(raw: String): String? {
+        val all = OcrText.clean(raw)
+        if (all.isEmpty() || !OcrText.hasContent(all)) return null
+        if (!JapaneseText.looksJapanese(all)) return null
+        return all
+    }
 
     /**
      * 判断一个文本块是不是竖排。
