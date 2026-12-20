@@ -144,7 +144,7 @@ class ImportController(
             itemLabel = { it.title },
             importer = { f, msg -> ComicCache.importLocal(ctx, f, msg) },
             // 与旧实现一致：本机路径只报成功数，失败提示也是同一句
-            summaryOf = { "已收进书架 ${it.ok} 本" },
+            summaryOf = { "已收进书架 ${it.ok} 本${existingDuplicateSuffix(it.duplicates)}" },
             emptyErr = "导入失败，文件可能不可读",
         )
     }
@@ -164,15 +164,25 @@ class ImportController(
                 return@launch
             }
             loader.dismiss()
+            // 导入前按确定性 key 预判重复：已在书架的副本跳过并计数。
+            // 只做 key 命中（与底层去重口径一致），首图指纹近重复比对二期再做。
+            val existingIds = ComicCache.list(ctx).map { it.id }.toSet()
+            val classified = classifyImportCandidates(existingIds, list) { ComicCache.idOf(it) }
+            if (classified.fresh.isEmpty()) {
+                host.info(importNoNewSummary(list.size, classified.duplicates))
+                return@launch
+            }
             importAll(
-                list,
-                loadingText = "准备导入 ${list.size} 本…",
+                classified.fresh,
+                loadingText = "准备导入 ${classified.fresh.size} 本…",
                 itemLabel = { it.title },
                 importer = { c, _ -> ComicCache.import(ctx, c) },
+                duplicates = classified.duplicates,
                 // 旧实现有三档措辞：全成功 / 部分失败（带 warn 语气）/ 全失败
                 summaryOf = { st ->
-                    if (st.failed.isEmpty()) "导入完成：${st.ok} 本已收进书架"
-                    else "导入 ${st.ok} 本，${st.failed.size} 本失败（文件可能不可读）"
+                    val dup = existingDuplicateSuffix(st.duplicates)
+                    if (st.failed.isEmpty()) "导入完成：${st.ok} 本已收进书架$dup"
+                    else "导入 ${st.ok} 本，${st.failed.size} 本失败（文件可能不可读）$dup"
                 },
                 emptyErr = "导入失败：文件可能已不可读",
             )
@@ -228,6 +238,7 @@ class ImportController(
     private class Stats(val total: Int) {
         var ok = 0
         var currentTitle = ""
+        var duplicates = 0
         val failed = ArrayList<String>()
     }
 
@@ -255,11 +266,13 @@ class ImportController(
         },
         summaryOf: (Stats) -> String = { "导入完成：${it.ok} 本" },
         emptyErr: String = "导入失败：文件可能不可读",
+        duplicates: Int = 0,
     ) {
         if (items.isEmpty()) return
         val loader = Feedback.loading(ctx, loadingText)
         scope.launch {
             val st = Stats(items.size)
+            st.duplicates = duplicates
             for ((i, x) in items.withIndex()) {
                 st.currentTitle = itemLabel(x)
                 val r = withContext(Dispatchers.IO) {
@@ -349,3 +362,41 @@ internal fun formatOfflineFailureSummary(failedNames: List<String>): String {
     val tail = if (names.size > OFFLINE_FAILURE_LIST_LIMIT) " 等 ${names.size} 个" else ""
     return "有 ${names.size} 个源没抓到：$shown$tail（稍后再试）"
 }
+
+/** 导入批次分类结果：[fresh] 待导入的新候选，[duplicates] 已存在书架被跳过的数量。 */
+internal data class ImportCandidates<T>(val fresh: List<T>, val duplicates: Int)
+
+/**
+ * 按确定性 key 把候选分成「新候选 / 已存在」两组。
+ *
+ * key 必须与底层去重口径一致（SAF 走 [ComicCache.idOf]，本机走 [ComicCache.remoteId]）；
+ * 这里只做 key 确定性命中，不做首图指纹近重复比对（二期）。
+ */
+internal fun <T> classifyImportCandidates(
+    existingKeys: Set<String>,
+    candidates: List<T>,
+    key: (T) -> String,
+): ImportCandidates<T> {
+    var dup = 0
+    val fresh = ArrayList<T>(candidates.size)
+    for (c in candidates) {
+        if (key(c) in existingKeys) dup++ else fresh.add(c)
+    }
+    return ImportCandidates(fresh, dup)
+}
+
+/** 「已存在」段后缀：重复数为 0 时不出现，避免给既有文案挂空括号。 */
+internal fun existingDuplicateSuffix(duplicates: Int): String =
+    if (duplicates > 0) "（${duplicates} 篇已存在）" else ""
+
+/**
+ * 「没有新导入」汇总文案（纯函数）。
+ *
+ * 全重复时点明「都已存在」；部分重复只报已存在数；没有重复候选时退化为「没有新导入」。
+ */
+internal fun importNoNewSummary(scanned: Int, duplicates: Int): String =
+    when {
+        scanned > 0 && scanned == duplicates -> "没有新导入（$scanned 篇都已存在）"
+        duplicates > 0 -> "没有新导入（$duplicates 篇已存在）"
+        else -> "没有新导入"
+    }

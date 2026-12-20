@@ -75,4 +75,50 @@ class ImportControllerTest {
         assertFalse("截断后后半段不应出现", summary.contains(long.substring(OFFLINE_FAILURE_NAME_MAX - 1)))
         assertTrue("尾部保留稍后再试提示", summary.contains("（稍后再试）"))
     }
+
+    // ============ 导入批次重复判定（确定性 key 命中）============
+
+    @Test
+    fun classifySplitsFreshAndExisting() {
+        val existing = setOf("key-a", "key-c")
+        val candidates = listOf("a" to "key-a", "b" to "key-b", "c" to "key-c")
+        val classified = classifyImportCandidates(existing, candidates) { it.second }
+        assertEquals("只保留未入库的新候选", listOf("b"), classified.fresh.map { it.first })
+        assertEquals("已存在候选计为 2 个重复", 2, classified.duplicates)
+    }
+
+    @Test
+    fun classifyWithNoExistingKeepsAllFresh() {
+        val classified = classifyImportCandidates(emptySet(), listOf("x", "y")) { it }
+        assertEquals(2, classified.fresh.size)
+        assertEquals(0, classified.duplicates)
+    }
+
+    @Test
+    fun classifyPreservesFreshOrder() {
+        val classified = classifyImportCandidates(setOf("k2"), listOf("k1", "k2", "k3")) { it }
+        assertEquals(listOf("k1", "k3"), classified.fresh)
+    }
+
+    @Test
+    fun duplicateSuffixEmptyWhenNone() {
+        assertEquals("", existingDuplicateSuffix(0))
+        assertEquals("（2 篇已存在）", existingDuplicateSuffix(2))
+    }
+
+    @Test
+    fun noNewSummaryAllDuplicates() {
+        assertEquals("没有新导入（3 篇都已存在）", importNoNewSummary(3, 3))
+    }
+
+    @Test
+    fun noNewSummaryPartialDuplicates() {
+        assertEquals("没有新导入（2 篇已存在）", importNoNewSummary(5, 2))
+    }
+
+    @Test
+    fun noNewSummaryNoDuplicates() {
+        assertEquals("没有新导入", importNoNewSummary(0, 0))
+        assertEquals("没有新导入", importNoNewSummary(4, 0))
+    }
 }

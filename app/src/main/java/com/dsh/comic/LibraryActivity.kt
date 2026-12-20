@@ -2231,6 +2231,25 @@ class LibraryActivity : AppCompatActivity() {
             dlg.setOnShowListener { focusInput(input) }
             dlg.show()
         }
+        items += "编辑标签" to {
+            val input = android.widget.EditText(this).apply {
+                setText(meta.tags.joinToString("、"))
+                hint = "多个标签用逗号或顿号分隔；留空则清空标签"
+            }
+            val dlg = android.app.AlertDialog.Builder(this)
+                .setTitle("编辑标签")
+                .setView(input)
+                .setPositiveButton("保存") { _, _ ->
+                    val tags = ComicMeta.parseManualTags(input.text.toString())
+                    ShelfMeta.setTags(this, c.key, tags)
+                    Feedback.ok(this, if (tags.isEmpty()) "已清空标签" else "已保存标签", 78)
+                    refreshShelf()
+                }
+                .setNegativeButton("取消", null)
+                .create()
+            dlg.setOnShowListener { focusInput(input) }
+            dlg.show()
+        }
         items += "归入合集" to { collections.assign(listOf(c.key)) }
         items += (if (priv) "取消私密标记" else "标为私密") to {
             ShelfMeta.setPrivate(this, listOf(c.key), !priv)

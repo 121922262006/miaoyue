@@ -111,13 +111,30 @@ object ComicMeta {
     /**
      * 把 ComicInfo 的 `Genre` 与 `Tags` 字符串拆成标签列表。
      *
-     * 两者都可能是逗号/顿号/分号/斜杠/竖线分隔的串；拆完去首尾空白、过滤空项，
-     * 并按忽略大小写去重（保留首次出现的原始大小写）。标签内部空格保留（如 "Slice of Life"）。
+     * 分隔集：逗号 `,`/`，`、分号 `;`/`；`、顿号 `、`、竖线 `|`。**不含斜杠 `/`**——
+     * `Action/Adventure` 这类写法本身就是一个标签，按斜杠拆开反而碎；标签内部空格保留
+     * （如 "Slice of Life"）。拆完去首尾空白、过滤空项，忽略大小写去重（保留首次出现的原始大小写）。
      */
     internal fun parseComicInfoTags(genre: String, tags: String): List<String> {
         val raw = listOf(genre, tags).flatMap {
-            it.split(',', '，', ';', '；', '、', '/', '|')
+            it.split(',', '，', ';', '；', '、', '|')
         }.map { it.trim() }.filter { it.isNotEmpty() }
+        return dedupPreserveCasing(raw)
+    }
+
+    /**
+     * 解析用户手动输入的标签串（长按「编辑标签」）。
+     *
+     * 分隔集：逗号 `,`/`，`、分号 `;`/`；`、顿号 `、`；拆完 trim、忽略空项，
+     * 忽略大小写去重并保留首次出现的原始大小写。留空（全空白）返回空列表 = 清空标签。
+     */
+    internal fun parseManualTags(input: String): List<String> {
+        val raw = input.split(',', '，', ';', '；', '、').map { it.trim() }.filter { it.isNotEmpty() }
+        return dedupPreserveCasing(raw)
+    }
+
+    /** 忽略大小写去重，保留首次出现的原始大小写与顺序。 */
+    private fun dedupPreserveCasing(raw: List<String>): List<String> {
         val seen = HashSet<String>()
         val out = ArrayList<String>()
         for (t in raw) {
