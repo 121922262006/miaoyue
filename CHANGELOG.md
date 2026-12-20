@@ -2,6 +2,14 @@
 
 本文件记录喵阅面向用户的变更（从 v0.13.343 起）。面向新用户的下载与上手说明见 [Release 说明模板](.github/RELEASE_NOTES.md)。
 
+## [v0.13.410] - 2026-12-20
+
+### 修复 / 测试
+
+- 修复书架批量模式互切时另一模式选中集合残留：`ShelfBatch` 抽 `BatchState` 纯状态（`enterSource` 清漫画选中、`enterComic` 清来源选中、`exit` 全清），`enterSource`/`enterComic`/`exit` 委托之并同步回存活集合；新增 `ShelfBatchTest` 7 例
+- 内置 RSS 源数据契约测试：新增 `RssSourcesTest` 2 例（18 条内置源 name/url/desc 非空、http(s)、分类合法、builtin/enabled/locked 默认值、URL 与名称去重）
+- `RemoteClientTest` +3：钉住 `parseHttpDate` 现状（RFC1123 数字偏移 `+0800` 按 `zzz` 正常解析为 UTC 时刻、`UTC` 令牌按 UTC 解析、ISO8601 带偏移 `+08:00` 不认返回 0，均未改实现）
+
 ## [v0.13.409] - 2026-12-20
 
 ### 测试 / 优化

@@ -124,4 +124,24 @@ class RemoteClientTest {
     fun parseHttpDate_badStringReturnsZero() {
         assertEquals(0L, RemoteClient.parseHttpDate("not a date"))
     }
+
+    @Test
+    fun parseHttpDate_rfc1123NumericOffsetParses() {
+        // RFC1123 数字时区偏移（+0800）由 zzz 识别，08:30+08:00 = 00:30 UTC
+        val expected = gmtMillis(2024, Calendar.DECEMBER, 21, 0, 30)
+        assertEquals(expected, RemoteClient.parseHttpDate("Sat, 21 Dec 2024 08:30:00 +0800"))
+    }
+
+    @Test
+    fun parseHttpDate_rfc1123UtcTokenParsesAsUtc() {
+        // 通用时区令牌 UTC 可被识别，按零时区换算
+        val expected = gmtMillis(2024, Calendar.DECEMBER, 21, 8, 30)
+        assertEquals(expected, RemoteClient.parseHttpDate("Sat, 21 Dec 2024 08:30:00 UTC"))
+    }
+
+    @Test
+    fun parseHttpDate_iso8601OffsetReturnsZero() {
+        // 现状只认 ISO8601 末尾字面量 Z，带偏移 +08:00 解析失败记 0
+        assertEquals(0L, RemoteClient.parseHttpDate("2024-12-21T08:30:00+08:00"))
+    }
 }

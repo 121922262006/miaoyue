@@ -84,22 +84,20 @@ class ShelfBatch(
     // ================= 进入 / 退出 =================
 
     fun enterSource(url: String? = null) {
-        mode = MODE_SOURCE
-        if (url != null) selected.add(url)
+        val next = BatchState(mode, selected, selectedComics).enterSource(url)
+        applyState(next)
         refreshUi()
     }
 
     fun enterComic(key: String? = null) {
-        mode = MODE_COMIC
-        if (key != null) selectedComics.add(key)
+        val next = BatchState(mode, selected, selectedComics).enterComic(key)
+        applyState(next)
         refreshUi()
     }
 
     fun exit() {
         val wasComic = mode == MODE_COMIC
-        mode = MODE_NONE
-        selected.clear()
-        selectedComics.clear()
+        applyState(BatchState(mode, selected, selectedComics).exit())
         refreshUi()
         // `refreshUi` 里判断的是 `mode == MODE_COMIC`，
         // 而这里 mode 已经被置成 NONE，于是那个分支不会走 —— 书架列表不重刷，
@@ -107,6 +105,15 @@ class ShelfBatch(
         // 点 ✕ / 按返回 / 批量动作完成后退出，全都会留下这个残影。
         // 退出后补一次列表刷新（来源模式由 refreshUi 里的 rebuildDiscover 负责）。
         if (wasComic) host.applyFilter()
+    }
+
+    /** 把纯状态结果同步回存活的两套选中集（外部仍持有同一 HashSet 引用）。 */
+    private fun applyState(next: BatchState) {
+        mode = next.mode
+        selected.clear()
+        selected.addAll(next.sourceUrls)
+        selectedComics.clear()
+        selectedComics.addAll(next.comicKeys)
     }
 
     fun toggleSource(url: String) {
@@ -325,5 +332,33 @@ class ShelfBatch(
         const val MODE_NONE = 0
         const val MODE_SOURCE = 1
         const val MODE_COMIC = 2
+
+        /**
+         * 批量选择纯状态：模式与两套选中集的转换规则，不绑 UI / Host，便于 JVM 单测。
+         * 互切模式时另一套选中集必须清空 —— 否则从发现页进来源多选、切到书架再进漫画多选，
+         * 来源集里的残留 url 会跟着带回去（残影选中）。
+         */
+        internal data class BatchState(
+            val mode: Int,
+            val sourceUrls: Set<String>,
+            val comicKeys: Set<String>
+        ) {
+            /** 进入来源模式：清空漫画选中集；url 非空则并入来源集。 */
+            fun enterSource(url: String?): BatchState = copy(
+                mode = MODE_SOURCE,
+                comicKeys = emptySet(),
+                sourceUrls = if (url == null) sourceUrls else sourceUrls + url
+            )
+
+            /** 进入漫画模式：清空来源选中集；key 非空则并入漫画集。 */
+            fun enterComic(key: String?): BatchState = copy(
+                mode = MODE_COMIC,
+                sourceUrls = emptySet(),
+                comicKeys = if (key == null) comicKeys else comicKeys + key
+            )
+
+            /** 退出批量模式：两套选中集全部清空。 */
+            fun exit(): BatchState = BatchState(MODE_NONE, emptySet(), emptySet())
+        }
     }
 }
