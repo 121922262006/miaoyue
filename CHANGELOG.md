@@ -2,6 +2,20 @@
 
 本文件记录喵阅面向用户的变更（从 v0.13.343 起）。面向新用户的下载与上手说明见 [Release 说明模板](.github/RELEASE_NOTES.md)。
 
+## [v0.13.390] - 2026-12-20
+
+### 改进 / 修复
+
+- **备份恢复提示缺失的离线副本**：`Backup.Result` 新增 `missing: Int = 0`；comicIndex 恢复抽为 `IndexRecord`/`IndexRestore`/`restoreIndexEntries(records)` 纯分拣函数（引用条目按原路径、离线副本按 `ComicCache.localFile`/目录判定）；恢复完成弹窗解锁态显示「另有 N 本离线副本备份记录了但本机没有文件，未恢复」（0 不显示；锁定态不报条数）
+- **订阅更新结果按成功/失败分组**：新增 `SubscriptionReport`（`Line(name, ok, detail)`、`parse` 按 `✗` 前缀拆分、`format` 失败段置顶「失败 N 个」+逐条原因、成功段在后「成功 M 个」）；`OnlineActivity.checkUpdates` 收集结构化条目后走 `SubscriptionReport.format`，空列表回退「没有可更新的订阅」；后台串行更新与刷新逻辑不变
+- **书源凭据头检测改精确白名单**：`ComicSource.hasSensitiveCredential` 由大小写不敏感子串匹配改为头名 `trim().lowercase()` 后全等匹配（cookie/authorization/proxy-authorization/x-api-key/api-key/apikey/x-auth-token/auth-token/x-access-token/x-token/token/x-secret/secret/x-password/password/passwd），值为空不算；`csrf-token`、`x-token-count` 不再误报；URL `user:pass@host` 检测不变
+
+### 测试
+
+- 新增 `BackupRestoreIndexTest`（4 项纯 JVM）：1 存在 1 缺失、全存在、全缺失、空列表
+- 新增 `SubscriptionReportTest`（5 项纯 JVM）：混合失败置顶计数、全成功无失败段、全失败列清单、空列表安全、`✗` 前缀解析
+- `ComicSourceTest` +6：`csrf-token`/`x-token-count` 反例、`X-API-Key`/`X-Auth-Token` 命中、空值不命中等
+
 ## [v0.13.389] - 2026-12-20
 
 ### 修复 / 改进

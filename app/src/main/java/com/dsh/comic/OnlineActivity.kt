@@ -1063,13 +1063,13 @@ class OnlineActivity : AppCompatActivity() {
     private fun checkUpdates(repos: List<String>) {
         if (repos.isEmpty()) return
         startTask("检查订阅更新", repos.size)
-        val summary = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val report = java.util.Collections.synchronizedList(mutableListOf<SubscriptionReport.Line>())
         val done = AtomicInteger(0)
         taskJob = lifecycleScope.launch {
             for (repo in repos) {
                 // ★ 必须 await：fetchSubQuiet 是 suspend，这里才真的"一个一个等结果"。
                 val line = fetchSubQuiet(repo, force = false)
-                summary.add(line)
+                report.add(SubscriptionReport.parse(repo, line))
                 done.incrementAndGet()
                 status.text = "检查更新 ${done.get()}/${repos.size}"
             }
@@ -1077,7 +1077,7 @@ class OnlineActivity : AppCompatActivity() {
             finishTask(0, repos.size, emptyList(), "")
             AlertDialog.Builder(this@OnlineActivity)
                 .setTitle("订阅更新结果")
-                .setMessage(summary.joinToString("\n").ifEmpty { "没有可更新的订阅" })
+                .setMessage(SubscriptionReport.format(report).ifEmpty { "没有可更新的订阅" })
                 .setPositiveButton("知道了", null)
                 .show()
         }

@@ -236,4 +236,51 @@ class ComicSourceTest {
         val s = ComicSource(id = "c5", name = "空白源", url = "https://m.example.com")
         assertFalse(s.hasSensitiveCredential())
     }
+
+    @Test
+    fun sensitiveCredential_csrfTokenHeaderIsNotSensitive() {
+        // 子串匹配会把 csrf-token 误报成凭据头；精确白名单下不该命中
+        val s = ComicSource(
+            id = "c6", name = "带 csrf 头的源", url = "https://m.example.com",
+            headers = mutableMapOf("csrf-token" to "abc123"),
+        )
+        assertFalse(s.hasSensitiveCredential())
+    }
+
+    @Test
+    fun sensitiveCredential_tokenCountHeaderIsNotSensitive() {
+        val s = ComicSource(
+            id = "c7", name = "带计数头的源", url = "https://m.example.com",
+            headers = mutableMapOf("x-token-count" to "3"),
+        )
+        assertFalse(s.hasSensitiveCredential())
+    }
+
+    @Test
+    fun sensitiveCredential_apiKeyHeaderIsDetectedCaseInsensitive() {
+        val s = ComicSource(
+            id = "c8", name = "带 API Key 的源", url = "https://m.example.com",
+            headers = mutableMapOf("X-API-Key" to "key-xyz"),
+        )
+        assertTrue(s.hasSensitiveCredential())
+    }
+
+    @Test
+    fun sensitiveCredential_authTokenHeaderIsDetected() {
+        val s = ComicSource(
+            id = "c9", name = "带 auth token 的源", url = "https://m.example.com",
+            headers = mutableMapOf("X-Auth-Token" to "tok-xyz"),
+        )
+        assertTrue(s.hasSensitiveCredential())
+    }
+
+    @Test
+    fun sensitiveCredential_emptyValueHeaderIsNotSensitive() {
+        // 头名在白名单但值为空：不视为带凭据
+        val s = ComicSource(
+            id = "c10", name = "空 Cookie 源", url = "https://m.example.com",
+            headers = mutableMapOf("Cookie" to ""),
+        )
+        assertFalse(s.hasSensitiveCredential())
+    }
 }

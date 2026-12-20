@@ -198,8 +198,31 @@ object Backup {
         val subs: Int,
         val index: Int,
         val prefs: Int,
+        /** 备份里记录、但本机找不到对应文件而未恢复的离线副本条目数 */
+        val missing: Int = 0,
         val note: String = "",
     )
+
+    /**
+     * 备份索引条目 → 本机文件的配对（恢复时判定文件是否还在）。
+     */
+    internal data class IndexRecord(val entry: ComicCache.Entry, val file: java.io.File)
+
+    /** 索引恢复分拣结果：文件仍在本机的条目 + 找不到文件被跳过的条数。 */
+    internal data class IndexRestore(val restored: List<ComicCache.Entry>, val missing: Int)
+
+    /**
+     * 从备份条目里挑出文件仍在本机的；文件不存在的计入 [IndexRestore.missing]，
+     * 不再静默跳过。纯分拣逻辑（存在性由调用方按 [IndexRecord.file] 判断），便于单测。
+     */
+    internal fun restoreIndexEntries(records: List<IndexRecord>): IndexRestore {
+        val restored = ArrayList<ComicCache.Entry>()
+        var missing = 0
+        for (r in records) {
+            if (r.file.exists()) restored.add(r.entry) else missing++
+        }
+        return IndexRestore(restored, missing)
+    }
 
     /**
      * 恢复：书源/订阅/偏好按备份**覆盖写入**，离线副本索引按 `id` 合并且只保留文件仍在的条目。
@@ -277,11 +300,13 @@ object Backup {
             }
         }
 
-        // 4) 离线副本索引（只保留文件还在的）
+        // 4) 离线副本索引（只保留文件还在的；找不到文件的条目计入 missing 随结果回报）
         var nIndex = 0
+        var nMissing = 0
         root.optJSONArray("comicIndex")?.let { arr ->
             val existing = ComicCache.list(ctx).associateBy { it.id }.toMutableMap()
             val dir = ComicCache.dir(ctx)
+            val records = ArrayList<IndexRecord>()
             for (i in 0 until arr.length()) {
                 val o = arr.optJSONObject(i) ?: continue
                 val id = o.optString("id")
@@ -300,21 +325,28 @@ object Backup {
                         ComicCache.Entry(id, "", kind, 0, 0L, false, 0L, "")
                     )
                 }
-                if (!f.exists()) continue
-                existing[id] = ComicCache.Entry(
-                    id = id,
-                    title = o.optString("title"),
-                    kind = kind,
-                    pageCount = o.optInt("pageCount"),
-                    bytes = o.optLong("bytes"),
-                    isDir = isDir,
-                    addedAt = o.optLong("addedAt"),
-                    originUri = o.optString("originUri"),
-                    refPath = refPath,
-                    bookTitle = o.optString("bookTitle"),
+                records.add(
+                    IndexRecord(
+                        entry = ComicCache.Entry(
+                            id = id,
+                            title = o.optString("title"),
+                            kind = kind,
+                            pageCount = o.optInt("pageCount"),
+                            bytes = o.optLong("bytes"),
+                            isDir = isDir,
+                            addedAt = o.optLong("addedAt"),
+                            originUri = o.optString("originUri"),
+                            refPath = refPath,
+                            bookTitle = o.optString("bookTitle"),
+                        ),
+                        file = f,
+                    )
                 )
-                nIndex++
             }
+            val restored = restoreIndexEntries(records)
+            nMissing = restored.missing
+            restored.restored.forEach { existing[it.id] = it }
+            nIndex = restored.restored.size
             if (nIndex > 0) ComicCache.replaceIndex(ctx, existing.values.toList())
         }
 
@@ -347,7 +379,7 @@ object Backup {
             edit.commit()
         }
 
-        return Result(nSources, nSubs, nIndex, nPrefs)
+        return Result(nSources, nSubs, nIndex, nPrefs, missing = nMissing)
     }
 
     /**

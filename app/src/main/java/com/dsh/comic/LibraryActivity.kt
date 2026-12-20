@@ -395,10 +395,17 @@ class LibraryActivity : AppCompatActivity() {
                 val idxLine = if (PrivateShelfLock.isUnlocked())
                     "离线副本 ${res.index} 本（只恢复文件还在的）"
                 else "离线副本：已恢复（只恢复文件还在的）"
+                // 备份记录了但本机找不到文件的副本：0 时不显示；锁定态同样不报条数
+                val missingLine = when {
+                    res.missing <= 0 -> ""
+                    PrivateShelfLock.isUnlocked() ->
+                        "\n另有 ${res.missing} 本离线副本备份记录了但本机没有文件，未恢复"
+                    else -> "\n另有部分备份记录在本机找不到文件，未恢复"
+                }
                 android.app.AlertDialog.Builder(this@LibraryActivity)
                     .setTitle("恢复完成")
                     .setMessage(
-                        "书源 ${res.sources} 个\n订阅 ${res.subs} 条\n$idxLine\n偏好 ${res.prefs} 项\n\n" +
+                        "书源 ${res.sources} 个\n订阅 ${res.subs} 条\n$idxLine$missingLine\n偏好 ${res.prefs} 项\n\n" +
                             "重启一次 App 让阅读设置完全生效。"
                     )
                     .setPositiveButton("知道了", null)

@@ -81,11 +81,14 @@ class ComicSource(
      * 这里不做脱敏，也不替代用户自己核对。
      *
      * 覆盖的是导出 JSON 里实际落盘的字段（[headers] / [url]）；未导出的 `raw` 不参与。
+     *
+     * 口径：请求头名归一化（trim + 小写）后**精确匹配**已知凭据头白名单，不再用「包含
+     * token/secret/password」之类子串判定——`csrf-token`、`x-token-count` 这类头名只是
+     * 名字里带了 token，本身不是凭据，子串匹配会误报。
      */
     fun hasSensitiveCredential(): Boolean {
         if (headers.any { (k, v) ->
-                k.isNotEmpty() && v.isNotEmpty() &&
-                    SENSITIVE_HEADER_KEYS.any { k.contains(it, ignoreCase = true) }
+                k.trim().lowercase() in SENSITIVE_HEADER_KEYS && v.isNotEmpty()
             }) return true
         val u = url.trim()
         if (u.startsWith("http://", true) || u.startsWith("https://", true)) {
@@ -98,9 +101,17 @@ class ComicSource(
         return false
     }
 
-    /** 凭据类请求头名（小写匹配子串）。 */
-    private val SENSITIVE_HEADER_KEYS = listOf(
-        "cookie", "authorization", "token", "secret", "password", "passwd", "x-api-key", "apikey",
+    /**
+     * 凭据类请求头名白名单（归一化后**全等**匹配，小写）。
+     * 收录常见书源头实际用到的 Cookie / Authorization / API key / token / 口令类头；
+     * 非凭据头（如 `csrf-token`、`x-token-count`、`Referer`、`User-Agent`）不进名单。
+     */
+    private val SENSITIVE_HEADER_KEYS = setOf(
+        "cookie", "authorization", "proxy-authorization",
+        "x-api-key", "api-key", "apikey",
+        "x-auth-token", "auth-token", "x-access-token", "x-token", "token",
+        "x-secret", "secret",
+        "x-password", "password", "passwd",
     )
 
     companion object {
