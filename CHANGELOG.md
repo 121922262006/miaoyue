@@ -2,6 +2,14 @@
 
 本文件记录喵阅面向用户的变更（从 v0.13.343 起）。面向新用户的下载与上手说明见 [Release 说明模板](.github/RELEASE_NOTES.md)。
 
+## [v0.13.400] - 2026-12-20
+
+### 文档 / 维护
+
+- **新增 `docs/区域划分.md`**：按真实代码职责把全部源码（主包约 164 个顶层文件与子包、tachiyomi 兼容层、cpp、scripts/tools/docs/.github/.githooks、资源与 CI）划为 9 个区域（core / reader / library / source / mihon / translate / enhance / infra / qa），含区域总表、边界与依赖规则、各区不变量与已知钉子、维护路由表（症状→区域→文件）、以及后续每轮选材的区域声明约定
+- **新增 `scripts/check_areas.py`**：只读扫描仓库，校验每个文件恰好命中一个区域规则，0 漏归 0 重归（支持 `--root` 与 `--list`）
+- **入口链接**：README「项目结构」与 CONTRIBUTING 新增「代码归属」小节各加一行指向区域划分文档
+
 ## [v0.13.399] - 2026-12-20
 
 ### 改进

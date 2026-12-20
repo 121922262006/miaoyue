@@ -1,0 +1,521 @@
+#!/usr/bin/env python3
+"""区域划分校验（喵阅）
+
+## 它解决什么问题
+
+长期维护时，仓库需要一张「哪个文件归哪个区域」的固定地图，避免新人靠目录名猜职责。
+本脚本就是这张地图的**可执行版本**：对仓库只读扫描，核对两件事——
+
+- **0 漏归**：每一个受版本控制的文件都必须命中某条区域规则；
+- **0 重归**：每个文件恰好命中一条规则，不存在同时属于两个区域的情况。
+
+区域划分的口径、边界说明和典型文件见 `docs/区域划分.md`。本脚本与该文档必须同步修改：
+新增源码文件时，先在文档里写明归属，再在下面的规则里落一条对应映射。
+
+## 用法
+
+    python scripts/check_areas.py            # 以脚本所在仓库为根扫描
+    python scripts/check_areas.py --root <仓库根目录>
+    python scripts/check_areas.py --list     # 按区域列出全部文件
+
+有漏归 / 重归时退出码 1，全部通过退出码 0。
+"""
+
+import argparse
+import os
+import subprocess
+import sys
+from typing import Optional
+
+# ---------------------------------------------------------------------------
+# 区域定义：code -> (显示名, 一句话职责)
+# ---------------------------------------------------------------------------
+
+AREAS = {
+    "core":      ("应用骨架与公共基础", "Application / 全局作用域 / 启动排期 / 日志 / 偏好 / 加密与共享构件"),
+    "reader":    ("阅读器与阅读交互", "阅读器 Activity、页面解码与排版、翻页 / 缩放 / 手势 / 章节与进度"),
+    "library":   ("书架与本地书库", "书架视图与交互、导入扫描、书元数据、缓存治理、备份导出、容器格式"),
+    "source":    ("在线书源、订阅与网络仓储", "规则书源引擎、RSS 订阅、追更与下载队列、自有网络存储、进度同步"),
+    "mihon":     ("Mihon/Tachiyomi 扩展宿主", "扩展 APK 加载器、宿主服务与 extensions-lib 兼容 API"),
+    "translate": ("翻译管线", "OCR、LLM 翻译、术语表、气泡排版与译文存储"),
+    "enhance":   ("画质增强与上色", "超分 / Anime4K / 锐化后端、离线预增强、上色后端与出书自检"),
+    "infra":     ("工程支撑", "构建配置、Native、资源、脚本、工具、CI 与文档"),
+    "qa":        ("跨域回归与静态契约", "不绑定单一功能域的常驻回归测试、跨模块一致性契约"),
+}
+
+# ---------------------------------------------------------------------------
+# 规则表
+#
+# 每条规则 = (area, 匹配说明, 谓词)。谓词接收归一化后的 rel 路径（正斜杠分隔），
+# 返回 bool。规则**必须两两互斥**：脚本会统计每个文件命中的规则数，
+# 命中 0 条记为「漏归」，命中 ≥2 条记为「重归」。
+#
+# 顺序不影响判定结果，只影响输出展示顺序。
+# ---------------------------------------------------------------------------
+
+DSH_ROOT = "app/src/main/java/com/dsh/comic/"
+KANADE_ROOT = "app/src/main/java/eu/kanade/tachiyomi/"
+
+# 子目录包 → 区域（前缀规则，互斥：这些包名互不嵌套）
+SUBPACKAGE_RULES = [
+    ("enhance",   DSH_ROOT + "color/"),
+    ("translate", DSH_ROOT + "llm/"),
+    ("translate", DSH_ROOT + "translate/"),
+    ("translate", DSH_ROOT + "tasks/"),
+    ("source",    DSH_ROOT + "source/"),
+    ("mihon",     DSH_ROOT + "mihon/"),
+    ("mihon",     KANADE_ROOT),
+]
+
+# 主包根目录下的散文件：文件名（去掉 .kt）→ 区域。
+# 归类依据是真实代码职责，不是文件名猜义；边界存疑的条目在文档里注明。
+ROOT_FILE_AREA = {
+    # --- core：应用骨架与公共基础 ---
+    "App": "core",
+    "AppScope": "core",
+    "StartupTasks": "core",
+    "H": "core",
+    "Prefs": "core",
+    "AtomicWrite": "core",
+    "Fmt": "core",
+    "Hex": "core",
+    "NaturalOrder": "core",
+    "HanziFold": "core",
+    "DualPair": "core",
+    "KeyedLimiter": "core",
+    "QueueScope": "core",
+    "CrashLog": "core",
+    "FailureLog": "core",
+    "SecretStore": "core",
+    "CleartextPolicy": "core",
+    "NotifyGate": "core",
+    "UiKit": "core",
+    "Feedback": "core",
+
+    # --- reader：阅读器与阅读交互 ---
+    "ReaderActivity": "reader",
+    "ReaderBrightness": "reader",
+    "ReaderOnboarding": "reader",
+    "ReaderPrefsActivity": "reader",
+    "ReaderPresets": "reader",
+    "ReaderScene": "reader",
+    "ReaderSettings": "reader",
+    "PageAdapter": "reader",
+    "PageBookmarks": "reader",
+    "PageLoader": "reader",
+    "PageProgress": "reader",
+    "PageSave": "reader",
+    "PageSizing": "reader",
+    "PageSlicing": "reader",
+    "ZoomImageView": "reader",
+    "WideZoom": "reader",
+    "TapCooldown": "reader",
+    "TapZones": "reader",
+    "VolumeKeyAction": "reader",
+    "OrientationLock": "reader",
+    "AutoScroll": "reader",
+    "WebtoonAuto": "reader",
+    "WebtoonDetector": "reader",
+    "ChapterListModel": "reader",
+    "ChapterNav": "reader",
+    "ChapterPrefetch": "reader",
+    "ChapterSessionPool": "reader",
+    "ChapterSkip": "reader",
+    "ChapterWindow": "reader",
+    "ReadingClock": "reader",
+    "ReadingPos": "reader",
+    "ReadProgress": "reader",
+    "ProgressThrottle": "reader",
+    "ComicSession": "reader",
+    "Resample": "reader",
+    "DecodeSizing": "reader",
+    "ImageSize": "reader",
+    "WebpAnim": "reader",
+    "BorderCrop": "reader",
+    "CropSampling": "reader",
+
+    # --- library：书架与本地书库 ---
+    "LibraryActivity": "library",
+    "LibraryAdapter": "library",
+    "LibraryA11y": "library",
+    "Pages": "library",
+    "CollectionController": "library",
+    "ImportController": "library",
+    "DeviceScanner": "library",
+    "FolderBookRule": "library",
+    "Comic": "library",
+    "ComicMeta": "library",
+    "ComicInfo": "library",
+    "Metadata": "library",
+    "ComicCache": "library",
+    "ShelfMeta": "library",
+    "ShelfMetaCodec": "library",
+    "ShelfMetaMerge": "library",
+    "ShelfSearch": "library",
+    "ShelfSort": "library",
+    "ShelfSnapshot": "library",
+    "ShelfBatch": "library",
+    "ShelfGhosts": "library",
+    "ContinueRead": "library",
+    "HotStats": "library",
+    "SearchHighlight": "library",
+    "Scrape": "library",
+    "ScrapeController": "library",
+    "Scraper": "library",
+    "Dedup": "library",
+    "PageDedup": "library",
+    "PageHasher": "library",
+    "PerceptualHash": "library",
+    "PrivateShelf": "library",
+    "PrivateShelfLock": "library",
+    "CacheLimit": "library",
+    "CacheTrim": "library",
+    "OfflineTrim": "library",
+    "StorageAudit": "library",
+    "DemoComic": "library",
+    "Backup": "library",
+    "AutoBackup": "library",
+    "AutoBackupWorker": "library",
+    "CbzExport": "library",
+    "ZipArchive": "library",
+    "RarArchive": "library",
+    "OpenFileActivity": "library",
+    "ComicCompress": "library",
+    "ComicCompressor": "library",
+
+    # --- source：在线书源、订阅与网络仓储 ---
+    "ArticleActivity": "source",
+    "ArticleCache": "source",
+    "DownloadQueuePersist": "source",
+    "SourceEngine": "source",
+    "SourceResolver": "source",
+    "SourceRepoCheck": "source",
+    "SourceStore": "source",
+    "SourceSubs": "source",
+    "OnlineActivity": "source",
+    "OnlineBooks": "source",
+    "OnlineUpdateWorker": "source",
+    "DownloadQueue": "source",
+    "RssParser": "source",
+    "RssSources": "source",
+    "OpmlParser": "source",
+    "FeedActivity": "source",
+    "FeedRepository": "source",
+    "Follow": "source",
+    "FollowPlan": "source",
+    "UpdateWorker": "source",
+    "UpdatePredictor": "source",
+    "UpdateCalendar": "source",
+    "UpdateChecker": "source",
+    "UpdateDownloader": "source",
+    "SyncEngine": "source",
+    "WebDav": "source",
+    "ProgressSync": "source",
+    "ProgressMerge": "source",
+    "SubscriptionReport": "source",
+    "UpdateFailureMessage": "source",
+    "RemoteActivity": "source",
+    "RemoteAddActivity": "source",
+    "RemoteClient": "source",
+    "RemoteSource": "source",
+    "NetErrors": "source",
+    "ImageHeaders": "source",
+    "RhinoJs": "source",
+
+    # --- enhance：画质增强与上色 ---
+    "Anime4kGl": "enhance",
+    "Anime4kPlan": "enhance",
+    "Anime4kShader": "enhance",
+    "Anime4kUpscaler": "enhance",
+    "EnhanceBackend": "enhance",
+    "ColorizeBackend": "enhance",
+    "ServerColorizeBackend": "enhance",
+    "OfflineEnhance": "enhance",
+    "OfflineEnhanceStore": "enhance",
+    "OfflineEnhanceWorker": "enhance",
+    "SuperRes": "enhance",
+    "SuperResBackend": "enhance",
+    "SuperResCache": "enhance",
+    "SuperResFilter": "enhance",
+    "SuperResRenderer": "enhance",
+
+    # --- mihon：扩展宿主 ---
+    "MihonActivity": "mihon",
+
+    # --- translate：翻译管线 ---
+    "MangaOcr": "translate",
+    "GlossaryActivity": "translate",
+    "LangGate": "translate",
+    "TranslateKeepAliveService": "translate",
+}
+
+# infra：目录前缀（互斥，且与上面的源码前缀不相交）
+INFRA_PREFIXES = (
+    "app/src/main/cpp/",
+    "app/src/main/res/",
+    "app/src/main/assets/",
+    "app/src/test/",
+    "scripts/",
+    "tools/",
+    ".github/",
+    ".githooks/",
+    "docs/",
+)
+
+# 测试文件显式归属：测试类名不与主类同名时，在这里写死它服务的区域。
+# 归类依据是被测对象的职责；跨多个功能域、只钉住一条通用不变量的回归测试归 qa。
+TEST_FILE_AREA = {
+    # enhance
+    "Anime4kUlTest": "enhance",
+    "ChromaFilterTest": "enhance",
+    "ColorizeChromaGateTest": "enhance",
+    "ColorizeComposeTest": "enhance",
+    "ColorizeGeometryTest": "enhance",
+    "EnhanceBackendsTest": "enhance",
+    "OfflineEnhanceProgressTest": "enhance",
+    "PaperWashTest": "enhance",
+    # library
+    "BackupDownloadQueueTest": "library",
+    "BackupReadTest": "library",
+    "BackupRestoreIndexTest": "library",
+    "BackupSnapshotKeysTest": "library",
+    "BackupSourceRestoreTest": "library",
+    "BackupValuesTest": "library",
+    "ComicCacheRobolectricTest": "library",
+    "ComicMetaTagsTest": "library",
+    "ComicMetaTitleTest": "library",
+    "ComicScanTest": "library",
+    "PagesSmokeTest": "library",
+    "ShelfCacheTest": "library",
+    "ShelfEnhancementsTest": "library",
+    "ShelfMetaRobolectricTest": "library",
+    "PrivateShelfFilterTest": "library",
+    # reader
+    "ComicSessionSizeWarmTest": "reader",
+    "LoadTokenTest": "reader",
+    "ReaderDialogsSmokeTest": "reader",
+    "ReaderSettingsResetTest": "reader",
+    # source
+    "OnlineUpdateSummaryTest": "source",
+    "RemoteSourceNormalizeTest": "source",
+    "RemoteTlsIntegrationTest": "source",
+    "SyncEngineFetchTest": "source",
+    "SyncEngineTitleResolverTest": "source",
+    "SyncEngineTotalTest": "source",
+    # translate
+    "CloudLlmAssemblyTest": "translate",
+    "LlmRowRefreshTest": "translate",
+    "MangaOcrCloudOcrGateTest": "translate",
+    "MangaOcrMergeTest": "translate",
+    "PageTranslatorCacheVariantTest": "translate",
+    # core
+    "PrefsRobolectricTest": "core",
+    "SecretEnvelopeTest": "core",
+    "UiKitPadBottomTest": "core",
+    "WorkManagerInitTest": "core",
+    # qa：跨域回归 / 通用契约
+    "SecondRoundRegressionTest": "qa",
+    "ThirdRoundRegressionTest": "qa",
+    "UserFacingTextStarTest": "qa",
+    "SettingsDomainConsistencyTest": "qa",
+    "StoreConcurrencyTest": "qa",
+}
+
+# infra：仓库根目录文件（精确名）
+INFRA_ROOT_FILES = {
+    "build.gradle",
+    "settings.gradle",
+    "gradle.properties",
+    "gradlew",
+    "gradlew.bat",
+    "app/build.gradle",
+    "app/proguard-rules.pro",
+    "app/lint-baseline.xml",
+    "app/src/main/AndroidManifest.xml",
+    "README.md",
+    "README.en.md",
+    "CONTRIBUTING.md",
+    "CHANGELOG.md",
+    "LICENSE",
+    "NOTICE",
+    ".gitattributes",
+    ".gitignore",
+}
+
+# infra：其它前缀（wrapper 目录等）
+INFRA_EXTRA_PREFIXES = (
+    "gradle/",
+)
+
+
+def _root_name(rel: str) -> Optional[str]:
+    """取主包根散文件的文件名（去扩展名、去 Test 后缀）；不在根目录返回 None。"""
+    if rel.startswith(DSH_ROOT) and "/" not in rel[len(DSH_ROOT):]:
+        base = os.path.basename(rel)
+        if base.endswith(".kt"):
+            name = base[:-3]
+            if name.endswith("Test"):
+                name = name[:-4]
+            return name
+    return None
+
+
+def classify(rel: str) -> list[str]:
+    """返回该路径命中的全部区域 code；正常情况长度为 0 或 1。"""
+    hits: list[str] = []
+
+    # 子目录包前缀规则
+    for area, prefix in SUBPACKAGE_RULES:
+        if rel.startswith(prefix):
+            hits.append(area)
+
+    # 主包根散文件
+    name = _root_name(rel)
+    if name is not None:
+        if name in ROOT_FILE_AREA:
+            hits.append(ROOT_FILE_AREA[name])
+        return hits
+
+    # 测试文件：先查显式归属表；否则按包路径归到对应主区域；测试资源归 infra
+    if rel.startswith("app/src/test/"):
+        if rel.startswith("app/src/test/resources/"):
+            hits.append("infra")
+            return hits
+        test_name = os.path.basename(rel)[:-3] if rel.endswith(".kt") else os.path.basename(rel)
+        if test_name in TEST_FILE_AREA:
+            hits.append(TEST_FILE_AREA[test_name])
+            return hits
+        main_rel = rel.replace("app/src/test/", "app/src/main/", 1)
+        hits.extend(classify(main_rel))
+        return hits
+
+    # infra 目录前缀
+    for prefix in INFRA_PREFIXES + INFRA_EXTRA_PREFIXES:
+        if rel.startswith(prefix):
+            hits.append("infra")
+            return hits
+
+    # infra 根文件
+    if rel in INFRA_ROOT_FILES:
+        hits.append("infra")
+    return hits
+
+
+# 目录遍历兜底时排除的目录（VCS / 构建产物 / 本地缓存 / 签名密钥）
+EXCLUDE_DIRS = {".git", "build", ".gradle", ".kotlin", "keystore", "out", "node_modules"}
+
+
+def list_tracked_files(root: str) -> list[str]:
+    """枚举仓库内需要归类的文件。
+
+    优先用 git 取「已跟踪 + 未跟踪但未被忽略」的文件（纳入并行新增、尚未提交的源码）；
+    git 不可用时退回目录遍历，排除构建产物 / VCS / 本地缓存目录。
+    """
+    try:
+        tracked = subprocess.run(
+            ["git", "-C", root, "-c", "core.quotePath=false", "ls-files"],
+            capture_output=True, text=True, check=True, encoding="utf-8",
+        )
+        untracked = subprocess.run(
+            ["git", "-C", root, "-c", "core.quotePath=false", "ls-files",
+             "--others", "--exclude-standard"],
+            capture_output=True, text=True, check=True, encoding="utf-8",
+        )
+        names = {
+            line.replace("\\", "/")
+            for out in (tracked.stdout, untracked.stdout)
+            for line in out.splitlines() if line.strip()
+        }
+        return sorted(names)
+    except (OSError, subprocess.CalledProcessError):
+        files: list[str] = []
+        for dirpath, dirnames, filenames in os.walk(root):
+            dirnames[:] = [d for d in dirnames if d not in EXCLUDE_DIRS]
+            for name in filenames:
+                full = os.path.join(dirpath, name)
+                files.append(os.path.relpath(full, root).replace("\\", "/"))
+        return sorted(files)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="喵阅区域划分校验")
+    parser.add_argument("--root", default=None, help="仓库根目录（默认脚本所在仓库根）")
+    parser.add_argument("--list", action="store_true", help="按区域列出全部文件")
+    args = parser.parse_args()
+
+    if args.root:
+        root = os.path.abspath(args.root)
+    else:
+        # scripts/ 在上一级
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+    if not os.path.isdir(root):
+        print(f"[areas] 仓库目录不存在：{root}", file=sys.stderr)
+        return 2
+
+    files = list_tracked_files(root)
+    by_area: dict[str, list[str]] = {code: [] for code in AREAS}
+    missing: list[str] = []
+    duplicated: list[tuple[str, list[str]]] = []
+
+    for rel in files:
+        hits = classify(rel)
+        if len(hits) == 0:
+            missing.append(rel)
+        elif len(hits) > 1:
+            duplicated.append((rel, hits))
+        else:
+            by_area[hits[0]].append(rel)
+
+    # 规则自洽性：映射值必须是已知区域 code；ROOT_FILE_AREA 里的文件都应真实存在于主包
+    bad_values = sorted({v for v in list(ROOT_FILE_AREA.values()) + list(TEST_FILE_AREA.values()) if v not in AREAS})
+    expected_root = set(ROOT_FILE_AREA)
+    actual_root = set()
+    for rel in files:
+        n = _root_name(rel)
+        if n:
+            actual_root.add(n)
+    unknown_map = sorted(expected_root - actual_root)
+
+    print(f"[areas] 扫描仓库：{root}")
+    print(f"[areas] 跟踪文件总数：{len(files)}")
+    for code, (label, desc) in AREAS.items():
+        print(f"  {code:<10} {label:<16} {len(by_area[code]):>4} 个文件  — {desc}")
+
+    problems = 0
+    if missing:
+        problems += 1
+        print(f"\n[areas] ✗ 漏归 {len(missing)} 个文件（没有命中任何区域规则）：")
+        for rel in missing:
+            print(f"  {rel}")
+    if duplicated:
+        problems += 1
+        print(f"\n[areas] ✗ 重归 {len(duplicated)} 个文件（同时命中多个区域规则）：")
+        for rel, hits in duplicated:
+            print(f"  {rel}  -> {', '.join(hits)}")
+    if unknown_map:
+        problems += 1
+        print(f"\n[areas] ✗ 映射表里有 {len(unknown_map)} 个文件在仓库中不存在（名字写错？）：")
+        for rel in unknown_map:
+            print(f"  {rel}.kt")
+    if bad_values:
+        problems += 1
+        print(f"\n[areas] ✗ 映射表里出现未知区域 code：{', '.join(bad_values)}")
+
+    if args.list and not problems:
+        print("\n[areas] 按区域明细：")
+        for code in AREAS:
+            print(f"\n  ## {code} {AREAS[code][0]}")
+            for rel in sorted(by_area[code]):
+                print(f"    {rel}")
+
+    if problems:
+        print("\n[areas] 校验未通过：请先补全 `docs/区域划分.md` 与本脚本的规则映射。")
+        return 1
+
+    print("\n[areas] OK：0 漏归，0 重归，全部文件恰好归入一个区域。")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

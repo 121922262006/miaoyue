@@ -243,6 +243,8 @@ docs/                       使用指南
 tools/                      PC 侧联调脚本（假漫画站 / 最小 WebDAV / OCR 服务）
 ```
 
+- 区域划分：[`docs/区域划分.md`](docs/区域划分.md) —— 全部源码的 MECE 归属地图；`python scripts/check_areas.py` 校验 0 漏归、0 重归。
+
 ---
 
 ## 致谢

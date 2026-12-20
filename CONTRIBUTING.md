@@ -3,6 +3,11 @@
 先看 [README](README.md) 的「构建」一节——尤其是 `scripts/fetch_llama.sh` 那一步，跳过它构建必失败。
 上色模型（`scripts/fetch_colorize_model.sh`）是可选的，不跑也能编译，只是「AI 上色」不可用。
 
+## 代码归属
+
+改某块功能前，先看 [`docs/区域划分.md`](docs/区域划分.md)：全部源码按职责归入 9 个区域，
+每个文件恰好归属一个区域；新增或移动文件后跑 `python scripts/check_areas.py`，必须 0 漏归、0 重归。
+
 ## 提交之前
 
 ```bash
