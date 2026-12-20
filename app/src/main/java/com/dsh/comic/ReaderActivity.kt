@@ -36,6 +36,7 @@ import com.dsh.comic.translate.TermMasker
 import com.dsh.comic.translate.TranslateStore
 import com.google.android.material.button.MaterialButton
 import com.dsh.comic.tasks.TaskStatus
+import com.dsh.comic.tasks.TranslateQueueRunner
 import com.dsh.comic.tasks.TranslateRunner
 import com.dsh.comic.tasks.TranslateTask
 import kotlinx.coroutines.CancellationException
@@ -80,6 +81,15 @@ class ReaderActivity : AppCompatActivity() {
 
         /** 夜间调光档位 → 遮罩不透明度（与 ReaderSettings.DIMS 一一对应）。 */
         private val DIM_ALPHAS = floatArrayOf(0f, 0.20f, 0.35f, 0.50f, 0.65f, 0.80f)
+
+        /**
+         * 正在跑整章翻译的书 key（storeKey，与 chapterKeyOf() 同源）；无在途章节翻译为 null。
+         * 进程级信号：章节翻译跑在 AppScope 上、退出阅读器也不取消，由章节任务的 finally
+         * 清掉，不留脏值。供队列 Runner 查重 —— 同书跳过，避免两个执行器并发写同一
+         * task.json / 译文记录。
+         */
+        @Volatile var chapterTranslatingKey: String? = null
+            internal set
     }
 
     // ---- 进度写入节流（规则与不变量见 ProgressThrottle 的 KDoc） ----
@@ -1556,6 +1566,12 @@ class ReaderActivity : AppCompatActivity() {
         start: Int,
         end: Int,
     ) {
+        // 队列 Runner 在跑同一本书：不再重复起第二个执行器，避免并发写同一 task.json /
+        // 译文记录。队列在跑别的书可以放行，两条链路不互相饿死。
+        if (TranslateQueueRunner.isRunningBook(storeKey)) {
+            Feedback.ok(this, "这本书已在批量翻译队列里，无需重复开始", 24)
+            return
+        }
         val task = TranslateTask(
             id = "ch_${System.currentTimeMillis()}",
             bookKey = storeKey,
@@ -1597,6 +1613,7 @@ class ReaderActivity : AppCompatActivity() {
             runCatching { notifPermLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS) }
         }
         TranslateKeepAliveService.start(this)
+        chapterTranslatingKey = storeKey
         chapterJob = AppScope.io.launch {
             // 失败页要能定位：状态机只留"最近一条 message"，页号得在回调里自己记。
             // listener 在 IO 线程串行回调，所以这里的 list 不用额外同步；
@@ -1614,14 +1631,14 @@ class ReaderActivity : AppCompatActivity() {
                         "正在翻译第 ${t.cursor + 1} 页…\n"
                     } else ""
                     val line = now +
-                        "已完成 ${t.processed}/${t.total}\n" +
+                        "已完成 ${TranslateQueueRunner.queueDoneFor(t)}/${t.total}\n" +
                         "成功 ${t.done} · 跳过 ${t.skipped} · 失败 ${t.failed}"
                     runOnUiThread {
                         if (!isFinishing && !isDestroyed) tv.text = line
                     }
                     TranslateKeepAliveService.update(
                         applicationContext,
-                        "已完成 ${t.processed}/${t.total} · 成功 ${t.done} · 失败 ${t.failed}"
+                        "已完成 ${TranslateQueueRunner.queueDoneFor(t)}/${t.total} · 成功 ${t.done} · 失败 ${t.failed}"
                     )
                 }
                 if (isFinishing || isDestroyed) {
@@ -1670,6 +1687,7 @@ class ReaderActivity : AppCompatActivity() {
                 }
             } finally {
                 chapterJob = null
+                chapterTranslatingKey = null
                 TranslateKeepAliveService.stop(applicationContext)
             }
         }

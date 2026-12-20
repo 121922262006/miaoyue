@@ -2,6 +2,19 @@
 
 本文件记录喵阅面向用户的变更（从 v0.13.343 起）。面向新用户的下载与上手说明见 [Release 说明模板](.github/RELEASE_NOTES.md)。
 
+## [v0.13.379] - 2026-12-20
+
+### 修复
+
+- **书正在翻译队列里跑时，阅读器「整章翻译」会对同一本书并发双写**：两个执行器同时写同一 `task.json` 与译文记录，断点/进度可能错位。现在 `TranslateQueueRunner` 暴露 `currentBookKey` 与 `isRunningBook(key)`，阅读器启动章节翻译前若发现队列正在跑同一本书，就直接提示「这本书已在批量翻译队列里，无需重复开始」并拒绝再起第二个执行器（队列在跑别的书照常放行）
+- **反向：队列跑到阅读器正在整章翻译的书时也跳过**：`ReaderActivity.chapterTranslatingKey` 进程级信号记录正在整章翻译的书 key（章节任务 finally 清空），`runAll` 对每条目开跑前查重，命中则跳过该条目（保持「等待中」、不移出队列，继续下一本）
+- **队列与阅读器两侧的保活服务互相误停**：`TranslateKeepAliveService.start/stop` 改为引用计数，计数 0→1 才启动前台服务、1→0 才真正停止，一侧收尾不再把另一侧还在跑的保活服务停掉
+- **章节翻译的进度/通知仍用本轮 `processed` 口径**：断点续跑时显示虚低（16 页续跑只显示 5/16）。现在与队列一致改用累计 `cursor` 口径（`TranslateQueueRunner.queueDoneFor(t)` 提为 public 复用）
+
+### 测试
+
+- `TranslateQueueStatusTest` 新增 5 项（纯 JVM）：章节翻译仅队列在同书时拦截、队列仅章节翻译在同书时跳过、通知页数取 cursor 不取 processed、保活引用计数增减夹非负
+
 ## [v0.13.378] - 2026-12-20
 
 ### 修复

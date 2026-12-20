@@ -8,6 +8,7 @@ import com.dsh.comic.ComicSession
 import com.dsh.comic.MangaOcr
 import com.dsh.comic.PageLoader
 import com.dsh.comic.Prefs
+import com.dsh.comic.ReaderActivity
 import com.dsh.comic.TranslateKeepAliveService
 import com.dsh.comic.UiKit
 import kotlinx.coroutines.CancellationException
@@ -50,7 +51,18 @@ object TranslateQueueRunner {
     @Volatile var totalBooks: Int = 0
         private set
 
+    /**
+     * 当前正在跑（或收尾前刚跑完）的队列条目 bookKey；无在途任务为 null。
+     * 供阅读器章节翻译入口查重：队列在跑同一本书时，章节翻译不再重复起第二个执行器。
+     */
+    @Volatile var currentBookKey: String? = null
+        private set
+
     val isRunning: Boolean get() = job?.isActive == true
+
+    /** 队列 Runner 是否正在跑指定的这本书（同书才拦，别的书放行，不互相饿死）。 */
+    fun isRunningBook(key: String?): Boolean =
+        isRunning && key != null && key == currentBookKey
 
     /**
      * 执行器的终态 → 队列条目状态（纯函数，单测直接钉）。
@@ -82,8 +94,10 @@ object TranslateQueueRunner {
      *
      * cursor 每翻完一页（含跳过/失败）与快进都会推进；完成时 cursor == total。
      * 夹在 0..total 之间，防脏档越界。
+     *
+     * public：阅读器章节翻译的通知进度也复用这套累计口径，不复制实现。
      */
-    internal fun queueDoneFor(t: TranslateTask): Int =
+    fun queueDoneFor(t: TranslateTask): Int =
         t.cursor.coerceIn(0, t.total)
 
     /**
@@ -120,6 +134,20 @@ object TranslateQueueRunner {
     internal fun mayWriteBackFrom(prevStatus: String): Boolean =
         prevStatus == TranslateQueue.RUNNING
 
+    /**
+     * 章节翻译入口是否应被队列 Runner 拦截：队列在跑**同一本书**才拦；
+     * 队列没在跑、或在跑别的书都放行（两条链路不互相饿死）。纯函数便于单测。
+     */
+    internal fun shouldBlockChapterTranslate(queueRunningBook: String?, chapterBook: String?): Boolean =
+        queueRunningBook != null && chapterBook != null && queueRunningBook == chapterBook
+
+    /**
+     * 队列条目开跑前是否应跳过：阅读器章节翻译正在跑**同一本书**则跳过（保持 WAITING，
+     * 不移出队列，下一轮再跑到它）；不同书 / 无章节翻译放行。纯函数便于单测。
+     */
+    internal fun shouldSkipQueueItem(queueItemBook: String?, chapterBook: String?): Boolean =
+        chapterBook != null && queueItemBook != null && chapterBook == queueItemBook
+
     fun stop() {
         stopRequested = true
     }
@@ -138,6 +166,7 @@ object TranslateQueueRunner {
         job = null
         currentIndex = -1
         totalBooks = 0
+        currentBookKey = null
     }
 
     /**
@@ -164,6 +193,7 @@ object TranslateQueueRunner {
                     TranslateKeepAliveService.stop(app)
                     currentIndex = -1
                     totalBooks = 0
+                    currentBookKey = null
                 }
             }
         }
@@ -215,7 +245,11 @@ object TranslateQueueRunner {
             // 为了收尾停保活，用在这里反而不退循环。
             if (job !== me || me?.isActive != true) break
             if (item.isTerminal) continue
+            // 阅读器章节翻译正在跑同一本书：跳过这本（保持 WAITING，不移出队列），
+            // 避免第二个执行器并发写同一 task.json / TranslateStore；下一轮再跑到它。
+            if (shouldSkipQueueItem(item.bookKey, ReaderActivity.chapterTranslatingKey)) continue
             currentIndex = i
+            currentBookKey = item.bookKey
             TranslateQueue.update(ctx, item.bookKey) { it.copy(status = TranslateQueue.RUNNING, message = null) }
             // 通知里带**总进度 + 预计剩余时间**。
             // 场景是「出门前把书都翻好」：用户要的是「还要多久能走」，

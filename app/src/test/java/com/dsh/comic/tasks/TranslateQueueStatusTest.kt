@@ -1,5 +1,6 @@
 package com.dsh.comic.tasks
 
+import com.dsh.comic.TranslateKeepAliveService
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import org.junit.Assert.assertEquals
@@ -269,5 +270,47 @@ class TranslateQueueStatusTest {
             TranslateQueue.Item("a", "甲", total = 16, done = 20, status = TranslateQueue.WAITING),
         )
         assertEquals(0, TranslateQueueRunner.remainPagesFor(items))
+    }
+
+    // ---- 跨入口同书互斥（章节翻译 ↔ 队列 Runner）----
+
+    @Test
+    fun `章节翻译仅当队列在跑同一本书才拦截`() {
+        assertTrue(TranslateQueueRunner.shouldBlockChapterTranslate("x", "x"))
+        // 队列没在跑 / 章节 bookKey 为空 / 两本不同：都放行，不互相饿死
+        assertFalse(TranslateQueueRunner.shouldBlockChapterTranslate(null, "x"))
+        assertFalse(TranslateQueueRunner.shouldBlockChapterTranslate("x", null))
+        assertFalse(TranslateQueueRunner.shouldBlockChapterTranslate("x", "y"))
+    }
+
+    @Test
+    fun `队列跳过条目仅当章节翻译在跑同一本书`() {
+        assertTrue(TranslateQueueRunner.shouldSkipQueueItem("x", "x"))
+        assertFalse(TranslateQueueRunner.shouldSkipQueueItem("x", "y"))
+        assertFalse(TranslateQueueRunner.shouldSkipQueueItem(null, "x"))
+        assertFalse(TranslateQueueRunner.shouldSkipQueueItem("x", null))
+    }
+
+    @Test
+    fun `章节通知页数取 cursor 累计而非本轮 processed`() {
+        // 续跑任务：cursor=11（全书累计），本轮只处理 5 页（done=4 + failed=1）。
+        val t = TranslateTask(
+            id = "ch", bookKey = "x", start = 0, end = 15,
+            status = TaskStatus.RUNNING, cursor = 11, done = 4, skipped = 0, failed = 1,
+        )
+        assertEquals(11, TranslateQueueRunner.queueDoneFor(t))
+        assertEquals(5, t.processed)
+    }
+
+    // ---- 保活引用计数 ----
+
+    @Test
+    fun `保活引用计数 acquire 递增 release 递减且夹到非负`() {
+        assertEquals(1, TranslateKeepAliveService.nextKeepAliveCount(0, acquire = true))
+        assertEquals(2, TranslateKeepAliveService.nextKeepAliveCount(1, acquire = true))
+        assertEquals(1, TranslateKeepAliveService.nextKeepAliveCount(2, acquire = false))
+        assertEquals(0, TranslateKeepAliveService.nextKeepAliveCount(1, acquire = false))
+        // 已在 0 再 release 不变负
+        assertEquals(0, TranslateKeepAliveService.nextKeepAliveCount(0, acquire = false))
     }
 }

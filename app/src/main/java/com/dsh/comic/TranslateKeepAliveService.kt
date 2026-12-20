@@ -61,6 +61,18 @@ class TranslateKeepAliveService : Service() {
         private const val NOTIF_ID = 0x7A11
 
         /**
+         * 保活引用计数：队列 Runner 与阅读器章节翻译是两条独立链路，可能同时在跑。
+         * 任一条收尾都调 [stop]，只有计数从 1→0（最后一个消费者结束）才真停服务，
+         * 避免一侧收尾把另一侧还在跑的保活服务误停掉。
+         */
+        private val refLock = Any()
+        @Volatile private var keepAliveRefs = 0
+
+        /** 引用计数纯转移：acquire 加一，release 减一并夹到非负。便于单测钉边界。 */
+        internal fun nextKeepAliveCount(current: Int, acquire: Boolean): Int =
+            if (acquire) current + 1 else (current - 1).coerceAtLeast(0)
+
+        /**
          * 在**任务开始前**由阅读器调用（此时在前台，允许启前台服务）。
          *
          * Android 13+ **通知权限未授时不启服务**：部分 ROM 会在系统权限对话框弹出期间
@@ -76,6 +88,7 @@ class TranslateKeepAliveService : Service() {
             ) {
                 return
             }
+            synchronized(refLock) { keepAliveRefs = nextKeepAliveCount(keepAliveRefs, acquire = true) }
             runCatching {
                 ContextCompat.startForegroundService(
                     ctx, Intent(ctx, TranslateKeepAliveService::class.java)
@@ -83,9 +96,13 @@ class TranslateKeepAliveService : Service() {
             }
         }
 
-        /** 任务结束 / 取消 / 异常时调用；幂等。 */
+        /** 任务结束 / 取消 / 异常时调用；幂等。引用计数归 0 才真停服务。 */
         fun stop(ctx: Context) {
-            runCatching { ctx.stopService(Intent(ctx, TranslateKeepAliveService::class.java)) }
+            val last = synchronized(refLock) {
+                keepAliveRefs = nextKeepAliveCount(keepAliveRefs, acquire = false)
+                keepAliveRefs
+            }
+            if (last == 0) runCatching { ctx.stopService(Intent(ctx, TranslateKeepAliveService::class.java)) }
         }
 
         /** 原地更新进度通知（无通知权限时静默失败，不影响任务本身）。 */
