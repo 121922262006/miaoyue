@@ -204,15 +204,75 @@ class RssParserTest {
     }
 
     @Test
-    fun relativeLinkIsKeptRawWithoutBaseResolution() {
-        // 既有口径：解析侧不做相对地址归约，原样保留；此处只钉住该行为，不改实现
+    fun relativeLinkResolvesAgainstFeedLink() {
+        // 条目相对链接用 feed 级链接做 base 归约为绝对 URL
+        val f = collect(
+            arrayOf("s", "channel"),
+            arrayOf("s", "link"), arrayOf("t", "https://a.com/dir/"), arrayOf("e", "link"),
+            arrayOf("s", "entry"),
+            arrayOf("s", "title"), arrayOf("t", "文章"), arrayOf("e", "title"),
+            arrayOf("s", "link", "/post/1"), arrayOf("e", "link"),
+            arrayOf("e", "entry"),
+            arrayOf("e", "channel"),
+        )
+        assertEquals("https://a.com/post/1", f.items[0].link)
+    }
+
+    @Test
+    fun atomFeedLinkHrefUsedAsBase() {
+        // feed 级 Atom <link href> 作为 base：根相对路径归约到 base 域名下
+        val f = collect(
+            arrayOf("s", "channel"),
+            arrayOf("s", "link", "https://a.com/feed/"),
+            arrayOf("s", "entry"),
+            arrayOf("s", "title"), arrayOf("t", "文章"), arrayOf("e", "title"),
+            arrayOf("s", "link", "/post/1"), arrayOf("e", "link"),
+            arrayOf("e", "entry"),
+            arrayOf("e", "channel"),
+        )
+        assertEquals("https://a.com/post/1", f.items[0].link)
+    }
+
+    @Test
+    fun relativeLinkWithoutFeedBaseStaysRaw() {
+        // 缺 feed 级链接时，相对地址原样保留
         val f = collect(
             arrayOf("s", "entry"),
             arrayOf("s", "title"), arrayOf("t", "文章"), arrayOf("e", "title"),
-            arrayOf("s", "link", "/relative/1"), arrayOf("e", "link"),
+            arrayOf("s", "link", "/post/1"), arrayOf("e", "link"),
             arrayOf("e", "entry"),
         )
-        assertEquals("/relative/1", f.items[0].link)
+        assertEquals("/post/1", f.items[0].link)
+    }
+
+    @Test
+    fun malformedFeedBaseKeepsRawLink() {
+        // base 非法时归约失败，保留原始链接，不崩
+        val f = collect(
+            arrayOf("s", "channel"),
+            arrayOf("s", "link"), arrayOf("t", "not-a-url"), arrayOf("e", "link"),
+            arrayOf("s", "entry"),
+            arrayOf("s", "title"), arrayOf("t", "文章"), arrayOf("e", "title"),
+            arrayOf("s", "link", "/post/1"), arrayOf("e", "link"),
+            arrayOf("e", "entry"),
+            arrayOf("e", "channel"),
+        )
+        assertEquals("/post/1", f.items[0].link)
+    }
+
+    @Test
+    fun protocolRelativeLinkResolvesWithBaseProtocol() {
+        // 协议相对 //host/path 按 base 协议归约
+        val f = collect(
+            arrayOf("s", "channel"),
+            arrayOf("s", "link"), arrayOf("t", "https://a.com/dir/"), arrayOf("e", "link"),
+            arrayOf("s", "entry"),
+            arrayOf("s", "title"), arrayOf("t", "文章"), arrayOf("e", "title"),
+            arrayOf("s", "link", "//b.com/p/1"), arrayOf("e", "link"),
+            arrayOf("e", "entry"),
+            arrayOf("e", "channel"),
+        )
+        assertEquals("https://b.com/p/1", f.items[0].link)
     }
 
     @Test

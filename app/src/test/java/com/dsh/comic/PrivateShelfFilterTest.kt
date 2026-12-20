@@ -220,6 +220,26 @@ class PrivateShelfFilterTest {
         assertEquals(2, PrivateShelf.visibleCountIn(ctx, "混合"))
     }
 
+    @Test
+    fun declaredCollection_allPrivateMembers_hiddenLockedVisibleUnlocked() {
+        ShelfMeta.declareCollection(ctx, "私密组")
+        ShelfMeta.put(ctx, "priv", ShelfMeta.Meta(collection = "私密组", privateBook = true))
+
+        PrivateShelfLock.lock()
+        assertFalse("全私密成员的声明式合集，锁定态不露出合集名", PrivateShelf.visibleCollections(ctx).contains("私密组"))
+
+        PrivateShelfLock.unlockWithoutPinForSetup()
+        assertTrue("解锁态照常显示", PrivateShelf.visibleCollections(ctx).contains("私密组"))
+    }
+
+    @Test
+    fun declaredEmptyCollection_staysVisibleLocked() {
+        ShelfMeta.declareCollection(ctx, "空组")
+
+        PrivateShelfLock.lock()
+        assertTrue("无成员的空合集锁定态仍要显示（藏起来用户找不到）", PrivateShelf.visibleCollections(ctx).contains("空组"))
+    }
+
     // ---------- 清除进度：报数与动作同一集合 ----------
 
     @Test

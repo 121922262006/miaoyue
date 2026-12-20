@@ -116,9 +116,14 @@ object RssParser {
                 buf.setLength(0)
             }
             depthStack.add(name)
-            if (name == "link" && inItem) {
-                // Atom: <link href="..."/>
-                if (!href.isNullOrEmpty()) tLink = href
+            if (name == "link") {
+                if (inItem) {
+                    // Atom: <link href="..."/>
+                    if (!href.isNullOrEmpty()) tLink = href
+                } else if (feedLink.isEmpty() && !href.isNullOrEmpty()) {
+                    // feed 级 Atom <link href="..."/>（如 rel="alternate"）作为归约 base，先到先得
+                    feedLink = href
+                }
             }
         }
 
@@ -138,7 +143,7 @@ object RssParser {
                 items.add(
                     FeedItem(
                         title = RssParser.html(tTitle).ifEmpty { "(无标题)" },
-                        link = tLink,
+                        link = resolveLink(tLink, feedLink),
                         date = RssParser.parseDate(tDate),
                         summary = RssParser.html(tSummary),
                         content = if (tContent.isNotEmpty()) tContent else tSummary,
@@ -169,6 +174,15 @@ object RssParser {
                 }
             }
             fieldDepth = 0   // 字段收尾，允许下一个标签开启新字段
+        }
+
+        /**
+         * 条目链接相对地址归约：以 feed 级链接为 base。
+         * 绝对地址原样保留；空链接保持空；base 缺失 / 非法时保留原始链接，不崩。
+         */
+        private fun resolveLink(link: String, base: String): String {
+            if (link.isEmpty() || base.isEmpty()) return link
+            return RemoteClient.absolutize(link, base) ?: link
         }
 
         fun finish(): Feed = Feed(feedTitle.ifEmpty { "订阅源" }, feedLink, feedDesc, items)

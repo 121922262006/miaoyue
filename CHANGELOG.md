@@ -2,6 +2,13 @@
 
 本文件记录喵阅面向用户的变更（从 v0.13.343 起）。面向新用户的下载与上手说明见 [Release 说明模板](.github/RELEASE_NOTES.md)。
 
+## [v0.13.419] - 2026-12-20
+
+### 修复 / 优化
+
+- 私密合集名泄露修复：`PrivateShelf.visibleCollections` 不再因合集已声明而直接显示——成员全为私密/隐藏的合集在锁定态隐藏（解锁态照常显示），空合集与含公开成员的合集仍显示；`PrivateShelfFilterTest` +2
+- RSS/Atom 条目相对链接归约：`RssParser.FeedCollector` 采集 feed 级 `<link>`/`<link href>` 作为 base，条目收尾用 `resolveLink`（复用 `RemoteClient.absolutize`）把相对地址（含 `//host/path`）解析为绝对 URL，base 缺失/非法时保留原样不崩；`RssParserTest` 改 1 增 4
+
 ## [v0.13.418] - 2026-12-20
 
 ### 修复 / 优化
