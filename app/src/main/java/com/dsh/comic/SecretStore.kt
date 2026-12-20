@@ -35,6 +35,42 @@ object SecretStore {
     /** 能加密吗（API 23+）。老设备上 UI 要提示。 */
     val supported: Boolean get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
 
+    /** 存储值三态（纯分类，不碰 Keystore）。 */
+    internal enum class StoredKind {
+        /** 空值（null / 空串） */
+        EMPTY,
+        /** 迁移前的旧明文：无前缀，解密原样返回 */
+        LEGACY_PLAIN,
+        /** 老设备退化的 plain: 明文：剥前缀返回 */
+        PLAIN,
+        /** enc:v1: 密文：交 Keystore 解密 */
+        ENCRYPTED
+    }
+
+    /** 解密语义：空值 / 明文直出 / 密文交 Keystore。 */
+    internal enum class DecryptAs { EMPTY, PLAINTEXT, ENCRYPTED }
+
+    /** 纯决策：解密语义 + 是否需要迁移。 */
+    internal data class Decision(
+        val decryptAs: DecryptAs,
+        val needsMigration: Boolean
+    )
+
+    /** 把原始存储值分类成三态（畸形前缀按旧明文处理）。 */
+    internal fun storedKind(raw: String?): StoredKind = when {
+        raw == null || raw.isEmpty() -> StoredKind.EMPTY
+        SecretEnvelope.isEncrypted(raw) -> StoredKind.ENCRYPTED
+        SecretEnvelope.isPlain(raw) -> StoredKind.PLAIN
+        else -> StoredKind.LEGACY_PLAIN
+    }
+
+    /** 叠加设备加密能力（API 23+）后的迁移决策。 */
+    internal fun decide(kind: StoredKind, supported: Boolean): Decision = when (kind) {
+        StoredKind.EMPTY -> Decision(DecryptAs.EMPTY, false)
+        StoredKind.LEGACY_PLAIN, StoredKind.PLAIN -> Decision(DecryptAs.PLAINTEXT, supported)
+        StoredKind.ENCRYPTED -> Decision(DecryptAs.ENCRYPTED, false)
+    }
+
     // - ----- ----- ----- 对外：字符串加解密 - ----- ----- -----
 
     /** 加密后存进偏好（含格式前缀）。不支持加密的设备退化为 `plain:`。 */
@@ -61,29 +97,30 @@ object SecretStore {
     fun decrypt(stored: String?): String? {
         val s = stored ?: return null
         if (s.isEmpty()) return ""
-        if (SecretEnvelope.isPlain(s)) return s.removePrefix(SecretEnvelope.PLAIN_PREFIX)
-        if (!SecretEnvelope.isEncrypted(s)) return s          // 迁移前的旧明文
-        if (!supported) return null
-        return runCatching {
-            val (iv, ct) = SecretEnvelope.unpack(s)
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(GCM_TAG_BITS, iv))
-            String(cipher.doFinal(ct), Charsets.UTF_8)
-        }.getOrElse {
-            // 换设备后必然走到这里：Keystore 里没有对应的密钥
-            android.util.Log.w("MiaoyueSecret", "解密失败（换设备或密钥被清？）: ${it.javaClass.simpleName}")
-            null
+        val kind = storedKind(s)
+        val decision = decide(kind, supported)
+        return when (decision.decryptAs) {
+            DecryptAs.EMPTY -> ""
+            DecryptAs.PLAINTEXT -> when (kind) {
+                StoredKind.PLAIN -> s.removePrefix(SecretEnvelope.PLAIN_PREFIX)
+                else -> s
+            }
+            DecryptAs.ENCRYPTED -> if (!supported) null else runCatching {
+                val (iv, ct) = SecretEnvelope.unpack(s)
+                val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+                cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(GCM_TAG_BITS, iv))
+                String(cipher.doFinal(ct), Charsets.UTF_8)
+            }.getOrElse {
+                // 换设备后必然走到这里：Keystore 里没有对应的密钥
+                android.util.Log.w("MiaoyueSecret", "解密失败（换设备或密钥被清？）: ${it.javaClass.simpleName}")
+                null
+            }
         }
     }
 
     /** 这个存储值需不需要迁移成密文（旧明文 or 在没有加密能力的设备上存的 plain:） */
-    fun needsMigration(stored: String?): Boolean {
-        val s = stored ?: return false
-        if (s.isEmpty()) return false
-        if (SecretEnvelope.isEncrypted(s)) return false
-        // 老设备上加不了密，迁移也没意义
-        return supported
-    }
+    fun needsMigration(stored: String?): Boolean =
+        decide(storedKind(stored), supported).needsMigration
 
     // - ----- ----- ----- Keystore - ----- ----- -----
 

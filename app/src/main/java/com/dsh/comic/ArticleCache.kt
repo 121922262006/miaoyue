@@ -22,13 +22,20 @@ object ArticleCache {
     fun has(ctx: Context, guid: String): Boolean =
         guid.isNotEmpty() && file(ctx, guid).let { it.exists() && it.length() > 0 }
 
+    /** 保存前置判定：guid 为空或正文是空白则不写。 */
+    internal fun shouldSkipSave(guid: String, html: String): Boolean =
+        guid.isEmpty() || html.isBlank()
+
+    /** 已存在非空文件不算新写入；返回是否本次新落盘。 */
+    internal fun isNewWrite(existed: Boolean): Boolean = !existed
+
     /** 保存正文；内容为空则不写。返回是否新写入 */
     fun save(ctx: Context, guid: String, html: String): Boolean {
-        if (guid.isEmpty() || html.isBlank()) return false
+        if (shouldSkipSave(guid, html)) return false
         val f = file(ctx, guid)
         val existed = f.exists() && f.length() > 0
         runCatching { AtomicWrite.write(f, html) }
-        return !existed
+        return isNewWrite(existed)
     }
 
     fun load(ctx: Context, guid: String): String? {
@@ -47,10 +54,16 @@ object ArticleCache {
         return total
     }
 
+    /**
+     * 清理截止毫秒：`days <= 0` 返回 null（不清理）；否则按 `now - days 天` 计算。
+     * 抽成纯函数便于 JVM 断言截止点，文件 IO 仍留在 [deleteOlderThan]。
+     */
+    internal fun cutoffMillis(days: Int, now: Long = System.currentTimeMillis()): Long? =
+        if (days <= 0) null else now - days * 86_400_000L
+
     /** 删除超过 days 天的正文缓存，返回删除篇数 */
     fun deleteOlderThan(ctx: Context, days: Int): Int {
-        if (days <= 0) return 0
-        val cutoff = System.currentTimeMillis() - days * 86_400_000L
+        val cutoff = cutoffMillis(days) ?: return 0
         var n = 0
         dir(ctx).listFiles()?.forEach {
             if (it.lastModified() < cutoff) { it.delete(); n++ }

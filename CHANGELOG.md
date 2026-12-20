@@ -2,6 +2,14 @@
 
 本文件记录喵阅面向用户的变更（从 v0.13.343 起）。面向新用户的下载与上手说明见 [Release 说明模板](.github/RELEASE_NOTES.md)。
 
+## [v0.13.411] - 2026-12-20
+
+### 测试 / 优化
+
+- 目录算书规则边界补 4 项测试：新增 `FolderBookRuleTest`（阈值 8 边界、子目录让位、`looksLikeBook` 边界；主代码未改）
+- 文章离线缓存抽纯函数：`ArticleCache` 新增 `shouldSkipSave`/`isNewWrite`/`cutoffMillis(days, now)`（行为不变），新增 `ArticleCacheTest` 9 例（空 guid/空白正文跳过、覆盖判定、`days<=0` 不清理、截止毫秒与边界）
+- 凭据迁移决策抽纯函数：`SecretStore` 新增 `StoredKind`/`DecryptAs`/`Decision`、`storedKind`/`decide`，`decrypt`/`needsMigration` 委托之（行为不变），新增 `SecretStoreTest` 5 例覆盖三态 × supported 矩阵
+
 ## [v0.13.410] - 2026-12-20
 
 ### 修复 / 测试
