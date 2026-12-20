@@ -45,13 +45,18 @@ class OnlineUpdateWorker(ctx: Context, params: WorkerParameters) : CoroutineWork
         val batch = if (smart) OnlineBooks.selectSmart(items, now, intervalMs)
         else OnlineBooks.select(items, now)
         var checked = 0
+        var failed = 0
         for (it in batch) {
             val src = sources[it.sourceId] ?: continue
             if (!src.enabled) continue
             val got = runCatching {
                 val (_, chapters) = SourceEngine.detail(src, Book(name = it.title, bookUrl = it.bookUrl))
                 chapters.size
-            }.getOrNull() ?: continue
+            }.getOrNull()
+            if (got == null) {
+                failed++
+                continue
+            }
             checked++
             val freshN = it.freshCount(got)
             if (freshN > 0) fresh.add(it to freshN)
@@ -60,14 +65,9 @@ class OnlineUpdateWorker(ctx: Context, params: WorkerParameters) : CoroutineWork
 
         // 回写摘要：设置页那行能看到"上次检查了几本、发现几本有更新"
         runCatching {
-            val stamp = shortTime()
             Prefs.setOnlineLastSummary(
                 ctx,
-                when {
-                    batch.isEmpty() -> "$stamp 按更新规律，暂无到期的书"
-                    fresh.isEmpty() -> "$stamp 检查 $checked 部 · 暂无新章"
-                    else -> "$stamp 检查 $checked 部 · ${fresh.size} 部有新章"
-                }
+                OnlineUpdateSummary.compose(checked, failed, fresh.size, shortTime(), batch.isEmpty()),
             )
         }
 
@@ -139,5 +139,34 @@ class OnlineUpdateWorker(ctx: Context, params: WorkerParameters) : CoroutineWork
         fun cancel(ctx: Context) {
             runCatching { WorkManager.getInstance(ctx).cancelUniqueWork(WORK_NAME) }
         }
+    }
+}
+
+/**
+ * 一轮在线书检查的摘要文案分拣（纯逻辑，不碰 Context / WorkManager）。
+ *
+ * 口径：
+ * - 名单为空 / 智能调度全部未到期（[batchEmpty]）：沿用「按更新规律，暂无到期的书」；
+ * - 全失败（checked=0, failed>0）：「检查 0 部 · K 部失败（稍后重试）」；
+ * - 有成功无失败、无新章：沿用「检查 N 部 · 暂无新章」；
+ * - 有成功、有失败、无新章：「检查 N 部 · 暂无新章 · K 部失败（稍后重试）」；
+ * - 有成功、有新章（无论有无失败）：「检查 N 部 · M 部有新章」，有失败再追加「· K 部失败（稍后重试）」。
+ *
+ * 无失败两档（暂无新章 / 有新章）的文案与改前逐字一致，不回归。
+ */
+internal object OnlineUpdateSummary {
+
+    fun compose(
+        checked: Int,
+        failed: Int,
+        fresh: Int,
+        stamp: String,
+        batchEmpty: Boolean,
+    ): String {
+        if (batchEmpty) return "$stamp 按更新规律，暂无到期的书"
+        if (checked == 0 && failed > 0) return "$stamp 检查 0 部 · $failed 部失败（稍后重试）"
+        val freshPart = if (fresh > 0) " · ${fresh} 部有新章" else " · 暂无新章"
+        val failPart = if (failed > 0) " · ${failed} 部失败（稍后重试）" else ""
+        return "$stamp 检查 $checked 部$freshPart$failPart"
     }
 }

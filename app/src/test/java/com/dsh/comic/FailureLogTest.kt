@@ -95,6 +95,7 @@ class FailureLogTest {
         assertEquals("断点", FailureLog.areaLabel("persist"))
         assertEquals("OCR", FailureLog.areaLabel("ocr"))
         assertEquals("渲染", FailureLog.areaLabel("render"))
+        assertEquals("下载", FailureLog.areaLabel("download"))
         // 以后新增 area 忘了加映射，退回英文 key，不能显示成空白
         assertEquals("future", FailureLog.areaLabel("future"))
     }

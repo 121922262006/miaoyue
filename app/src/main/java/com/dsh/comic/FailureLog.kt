@@ -99,6 +99,7 @@ object FailureLog {
         "ocr" -> "OCR"
         "render" -> "渲染"
         "persist" -> "断点"
+        "download" -> "下载"
         else -> area
     }
 

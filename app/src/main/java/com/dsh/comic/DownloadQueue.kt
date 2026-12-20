@@ -280,6 +280,15 @@ object DownloadQueue {
                         t.state = State.FAILED
                         t.error = ex.message ?: ex.javaClass.simpleName
                         t.note = "失败"
+                        // 永久失败终态留痕：瞬时自动重试走上面 QUEUED 分支，不留痕，避免抖动刷屏。
+                        // record 内部已 runCatching，落盘在 IO 线程（本任务就在 Dispatchers.IO）。
+                        FailureLog.record(
+                            ctx, "download",
+                            buildString {
+                                append("《").append(t.bookTitle).append("》")
+                                append(t.chapter.title).append("：").append(t.error)
+                            },
+                        )
                     }
                 } finally {
                     // ★ 必须锁 `DownloadQueue` 本身（不是块内 receiver 的 CoroutineScope），

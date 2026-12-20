@@ -2,6 +2,19 @@
 
 本文件记录喵阅面向用户的变更（从 v0.13.343 起）。面向新用户的下载与上手说明见 [Release 说明模板](.github/RELEASE_NOTES.md)。
 
+## [v0.13.396] - 2026-12-20
+
+### 改进
+
+- **在线更新检查摘要区分失败**：`OnlineUpdateSummary.compose` 纯函数按成功/失败/新章分档；源站全部失败时显示「检查 0 部 · K 部失败（稍后重试）」，部分失败追加在既有摘要后，无失败时文案逐字不变；不改 WorkManager 重试与通知
+- **下载永久失败留痕**：`DownloadQueue` 任务进入永久 `FAILED` 终态时写 `FailureLog`（区域 `download`，消息含《书名》章节标题与错误原因，瞬时自动重试不留痕）；`FailureLog.areaLabel` 补「下载」映射，设置页失败记录可见
+- **阅读器现场只消费一次**：`pendingScene` 在恢复流程读取后立即置空，防以后重开/重试路径二次套用旧 Bundle 现场
+
+### 测试
+
+- 新增 `OnlineUpdateSummaryTest` 7 项：空名单、全跳过、全失败、成功无新章、部分失败、有新章、新章加失败
+- `FailureLogTest` +1：「download」映射为「下载」，既有映射与未知兜底不回归
+
 ## [v0.13.395] - 2026-12-20
 
 ### 改进

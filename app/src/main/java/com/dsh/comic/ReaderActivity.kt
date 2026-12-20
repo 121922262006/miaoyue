@@ -673,6 +673,8 @@ class ReaderActivity : AppCompatActivity() {
             val restoredScene = pendingScene?.takeIf {
                 ReaderScene.matches(it, bookKeyOf().orEmpty()) && (chIndex < 0 || it.chIndex == chIndex)
             }
+            // 现场只消费一次：无论是否采用，读完即置空，防重开/重试路径二次套用。
+            pendingScene = null
             val resume: Int
             val resumeOffset: Float
             if (restoredScene != null) {
