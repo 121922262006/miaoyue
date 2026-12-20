@@ -57,6 +57,53 @@ object Backup {
     )
 
     /**
+     * `comic_reader` SharedPreferences 里全部**确切全局键**清单（人工对照 [Prefs] 与
+     * [PrivateShelfLock] 源码维护；按书 / 按源 / 按天的前缀键——`last_page_*`、`opened_at_*`、
+     * `stat_sec_*`、`page_bookmarks_*` 等——不在本清单内）。
+     *
+     * 用途：保留白名单与「被管理键」抽样做**双向差集**核对——白名单 ⊆ 本清单，挡住源码里
+     * 不存在的臆造 / 拼写错误键；被管理键抽样也必须落在本清单内。新增全局键时在此登记，
+     * 否则测试里的差集对照识别不出来。
+     *
+     * ⚠ 本清单只是核对基准，**不接入** [importJson] 的恢复流程（方案 B 只写不删不变）。
+     */
+    internal val ALL_GLOBAL_PREFS_KEYS: Set<String> = setOf(
+        // 引导 / 权限标记
+        "onboarded", "reader_onboarded", "first_import_hint", "notify_permission_asked",
+        // 设备绑定 / 本机身份
+        "tree_uri", "sync_device_id",
+        // 运行时间戳 / 上次结果摘要
+        "last_clean_at", "auto_backup_last_at", "sync_last_at", "repo_check_at",
+        "update_check_at", "update_available_tag", "online_update_summary", "sync_last_summary",
+        // 凭据 / 私密校验
+        "sync_webdav_url", "sync_webdav_user", "sync_webdav_pass", "sync_webdav_dir",
+        "caiyun_token", "cloud_profiles", "cloud_profile_index", "cloud_llm_key",
+        "cloud_llm_url", "cloud_llm_model", "private_shelf_pin_salt", "private_shelf_pin_hash",
+        // 全局阅读 / 外观 / 书架偏好（被管理键，不应进白名单）
+        "fit_mode", "rtl", "continuous", "seamless_scroll", "fit_width_no_crop",
+        "sort_mode", "span_count", "dark_mode", "waterfall", "header_cover", "resolution",
+        "auto_clean", "cache_limit_mb", "cache_auto_trim", "source_health_keyword",
+        "translate_diag", "shelf_auto_pin_recent", "reader_volkey_page", "reader_volkey_chapter",
+        "reader_dual_page", "reader_slide_brightness", "reader_keep_screen_on",
+        "auto_backup_on", "offline_enhance_on", "translate_night_on", "reader_longstrip_pad",
+        "reader_dir_mode", "reader_slice_count", "reader_preload_pages", "reader_crop_borders",
+        "reader_super_res", "enhance_backend", "server_colorize_url", "server_colorize_quality",
+        "llm_model_id", "glossary_ab_off", "cloud_llm_on", "cloud_ocr_url", "cloud_ocr_lan",
+        "cloud_ocr_wan", "cloud_ocr_fallback_local", "llm_style_suffix", "search_concurrency",
+        "cross_page_context", "reader_gpu_min_gain", "reader_tap_zone", "reader_tap_invert_h",
+        "reader_tap_invert_v", "reader_dim_level", "reader_eink_refresh",
+        "reader_dual_cover_alone", "reader_dual_swap", "reader_eink_gray", "reader_wide_split",
+        "reader_auto_zoom_wide", "reader_zoom_start_edge", "auto_scroll_level",
+        "reader_menu_autohide", "reader_orientation", "auto_webtoon", "sync_auto",
+        "follow_interval_hours", "follow_wifi_only", "online_update_enabled",
+        "online_update_interval_hours", "online_smart_update", "repo_auto_check",
+        "update_auto_check", "stat_sec_total", "stat_pages_total", "reader_show_statusbar",
+        "reader_show_indicator", "rss_sources_v1", "shelf_saved_searches_v1",
+        "ch_skip_read_v1", "ch_skip_dup_v1", "ch_filter_keywords_v1", "remote_sources_v1",
+        "remote_sort", "source_repo_subs_v1",
+    )
+
+    /**
      * 备份文件大小上限。
      *
      * 恢复时用户是从系统文件选择器里挑文件的，**完全可能挑错**（一段视频、一张大图）。

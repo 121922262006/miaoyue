@@ -2,6 +2,24 @@
 
 本文件记录喵阅面向用户的变更（从 v0.13.343 起）。面向新用户的下载与上手说明见 [Release 说明模板](.github/RELEASE_NOTES.md)。
 
+## [v0.13.384] - 2026-12-20
+
+### 改进
+
+- **自动缓存清理顺带回收孤儿副本**：`OfflineTrim.autoTrimIfEnabled` 在开关/限额检查通过后，先对 `ComicCache.orphans` 做一次被动回收（下载中跳过、写入不足 10 分钟跳过、只删索引外项），再按原策略清理超限的索引条目；私密书副本仍不触碰；返回值与诊断日志计入孤儿回收量（`orphan=…`），开关关闭/限额 ≤0 行为不变
+- **跨设备进度同步合并写回补总页数**：`SyncEngine` 新增 `total_pages_<bookKey>` 落盘键；`localSnapshot` 从 `ComicCache` 条目 `pageCount` 采集 `total`（条目不在缓存时回退上次落盘值，未知保持 0 且编码省略）；`applyLocal` 仅在 `total > 0` 时写回，未知不覆盖本机已有值；远端条目缺字段时合并保留本机值
+- **备份保留白名单改为与 Prefs 全量键机器核对**：`Backup.kt` 新增 `ALL_GLOBAL_PREFS_KEYS`（106 个全局键，按类别分组注释；前缀类进度键单列）；测试移除人工镜像清单改引用该常量，做双向断言（白名单 ⊆ 全局键；被管理键既在清单内又不进白名单）。纯核对基准，未接入恢复清理（方案 B 只写不删不变）
+
+### 测试
+
+- `PrivateShelfFilterTest` 新增 3 项：`autoTrim_purgesOrphanAndTrimsPublicOverLimit_keepsPrivate`、`autoTrim_disabled_leavesOrphanAndIndexedCopies`、`autoTrim_underLimit_stillPurgesOrphan_keepsIndexed`
+- 新增 `SyncEngineTotalTest`（5 项：快照带 total、条目缺失回退 SP、未知 total 不清本机落盘值、applyLocal 落盘、未知 total 编码省略）；`ProgressSyncTest` 新增 `remoteMissingTotalKeepsLocalTotal`
+- `BackupSnapshotKeysTest` 新增 `globalKeyListHasNoBlankOrDuplicateMembers`，改造 `managedKeysAreNotRetained`
+
+### 核实记录（未改代码）
+
+- 评审候选「删单章按整书目录清离线增强产物」经核对 `OfflineEnhanceStore`/`OfflineEnhanceWorker`/`ComicCache.keyOfEntry` 后不成立：在线章节每章 `origin` 唯一 → `id = md5(origin)` 各自独立 `md5(comicKey)` 目录，删章只清本章产物，现有「只删这一章」弹窗口径属实
+
 ## [v0.13.383] - 2026-12-20
 
 ### 修复

@@ -315,6 +315,67 @@ class PrivateShelfFilterTest {
         f.writeBytes(ByteArray(size.toInt()))
     }
 
+    /**
+     * 种一个「磁盘有、索引无」的孤儿副本（mtime 回拨 1 小时，越过 10 分钟静置护栏）。
+     * 返回文件与其原始字节数。
+     */
+    private fun seedOrphan(name: String, size: Long): Pair<java.io.File, Long> {
+        val f = java.io.File(ComicCache.dir(ctx), name)
+        f.parentFile?.mkdirs()
+        f.writeBytes(ByteArray(size.toInt()))
+        f.setLastModified(System.currentTimeMillis() - 60 * 60 * 1000L)
+        return f to size
+    }
+
+    @Test
+    fun autoTrim_purgesOrphanAndTrimsPublicOverLimit_keepsPrivate() {
+        val (_, pub) = zipEntry("Comics/公开.cbz", "公开", bytes = 3L * 1024 * 1024)
+        val (_, priv) = zipEntry("Comics/私密.cbz", "私密", bytes = 3L * 1024 * 1024)
+        ComicCache.replaceIndex(ctx, listOf(pub, priv))
+        materialize(pub, 3L * 1024 * 1024)
+        materialize(priv, 3L * 1024 * 1024)
+        val (orphan, orphanBytes) = seedOrphan("中断残留.cbz", 1L * 1024 * 1024)
+        ShelfMeta.put(ctx, ComicCache.toComic(ctx, priv).key, ShelfMeta.Meta(privateBook = true))
+        Prefs.setCacheLimitMb(ctx, 1)
+        Prefs.setAutoTrimCache(ctx, true)
+
+        PrivateShelfLock.lock()
+        val freed = OfflineTrim.autoTrimIfEnabled(ctx)
+        assertFalse("孤儿副本应被被动回收", orphan.exists())
+        assertEquals("释放量 = 公开副本 + 孤儿", pub.bytes + orphanBytes, freed)
+        assertEquals("私密副本必须留着（静默删除连「东西少了」都看不见）", listOf("私密"), ComicCache.list(ctx).map { it.title })
+    }
+
+    @Test
+    fun autoTrim_disabled_leavesOrphanAndIndexedCopies() {
+        val (_, pub) = zipEntry("Comics/公开.cbz", "公开", bytes = 1024L)
+        ComicCache.replaceIndex(ctx, listOf(pub))
+        materialize(pub, 1024L)
+        val (orphan, _) = seedOrphan("中断残留.cbz", 1024L)
+        Prefs.setCacheLimitMb(ctx, 5)
+        Prefs.setAutoTrimCache(ctx, false)
+
+        val freed = OfflineTrim.autoTrimIfEnabled(ctx)
+        assertEquals("开关关着不做事", 0L, freed)
+        assertTrue("孤儿不动", orphan.exists())
+        assertEquals("索引条目也不动", listOf("公开"), ComicCache.list(ctx).map { it.title })
+    }
+
+    @Test
+    fun autoTrim_underLimit_stillPurgesOrphan_keepsIndexed() {
+        val (_, pub) = zipEntry("Comics/公开.cbz", "公开", bytes = 1024L)
+        ComicCache.replaceIndex(ctx, listOf(pub))
+        materialize(pub, 1024L)
+        val (orphan, orphanBytes) = seedOrphan("中断残留.cbz", 1024L)
+        Prefs.setCacheLimitMb(ctx, 5)
+        Prefs.setAutoTrimCache(ctx, true)
+
+        val freed = OfflineTrim.autoTrimIfEnabled(ctx)
+        assertFalse("未超限也被动回收孤儿", orphan.exists())
+        assertEquals("只计孤儿释放量", orphanBytes, freed)
+        assertEquals("索引条目保留", listOf("公开"), ComicCache.list(ctx).map { it.title })
+    }
+
     // ---------- 审计残留②：报数入口（指纹进度 / 封面缓存统计） ----------
 
     @Test

@@ -21,6 +21,9 @@ object SyncEngine {
     private const val TAG = "MiaoyueSync"
     private const val PREFIX = "progress-"
 
+    /** 进度总量（条目级页数）落盘前缀：`total_pages_<key>`，与 `last_page_` 同口径 */
+    private const val TOTAL_PREFIX = "total_pages_"
+
     data class Result(
         val uploaded: Int = 0,
         val downloaded: Int = 0,
@@ -84,21 +87,32 @@ object SyncEngine {
      * 进度存在 `Prefs` 的两个键里（`last_page_<key>` 与 `opened_at_<key>`），
      * 直接扫 SharedPreferences 拿到全部条目，不依赖书架扫描结果——
      * 这样即使某本书这次没扫描到，它在别的设备上也还能续读。
+     *
+     * `total` 口径与 `page` 一致，都是**条目级页数**：本地 ZIP/PDF/FOLDER 是整本页数，
+     * 在线章缓存是该章页数（不是整本章数）。总量优先取书架索引条目 [ComicCache.Entry.pageCount]，
+     * 条目不在缓存里时退回上一次写回本机的 `total_pages_<key>`；仍未知记 0（encode 会省略 0，
+     * 合并时也不会拿它盖掉远端有效总量）。
      */
     fun localSnapshot(ctx: Context, titleOf: (String) -> String = { "" }): ProgressSync.Snapshot {
         val sp = ctx.getSharedPreferences("comic_reader", Context.MODE_PRIVATE)
+        // 书架条目按进度键索引，用来补每本的总量；索引读失败时退回本地 SP 里的上次写回值。
+        val byKey = runCatching {
+            ComicCache.list(ctx).associateBy { ComicCache.keyOfEntry(it) }
+        }.getOrElse { emptyMap() }
         val books = ArrayList<ProgressSync.BookProgress>()
         for ((k, v) in sp.all) {
             if (!k.startsWith("last_page_")) continue
             val key = k.removePrefix("last_page_")
             val page = (v as? Number)?.toInt() ?: continue
             val at = sp.getLong("opened_at_$key", 0L)
+            val total = byKey[key]?.pageCount?.takeIf { it > 0 }
+                ?: sp.getInt(TOTAL_PREFIX + key, 0)
             books.add(
                 ProgressSync.BookProgress(
                     key = key,
                     title = titleOf(key),
                     page = page,
-                    total = 0,
+                    total = total,
                     at = at,
                 )
             )
@@ -162,6 +176,8 @@ object SyncEngine {
      *
      * ⚠ 只在**远端时间更新**时才覆盖（否则会把本机刚读的进度写回去），
      * 并且 `opened_at_` 也要一起写——它是下次合并的比较依据，漏写会导致进度反复横跳。
+     *
+     * `total` 只在有有效值（>0）时写回；未知（0）保留本机已有总量，不写成 0 覆盖。
      */
     fun applyLocal(ctx: Context, books: List<ProgressSync.BookProgress>) {
         val sp = ctx.getSharedPreferences("comic_reader", Context.MODE_PRIVATE)
@@ -174,6 +190,9 @@ object SyncEngine {
                 // 坏页码（负数）会让书架显示"上次读到 第 -4 页"
                 edit.putInt("last_page_${b.key}", b.page.coerceIn(0, ProgressSync.MAX_PAGE))
                 edit.putLong("opened_at_${b.key}", b.at)
+                if (b.total > 0) {
+                    edit.putInt(TOTAL_PREFIX + b.key, b.total.coerceIn(0, ProgressSync.MAX_PAGE))
+                }
                 changed++
             }
         }

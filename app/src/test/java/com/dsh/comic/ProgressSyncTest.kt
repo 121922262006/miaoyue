@@ -119,6 +119,15 @@ class ProgressSyncTest {
     }
 
     @Test
+    fun remoteMissingTotalKeepsLocalTotal() {
+        // 远端条目没带 total（老设备 / 未知）→ 不能把本机已有总量清成 0
+        val local = listOf(p("a", 5, 100L, total = 30))
+        val remote = ProgressSync.Snapshot("d2", "B", listOf(p("a", 6, 200L, total = 0)))
+        val r = ProgressSync.merge(local, listOf(remote))
+        assertEquals(30, r.books.first().total)
+    }
+
+    @Test
     fun emptyInputsAreSafe() {
         val r = ProgressSync.merge(emptyList(), emptyList())
         assertTrue(r.books.isEmpty())
