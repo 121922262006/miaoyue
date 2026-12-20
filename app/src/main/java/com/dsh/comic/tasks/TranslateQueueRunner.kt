@@ -84,8 +84,31 @@ object TranslateQueueRunner {
     internal fun queueDoneFor(t: TranslateTask): Int =
         t.cursor.coerceIn(0, t.total)
 
+    /**
+     * 收尾是否补发完成/停止通知。队列已被整体清空（「清除全部译文」）时不补发，
+     * 避免取消后弹一条「全部完成 · 0 本 · 可以出门了」的误报。
+     */
+    internal fun shouldAnnounceFinish(items: List<TranslateQueue.Item>): Boolean =
+        items.isNotEmpty()
+
     fun stop() {
         stopRequested = true
+    }
+
+    /**
+     * 立即取消在途任务（「清除全部译文」用）：协程 Job 取消并置空，不等当前页跑完。
+     *
+     * 与 [stop] 的协作式不同：[stop] 只在下一页开始前检查，当前页会跑完；abort 直接取消
+     * Job，取消按 CancellationException 向上传播。runAll 收尾会把这本书归回 WAITING
+     * （不是 FAILED/DONE，见 [statusForError]）；若队列已被整体清空，update 的空表防线
+     * 不会把条目重建出来。
+     */
+    fun abort() {
+        stopRequested = true
+        job?.cancel()
+        job = null
+        currentIndex = -1
+        totalBooks = 0
     }
 
     /**
@@ -216,6 +239,8 @@ object TranslateQueueRunner {
         // 文案刻意写成「可以出门了」——这个队列的典型用法就是
         // 「出门前把书翻好，路上离线读」，用户需要的是一个明确的**可以走了**的信号。
         val after = TranslateQueue.load(ctx)
+        // 队列已被整体清空（「清除全部译文」+ abort）：不再补发完成/停止通知，避免误报。
+        if (!shouldAnnounceFinish(after)) return
         val okBooks = after.count { it.status == TranslateQueue.DONE }
         val failBooks = after.count { it.status == TranslateQueue.FAILED }
         val waitBooks = after.count { !it.isTerminal }

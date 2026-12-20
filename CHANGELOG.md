@@ -2,6 +2,18 @@
 
 本文件记录喵阅面向用户的变更（从 v0.13.343 起）。面向新用户的下载与上手说明见 [Release 说明模板](.github/RELEASE_NOTES.md)。
 
+## [v0.13.375] - 2026-12-20
+
+### 修复
+
+- **「清除全部译文」不联动在途翻译队列**：点击确认时若队列正在跑，后台仍会逐页写译文/断点，出现「已清空但磁盘又长出新译文、通知栏还在跑」。现在先 `TranslateQueueRunner.abort()` 立即取消在途 Job（协作式取消归回 WAITING 而不是 FAILED/DONE），再清译文与队列条目；队列已被整体清空时 `TranslateQueue.update` 不再把条目重建出来，`runAll` 收尾也不再误弹「全部完成 · 0 本」
+- **进程被杀后队列条目残留「运行中」**：重启后到再次点「开始」之前界面一直显示「▶ 运行中」，实际没有执行器。新增 `TranslateQueue.reconcileStaleRunning()`：执行器未运行时把残留 RUNNING 回落 WAITING 并标「已停止（可继续）」（保留已翻进度）；执行器在跑时原样返回，不会把在跑条目闪成已停止。设置页队列行与队列对话框统一走 `TranslateQueue.reconcile()`
+
+### 测试
+
+- `TranslateQueueStatusTest` 新增 5 项（残留 RUNNING 对账回落并保留 done、非 RUNNING 不变、在跑时不改、空队列不补发完成通知 / 非空补发）
+- `TranslateQueueTest`（Robolectric）新增 3 项（队列清空后 update 不重建条目、对账落盘为 waiting、在跑时对账不改写）
+
 ## [v0.13.374] - 2026-12-20
 
 ### 修复

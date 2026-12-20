@@ -417,7 +417,7 @@ object Pages {
         // 原来整本翻译只能在阅读器里一本一本跑，人得守着。这里给一个队列：
         // 选多本 → 入队 → 串行跑完。串行不是偷懒：OCR 服务有全局锁、
         // Ollama 限并发 1，并行只会互相抢锁还把每页几十 MB 的位图翻倍。
-        val qItems = com.dsh.comic.tasks.TranslateQueue.load(a)
+        val qItems = com.dsh.comic.tasks.TranslateQueue.reconcile(a, com.dsh.comic.tasks.TranslateQueueRunner.isRunning)
         val qPending = qItems.count { !it.isTerminal }
         val qRunning = com.dsh.comic.tasks.TranslateQueueRunner.isRunning
         box.addView(UiKit.rowChevron(a, R.drawable.ic_translate, "批量翻译（多本排队）",
@@ -1012,6 +1012,10 @@ object Pages {
                             "适用场景：旧版本留下的重复/低质量译文，想一次性重来。"
                     )
                     .setPositiveButton("全部清除") { _, _ ->
+                        // 先停掉在途队列：否则后台仍会逐页写译文/断点，清空后磁盘又长出新译文、通知栏还在跑。
+                        if (com.dsh.comic.tasks.TranslateQueueRunner.isRunning) {
+                            com.dsh.comic.tasks.TranslateQueueRunner.abort()
+                        }
                         val freed = com.dsh.comic.translate.TranslateStore.clearAll(a)
                         // 断点 task.json 已随译文目录删除，队列 SP 里残留的 DONE/陈旧计数也要清掉，
                         // 否则重进设置页还能看到已完成/失败的旧条目。

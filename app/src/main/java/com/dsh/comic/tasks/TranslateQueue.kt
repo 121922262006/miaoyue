@@ -108,6 +108,8 @@ object TranslateQueue {
     /** 更新队列里的某一本（按 bookKey），并把整表写回。 */
     fun update(ctx: Context, bookKey: String, block: (Item) -> Item) {
         val list = load(ctx)
+        // 队列已被整体清空（「清除全部译文」）：收尾的取消/完成回写不得把条目重建出来。
+        if (list.isEmpty()) return
         var changed = false
         for (i in list.indices) {
             if (list[i].bookKey == bookKey) {
@@ -167,5 +169,28 @@ object TranslateQueue {
                 else -> msg
             }
         }
+    }
+
+    /**
+     * 进程被杀/被系统回收后，SP 里可能残留 `running` 条目，重启后实际没有任何执行器在跑。
+     *
+     * 对账口径：`runningNow == false`（执行器当前未运行）时，把残留 RUNNING 条目回落为
+     * WAITING 并留「已停止（可继续）」一句，done/total 原样保留；`runningNow == true`
+     * 时原样返回 —— 避免把正在跑的条目在 UI 上闪成「已停止」。
+     */
+    internal fun reconcileStaleRunning(items: List<Item>, runningNow: Boolean): List<Item> =
+        if (runningNow) items
+        else items.map {
+            if (it.status == RUNNING) it.copy(status = WAITING, message = "已停止（可继续）") else it
+        }
+
+    /**
+     * 对账并落盘：读 [load] → [reconcileStaleRunning] → [save]，返回对账后的条目供 UI 使用。
+     * 执行器在跑时对账结果与原样一致，重写一遍无副作用。
+     */
+    fun reconcile(ctx: Context, runningNow: Boolean): List<Item> {
+        val reconciled = reconcileStaleRunning(load(ctx), runningNow)
+        save(ctx, reconciled)
+        return reconciled
     }
 }

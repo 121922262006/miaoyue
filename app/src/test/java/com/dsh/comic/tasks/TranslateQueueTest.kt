@@ -146,4 +146,37 @@ class TranslateQueueTest {
         TranslateQueue.clearAll(ctx)
         assertTrue(TranslateQueue.load(ctx).isEmpty())
     }
+
+    @Test
+    fun `队列清空后 update 回写不会把条目重建出来`() {
+        TranslateQueue.enqueue(ctx, listOf(item("a", 50)))
+        TranslateQueue.clearAll(ctx)
+        // 收尾的取消/完成回写：空表防线直接返回，不保存、不重建条目
+        TranslateQueue.update(ctx, "a") { it.copy(status = TranslateQueue.DONE, done = 50) }
+        assertTrue(TranslateQueue.load(ctx).isEmpty())
+    }
+
+    @Test
+    fun `对账把残留 running 落盘为 waiting 并保留 done`() {
+        TranslateQueue.enqueue(ctx, listOf(item("a", 16)))
+        TranslateQueue.update(ctx, "a") { it.copy(status = TranslateQueue.RUNNING, done = 11) }
+
+        val reconciled = TranslateQueue.reconcile(ctx, runningNow = false)
+        assertEquals(1, reconciled.size)
+        assertEquals(TranslateQueue.WAITING, reconciled[0].status)
+        assertEquals("已停止（可继续）", reconciled[0].message)
+        assertEquals(11, reconciled[0].done)
+        // 已落盘：直接读 SP 也要是 waiting
+        assertEquals(TranslateQueue.WAITING, TranslateQueue.load(ctx)[0].status)
+    }
+
+    @Test
+    fun `执行器在跑时对账不改写条目状态`() {
+        TranslateQueue.enqueue(ctx, listOf(item("a", 16)))
+        TranslateQueue.update(ctx, "a") { it.copy(status = TranslateQueue.RUNNING, done = 11) }
+
+        val reconciled = TranslateQueue.reconcile(ctx, runningNow = true)
+        assertEquals(TranslateQueue.RUNNING, reconciled[0].status)
+        assertEquals(11, reconciled[0].done)
+    }
 }

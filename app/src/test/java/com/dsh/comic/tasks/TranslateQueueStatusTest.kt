@@ -2,6 +2,8 @@ package com.dsh.comic.tasks
 
 import kotlinx.coroutines.CancellationException
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -159,5 +161,45 @@ class TranslateQueueStatusTest {
     fun `WAITING 无 message 退回等待中文案`() {
         assertEquals("等待中 · 16 页", TranslateQueue.statusTail(
             TranslateQueue.Item("k", "a", total = 16, status = TranslateQueue.WAITING)))
+    }
+
+    // ---- 残留 running 对账（reconcileStaleRunning）----
+
+    @Test
+    fun `进程重启后残留 running 条目回落 waiting 并保留已翻进度`() {
+        val running = TranslateQueue.Item("k", "a", total = 16, done = 11, status = TranslateQueue.RUNNING)
+        val out = TranslateQueue.reconcileStaleRunning(listOf(running), runningNow = false)
+        assertEquals(TranslateQueue.WAITING, out[0].status)
+        assertEquals("已停止（可继续）", out[0].message)
+        assertEquals(11, out[0].done)
+    }
+
+    @Test
+    fun `对账时非 running 条目保持不变`() {
+        val items = listOf(
+            TranslateQueue.Item("a", "甲", total = 10, status = TranslateQueue.WAITING),
+            TranslateQueue.Item("b", "乙", total = 12, done = 12, status = TranslateQueue.DONE),
+            TranslateQueue.Item("c", "丙", total = 8, status = TranslateQueue.FAILED, message = "打不开"),
+        )
+        assertEquals(items, TranslateQueue.reconcileStaleRunning(items, runningNow = false))
+    }
+
+    @Test
+    fun `执行器在跑时对账原样返回 不闪成已停止`() {
+        val running = TranslateQueue.Item("k", "a", total = 16, done = 11, status = TranslateQueue.RUNNING)
+        assertEquals(listOf(running), TranslateQueue.reconcileStaleRunning(listOf(running), runningNow = true))
+    }
+
+    // ---- 收尾通知判据（shouldAnnounceFinish）----
+
+    @Test
+    fun `队列已清空时收尾不补发完成通知`() {
+        assertFalse(TranslateQueueRunner.shouldAnnounceFinish(emptyList()))
+    }
+
+    @Test
+    fun `队列非空时收尾补发完成通知`() {
+        assertTrue(TranslateQueueRunner.shouldAnnounceFinish(
+            listOf(TranslateQueue.Item("k", "a", total = 16, status = TranslateQueue.DONE))))
     }
 }
