@@ -3,6 +3,7 @@ package com.dsh.comic
 import android.content.Context
 import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
+import com.dsh.comic.tasks.TranslateQueue
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -36,6 +37,9 @@ class ComicCacheRobolectricTest {
         ctx = ApplicationProvider.getApplicationContext()
         // 清掉上一轮用例留下的缓存目录与索引，保证用例独立
         ComicCache.dir(ctx).listFiles()?.forEach { it.deleteRecursively() }
+        // 翻译队列 SP 与离线增强目录同样在用例间隔离，避免队列条目残留串到别的断言
+        TranslateQueue.clearAll(ctx)
+        java.io.File(ctx.filesDir, OfflineEnhance.DIR).listFiles()?.forEach { it.deleteRecursively() }
     }
 
     /** 造一本"扫描来的"书：uri 指向 SAF document */
@@ -208,6 +212,62 @@ class ComicCacheRobolectricTest {
     fun removeByIdReturnsFalseWhenMissing() {
         assertFalse(ComicCache.remove(ctx, "不存在的id"))
     }
+
+    /**
+     * 回归：删除条目成功后必须联动清掉翻译队列条目与离线增强产物，
+     * 不能让队列条目残留到下一轮 runner 自愈、增强产物留在磁盘成孤儿。
+     * 别书（B）的队列条目与产物必须原样保留。
+     */
+    @Test
+    fun removeByIdPurgesQueueEntryAndEnhanceArtifactsOfRemovedBook() {
+        val a = comic("Comics/要删的书", "要删的书")
+        val b = comic("Comics/要留的书", "要留的书")
+        ComicCache.replaceIndex(ctx, listOf(entryFor(a), entryFor(b)))
+        val entryA = ComicCache.list(ctx).first { it.id == ComicCache.idOf(a) }
+        val entryB = ComicCache.list(ctx).first { it.id == ComicCache.idOf(b) }
+        val keyA = ComicCache.keyOfEntry(entryA)
+        val keyB = ComicCache.keyOfEntry(entryB)
+
+        TranslateQueue.enqueue(ctx, listOf(
+            TranslateQueue.Item(bookKey = keyA, title = a.title, total = 3),
+            TranslateQueue.Item(bookKey = keyB, title = b.title, total = 2),
+        ))
+        enhanceDir(ctx, keyA).mkdirs()
+        java.io.File(enhanceDir(ctx, keyA), "00000.jpg").writeBytes(ByteArray(16))
+        enhanceDir(ctx, keyB).mkdirs()
+        java.io.File(enhanceDir(ctx, keyB), "00000.jpg").writeBytes(ByteArray(32))
+
+        assertTrue(ComicCache.remove(ctx, entryA.id))
+
+        val queue = TranslateQueue.snapshot(ctx).map { it.bookKey }
+        assertFalse("被删书的队列条目应被联动清掉", queue.contains(keyA))
+        assertTrue("别书的队列条目必须保留", queue.contains(keyB))
+        assertFalse("被删书的增强产物目录应被回收", enhanceDir(ctx, keyA).exists())
+        assertTrue("别书的增强产物必须保留", enhanceDir(ctx, keyB).exists())
+    }
+
+    /** 按 origin 删单章缓存：同样走 [ComicCache.remove] 收口，清掉该章队列条目与产物。 */
+    @Test
+    fun removeByOriginPurgesArtifactsOfThatChapter() {
+        val a = comic("Comics/第1话", "第1话")
+        ComicCache.replaceIndex(ctx, listOf(entryFor(a)))
+        val entryA = ComicCache.list(ctx).single()
+        val keyA = ComicCache.keyOfEntry(entryA)
+        TranslateQueue.enqueue(ctx, listOf(TranslateQueue.Item(bookKey = keyA, title = a.title, total = 1)))
+        enhanceDir(ctx, keyA).mkdirs()
+        java.io.File(enhanceDir(ctx, keyA), "00000.jpg").writeBytes(ByteArray(8))
+
+        // 返回的是释放的字节数（测试条目没有真实文件，bytes 为 0 → 返回值只保证 ≥ 0）；
+        // 「真的删掉了」看索引里是否还有这条。
+        assertTrue("按 origin 删条目返回值不应为负", ComicCache.removeByOrigin(ctx, entryA.originUri) >= 0L)
+        assertTrue("按 origin 应真的删掉一条", ComicCache.list(ctx).none { it.id == entryA.id })
+
+        assertTrue(TranslateQueue.snapshot(ctx).none { it.bookKey == keyA })
+        assertFalse(enhanceDir(ctx, keyA).exists())
+    }
+
+    private fun enhanceDir(c: Context, key: String) =
+        java.io.File(java.io.File(c.filesDir, OfflineEnhance.DIR), OfflineEnhance.dirName(key))
 
     // ---------- relink（换源）----------
 

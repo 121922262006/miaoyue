@@ -2,6 +2,20 @@
 
 本文件记录喵阅面向用户的变更（从 v0.13.343 起）。面向新用户的下载与上手说明见 [Release 说明模板](.github/RELEASE_NOTES.md)。
 
+## [v0.13.382] - 2026-12-20
+
+### 修复
+
+- **删副本的其它入口漏清翻译队列与离线增强产物**：此前只有「删书」「去重」两处清；体检移除失效条目、缓存页单本删除、批量删离线副本、按来源删章等走裸 `ComicCache.remove` 的路径都不清。现在把联动清理下沉到 `ComicCache.remove` 成功分支（`purgeBookArtifacts`：按 `keyOfEntry` 清 `TranslateQueue.remove` + `OfflineEnhanceStore.clearFor`），`removeByOrigin`/`removeFor` 均经此自动覆盖；`LibraryActivity` 里原来的两处专属 helper 与 `removeFor` 里重复的 `clearFor` 收敛删除
+- **离线预增强写一半被杀会留下 `.tmp` 残片**：`OfflineEnhanceStore.save` 压缩失败分支早退前不删临时文件（确定性泄露）；另进程在 rename 前被杀也会留半截 `.tmp`（读取端只认 `.jpg` 不会误用，但一直占磁盘并被计入占用）。现在失败分支先删 tmp，并新增 `sweepOrphanTmp(ctx)` 在离线增强排期启动前扫一遍离线根目录、只删 `.tmp` 残片（保留 `.jpg`/`.rejected`/Qc 报告）
+- **备份保留白名单落成常量清单**：`Backup.SNAPSHOT_RETAIN_KEYS`（引导/权限标记、设备绑定与 SAF 授权、运行时间戳与上次结果摘要、凭据与私密校验共 20 个真实 prefs 键，逐项对照 `Prefs.kt`），`keysToRemoveForSnapshot` 增加默认 `retainKeys` 参数；仍不接入恢复流程（保持「只写不删」）
+
+### 测试
+
+- `ComicCacheRobolectricTest` 新增 2 项：按 id 删书清掉该书队列条目与增强目录、别书原样保留；按 origin 删章只清该章条目与产物
+- `OfflineEnhanceStoreTest` 新增 2 项：`sweepOrphanTmp` 只清 `.tmp` 保留落盘页与 rejected 标记；根目录不存在幂等返回 0
+- `BackupSnapshotKeysTest` 新增 4 项：`SNAPSHOT_RETAIN_KEYS` 非空无空白无重复、20 个已知键均在集合内、默认白名单下保留键不进清理集、非白名单本机多余键进清理集
+
 ## [v0.13.381] - 2026-12-20
 
 ### 修复

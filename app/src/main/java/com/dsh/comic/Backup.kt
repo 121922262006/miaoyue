@@ -26,6 +26,36 @@ object Backup {
     private const val PREFS = "comic_reader"
 
     /**
+     * 真快照恢复时**保留**的本机键白名单。
+     *
+     * 这些键不该随备份回滚，分四类（键名与 [Prefs]、`PrivateShelfLock` 的实际 SP 键
+     * 一一核对，没有按前缀臆造）：
+     *  - 引导 / 权限一次性标记：看过引导、阅读器引导、首次导入提示、通知权限询问标记；
+     *  - 设备绑定 / 本机身份：SAF 目录授权 URI、同步设备 id；
+     *  - 上次运行时间戳 / 结果摘要：上次清理、自动备份、同步、仓库检查、更新检查的时间，
+     *    上次在线更新 / 同步结果摘要、可用更新标签；
+     *  - 凭据 / 私密校验：WebDAV 地址账号口令、彩云 token、云端 LLM key、私密书架 PIN salt/hash。
+     *
+     * 其余用户设置（阅读偏好、书源、章节过滤、云端资料等）属于「被管理键」，真快照口径下
+     * 若备份里没有则应清掉；此处不收录，避免把旧值错误回滚到新设备。
+     *
+     * ⚠ 当前 [importJson] 是「只写不删」口径，本清单只固化规则、未接入恢复流程。
+     */
+    internal val SNAPSHOT_RETAIN_KEYS: Set<String> = setOf(
+        // 引导 / 权限标记
+        "onboarded", "reader_onboarded", "first_import_hint", "notify_permission_asked",
+        // 设备绑定 / 本机身份（SAF 目录授权、同步设备 id）
+        "tree_uri", "sync_device_id",
+        // 运行时间戳 / 上次结果摘要
+        "last_clean_at", "auto_backup_last_at", "sync_last_at", "repo_check_at",
+        "update_check_at", "update_available_tag", "online_update_summary", "sync_last_summary",
+        // 凭据 / 私密校验
+        "sync_webdav_url", "sync_webdav_user", "sync_webdav_pass",
+        "caiyun_token", "cloud_llm_key",
+        "private_shelf_pin_salt", "private_shelf_pin_hash",
+    )
+
+    /**
      * 备份文件大小上限。
      *
      * 恢复时用户是从系统文件选择器里挑文件的，**完全可能挑错**（一段视频、一张大图）。
@@ -281,7 +311,7 @@ object Backup {
     internal fun keysToRemoveForSnapshot(
         localKeys: Set<String>,
         backupKeys: Set<String>,
-        retainKeys: Set<String>,
+        retainKeys: Set<String> = SNAPSHOT_RETAIN_KEYS,
     ): Set<String> = localKeys - backupKeys - retainKeys
 
     // - ----- ---- SharedPreferences 值的 JSON 化 - ----- ----

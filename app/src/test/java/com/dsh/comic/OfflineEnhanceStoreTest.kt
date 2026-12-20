@@ -35,6 +35,39 @@ class OfflineEnhanceStoreTest {
         if (rejected) OfflineEnhanceStore.markRejected(ctx, bookKey, level, index)
     }
 
+    /** 在档位目录里放一个写一半被杀留下的 `.tmp` 残片。 */
+    private fun seedTmp(bookKey: String, index: Int) {
+        val dir = OfflineEnhanceStore.dirFor(ctx, bookKey, level)
+        check(dir.mkdirs() || dir.isDirectory)
+        assertTrue(File(dir, OfflineEnhance.fileName(index) + ".tmp").createNewFile())
+    }
+
+    @Test
+    fun sweepOrphanTmp_removesOnlyTmpAndKeepsArtifacts() {
+        seedArtifact(bookA, 0, rejected = true)
+        seedTmp(bookA, 0)
+        seedArtifact(bookB, 0, rejected = false)
+        seedTmp(bookB, 0)
+
+        val removed = OfflineEnhanceStore.sweepOrphanTmp(ctx)
+
+        assertTrue("至少清掉两个残片", removed >= 2)
+        val dirA = OfflineEnhanceStore.dirFor(ctx, bookA, level)
+        val dirB = OfflineEnhanceStore.dirFor(ctx, bookB, level)
+        assertFalse("A 的 `.tmp` 必须清掉", dirA.listFiles().orEmpty().any { it.name.endsWith(".tmp") })
+        assertFalse("B 的 `.tmp` 必须清掉", dirB.listFiles().orEmpty().any { it.name.endsWith(".tmp") })
+        assertTrue("A 的落盘页不能被误删", OfflineEnhanceStore.has(ctx, bookA, level, 0))
+        assertTrue("A 的 rejected 标记不能被误删", OfflineEnhanceStore.isRejected(ctx, bookA, level, 0))
+        assertTrue("B 的落盘页不能被误删", OfflineEnhanceStore.has(ctx, bookB, level, 0))
+    }
+
+    @Test
+    fun sweepOrphanTmp_missingRootIsIdempotent() {
+        // 还没有任何离线产物时（root 目录不存在）扫描不能抛异常。
+        val removed = OfflineEnhanceStore.sweepOrphanTmp(ctx)
+        assertEquals(0, removed)
+    }
+
     @Test
     fun clearFor_removesOnlyThatBookAndKeepsOtherBooks() {
         seedArtifact(bookA, 0, rejected = true)

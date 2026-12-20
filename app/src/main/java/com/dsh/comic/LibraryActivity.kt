@@ -1785,9 +1785,7 @@ class LibraryActivity : AppCompatActivity() {
         fun doRemove(keepGhost: Boolean) {
             if (keepGhost) ShelfGhosts.keepFromEntry(this, entry)
             val removed = ComicCache.removeFor(this, comic)
-            // 删书成功后联动清掉翻译队列里同一本书的条目（bookKey = Comic.key，与入队口径一致）；
-            // 队列没有这本书时 remove 是空操作。
-            if (removed) purgeTranslateQueue(comic.key)
+            // 翻译队列条目与离线增强产物已由 ComicCache.remove 统一联动清理，这里不再重复。
             Feedback.info(
                 this,
                 when {
@@ -1817,26 +1815,6 @@ class LibraryActivity : AppCompatActivity() {
             dlg.setNeutralButton("删除并取消收藏（书架也移除）") { _, _ -> doRemove(keepGhost = false) }
         }
         dlg.setNegativeButton("取消", null).show()
-    }
-
-    /**
-     * 书从书架消失 / 离线副本删除成功后，联动清掉翻译队列里同一本书的条目。
-     * bookKey 口径与入队一致（`Comic.key`；缓存条目用 [ComicCache.keyOfEntry] 算）；
-     * 队列没有这本书时 remove 是空操作。各删除入口共用，避免再漏。
-     */
-    private fun purgeTranslateQueue(bookKey: String) {
-        if (bookKey.isEmpty()) return
-        com.dsh.comic.tasks.TranslateQueue.remove(this, bookKey)
-    }
-
-    /**
-     * 副本删掉后联动清掉该书的离线预增强产物（jpg / `.rejected` 标记 / Qc 报告）。
-     * 与 [purgeTranslateQueue] 同口径、挂在同一个删除成功分支；书不存在时 [OfflineEnhanceStore.clearFor]
-     * 是空操作。key 来自 [ComicCache.keyOfEntry]，与落盘侧 `dirName(comicKey)` 一致。
-     */
-    private fun purgeOfflineEnhance(bookKey: String) {
-        if (bookKey.isEmpty()) return
-        runCatching { OfflineEnhanceStore.clearFor(this, bookKey) }
     }
 
     // ================= 导出 CBZ =================
@@ -2404,17 +2382,7 @@ class LibraryActivity : AppCompatActivity() {
                 // `remove` 失败时是**静默返回**（不抛异常），所以 isSuccess **恒为 true**
                 // → 弹窗里的「已删除 N 本重复」永远等于"打算删的数量"，即使一本都没删掉。
                 // 现在 remove 返回 Boolean，直接用它计数。
-                doomed.count { e ->
-                    val ok = ComicCache.remove(this@LibraryActivity, e.id)
-                    // 副本删掉后联动清掉翻译队列同一本书的条目（key 口径同入队）；
-                    // 删失败的不清，队列条目留给下一轮 runner 自愈。
-                    if (ok) {
-                        val key = ComicCache.keyOfEntry(e)
-                        purgeTranslateQueue(key)
-                        purgeOfflineEnhance(key)
-                    }
-                    ok
-                }
+                doomed.count { ComicCache.remove(this@LibraryActivity, it.id) }
             }
             loader.dismiss()
             mergeLibrary(scannedComics)

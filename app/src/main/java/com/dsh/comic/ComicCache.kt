@@ -3,6 +3,7 @@ package com.dsh.comic
 import android.content.Context
 import android.net.Uri
 import androidx.documentfile.provider.DocumentFile
+import com.dsh.comic.tasks.TranslateQueue
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -812,7 +813,23 @@ object ComicCache {
             else localFile(ctx, e).delete()
         }
         saveIndex(ctx, list.filter { it.id != id })
+        // 条目删掉后统一收口联动清理：翻译队列条目 + 离线预增强产物。
+        // 单本 / 批量 / 去重 / 删章 / 体检等所有删除入口都走本函数，避免某条链路
+        // 漏清，让队列条目残留到下一轮 runner 自愈、增强产物留在磁盘成孤儿。
+        purgeBookArtifacts(ctx, e)
         return true
+    }
+
+    /**
+     * 条目删除成功后的联动清理：按 [keyOfEntry] 算出书架键，删掉翻译队列里同一本书的条目，
+     * 并回收离线预增强产物（jpg / `.rejected` 标记 / 报告）。两侧都做空操作兜底，
+     * 队列 / 产物不存在时不抛异常；各删除入口不必再各自重复这套调用。
+     */
+    private fun purgeBookArtifacts(ctx: Context, e: Entry) {
+        val key = keyOfEntry(e)
+        if (key.isEmpty()) return
+        runCatching { OfflineEnhanceStore.clearFor(ctx, key) }
+        runCatching { TranslateQueue.remove(ctx, key) }
     }
 
     /**
@@ -850,9 +867,8 @@ object ComicCache {
         // 来源 key 的算法与 `Comic.key` 一致：originUri 存的就是当初扫描态 comic.uri 的字符串
         // （见 copyFile 里 `comic.uri.toString`），所以 `Uri.parse(originUri).lastPathSegment` 即 key。
         if (ok) {
-            // C1：离线预增强结果按 `Comic.key` 存盘 —— 副本删掉后这些文件成了孤儿，
-            // 顺手清掉（不清的话用户删书也腾不出空间，越用越占）。
-            runCatching { OfflineEnhanceStore.clearFor(ctx, copyKey) }
+            // 离线预增强产物与翻译队列条目已由 [remove] 内的 [purgeBookArtifacts] 统一清掉；
+            // 这里只做标签/合集 key 的回迁（删副本后书回到扫描态，key 变成 SAF documentId）。
             val originKey = runCatching {
                 val u = Uri.parse(e.originUri)
                 u.lastPathSegment ?: e.originUri

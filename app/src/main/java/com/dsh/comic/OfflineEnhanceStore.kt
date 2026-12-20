@@ -115,7 +115,11 @@ object OfflineEnhanceStore {
         val tmp = File(dir, OfflineEnhance.fileName(index) + ".tmp")
         return try {
             tmp.outputStream().use { out ->
-                if (!bmp.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, out)) return false
+                if (!bmp.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, out)) {
+                    // 压缩失败：临时文件不能留下，否则下次这页被跳过/拒绝时残片一直占磁盘。
+                    runCatching { tmp.delete() }
+                    return false
+                }
             }
             // File.renameTo 在"目标已存在"时（部分系统）会失败：先删旧再改名
             if (dst.exists()) dst.delete()
@@ -128,6 +132,31 @@ object OfflineEnhanceStore {
             runCatching { tmp.delete() }
             false
         }
+    }
+
+    /**
+     * 清掉上一次「写一半被杀」留下的 `.tmp` 残片（正常落盘的 `.jpg` / `.rejected` 不受影响）。
+     *
+     * 崩溃窗口：[save] 写完临时文件、rename 之前进程被杀，会留下半截 `.tmp`；读取端
+     * [has] / [fileOrNull] / [countFor] 都只认 `.jpg`，不会误当有效结果，但残片会一直占
+     * 磁盘、且被 [bytesFor] / [totalBytes] 计入占用。启动排期前顺手扫一遍即可。
+     *
+     * @return 删掉的 `.tmp` 个数
+     */
+    fun sweepOrphanTmp(ctx: Context): Int {
+        val root = root(ctx)
+        if (!root.isDirectory) return 0
+        var removed = 0
+        root.listFiles()?.forEach { comic ->
+            comic.listFiles()?.forEach { tier ->
+                tier.listFiles()?.forEach { f ->
+                    if (f.isFile && f.name.endsWith(".tmp")) {
+                        if (runCatching { f.delete() }.getOrDefault(false)) removed++
+                    }
+                }
+            }
+        }
+        return removed
     }
 
     /** 读一页的落盘文件（不解码，交给调用方；不存在返回 null）。 */

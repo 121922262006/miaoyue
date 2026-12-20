@@ -341,6 +341,8 @@ class OfflineEnhanceWorker(ctx: Context, params: WorkerParameters) : CoroutineWo
          */
         fun enqueueForLibrary(ctx: Context) {
             if (!Prefs.offlineEnhanceOn(ctx)) return
+            // 启动自愈：清掉上一次写一半被杀留下的 `.tmp` 残片（不影响已落盘的 jpg / rejected）。
+            runCatching { OfflineEnhanceStore.sweepOrphanTmp(ctx) }
             val comics = runCatching { ComicCache.comics(ctx) }.getOrElse {
                 android.util.Log.w("OfflineEnhance", "enqueue: 列书失败 ${it.message}")
                 return
