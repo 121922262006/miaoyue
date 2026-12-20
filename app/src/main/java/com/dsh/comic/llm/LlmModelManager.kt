@@ -430,9 +430,9 @@ object LlmModelManager {
                     return@withContext DownloadResult.Failed("哈希校验不通过（文件已损坏，已删除）", false)
                 }
             }
-            // sha256 留空的说明：候选清单里的哈希值尚未人工核实（不能编一个写死——
-            // 错的哈希会让下载永远失败）。大小校验已在下面兜底；待拿到官方哈希后
-            // 填入 Model.sha256，校验即自动启用。
+            // sha256 留空的说明：该条目没有可信哈希（本地自制的 Sakura 1.5B；
+            // 或以后新增、还没拿到官方 LFS oid 的模型）。宁可暂不校验也不编一个写死——
+            // 错的哈希会让下载永远失败。大小校验已在下面兜底；填入 Model.sha256 即自动启用。
 
             // 大小粗校验：与 isDownloaded 同口径。服务器声称的长度和实际写入
             // 严重不符时（被劫持页、网关错误页），在这里拦下。
@@ -494,8 +494,10 @@ object LlmModelManager {
      * URL 走 **hf-mirror.com**（HF 国内镜像，API 兼容直链）： 真机实测
      * PC 端 10 MB/s 拉满；直连 huggingface.co 在国内网络大多不通，原直链注释保留。
      *
-     * sha256 一律留空：官方 README 未给出单文件哈希，本地也没下过这几个 GB 的文件
-     * 来自算——宁可暂不校验也不写编造值（错的哈希会让下载永远失败）。
+     * sha256 来源：HuggingFace 仓库的 LFS 指针（`<repo>/raw/main/<file>` 里的 `oid sha256:`，
+     * 2026-12-20 经 hf-mirror 抄回，同页的 `size` 与 approxBytes 逐字节一致）。LFS 拿它当
+     * 对象地址 —— 文件内容一变 oid 就变，比 README 更权威；下载完自动校验（1 GB 读一遍几秒）。
+     * 本地自制量化的 Sakura 1.5B 没有官方哈希，仍留空（只做大小 + GGUF 头校验）。
      * 1.5B 的 approxBytes 已实测核对：官方文件 1_117_320_736 字节，一字不差。
      */
     fun bundledModels(): List<Model> = listOf(
@@ -504,7 +506,7 @@ object LlmModelManager {
             name = "Qwen2.5 1.5B (Q4) · 弱机",
             url = "https://hf-mirror.com/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf",
             // url = "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf",
-            sha256 = "",            // 待填：拿到官方/自核哈希后填入即自动启用校验
+            sha256 = "6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e",  // HF LFS oid
             approxBytes = 1_117_320_736L,  // 实测 Content-Length（1.04 GiB）
             minRamMb = 4096,
         ),
@@ -526,7 +528,7 @@ object LlmModelManager {
             name = "Qwen2.5 3B (Q4) · 强机",
             url = "https://hf-mirror.com/Qwen/Qwen2.5-3B-Instruct-GGUF/resolve/main/qwen2.5-3b-instruct-q4_k_m.gguf",
             // url = "https://huggingface.co/Qwen/Qwen2.5-3B-Instruct-GGUF/resolve/main/qwen2.5-3b-instruct-q4_k_m.gguf",
-            sha256 = "",            // 待填
+            sha256 = "626b4a6678b86442240e33df819e00132d3ba7dddfe1cdc4fbb18e0a9615c62d",  // HF LFS oid
             approxBytes = 2_104_932_768L,  // 实测 Content-Length（1.96 GiB）
             minRamMb = 6144,
         ),
@@ -537,7 +539,7 @@ object LlmModelManager {
             // Qwen3 默认开 thinking：LlamaCpp 对 qwen3 模型会在 user 末尾加 /no_think
             // （官方 soft switch）关掉，否则输出 <think> 块会撑爆行数校验。
             url = "https://hf-mirror.com/unsloth/Qwen3-1.7B-GGUF/resolve/main/Qwen3-1.7B-Q4_K_M.gguf",
-            sha256 = "",            // 待填
+            sha256 = "b139949c5bd74937ad8ed8c8cf3d9ffb1e99c866c823204dc42c0d91fa181897",  // HF LFS oid
             approxBytes = 1_107_409_472L,  // 实测 Content-Length（1.03 GiB）
             minRamMb = 4096,
         ),

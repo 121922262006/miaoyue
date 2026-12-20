@@ -170,6 +170,21 @@ class LlmModelManagerTest {
     }
 
     @Test
+    fun `可下载模型的 sha256 已填官方 LFS 哈希且是 64 位小写 hex`() {
+        // 2026-12-20 经 hf-mirror 抄回 HuggingFace LFS 指针的 oid（同页 size 与 approxBytes 一致）。
+        // 之前三个全是空串 → 下载完从不校验内容；填错一个字符会让下载永远失败，所以钉住格式与值。
+        val ms = LlmModelManager.bundledModels()
+        for (m in ms.filter { it.url.isNotBlank() }) {
+            assertTrue(
+                "${m.id} 的 sha256 应是 64 位小写 hex：'${m.sha256}'",
+                Regex("^[0-9a-f]{64}$").matches(m.sha256),
+            )
+        }
+        // 本地自制量化的 Sakura 没有官方哈希 —— 宁可留空，不能编
+        assertEquals("", ms.first { it.id == "sakura-1.5b-q4" }.sha256)
+    }
+
+    @Test
     fun `Qwen3 导入时靠文件名与 1_5B 消歧`() {
         // 1.107GB 与 1.5B 的 1.117GB 只差 ~10MB，在大小容差内 → 必须靠文件名
         val cands = LlmModelManager.matchModelsBySize(1_107_409_472L)
