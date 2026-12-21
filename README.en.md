@@ -92,7 +92,7 @@ Bugs / feature requests: [Issues](https://github.com/121922262006/miaoyue/issues
 | Tier | Model | Download | Recommended for | Quality (600-sentence eval chrF) |
 |---|---|---|---|---|
 | Phone default | Qwen2.5 1.5B (Q4) | 1.1 GB | 4 GB RAM, fastest | 14.80; ~1.2% sentences need online fallback |
-| Stronger (experimental) | Qwen3 4B (Q4) | 2.33 GB | 8 GB+ RAM, best size/quality balance | 16.60; ~0.3% need fallback |
+| Stronger (experimental) | Qwen3 4B (Q4) | 2.33 GB | 8 GB+ RAM, best size/quality balance | 16.72; 100% delivered (v0.13.452 10-line large batch) |
 | Flagship (16 GB class, experimental, not device-verified) | Sakura 7B (iQ4_XS) | 3.96 GB | 16 GB RAM recommended, ACGN-tuned, highest score here | 17.97; ~0.2% need fallback |
 | Flagship (16 GB class, experimental, not device-verified) | Qwen3 8B (Q4) | 4.68 GB | 16 GB RAM recommended, formal/long-sentence backup | 16.89*; 100% delivered |
 | Not recommended | Qwen2.5 3B / Qwen3 1.7B | 2.0 / 1.0 GB | 3B copies source too often; 1.7B weaker than 1.5B and drifts to kana/Traditional Chinese | 15.11 / 14.02 |
@@ -107,6 +107,8 @@ Bugs / feature requests: [Issues](https://github.com/121922262006/miaoyue/issues
 **Channel priority** (actual app order): local model (when enabled and downloaded) → cloud LLM (self-hosted or third-party) → Caiyun → Google gtx. Only lines not covered by the local pass are sent online; cloud config errors (401/403/404) stop further fallback with a notice. If every channel fails or none is configured, the original text is shown instead of failing.
 
 The cloud configuration screen includes **mainstream OpenAI-compatible provider presets (no keys included)**: DeepSeek, Qwen DashScope, Zhipu GLM, Moonshot Kimi, Volcengine Ark Doubao, SiliconFlow, OpenAI, and self-hosted Sakura (Ollama). Picking one fills the URL and model name — you only paste your own key (base URL or full `/chat/completions` both work). Settings also has an optional **"Cloud first"** switch (off by default = local-first; when on: cloud LLM → local LLM → Caiyun → Google; 401/403/404 skips the cloud but can still fall back locally). Cloud requests share the quality gate and single-line retries; general LLMs use a 4096 `max_tokens` cap (Sakura stays at 2048).
+
+> **Cloud benchmark reference**: on the same frozen 600-sentence set (10-line page batches + quality gate + `max_tokens` 4096, temperature 0.2 / top_p 0.95), DeepSeek `deepseek-chat` scored chrF **19.66** (19.77 filtered), **100%** delivered, 0 lines needing fallback, about 100 ms/line over a PC network (the server reported `deepseek-flash`). Cloud results vary with provider version and network; reference only, not a quality guarantee.
 
 ---
 
@@ -193,3 +195,4 @@ Used for two things:
 - [Anime4K](https://github.com/bloc97/Anime4K) — upscaling shaders
 - [ML Kit](https://developers.google.com/ml-kit) — Japanese OCR
 - [junrar](https://github.com/junrar/junrar) / [jsoup](https://jsoup.org/) / [Rhino](https://github.com/mozilla/rhino)
+
