@@ -90,12 +90,14 @@ ROOT_FILE_AREA = {
     "CleartextPolicy": "core",
     "NotifyGate": "core",
     "UiKit": "core",
+    "FirstUseCopy": "core",
     "Feedback": "core",
 
     # --- reader：阅读器与阅读交互 ---
     "ReaderActivity": "reader",
     "ReaderBrightness": "reader",
     "ReaderOnboarding": "reader",
+    "TranslateFirstRunTip": "reader",
     "ReaderPrefsActivity": "reader",
     "ReaderPresets": "reader",
     "ReaderScene": "reader",

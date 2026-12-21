@@ -822,6 +822,9 @@ class LibraryActivity : AppCompatActivity() {
     /** 首启引导的三步引导：让用户一眼知道从哪开始 */
     private fun showOnboarding() {
         val view = layoutInflater.inflate(R.layout.dialog_onboarding, null)
+        // v0.13.458：翻译能力与模型推荐，口径与设置页「本地翻译模型」清单同源（FirstUseCopy）
+        view.findViewById<android.widget.TextView>(R.id.tv_translate_intro)?.text =
+            FirstUseCopy.translateIntro()
         val dlg = com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
             .setView(view)
             .setCancelable(false)
@@ -1525,12 +1528,13 @@ class LibraryActivity : AppCompatActivity() {
         val card = when (kind) {
             EmptyKind.NO_FOLDER -> UiKit.stateCard(
                 this, R.drawable.ic_add_folder, "还没有漫画",
-                "选一个装着漫画的文件夹就能开始了。\n支持 .cbz / .zip / .pdf，或者一堆图片的文件夹。",
+                "选漫画文件夹开始（支持 .cbz / .zip / .pdf 或图片）\n" + FirstUseCopy.emptyShelfHint(),
                 "选择漫画文件夹", R.drawable.ic_add_folder,
                 onAction = { pickTree.launch(null) },
                 // 2026-12-19：没现成文件的人也能先看阅读器长什么样（内置 5 页演示）
                 secondaryText = "看示例漫画",
-                onSecondary = { openDemoComic() }
+                onSecondary = { openDemoComic() },
+                verticalPaddingDp = 16
             )
 
             EmptyKind.NOT_FOUND -> UiKit.stateCard(

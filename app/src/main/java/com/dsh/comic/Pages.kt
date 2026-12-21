@@ -1721,7 +1721,7 @@ object Pages {
                 // 没有直链的模型（Sakura 自制量化）App 内下不了：别写「未下载 · 约 1.0 GB」
                 // 骗用户点进去 —— 真机实测点「下载」只会弹一句「没有下载直链」。
                 m.url.isBlank() -> "${m.name}（无直链 · 用「从文件导入」）"
-                else -> "${m.name}（未下载 · 约 %.1f GB）".format(m.approxBytes / 1073741824.0)
+                else -> "${m.name}（未下载 · ${LlmModelManager.fmtGigabytes(m.approxBytes)}）"
             }
             items += label to Runnable { onLlmModelPicked(a, m, box) }
         }
@@ -1793,7 +1793,7 @@ object Pages {
         }
         // 未下载：空间预检 → 确认 → 带进度下载（断点由 LlmModelManager 自己续）
         if (a.filesDir.usableSpace < m.approxBytes + 500L * 1024 * 1024) {
-            a.flash("存储空间不足：需要约 %.1f GB，请先清理".format(m.approxBytes / 1073741824.0))
+            a.flash("存储空间不足：需要约 ${LlmModelManager.fmtGigabytes(m.approxBytes)}，请先清理")
             return
         }
         androidx.appcompat.app.AlertDialog.Builder(a)
@@ -1802,8 +1802,8 @@ object Pages {
             // "A %.1f" + "B".format(x) 时 format 只作用于 "B"，
             // A 里的 %.1f 会原样显示给用户（真机实测踩到）。
             .setMessage(
-                ("约 %.1f GB，从国内镜像（hf-mirror.com / ModelScope）下载。" +
-                    "支持断点续传：取消或中断后重新下载会接着下。").format(m.approxBytes / 1073741824.0) +
+                ("约 ${LlmModelManager.fmtGigabytes(m.approxBytes)}，从国内镜像（hf-mirror.com / ModelScope）下载。" +
+                    "支持断点续传：取消或中断后重新下载会接着下。") +
                     // 2026-12-21 评测证伪的模型（qwen2.5-3b-q4）仍允许下载，但下载前必须看到风险
                     (if (m.deprecated) "\n\n注意：该模型评测中约三成句子照抄日文原文，暂停作为主力推荐；手机端建议改用 Qwen2.5 1.5B (Q4)。" else "") +
                     (if (m.warning.isNotEmpty()) "\n\n注意：${m.warning}" else "")

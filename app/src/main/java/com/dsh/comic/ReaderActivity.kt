@@ -624,6 +624,10 @@ class ReaderActivity : AppCompatActivity() {
             applyReaderSettings()
             Feedback.ok(this, "已按「$title」配好阅读方式", bottomMarginDp = 70)
         }
+        // v0.13.458：首次「翻译在哪」非侵入提示（不遮罩、可关闭、只出现一次）。
+        // 若上一行刚弹出阅读习惯引导，此时 readerOnboarded 仍为 false，这里自动跳过，
+        // 等下一次进阅读器再出现，避免两个引导叠在一起。
+        TranslateFirstRunTip.maybeShow(this)
 
         openComic()
     }

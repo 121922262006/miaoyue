@@ -25,6 +25,7 @@ object Prefs {
     private const val K_LASTCLEAN = "last_clean_at"
     private const val K_ONBOARD = "onboarded"
     private const val K_READER_ONBOARD = "reader_onboarded"
+    private const val K_TRANSLATE_TIP = "translate_tip_seen"
     private const val K_FIRST_IMPORT_HINT = "first_import_hint"
     private const val K_NOTIFY_ASKED = "notify_permission_asked"
     private const val K_CACHE_LIMIT_MB = "cache_limit_mb"
@@ -1326,6 +1327,13 @@ object Prefs {
      */
     fun readerOnboarded(c: Context): Boolean = sp(c).getBoolean(K_READER_ONBOARD, false)
     fun setReaderOnboarded(c: Context, v: Boolean) { sp(c).edit().putBoolean(K_READER_ONBOARD, v).apply() }
+
+    /**
+     * 阅读器首次「翻译在哪」非侵入提示是否已看过（v0.13.458）。
+     * 与 [readerOnboarded] 分开：一个管阅读手感，一个管翻译入口/模型下载入口。
+     */
+    fun translateTipSeen(c: Context): Boolean = sp(c).getBoolean(K_TRANSLATE_TIP, false)
+    fun setTranslateTipSeen(c: Context, v: Boolean) { sp(c).edit().putBoolean(K_TRANSLATE_TIP, v).apply() }
 
     /**
      * 首次成功导入后的「怎么开始读」轻提示是否已弹过。

@@ -421,13 +421,16 @@ object UiKit {
         onAction: (() -> Unit)? = null,
         // 2026-12-19：可选的次级文字动作（如空书架上的「看示例漫画」），
         // 默认 null 不影响既有调用；放在主按钮下方，弱化成文字链接。
+        // v0.13.458：上下留白可调。空书架卡片带翻译说明会变高，竖屏会被底栏挤掉次级按钮；
+        // 保留默认 44dp 不改其它空态。必须放在 onSecondary 之前，否则末尾 lambda 会绑到这个 Int。
+        verticalPaddingDp: Int = 44,
         secondaryText: String? = null,
         onSecondary: (() -> Unit)? = null
     ): View {
         val wrap = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(ctx, 30), dp(ctx, 44), dp(ctx, 30), dp(ctx, 44))
+            setPadding(dp(ctx, 30), dp(ctx, verticalPaddingDp), dp(ctx, 30), dp(ctx, verticalPaddingDp))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
             )

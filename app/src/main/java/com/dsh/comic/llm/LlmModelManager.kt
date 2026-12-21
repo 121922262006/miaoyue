@@ -12,6 +12,7 @@ import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
+import java.util.Locale
 import kotlin.math.abs
 
 /**
@@ -61,6 +62,16 @@ object LlmModelManager {
      * 注意：默认值仍是「不启用本地模型」，这里只是推荐口径的单一来源，不在用户未选择时自动加载。
      */
     const val DEFAULT_RECOMMENDED_ID = "qwen2.5-1.5b-q4"
+
+    /**
+     * 面向用户的模型体积文案（十进制 GB，1 GB = 10^9 B；v0.13.458）。
+     *
+     * 之前设置页按 GiB 算（1.5B 显示「约 1.0 GB」），与下载页/首启引导口径不统一；
+     * 统一改为十进制后 1.5B = 约 1.1 GB、4B = 约 2.5 GB、7B = 约 4.3 GB、8B = 约 5.0 GB，
+     * 与文件大小和用户直觉一致。所有界面都走这里，别再各自写除法。
+     */
+    fun fmtGigabytes(bytes: Long): String =
+        "%.1f GB".format(Locale.US, bytes / 1_000_000_000.0)
 
     /** 模型目录：<files>/llm/。 */
     fun dir(ctx: Context): File = File(ctx.filesDir, "llm")
