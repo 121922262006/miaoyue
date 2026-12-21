@@ -102,4 +102,12 @@ class UpdatePredictorTest {
         assertEquals("约 5 小时后", UpdatePredictor.label(log, 21 * d - 5 * h))
         assertEquals("预计已有新章", UpdatePredictor.label(log, 22 * d))
     }
+
+    @Test
+    fun labelSubHourUsesMinutes() {
+        val log = listOf(0L, 12 * h) // 节奏 12h，下次预计在 24h
+        val next = 24 * h
+        assertEquals("半小时内用分钟", "约 30 分钟后", UpdatePredictor.label(log, next - 30 * 60_000L))
+        assertEquals("不足一分钟向上取整", "约 1 分钟后", UpdatePredictor.label(log, next - 30_000L))
+    }
 }

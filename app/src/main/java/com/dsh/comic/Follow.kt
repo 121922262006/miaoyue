@@ -106,6 +106,20 @@ object Follow {
     /** 合并标题/封面字段：新值为空白（含纯空格）时沿用旧值，避免一次空响应把旧标题清空。纯函数，便于单测。 */
     internal fun mergeField(old: String, new: String): String = new.ifBlank { old }
 
+    /**
+     * 「上次检查」的时间分组文案（纯函数，便于单测）。
+     * lastCheckAt 为 0 = 还没检查过；其余按分钟 / 小时分组，未来时间按刚刚处理。
+     */
+    internal fun lastCheckText(lastCheckAt: Long, now: Long): String {
+        if (lastCheckAt == 0L) return "还没检查过"
+        val min = (now - lastCheckAt) / 60_000
+        return when {
+            min < 1 -> "刚刚检查过"
+            min < 60 -> "$min 分钟前检查过"
+            else -> "${min / 60} 小时前检查过"
+        }
+    }
+
     /** 加入追更；[chapterCount] 是当前已知章节数（作为基线，避免刚关注就报"更新了 N 章"）。 */
     @Synchronized
     fun add(ctx: Context, sourceId: String, bookUrl: String, title: String, coverUrl: String, chapterCount: Int) {
@@ -168,14 +182,7 @@ object Follow {
         val cur = intervals.indexOf(Prefs.followIntervalHours(a)).coerceAtLeast(0)
         val wifi = Prefs.followWifiOnly(a)
         val lastCheck = all.maxOfOrNull { it.lastCheckAt } ?: 0L
-        val lastText = if (lastCheck == 0L) "还没检查过" else {
-            val min = (System.currentTimeMillis() - lastCheck) / 60000
-            when {
-                min < 1 -> "刚刚检查过"
-                min < 60 -> "${min} 分钟前检查过"
-                else -> "${min / 60} 小时前检查过"
-            }
-        }
+        val lastText = lastCheckText(lastCheck, System.currentTimeMillis())
 
         androidx.appcompat.app.AlertDialog.Builder(a)
             .setTitle("追更（${items.size} 部）")

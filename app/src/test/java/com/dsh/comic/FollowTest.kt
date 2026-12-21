@@ -127,4 +127,16 @@ class FollowTest {
         assertEquals("旧标题", Follow.mergeField("旧标题", "   "))
         assertEquals("旧标题", Follow.mergeField("旧标题", ""))
     }
+
+    // ---------- 上次检查时间分组 ----------
+
+    @Test
+    fun lastCheckText_groupsByRecency() {
+        val now = 1_000_000_000_000L
+        assertEquals("从未检查", "还没检查过", Follow.lastCheckText(0L, now))
+        assertEquals("半分钟内", "刚刚检查过", Follow.lastCheckText(now - 30_000L, now))
+        assertEquals("按分钟分组", "30 分钟前检查过", Follow.lastCheckText(now - 30 * 60_000L, now))
+        assertEquals("按小时分组", "2 小时前检查过", Follow.lastCheckText(now - 2 * 3_600_000L, now))
+        assertEquals("未来时间按刚刚", "刚刚检查过", Follow.lastCheckText(now + 30_000L, now))
+    }
 }

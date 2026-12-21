@@ -73,12 +73,17 @@ object UpdatePredictor {
 
     /**
      * 设置页展示用的自然语言预测；没有足够数据返回 null（那一行什么都不加）。
-     * 例：「约 5 小时后」「约 3 天后」「预计已有新章」。
+     * 例：「约 30 分钟后」「约 5 小时后」「约 3 天后」「预计已有新章」。
      */
     fun label(log: List<Long>, now: Long): String? {
         val next = nextExpected(log) ?: return null
         if (next <= now) return "预计已有新章"
-        val hours = (next - now + 3_599_999) / 3_600_000
-        return if (hours < 48) "约 $hours 小时后" else "约 ${(hours + 23) / 24} 天后"
+        val diff = next - now
+        val hours = (diff + 3_599_999) / 3_600_000
+        return when {
+            diff < 3_600_000 -> "约 ${(diff + 59_999) / 60_000} 分钟后"
+            hours < 48 -> "约 $hours 小时后"
+            else -> "约 ${(hours + 23) / 24} 天后"
+        }
     }
 }

@@ -3126,12 +3126,10 @@ object Pages {
                         secs < 86400 -> "${secs / 3600} 小时前"
                         else -> "${secs / 86400} 天前"
                     }
-                    val pct = if (e.pageCount > 0) readPage * 100 / e.pageCount else 0
                     info.addView(
                         UiKit.text(
                             a,
-                            if (readPage > 0) "读到 $readPage/${e.pageCount} 页（$pct%）· $ago"
-                            else "未读 · 打开过 $ago",
+                            progressLine(readPage, e.pageCount, ago),
                             11f, UiKit.cValue(a)
                         ).apply {
                             setPadding(0, UiKit.dp(a, 2), 0, 0)
@@ -3466,6 +3464,22 @@ object Pages {
 
     // 纯格式化逻辑已抽到 [Fmt]（可单测）；这里保留同名转发，避免改动所有调用点。
     fun fmt(bytes: Long): String = Fmt.bytes(bytes)
+
+    /**
+     * 缓存条目「读到哪」一行文案（纯函数，便于单测）。
+     *
+     * 页数未知（pageCount <= 0）时不拼 `/0` 分母，进度百分比同样按已知页数折算；
+     * 口径与书架角标（`LibraryAdapter`）、继续阅读横幅（`LibraryActivity`）一致。
+     */
+    internal fun progressLine(readPage: Int, pageCount: Int, ago: String): String {
+        val pct = if (pageCount > 0) readPage * 100 / pageCount else 0
+        return if (readPage > 0) {
+            val frac = if (pageCount > 0) "/$pageCount" else ""
+            "读到 $readPage$frac 页（$pct%）· $ago"
+        } else {
+            "未读 · 打开过 $ago"
+        }
+    }
 
     private fun dp(a: LibraryActivity, v: Int): Int = (v * a.resources.displayMetrics.density).toInt()
 

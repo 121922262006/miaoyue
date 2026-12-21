@@ -278,6 +278,31 @@ class PagesSmokeTest {
         controller.pause().stop().destroy()
     }
 
+    /**
+     * 进度行在页数未知（pageCount <= 0）时不能拼出 `/0` 分母。
+     *
+     * 原先 `读到 $readPage/${e.pageCount} 页` 会把页数统计失败的副本显示成「读到 5/0 页」，
+     * 与书架角标、继续阅读横幅（页数未知时省略分母）口径不一致。纯函数直接钉文案。
+     */
+    @Test
+    fun progressLineUnknownPageCountOmitsFraction() {
+        val line = Pages.progressLine(readPage = 5, pageCount = 0, ago = "刚刚")
+        assertEquals("读到 5 页（0%）· 刚刚", line)
+        assertTrue("不该出现 /0 分母", !line.contains("/0"))
+    }
+
+    @Test
+    fun progressLineKnownPageCountShowsFraction() {
+        val line = Pages.progressLine(readPage = 5, pageCount = 20, ago = "12 分钟前")
+        assertEquals("读到 5/20 页（25%）· 12 分钟前", line)
+    }
+
+    @Test
+    fun progressLineUnreadShowsNotOpened() {
+        val line = Pages.progressLine(readPage = 0, pageCount = 20, ago = "刚刚")
+        assertEquals("未读 · 打开过 刚刚", line)
+    }
+
     /** 递归找某个文字（页面是代码搭的，没有 id 可查） */
     private fun containsText(v: android.view.View, s: String): Boolean {
         if (v is android.widget.TextView && v.text?.toString() == s) return true

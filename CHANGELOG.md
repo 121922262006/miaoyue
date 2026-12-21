@@ -2,6 +2,14 @@
 
 本文件记录喵阅面向用户的变更（从 v0.13.343 起）。面向新用户的下载与上手说明见 [Release 说明模板](.github/RELEASE_NOTES.md)。
 
+## [v0.13.436] - 2026-12-20
+
+### 修复 / 优化
+
+- 追更预测 ETA 文案：`UpdatePredictor.label` 不足 1 小时改为「约 N 分钟后」（分钟向上取整），不再笼统说成「约 1 小时后」；`UpdatePredictorTest` +1
+- 追更设置「上次检查时间」分组抽成纯函数 `Follow.lastCheckText(lastCheckAt, now)`（文案不变），`FollowTest` +1
+- 缓存进度行页数未知时不再拼出「/0 页」：抽出 `Pages.progressLine(readPage, pageCount, ago)`，`pageCount <= 0` 省略分母、与 `LibraryAdapter`/`LibraryActivity` 既有口径一致；`PagesSmokeTest` +3
+
 ## [v0.13.435] - 2026-12-20
 
 ### 修复 / 优化
