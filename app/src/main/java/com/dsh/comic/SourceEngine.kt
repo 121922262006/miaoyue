@@ -40,8 +40,15 @@ object SourceEngine {
     fun originOf(src: ComicSource, chapterUrl: String): String = "online:${src.id}:$chapterUrl"
 
     /** 章节落地后的书名（书架显示）。 */
-    fun titleOf(bookTitle: String, chapterTitle: String): String =
-        if (chapterTitle.isEmpty()) bookTitle else "$bookTitle · $chapterTitle"
+    fun titleOf(bookTitle: String, chapterTitle: String): String {
+        val book = bookTitle.trim()
+        val chapter = chapterTitle.trim()
+        return when {
+            chapter.isEmpty() -> book
+            book.isEmpty() -> chapter
+            else -> "$book · $chapter"
+        }
+    }
 
     /**
      * 抓一章的图片并落盘 + 登记索引。已缓存过则直接返回既有条目。

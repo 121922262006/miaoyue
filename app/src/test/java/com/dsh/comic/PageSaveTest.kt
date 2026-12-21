@@ -49,6 +49,19 @@ class PageSaveTest {
     }
 
     @Test
+    fun trailingIllegalCharIsTrimmedNotDoubled() {
+        // 尾部非法字符换成 "_" 后要剪掉，不能落成 `标题__01.jpg`（与 CBZ 导出同口径）
+        assertEquals("标题_1.jpg", PageSave.fileName("标题\n", page = 1, total = 9))
+        assertEquals("漫画_1.jpg", PageSave.fileName("漫画*", page = 1, total = 9))
+    }
+
+    @Test
+    fun allIllegalTitleFallsBackToBook() {
+        // 书名整体都是非法字符时，兜底「漫画」，不留一串下划线
+        assertEquals("漫画_1.jpg", PageSave.fileName("***", page = 1, total = 9))
+    }
+
+    @Test
     fun veryLongTitleIsTruncated() {
         val long = "漫".repeat(200)
         val n = PageSave.fileName(long, page = 3, total = 9)

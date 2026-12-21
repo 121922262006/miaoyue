@@ -112,6 +112,13 @@ object DownloadQueue {
         epochAtRead == currentEpoch
 
     /**
+     * 留痕书名兜底：空白/纯空白 → 「未命名」，与全站书名口径一致，
+     * 避免永久失败留痕渲染成「《》章节：原因」。
+     */
+    internal fun failureBookTitle(bookTitle: String): String =
+        bookTitle.trim().ifBlank { "未命名" }
+
+    /**
      * 队列自己的作用域：**与任何 Activity 无关**，进程活多久它活多久。
      *
      * 原来用的是调用方传进来的 **Activity lifecycleScope**，
@@ -389,13 +396,14 @@ object DownloadQueue {
                         // 永久失败终态留痕：瞬时自动重试走上面 QUEUED 分支，不留痕，避免抖动刷屏。
                         // record 内部已 runCatching，落盘在 IO 线程（本任务就在 Dispatchers.IO）。
                         // key = 书+章稳定标识：同书同章反复失败只留首条，不重复追加。
+                        val book = failureBookTitle(t.bookTitle)
                         FailureLog.record(
                             ctx, "download",
                             buildString {
-                                append("《").append(t.bookTitle).append("》")
+                                append("《").append(book).append("》")
                                 append(t.chapter.title).append("：").append(t.error)
                             },
-                            key = "${t.bookTitle}|${t.chapter.url}",
+                            key = "$book|${t.chapter.url}",
                         )
                     }
                 } finally {

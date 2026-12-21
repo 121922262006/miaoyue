@@ -208,4 +208,14 @@ class DownloadQueueTest {
         assertFalse("读盘窗口内被取消/清空：放弃按旧记录重建", DownloadQueue.shouldApplyRestore(0, 1))
         assertFalse(DownloadQueue.shouldApplyRestore(3, 4))
     }
+
+    // ============ 永久失败留痕的书名兜底 ============
+
+    @Test
+    fun failureBookTitleFallsBackToUnnamed() {
+        assertEquals("空书名兜底「未命名」", "未命名", DownloadQueue.failureBookTitle(""))
+        assertEquals("纯空白书名兜底「未命名」", "未命名", DownloadQueue.failureBookTitle("   "))
+        assertEquals("正常书名原样保留", "书A", DownloadQueue.failureBookTitle("书A"))
+        assertEquals("首尾空白裁剪后保留", "书A", DownloadQueue.failureBookTitle("  书A "))
+    }
 }

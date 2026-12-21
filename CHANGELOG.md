@@ -2,6 +2,14 @@
 
 本文件记录喵阅面向用户的变更（从 v0.13.343 起）。面向新用户的下载与上手说明见 [Release 说明模板](.github/RELEASE_NOTES.md)。
 
+## [v0.13.424] - 2026-12-20
+
+### 修复 / 优化
+
+- 下载永久失败留痕空白书名兜底：`DownloadQueue` 新增 `failureBookTitle`（trim + 空白→「未命名」），留痕文案与去重 key 统一使用；`DownloadQueueTest` +1
+- `SourceEngine.titleOf` 空书名拼接修复：书名/章节名 trim 后拼接，书名空时只显示章节名（不再出现「 · 第1话」前导分隔符）；新增 `SourceEngineTest` 4 例
+- 存图文件名清洗对齐 CBZ 导出：`PageSave` 清洗链补 `trimEnd('_', ' ', '.')`，尾部非法字符不再留下重复下划线，全非法书名退回「漫画」；`PageSaveTest` +2
+
 ## [v0.13.423] - 2026-12-20
 
 ### 修复 / 优化
