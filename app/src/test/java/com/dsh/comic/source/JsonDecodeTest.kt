@@ -6,7 +6,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 /**
- * `Json.decode` / `Json.decodeMap` 的**类型不变量**测试。
+ * `Json.decode` / `Json.decodeMap` 的**类型不变量**测试，外加 `Json.encode` 的数值与转义边界。
  *
  * ★ 为什么需要：
  *   全仓库有若干处「JSON 文本 → Kotlin Map」的转换，它们依赖一条隐含约定：
@@ -73,5 +73,27 @@ class JsonDecodeTest {
     fun decodeMapAgreesWithDecode() {
         val text = """{"a":{"b":[1,2]},"c":true,"d":null}"""
         assertEquals(Json.decode(text), Json.decodeMap(text))
+    }
+
+    // ---------- encode：数值格式化与转义边界 ----------
+
+    @Test
+    fun encodeWritesNumbersByKind() {
+        assertEquals("整数不带小数点", """{"a":5}""", Json.encode(mapOf("a" to 5)))
+        assertEquals("负整数原样", """{"b":-3}""", Json.encode(mapOf("b" to -3L)))
+        assertEquals("整数值 Double 不带小数", """{"c":3}""", Json.encode(mapOf("c" to 3.0)))
+        assertEquals("非整数值 Double 保留小数", """{"d":3.14}""", Json.encode(mapOf("d" to 3.14)))
+        assertEquals("Float 按 Double 输出", """{"e":2.5}""", Json.encode(mapOf("e" to 2.5f)))
+    }
+
+    @Test
+    fun encodeKeepsNonFiniteTokensWithoutCrashing() {
+        assertEquals("NaN 原样保留", """{"n":NaN}""", Json.encode(mapOf("n" to Double.NaN)))
+        assertEquals("Infinity 原样保留", """{"i":Infinity}""", Json.encode(mapOf("i" to Double.POSITIVE_INFINITY)))
+    }
+
+    @Test
+    fun encodeEscapesQuotesAndNewlines() {
+        assertEquals("引号与换行被转义", """{"s":"a\"b\nc"}""", Json.encode(mapOf("s" to "a\"b\nc")))
     }
 }

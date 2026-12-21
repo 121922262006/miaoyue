@@ -54,6 +54,40 @@ class BackupRestoreSummaryTest {
         assertFalse("锁定态不报离线副本条数", locked.contains("4 本"))
     }
 
+    @Test
+    fun zeroCountLinesAreOmitted() {
+        val text = Backup.restoreSummaryText(
+            result(sources = 0, subs = 0, index = 0, prefs = 0),
+            unlocked = true,
+        )
+        assertFalse("0 个书源行省略", text.contains("书源 0"))
+        assertFalse("0 条订阅行省略", text.contains("订阅 0"))
+        assertFalse("0 本离线副本行省略", text.contains("离线副本 0"))
+        assertFalse("0 项偏好行省略", text.contains("偏好 0"))
+        assertTrue("保留重启提示", text.contains("重启一次 App"))
+    }
+
+    @Test
+    fun partialZeroCountOnlyOmitsZeroLines() {
+        val text = Backup.restoreSummaryText(
+            result(sources = 2, subs = 0, index = 0, prefs = 10),
+            unlocked = true,
+        )
+        assertTrue("非零书源上屏", text.contains("书源 2 个"))
+        assertTrue("非零偏好上屏", text.contains("偏好 10 项"))
+        assertFalse("零订阅行省略", text.contains("订阅"))
+        assertFalse("零离线副本行省略", text.contains("离线副本"))
+    }
+
+    @Test
+    fun locked_emptyIndexOmitsOfflineCopyLine() {
+        val text = Backup.restoreSummaryText(
+            result(sources = 1, subs = 1, index = 0),
+            unlocked = false,
+        )
+        assertFalse("锁定态且无副本时不显示离线副本行", text.contains("离线副本"))
+    }
+
     // ---------- 备份保存成功提示（体积分级）----------
 
     @Test

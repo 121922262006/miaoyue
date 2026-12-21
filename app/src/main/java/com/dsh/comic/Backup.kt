@@ -289,21 +289,25 @@ object Backup {
      * 避免借数字反推私密书副本；条数为 0 的行整行省略。
      */
     internal fun restoreSummaryText(res: Result, unlocked: Boolean): String {
-        val idxLine = if (unlocked)
-            "离线副本 ${res.index} 本（只恢复文件还在的）"
-        else "离线副本：已恢复（只恢复文件还在的）"
-        val missingLine = when {
-            res.missing <= 0 -> ""
-            unlocked -> "\n另有 ${res.missing} 本离线副本备份记录了但本机没有文件，未恢复"
-            else -> "\n另有部分备份记录在本机找不到文件，未恢复"
+        val lines = mutableListOf<String>()
+        if (res.sources > 0) lines += "书源 ${res.sources} 个"
+        if (res.subs > 0) lines += "订阅 ${res.subs} 条"
+        if (res.index > 0) {
+            lines += if (unlocked)
+                "离线副本 ${res.index} 本（只恢复文件还在的）"
+            else "离线副本：已恢复（只恢复文件还在的）"
         }
-        val dqLine = when {
-            res.downloadQueue <= 0 -> ""
-            unlocked -> "\n下载待办 ${res.downloadQueue} 条已恢复"
-            else -> "\n下载待办已恢复"
+        if (res.missing > 0) {
+            lines += if (unlocked)
+                "另有 ${res.missing} 本离线副本备份记录了但本机没有文件，未恢复"
+            else "另有部分备份记录在本机找不到文件，未恢复"
         }
-        return "书源 ${res.sources} 个\n订阅 ${res.subs} 条\n$idxLine$missingLine$dqLine\n偏好 ${res.prefs} 项\n\n" +
-            "重启一次 App 让阅读设置完全生效。"
+        if (res.downloadQueue > 0) {
+            lines += if (unlocked) "下载待办 ${res.downloadQueue} 条已恢复"
+            else "下载待办已恢复"
+        }
+        if (res.prefs > 0) lines += "偏好 ${res.prefs} 项"
+        return lines.joinToString("\n") + "\n\n重启一次 App 让阅读设置完全生效。"
     }
 
     /**

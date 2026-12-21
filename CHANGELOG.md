@@ -2,6 +2,13 @@
 
 本文件记录喵阅面向用户的变更（从 v0.13.343 起）。面向新用户的下载与上手说明见 [Release 说明模板](.github/RELEASE_NOTES.md)。
 
+## [v0.13.435] - 2026-12-20
+
+### 修复 / 优化
+
+- 恢复备份摘要按注释口径省略 0 计数行：`Backup.restoreSummaryText` 改为逐行 `if (count > 0)` 收集，不再显示「书源 0 个 / 订阅 0 条 / 离线副本 0 本 / 偏好 0 项」，锁定态无副本时也不再误报离线副本行；`BackupRestoreSummaryTest` +3
+- `JsonDecodeTest` +3：`Json.encode` 数值格式化（整数 / 整数值 Double / Float / 非有限值不崩）与字符串引号换行转义
+
 ## [v0.13.434] - 2026-12-20
 
 ### 修复 / 优化
