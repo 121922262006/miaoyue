@@ -51,7 +51,7 @@ import java.util.concurrent.atomic.AtomicInteger
  */
 class OnlineActivity : AppCompatActivity() {
 
-    private companion object {
+    internal companion object {
         /** 搜索并发度：太高会把目标站/自己都拖垮，6 是实测比较稳的值。 */
         const val SEARCH_CONCURRENCY = 6
 
@@ -66,6 +66,13 @@ class OnlineActivity : AppCompatActivity() {
 
         /** 深度体检的并发（每源 3~4 个请求，比搜索更客气）。 */
         const val HEALTH_DEEP_CONCURRENCY = 4
+
+        /** 详情页状态栏文案（纯函数，便于单测）：无章节不挂计数；缓存为 0 时不堆「已缓存 0 章」。 */
+        internal fun detailStatus(chapterCount: Int, cachedCount: Int): String = when {
+            chapterCount <= 0 -> "暂无章节"
+            cachedCount <= 0 -> "$chapterCount 章 · 点一章即抓图入库"
+            else -> "$chapterCount 章 · 已缓存 $cachedCount 章 · 点一章即抓图入库"
+        }
     }
 
     private enum class Mode { SOURCES, RESULTS, DETAIL, EXPLORE }
@@ -1134,7 +1141,7 @@ class OnlineActivity : AppCompatActivity() {
             chapters.forEach { rows.add(Row.Ch(s, book, it)) }
         }
         adapter.notifyDataSetChanged()
-        status.text = "${chapters.size} 章 · 已缓存 $cachedCount 章 · 点一章即抓图入库"
+        status.text = detailStatus(chapters.size, cachedCount)
         emptyBox.visibility = View.GONE
     }
 

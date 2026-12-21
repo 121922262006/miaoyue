@@ -2,6 +2,13 @@
 
 本文件记录喵阅面向用户的变更（从 v0.13.343 起）。面向新用户的下载与上手说明见 [Release 说明模板](.github/RELEASE_NOTES.md)。
 
+## [v0.13.439] - 2026-12-20
+
+### 修复 / 优化
+
+- 在线详情状态栏空态与 0 缓存文案：`OnlineActivity` 新增 `detailStatus(chapterCount, cachedCount)`，无章节显示「暂无章节」，缓存为 0 时不再挂「已缓存 0 章」；新建 `OnlineActivityTest` 3 例
+- 下载队列列表行与三个对话框标题的书名/章节名空白兜底，复用 `DownloadQueue.failureBookTitle` / `failureChapterTitle`，不再出现悬空「·」或「：」；模型导入进度百分比加 `coerceIn(0, 100)`
+
 ## [v0.13.438] - 2026-12-20
 
 ### 修复 / 优化

@@ -251,7 +251,7 @@ class LibraryActivity : AppCompatActivity() {
         val job = lifecycleScope.launch {
             val r = com.dsh.comic.llm.LlmModelManager.importFrom(this@LibraryActivity, uri) { done, total ->
                 runOnUiThread {
-                    val pct = if (total > 0) (done * 100 / total).toInt() else 0
+                    val pct = if (total > 0) (done * 100 / total).toInt().coerceIn(0, 100) else 0
                     dlg.setMessage(
                         "正在导入… $pct%\n" +
                             "${com.dsh.comic.llm.LlmModelManager.fmtBytes(done)} / " +
@@ -2458,7 +2458,7 @@ class LibraryActivity : AppCompatActivity() {
                 DownloadQueue.State.CANCELED -> "—"
                 else -> "…"
             }
-            "$mark ${t.bookTitle} · ${t.title}\n     ${DownloadQueue.describe(t)}"
+            "$mark ${DownloadQueue.failureBookTitle(t.bookTitle)} · ${DownloadQueue.failureChapterTitle(t.title)}\n     ${DownloadQueue.describe(t)}"
         }.toTypedArray()
 
         android.app.AlertDialog.Builder(this)
@@ -2468,7 +2468,7 @@ class LibraryActivity : AppCompatActivity() {
                 when (t.state) {
                     DownloadQueue.State.FAILED, DownloadQueue.State.CANCELED ->
                         android.app.AlertDialog.Builder(this)
-                            .setTitle(t.title)
+                            .setTitle(DownloadQueue.failureChapterTitle(t.title))
                             .setMessage(DownloadQueue.describe(t))
                             .setPositiveButton("重试") { _, _ -> DownloadQueue.retry(t.id); showDownloadQueue() }
                             .setNeutralButton("移除") { _, _ -> DownloadQueue.remove(t.id); showDownloadQueue() }
@@ -2476,12 +2476,12 @@ class LibraryActivity : AppCompatActivity() {
 
                     DownloadQueue.State.QUEUED, DownloadQueue.State.RUNNING ->
                         android.app.AlertDialog.Builder(this)
-                            .setTitle(t.title)
+                            .setTitle(DownloadQueue.failureChapterTitle(t.title))
                             .setMessage(DownloadQueue.describe(t))
                             .setPositiveButton("取消这个") { _, _ -> DownloadQueue.cancel(t.id); showDownloadQueue() }
                             .setNegativeButton("返回", null).show()
 
-                    else -> Feedback.info(this, "${t.title}：${DownloadQueue.describe(t)}", 20)
+                    else -> Feedback.info(this, "${DownloadQueue.failureChapterTitle(t.title)}：${DownloadQueue.describe(t)}", 20)
                 }
             }
             .setPositiveButton("清理已完成") { _, _ ->
