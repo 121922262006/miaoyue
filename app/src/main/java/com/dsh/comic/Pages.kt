@@ -833,41 +833,40 @@ object Pages {
                 orientation = LinearLayout.VERTICAL
                 setPadding(dp(a, 20), dp(a, 8), dp(a, 20), 0)
             }
-            // 预设按钮。
-            //
-            // 场景是「出门没有电脑、只有手机」—— 端点必须不依赖家里那台机器，
-            // 也就是云 API。地址和模型名手敲很容易错（少个 /v1、模型名带空格），
-            // 给两个常用预设一键填好，只留 Key 让用户自己粘。
+            // 主流大模型预设（只填 URL+模型名，不含 Key）。横向滚动避免按钮挤成一团。
             val presets = LinearLayout(a).apply {
                 orientation = LinearLayout.HORIZONTAL
                 setPadding(0, dp(a, 8), 0, 0)
             }
-            listOf(
-                Triple("DeepSeek 官方", "https://api.deepseek.com/v1/chat/completions", "deepseek-chat"),
-                Triple("硅基流动", "https://api.siliconflow.cn/v1/chat/completions", "Qwen/Qwen2.5-7B-Instruct"),
-            ).forEach { (label, url, model) ->
+            com.dsh.comic.llm.CloudLlmPresets.ALL.forEach { preset ->
                 presets.addView(android.widget.Button(a, null, android.R.attr.buttonStyleSmall).apply {
-                    text = label
-                    textSize = 12f
+                    text = preset.name
+                    textSize = 11f
                     setOnClickListener {
-                        etUrl.setText(url)
-                        etModel.setText(model)
+                        etName.setText(preset.name)
+                        etUrl.setText(preset.baseUrl)
+                        etModel.setText(preset.model)
+                        if (preset.note.isNotEmpty()) a.flash(preset.note)
                     }
                 })
             }
+            val presetScroll = android.widget.HorizontalScrollView(a).apply {
+                isHorizontalScrollBarEnabled = false
+                addView(presets)
+            }
             box3.addView(on)
-            box3.addView(presets)
+            box3.addView(presetScroll)
             box3.addView(etName)
             box3.addView(etUrl)
             box3.addView(etKey)
             box3.addView(etModel)
             box3.addView(TextView(a).apply {
-                text = "本地模型没启用时用这个端点翻译。prompt / 术语表 / 掩码 / 上下文 / " +
-                    "质量闸门与本地模型完全同一套——只有模型规模和推理位置不同。\n\n" +
-                    "⚠ 开启后「日文原文会发送到该服务」，请只填你自己信任的端点。\n\n" +
-                    "典型用法：Ollama 跑 Sakura → http://192.168.x.x:11434/v1/chat/completions（模型名填 ollama list 里的名字）。\n" +
-                    "详见仓库 docs/云端翻译自建指南.md。" +
-                    "想在外面（移动数据）也能用：电脑和手机都装 Tailscale，把地址换成电脑的 100.x 地址即可。"
+                text = "云端主流大模型 / 自建 Sakura 端点（本地模型未启用或未覆盖的行才会用）。" +
+                    "prompt / 术语表 / 掩码 / 跨页上下文 / 质量闸门 / 坏行单句重问与本地完全同一套。\n\n" +
+                    "⚠ 开启后「日文原文会发送到该服务」，请只填你自己信任的端点，不要把 Key 发给他人。\n\n" +
+                    "点上面预设会自动填 URL 和模型名，只需粘自己的 Key；地址填基址或完整的 /chat/completions 都行。\n" +
+                    "自建 Sakura：Ollama 跑 sakura-v2 → http://192.168.x.x:11434/v1（模型名填 ollama list 里的名字，Key 留空）。\n" +
+                    "详见仓库 docs/云端翻译自建指南.md。想在外面（移动数据）也能用：电脑和手机都装 Tailscale，把地址换成电脑的 100.x 地址即可。"
                 textSize = 11f
                 setPadding(0, dp(a, 8), 0, 0)
                 setTextColor(androidx.core.content.ContextCompat.getColor(a, R.color.text_value))
@@ -909,8 +908,8 @@ object Pages {
         val active = Prefs.activeCloudProfile(a)
         box.addView(UiKit.rowChevron(a, R.drawable.ic_translate, "云端 LLM 翻译",
             when {
-                !Prefs.cloudLlmOn(a) -> "未启用（走彩云 / Google）"
-                active == null -> "已开启，但还没有配置"
+                !Prefs.cloudLlmOn(a) -> "未启用（走本地 / 彩云 / Google）"
+                active == null -> "已开启，点进来新增配置（含主流大模型预设）"
                 else -> "已开启 · ${active.name}（${active.model}）"
             }
         ) {
@@ -1111,6 +1110,16 @@ object Pages {
                 }
                 .setNegativeButton(android.R.string.cancel, null)
                 .show()
+        })
+
+        // 用户可选：翻译优先云端大模型（公开版默认 false = 本地优先）。云端配置类硬错误不误走彩云，仍可回落本地。
+        box.addView(UiKit.rowSwitch(a, R.drawable.ic_translate, "翻译优先：云端大模型",
+            Prefs.translateCloudFirst(a)) { on ->
+            Prefs.setTranslateCloudFirst(a, on)
+            a.toastOk(
+                if (on) "顺序：云端大模型 → 本地模型 → 彩云 → Google"
+                else "顺序：本地模型 → 云端大模型 → 彩云 → Google"
+            )
         })
 
         // 本地翻译模型（llama.cpp JNI，完全离线）：下载/启用/删除 GGUF。

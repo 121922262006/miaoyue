@@ -25,8 +25,11 @@ object CloudLlmRequest {
     /** 给输出留的余量倍数。 */
     private const val HEADROOM = 1.5f
 
-    /** 上限：单页译文再长也不该超过这个（防个别端点因过大 max_tokens 直接拒绝）。 */
+    /** 上限（Sakura 等小上下文端点）：单页译文再长也不该超过这个（防端点拒绝过大 max_tokens）。 */
     const val MAX_TOKENS_CAP = 2048
+
+    /** 公开版：主流通用大模型上下文更长，整页批输出上限放宽到 4096。 */
+    const val MODERN_MAX_TOKENS_CAP = 4096
 
     /** 下限：太小的值会让短页也拿不到完整输出。 */
     const val MIN_TOKENS = 64
@@ -35,13 +38,14 @@ object CloudLlmRequest {
      * 按待译文本估 max_tokens。
      *
      * @param masked 掩码后的待译行（术语占位符已替换，长度与原文相当）
+     * @param cap 上限；通用大模型传 [MODERN_MAX_TOKENS_CAP]
      */
-    fun estimateMaxTokens(masked: List<String>): Int {
+    fun estimateMaxTokens(masked: List<String>, cap: Int = MAX_TOKENS_CAP): Int {
         val jaChars = masked.sumOf { it.length }
         if (jaChars <= 0) return MIN_TOKENS
         val zh = (jaChars * ZH_PER_JA).toInt()
         val withHeadroom = (zh * HEADROOM).toInt()
-        return withHeadroom.coerceIn(MIN_TOKENS, MAX_TOKENS_CAP)
+        return withHeadroom.coerceIn(MIN_TOKENS, cap)
     }
 
     /**
@@ -60,6 +64,7 @@ object CloudLlmRequest {
         temperature: Double = 0.3,
         stream: Boolean = false,
         userOnly: Boolean = false,
+        maxTokensCap: Int = MAX_TOKENS_CAP,
     ): String {
         val messages = JSONArray()
         // Sakura v2.0 官方 prompt 是 user-only（训练时没有 system 段），
@@ -73,7 +78,7 @@ object CloudLlmRequest {
             .put("messages", messages)
             .put("temperature", temperature)
             .put("stream", stream)
-            .put("max_tokens", maxTokens.coerceIn(MIN_TOKENS, MAX_TOKENS_CAP))
+            .put("max_tokens", maxTokens.coerceIn(MIN_TOKENS, maxTokensCap))
             .toString()
     }
 

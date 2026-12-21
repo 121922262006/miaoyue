@@ -1300,27 +1300,38 @@ object PageTranslator {
         //      绝不让坏行漏给用户（以前 fromLocal 非空就整批短路，坏行被 drop 后无兜底）。
         val fresh = LinkedHashMap<String, String>()
         val local = LlmBackends.active()
-        if (local != null) {
-            val localRaw = runCatching {
-                translateViaLocal(local, usedGlossary, masked, missing, legend, history)
+        val cloudFirst = Prefs.translateCloudFirst(ctx)
+        var fatalCloud = false
+
+        suspend fun runLocal(remaining: List<String>) {
+            if (remaining.isEmpty() || local == null) return
+            val (m, l, g) = remask(remaining, missing, masked, legend, usedGlossary, glossary)
+            val raw = runCatching {
+                translateViaLocal(local, g, m, remaining, l, history)
             }.getOrNull()
-            localRaw?.let { sanitize(it) }?.let { fresh.putAll(it) }
+            raw?.let { sanitize(it) }?.let { fresh.putAll(it) }
         }
 
-        // 2) 云端 LLM 插在本地之后、彩云之前：本地模型没启用/没就绪/部分行未过闸门时由它接管。
-        //    只对尚未覆盖的行请求，避免重复翻译已通过闸门的句子。
-        val afterLocal = missing.filter { it !in fresh }
-        var fatalCloud = false
-        if (afterLocal.isNotEmpty()) {
-            val (mRem, lRem, gRem) = remask(afterLocal, missing, masked, legend, usedGlossary, glossary)
-            val cloudResult = runCatching {
-                cloudLlm(ctx, gRem, mRem, afterLocal, lRem, history)
-            }.getOrNull()
-            cloudResult?.translation?.let { sanitize(it) }?.let { fresh.putAll(it) }
-            // 配置类硬错误（401/403/404）不降级：彩云/gtx 只会把这页的时间预算烧光
-            // （实测：108 秒 / 0 条译文），而问题在配置上，降级拿不到好结果。
-            // fatal 只认本次云端尝试返回的分类，不读跨批次共享字段。
-            fatalCloud = cloudResult?.fatal == true
+        suspend fun runCloud(remaining: List<String>): Boolean {
+            if (remaining.isEmpty()) return false
+            val (cloudMap, fatal) = cloudWithRetry(
+                ctx, glossary, remaining, missing, masked, legend, usedGlossary, history,
+            )
+            if (cloudMap.isNotEmpty()) fresh.putAll(cloudMap)
+            return fatal
+        }
+
+        if (cloudFirst) {
+            // 可选：云端大模型优先（云端 LLM → 本地 LLM → 彩云 → gtx），公开版默认 false。
+            // 云端配置类硬错误（401/403/404）只跳过云端；之后仍可走本地，彩云/gtx 不误走。
+            fatalCloud = runCloud(missing)
+            val afterCloud = missing.filter { it !in fresh }
+            if (afterCloud.isNotEmpty()) runLocal(afterCloud)
+        } else {
+            // 默认：本地模型优先（本地 LLM → 云端 LLM → 彩云 → gtx）。
+            if (local != null) runLocal(missing)
+            val afterLocal = missing.filter { it !in fresh }
+            if (afterLocal.isNotEmpty()) fatalCloud = runCloud(afterLocal)
         }
 
         // 3) 彩云：剩余行仍不为空且云端没有配置类硬错误
@@ -1422,6 +1433,66 @@ object PageTranslator {
      * 超时：连接 8s / 读取 60s。单页总预算是 `TranslateRunner.PAGE_BUDGET_MS = 120s`，
      * 60s 已经吃了一半，所以**重试只对 429/5xx 做 1 次**，不用彩云那套 3 次退避。
      */
+    /**
+     * 云端大模型：整页批 + 质量闸门 + 坏行单句重问（含一次人名音译提示）。
+     *
+     * 与本地 [translateViaLocal] 同一套质量口径：首轮整批返回的行逐句 `usable`，
+     * 不合格的行（假名残留/照抄/空输出…）再单句重问，仍不合格才交给下一级通道。
+     * 只有首轮真的拿到响应才重问坏行；首轮全失败（网络/端点挂）直接降级，避免逐句撞超时。
+     *
+     * @return (通过闸门的行, 是否配置类硬错误)
+     */
+    private suspend fun cloudWithRetry(
+        ctx: Context,
+        glossary: List<GlossaryEntry>,
+        remaining: List<String>,
+        allLines: List<String>,
+        maskedAll: List<String>,
+        legendAll: Map<String, String>,
+        usedAll: List<GlossaryEntry>,
+        history: List<String>,
+    ): Pair<Map<String, String>, Boolean> {
+        if (remaining.isEmpty()) return emptyMap<String, String>() to false
+        val (mRem, lRem, gRem) = remask(remaining, allLines, maskedAll, legendAll, usedAll, glossary)
+        val first = runCatching {
+            cloudLlm(ctx, gRem, mRem, remaining, lRem, history)
+        }.getOrNull()
+        if (first?.fatal == true) return emptyMap<String, String>() to true
+        val raw = first?.translation ?: return emptyMap<String, String>() to false
+        val good = LinkedHashMap<String, String>()
+        val badIdx = ArrayList<Int>()
+        for (i in remaining.indices) {
+            val ja = remaining[i]
+            val zh = raw[ja]
+            val usable = zh?.let { TranslationQuality.usable(ja, it) }
+            if (usable != null) good[ja] = usable else badIdx.add(i)
+        }
+        var fatal = false
+        for (idx in badIdx) {
+            if (fatal) break
+            val ja = remaining[idx]
+            val (m1, l1, g1) = remask(listOf(ja), allLines, maskedAll, legendAll, usedAll, glossary)
+            // 第一次单句重问（极简直译指令）
+            val r1 = runCatching {
+                cloudLlm(ctx, g1, m1, listOf(ja), l1, emptyList(), retry = true)
+            }.getOrNull()
+            if (r1?.fatal == true) { fatal = true; break }
+            val ok1 = r1?.translation?.get(ja)?.let { TranslationQuality.usable(ja, it) }
+            if (ok1 != null) {
+                good[ja] = ok1
+                continue
+            }
+            // 第二次：带「人名地名用中文音译，不要保留假名」提示
+            val r2 = runCatching {
+                cloudLlm(ctx, g1, m1, listOf(ja), l1, emptyList(), retry = true, nameHint = true)
+            }.getOrNull()
+            if (r2?.fatal == true) { fatal = true; break }
+            val ok2 = r2?.translation?.get(ja)?.let { TranslationQuality.usable(ja, it) }
+            if (ok2 != null) good[ja] = ok2
+        }
+        return good to fatal
+    }
+
     private suspend fun cloudLlm(
         ctx: Context,
         glossary: List<GlossaryEntry>,
@@ -1429,6 +1500,8 @@ object PageTranslator {
         originals: List<String>,
         legend: Map<String, String>,
         history: List<String> = emptyList(),
+        retry: Boolean = false,
+        nameHint: Boolean = false,
     ): CloudAttemptResult = withContext(Dispatchers.IO) {
         if (!Prefs.cloudLlmOn(ctx)) return@withContext CloudAttemptResult(null, false)
 
@@ -1460,7 +1533,10 @@ object PageTranslator {
         val fatalFlags = ArrayList<Boolean>()
         for ((idx, ep) in tryOrder.withIndex()) {
             val prof = profiles.getOrNull(ep.index) ?: continue
-            val res = cloudLlmOnce(ctx, prof.url, prof.key, prof.model, glossary, masked, originals, legend, history)
+            val res = cloudLlmOnce(
+                ctx, prof.url, prof.key, prof.model, glossary, masked, originals, legend, history,
+                retry = retry, nameHint = nameHint,
+            )
             if (res.translation != null) {
                 CloudFailover.onSuccess(ep.id)
                 if (idx > 0) lastCloudError = null   // 备用端点救回来了，别留错误提示
@@ -1492,21 +1568,32 @@ object PageTranslator {
         originals: List<String>,
         legend: Map<String, String>,
         history: List<String>,
+        retry: Boolean = false,
+        nameHint: Boolean = false,
     ): CloudAttemptResult = withContext(Dispatchers.IO) {
 
         // Sakura 系端点用它的专调人设（v2.0 模型走 user-only 格式），其余端点用通用 prompt。
         // 判定规则收在 LlmPrompt.styleFor 里（含 v2/2.0 关键词区分），单测钉住。
         val style = LlmPrompt.styleFor(url, model)
 
-        val bundle = LlmPrompt.build(
-            glossary, history, masked, legend, style, Prefs.llmStyleSuffix(ctx)
-        )
+        val bundle = if (retry && masked.size == 1) {
+            LlmPrompt.buildRetry(masked[0], legend, style, Prefs.llmStyleSuffix(ctx), nameHint = nameHint)
+        } else {
+            LlmPrompt.build(glossary, history, masked, legend, style, Prefs.llmStyleSuffix(ctx))
+        }
+        // 主流通用大模型上下文更长：单页整批输出上限放宽到 4096；Sakura 保持 2048。
+        val cap = if (style == LlmPrompt.STYLE_GENERIC) {
+            com.dsh.comic.llm.CloudLlmRequest.MODERN_MAX_TOKENS_CAP
+        } else {
+            com.dsh.comic.llm.CloudLlmRequest.MAX_TOKENS_CAP
+        }
         val body = com.dsh.comic.llm.CloudLlmRequest.body(
             model = model,
             system = bundle.system,
             user = bundle.user,
-            maxTokens = com.dsh.comic.llm.CloudLlmRequest.estimateMaxTokens(masked),
+            maxTokens = com.dsh.comic.llm.CloudLlmRequest.estimateMaxTokens(masked, cap),
             userOnly = bundle.userOnly,
+            maxTokensCap = cap,
         )
 
         var attempt = 0
@@ -1514,7 +1601,7 @@ object PageTranslator {
             attempt++
             var conn: HttpURLConnection? = null
             try {
-                conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                conn = (URL(com.dsh.comic.llm.CloudLlmPresets.endpoint(url)).openConnection() as HttpURLConnection).apply {
                     requestMethod = "POST"
                     // 文本请求很小：连不上就是不在同一网络，3 秒足够判断，别白等
                     connectTimeout = 3_000

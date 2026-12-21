@@ -2,6 +2,16 @@
 
 本文件记录喵阅面向用户的变更（从 v0.13.343 起）。面向新用户的下载与上手说明见 [Release 说明模板](.github/RELEASE_NOTES.md)。
 
+## [v0.13.451] - 2026-12-21
+
+### 从个人版回灌通用能力（保持公开版默认本地优先）
+
+- 云端配置页内置 **8 个主流 OpenAI 兼容服务商预设**（不含任何 Key）：DeepSeek、通义千问 DashScope、智谱 GLM、月之暗面 Kimi、火山方舟豆包（自填 `ep-` 接入点）、硅基流动、OpenAI、自建 Sakura（Ollama）；点选自填 URL + 模型名，`CloudLlmPresets.endpoint()` 同时兼容基址与完整 `/chat/completions`
+- 新增可选的**「翻译优先：云端大模型」**设置开关：公开版**默认关闭（本地优先不变：本地 LLM → 云端 LLM → 彩云 → gtx）**；开启后顺序为 云端 LLM → 本地 LLM → 彩云 → Google，401/403/404 配置类硬错误只跳过云端、不误走彩云并仍可回落本地
+- 云端管线增强：整页批后逐句过质量闸门，坏行用 `buildRetry` 单句重问 + 一次人名音译提示重问；通用大模型整页输出 `max_tokens` 上限 2048→4096（Sakura 保持 2048）
+- 文档：README / README.en / 使用指南 / 云端翻译自建指南补充预设与云端优先开关说明（默认本地优先）
+- 单测：新增 `CloudLlmPresetsTest`、`PrefsRobolectricTest` 默认值断言、扩展 `CloudLlmRequestTest`；门禁 2387 项单测全绿
+
 ## [v0.13.450] - 2026-12-21
 
 ### 文档与评测报告（无代码行为变更）

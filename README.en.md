@@ -106,6 +106,8 @@ Bugs / feature requests: [Issues](https://github.com/121922262006/miaoyue/issues
 
 **Channel priority** (actual app order): local model (when enabled and downloaded) → cloud LLM (self-hosted or third-party) → Caiyun → Google gtx. Only lines not covered by the local pass are sent online; cloud config errors (401/403/404) stop further fallback with a notice. If every channel fails or none is configured, the original text is shown instead of failing.
 
+The cloud configuration screen includes **mainstream OpenAI-compatible provider presets (no keys included)**: DeepSeek, Qwen DashScope, Zhipu GLM, Moonshot Kimi, Volcengine Ark Doubao, SiliconFlow, OpenAI, and self-hosted Sakura (Ollama). Picking one fills the URL and model name — you only paste your own key (base URL or full `/chat/completions` both work). Settings also has an optional **"Cloud first"** switch (off by default = local-first; when on: cloud LLM → local LLM → Caiyun → Google; 401/403/404 skips the cloud but can still fall back locally). Cloud requests share the quality gate and single-line retries; general LLMs use a 4096 `max_tokens` cap (Sakura stays at 2048).
+
 ---
 
 ## Build (short version)

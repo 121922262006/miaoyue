@@ -562,10 +562,17 @@ object Prefs {
      * ★ 为什么开关和 url 分开：只填了 URL 但没开开关时必须**不生效**，
      * 否则用户填一半配置就开始把日文原文发到第三方了。
      */
+    /** 公开版默认关：只填 URL 不开开关不生效；填好 Profile + Key 后手动打开。 */
     fun cloudLlmOn(c: Context): Boolean = sp(c).getBoolean(K_CLOUD_LLM_ON, false)
 
     fun setCloudLlmOn(c: Context, v: Boolean) =
         sp(c).edit().putBoolean(K_CLOUD_LLM_ON, v).apply()
+
+    /** 用户可选：翻译优先走云端大模型（true = 云端 LLM → 本地 LLM → 彩云 → Google）；公开版默认 false（本地优先）。 */
+    fun translateCloudFirst(c: Context): Boolean = sp(c).getBoolean(K_TRANSLATE_CLOUD_FIRST, false)
+
+    fun setTranslateCloudFirst(c: Context, v: Boolean) =
+        sp(c).edit().putBoolean(K_TRANSLATE_CLOUD_FIRST, v).apply()
 
     /**
      * **多套配置 + 一键切换**。
@@ -1151,6 +1158,8 @@ object Prefs {
     // ---- 云端 LLM 翻译通道（） ----
     /** 总开关，默认关。只填 URL 不开开关**不生效**（避免填一半就往云端发原文）。 */
     private const val K_CLOUD_LLM_ON = "cloud_llm_on"
+    /** 用户可选：翻译优先走云端大模型（默认 false = 本地模型优先）。 */
+    private const val K_TRANSLATE_CLOUD_FIRST = "translate_cloud_first"
     /** OpenAI 兼容端点；空 = 未配置。 */
     private const val K_CLOUD_LLM_URL = "cloud_llm_url"
     /** 云端 OCR 服务地址（空 = 用本机 ML Kit）。 */

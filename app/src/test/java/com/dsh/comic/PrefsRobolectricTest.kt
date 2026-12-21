@@ -635,4 +635,14 @@ class PrefsRobolectricTest {
     fun readKeyForPrefixesWithReadKey() {
         assertEquals("read_https://example.com/feed", Prefs.readKeyFor("https://example.com/feed"))
     }
+
+    @Test
+    fun cloudDefaultsStayLocalFirstAndSwitchIsOptIn() {
+        assertFalse("公开版默认本地优先", Prefs.translateCloudFirst(ctx))
+        assertFalse("公开版云端 LLM 通道默认关", Prefs.cloudLlmOn(ctx))
+        Prefs.setTranslateCloudFirst(ctx, true)
+        assertTrue("显式开启后云端优先生效", Prefs.translateCloudFirst(ctx))
+        Prefs.setTranslateCloudFirst(ctx, false)
+        assertFalse(Prefs.translateCloudFirst(ctx))
+    }
 }

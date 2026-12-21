@@ -58,6 +58,23 @@ class CloudLlmRequestTest {
     }
 
     @Test
+    fun `通用大模型 max_tokens 上限放宽到 4096 且 Sakura 保持 2048`() {
+        val huge = List(100) { "あ".repeat(50) }
+        assertEquals(
+            CloudLlmRequest.MODERN_MAX_TOKENS_CAP,
+            CloudLlmRequest.estimateMaxTokens(huge, CloudLlmRequest.MODERN_MAX_TOKENS_CAP),
+        )
+        assertEquals(4096, CloudLlmRequest.MODERN_MAX_TOKENS_CAP)
+        // 只有显式传 cap 才放宽；默认口径不变（Sakura 等小上下文端点）
+        assertEquals(CloudLlmRequest.MAX_TOKENS_CAP, CloudLlmRequest.estimateMaxTokens(huge))
+        val json = JSONObject(
+            CloudLlmRequest.body("deepseek-chat", "SYS", "USER", 999_999,
+                maxTokensCap = CloudLlmRequest.MODERN_MAX_TOKENS_CAP)
+        )
+        assertEquals(4096, json.getInt("max_tokens"))
+    }
+
+    @Test
     fun extractContent_readsChoicesMessageContent() {
         val raw = """{"choices":[{"message":{"content":"第一行\n第二行"}}]}"""
         assertEquals("第一行\n第二行", CloudLlmRequest.extractContent(raw))
