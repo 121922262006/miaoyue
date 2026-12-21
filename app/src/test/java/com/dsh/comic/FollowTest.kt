@@ -139,4 +139,11 @@ class FollowTest {
         assertEquals("按小时分组", "2 小时前检查过", Follow.lastCheckText(now - 2 * 3_600_000L, now))
         assertEquals("未来时间按刚刚", "刚刚检查过", Follow.lastCheckText(now + 30_000L, now))
     }
+
+    @Test
+    fun settingsTitleHidesZeroCount() {
+        assertEquals("空名单不挂 0 部", "追更", Follow.settingsTitle(0))
+        assertEquals("负数按空名单", "追更", Follow.settingsTitle(-1))
+        assertEquals("有名次显示计数", "追更（3 部）", Follow.settingsTitle(3))
+    }
 }

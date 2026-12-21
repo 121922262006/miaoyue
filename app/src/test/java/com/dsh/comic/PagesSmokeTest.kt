@@ -303,6 +303,25 @@ class PagesSmokeTest {
         assertEquals("未读 · 打开过 刚刚", line)
     }
 
+    @Test
+    fun metaLineKnownCountShowsPagesBytesAndPct() {
+        val line = Pages.metaLine(pageCount = 12, bytes = 2048, pctText = "占 12%")
+        assertEquals("12 页 · 2 KB · 占 12%", line)
+    }
+
+    @Test
+    fun metaLineUnknownPageCountOmitsPageSegment() {
+        val line = Pages.metaLine(pageCount = 0, bytes = 2048, pctText = "占 0%")
+        assertEquals("2 KB · 占 0%", line)
+        assertTrue("不该出现 0 页", !line.contains("0 页"))
+    }
+
+    @Test
+    fun metaLineZeroBytesShowsBytesUnit() {
+        val line = Pages.metaLine(pageCount = 5, bytes = 0, pctText = "")
+        assertEquals("5 页 · 0 B", line)
+    }
+
     /** 递归找某个文字（页面是代码搭的，没有 id 可查） */
     private fun containsText(v: android.view.View, s: String): Boolean {
         if (v is android.widget.TextView && v.text?.toString() == s) return true

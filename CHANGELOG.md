@@ -2,6 +2,14 @@
 
 本文件记录喵阅面向用户的变更（从 v0.13.343 起）。面向新用户的下载与上手说明见 [Release 说明模板](.github/RELEASE_NOTES.md)。
 
+## [v0.13.437] - 2026-12-20
+
+### 修复 / 优化
+
+- WebDAV 探活空目录文案：新增 `WebDav.probeOkMessage(count)`，空目录显示「连接成功，目录是空的」而非「有 0 个文件」；`WebDavTest` +2
+- 追更设置空名单标题：新增 `Follow.settingsTitle(count)`，无追更书目时标题为「追更」不挂「（0 部）」；`FollowTest` +1
+- 缓存条目计数行页数未知时不再显「0 页」：抽出 `Pages.metaLine(pageCount, bytes, pctText)`，`pageCount <= 0` 省略页段；`PagesSmokeTest` +3
+
 ## [v0.13.436] - 2026-12-20
 
 ### 修复 / 优化

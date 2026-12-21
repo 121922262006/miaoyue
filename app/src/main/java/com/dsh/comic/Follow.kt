@@ -120,6 +120,10 @@ object Follow {
         }
     }
 
+    /** 追更设置弹窗标题（纯函数）：空名单不挂「（0 部）」，避免空态显得别扭。 */
+    internal fun settingsTitle(count: Int): String =
+        if (count <= 0) "追更" else "追更（$count 部）"
+
     /** 加入追更；[chapterCount] 是当前已知章节数（作为基线，避免刚关注就报"更新了 N 章"）。 */
     @Synchronized
     fun add(ctx: Context, sourceId: String, bookUrl: String, title: String, coverUrl: String, chapterCount: Int) {
@@ -185,7 +189,7 @@ object Follow {
         val lastText = lastCheckText(lastCheck, System.currentTimeMillis())
 
         androidx.appcompat.app.AlertDialog.Builder(a)
-            .setTitle("追更（${items.size} 部）")
+            .setTitle(settingsTitle(items.size))
             .setMessage(
                 "按固定间隔静默比对章节数，有新章才通知。\n" +
                     "低频是刻意的：目标站按 IP 限速，追更没必要高频打扰源站。\n\n$lastText" + notifyNote(a)

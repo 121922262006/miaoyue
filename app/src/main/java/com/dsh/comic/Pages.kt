@@ -3101,8 +3101,7 @@ object Pages {
                 info.addView(
                     UiKit.text(
                         a,
-                        "${e.pageCount} 页 · ${fmt(e.bytes)}" +
-                            if (pctText.isEmpty()) "" else " · $pctText",
+                        metaLine(e.pageCount, e.bytes, pctText),
                         11f, UiKit.cValue(a)
                     ).apply {
                         setPadding(0, UiKit.dp(a, 2), 0, 0)
@@ -3479,6 +3478,19 @@ object Pages {
         } else {
             "未读 · 打开过 $ago"
         }
+    }
+
+    /**
+     * 缓存条目「多少页 · 多大」一行文案（纯函数，便于单测）。
+     *
+     * 页数未知（pageCount <= 0）时省略页段，只留体积与占比，避免显示「0 页」。
+     */
+    internal fun metaLine(pageCount: Int, bytes: Long, pctText: String): String {
+        val parts = mutableListOf<String>()
+        if (pageCount > 0) parts += "$pageCount 页"
+        parts += fmt(bytes)
+        if (pctText.isNotEmpty()) parts += pctText
+        return parts.joinToString(" · ")
     }
 
     private fun dp(a: LibraryActivity, v: Int): Int = (v * a.resources.displayMetrics.density).toInt()

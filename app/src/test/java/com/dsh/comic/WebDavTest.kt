@@ -114,4 +114,16 @@ class WebDavTest {
         assertNull(validate("https://host/dav"))
         assertNull(validate("http://192.168.1.9:5244/dav/"))
     }
+
+    // ---------------- 探活成功摘要 ----------------
+
+    @Test
+    fun probeOkMessageEmptyDirSaysEmpty() {
+        assertEquals("连接成功，目录是空的", WebDav.probeOkMessage(0))
+    }
+
+    @Test
+    fun probeOkMessageCountsFiles() {
+        assertEquals("连接成功，目录里有 2 个文件", WebDav.probeOkMessage(2))
+    }
 }

@@ -134,7 +134,7 @@ object WebDav {
                     .build()
             ).execute().use { r ->
                 when {
-                    r.isSuccessful -> "连接成功，目录里有 ${(stripSelf(parseMultiStatus(r.body?.string()), cfg.dirUrl)).size} 个文件"
+                    r.isSuccessful -> probeOkMessage(stripSelf(parseMultiStatus(r.body?.string()), cfg.dirUrl).size)
                     r.code == 401 || r.code == 403 -> "账号或密码不对（HTTP ${r.code}）"
                     r.code == 404 -> "目录不存在：检查地址末尾的路径（HTTP 404）"
                     r.code == 405 -> "服务器不接受 PROPFIND，可能不是 WebDAV 地址（HTTP 405）"
@@ -173,4 +173,8 @@ object WebDav {
         val self = decodeHref(dirUrl)
         return (hrefs ?: emptyList()).filter { it.isNotEmpty() && it != self }
     }
+
+    /** 探活成功后的目录摘要（纯函数，便于单测）：空目录单独成句，避免「0 个文件」。 */
+    internal fun probeOkMessage(count: Int): String =
+        if (count == 0) "连接成功，目录是空的" else "连接成功，目录里有 $count 个文件"
 }
