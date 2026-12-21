@@ -244,4 +244,17 @@ class OnlineBooksTest {
         val it = OnlineBooks.parseItem(mapOf("sourceId" to "s", "bookUrl" to "http://a"))!!
         assertEquals("s|http://a", it.key)
     }
+
+    // ---------- 字段合并（标题/封面兜底） ----------
+
+    @Test
+    fun mergeField_nonBlankReplacesOld() {
+        assertEquals("新标题", OnlineBooks.mergeField("旧标题", "新标题"))
+    }
+
+    @Test
+    fun mergeField_blankOrEmptyKeepsOld() {
+        assertEquals("旧标题", OnlineBooks.mergeField("旧标题", "   "))
+        assertEquals("旧标题", OnlineBooks.mergeField("旧标题", ""))
+    }
 }

@@ -58,6 +58,15 @@ class SourceResolverTest {
     }
 
     @Test
+    fun parseTimeMs_relativeWeeksMonthsAndBeforeYesterday() {
+        assertEquals(now - 7 * dayMs, SourceResolver.parseTimeMs("1 周前", now))
+        assertEquals(now - 14 * dayMs, SourceResolver.parseTimeMs("2 周前", now))
+        // 月按 30 天近似，与新鲜度的天粒度一致
+        assertEquals(now - 60 * dayMs, SourceResolver.parseTimeMs("2 个月前", now))
+        assertEquals(now - 2 * dayMs, SourceResolver.parseTimeMs("前天", now))
+    }
+
+    @Test
     fun parseTimeMs_isoDateAndMonthDayAreParsable() {
         assertTrue("YYYY-MM-DD 解析成功", SourceResolver.parseTimeMs("2024-05-01", now) > 0)
         assertTrue("MM-DD 解析成功（按当前年份）", SourceResolver.parseTimeMs("10-17", now) > 0)

@@ -48,7 +48,8 @@ object SourceResolver {
     }
 
     /**
-     * 容错解析源头五花八门的更新时间字符串："" / "10-17" / "3 小时前" / "昨天" / ""。
+     * 容错解析源头五花八门的更新时间字符串："" / "10-17" / "3 小时前" / "昨天" / "前天" /
+     * "1 周前" / "2 个月前"。
      * 解析不了返回 0（排序时当作最旧，不参与"新鲜"加分）。
      *
      * [now] 可注入以便确定性断言；默认当前时间，行为与原实现一致。
@@ -56,15 +57,18 @@ object SourceResolver {
     fun parseTimeMs(raw: String, now: Long = System.currentTimeMillis()): Long {
         val s = raw.trim()
         if (s.isEmpty()) return 0L
-        Regex("(\\d+)\\s*(分钟|小时|天)前").find(s)?.let { m ->
+        Regex("(\\d+)\\s*(分钟|小时|天|周|个月)前").find(s)?.let { m ->
             val n = m.groupValues[1].toLongOrNull() ?: 0L
             val ms = when (m.groupValues[2]) {
                 "分钟" -> 60_000L
                 "小时" -> 3_600_000L
-                else -> 86_400_000L
+                "天" -> 86_400_000L
+                "周" -> 7 * 86_400_000L
+                else -> 30 * 86_400_000L // 月：按 30 天近似，与新鲜度的天粒度一致
             }
             return (now - n * ms).coerceAtLeast(0L)
         }
+        if (s.contains("前天")) return now - 2 * 86_400_000L
         if (s.contains("昨天")) return now - 86_400_000L
         if (s.contains("今天") || s.contains("刚刚")) return now
         Regex("(\\d{4})-(\\d{1,2})-(\\d{1,2})").find(s)?.let { m ->

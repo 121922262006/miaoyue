@@ -71,7 +71,7 @@ class LibraryAdapter(
 
     override fun onBindViewHolder(holder: VH, position: Int) {
         val comic = items[position]
-        holder.title.text = highlightedTitle(titleOf(comic))
+        holder.title.text = highlightedTitle(LibraryA11y.displayTitle(titleOf(comic)))
 
         val last = Prefs.lastPage(activity, comic.key)
         val total = comic.pageCount

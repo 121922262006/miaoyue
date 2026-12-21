@@ -61,6 +61,22 @@ class LibraryA11yTest {
     }
 
     @Test
+    fun displayTitleKeepsNormalTitle() {
+        assertEquals("火影忍者", LibraryA11y.displayTitle("火影忍者"))
+    }
+
+    @Test
+    fun displayTitleTrimsSurroundingSpaces() {
+        assertEquals("火影", LibraryA11y.displayTitle("  火影  "))
+    }
+
+    @Test
+    fun displayTitleBlankFallsBackToUnnamed() {
+        assertEquals("未命名", LibraryA11y.displayTitle(""))
+        assertEquals("未命名", LibraryA11y.displayTitle("   \t"))
+    }
+
+    @Test
     fun combinationMarkersAssembledInOrder() {
         assertEquals(
             "标题，私密，新书，无离线副本，12/40",

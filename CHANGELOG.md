@@ -2,6 +2,14 @@
 
 本文件记录喵阅面向用户的变更（从 v0.13.343 起）。面向新用户的下载与上手说明见 [Release 说明模板](.github/RELEASE_NOTES.md)。
 
+## [v0.13.426] - 2026-12-20
+
+### 修复 / 优化
+
+- 在线书登记合并标题/封面时纯空白不再覆盖旧值：`OnlineBooks` 新增 `mergeField(old, new) = new.ifBlank { old }`，`register` 合并分支改用；`OnlineBooksTest` +2
+- 更新时间相对格式支持「N 周前」「N 个月前」「前天」：`SourceResolver.parseTimeMs` 单位表加 周（7 天）/个月（30 天近似），`SourceResolverTest` +1
+- 书架卡片空书名兜底：`LibraryA11y` 新增 `displayTitle`（trim + 空白→「未命名」），`LibraryAdapter` 卡片标题与 `coverDescription` 复用；`LibraryA11yTest` +3
+
 ## [v0.13.425] - 2026-12-20
 
 ### 修复 / 优化

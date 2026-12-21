@@ -127,12 +127,16 @@ object OnlineBooks {
         }
     }
 
+    /** 合并标题/封面字段：新值为空白（含纯空格）时沿用旧值，避免一次空响应把旧标题清空。纯函数，便于单测。 */
+    internal fun mergeField(old: String, new: String): String = new.ifBlank { old }
+
+    @Synchronized
     fun isRegistered(ctx: Context, sourceId: String, bookUrl: String): Boolean =
         list(ctx).any { it.key == Item.keyOf(sourceId, bookUrl) }
 
     /**
-     * 自动登记一本书（幂等）。已有记录只**补齐**缺失的标题/封面，并把 cachedCount 抬到不低于现值，
-     * 绝不覆盖 lastCount（那是基线，丢了就会误报"更新了 N 章"）。
+     * 自动登记一本书（幂等）。已有记录只**补齐**缺失的标题/封面（纯空白也算缺失，保留旧值），
+     * 并把 cachedCount 抬到不低于现值，绝不覆盖 lastCount（那是基线，丢了就会误报"更新了 N 章"）。
      *
      * @param chapterCount 当前这本书的章节总数；首次登记时作为基线。
      */
@@ -158,8 +162,8 @@ object OnlineBooks {
             )
         } else {
             old.copy(
-                title = title.ifEmpty { old.title },
-                coverUrl = coverUrl.ifEmpty { old.coverUrl },
+                title = mergeField(old.title, title),
+                coverUrl = mergeField(old.coverUrl, coverUrl),
                 cachedCount = maxOf(old.cachedCount, cachedCount),
             )
         }

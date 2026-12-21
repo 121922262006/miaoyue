@@ -10,6 +10,14 @@ package com.dsh.comic
 internal object LibraryA11y {
 
     /**
+     * 书架展示标题：空白 / 纯空白兜底「未命名」。
+     *
+     * 与通知、失败留痕、Pages 列表的全站书名口径一致；源章节名 / 书名都缺失，
+     * 或备份索引里带着空标题时，书架卡片不该渲染成空白标题。
+     */
+    internal fun displayTitle(title: String): String = title.trim().ifBlank { "未命名" }
+
+    /**
      * 组装封面内容描述。
      *
      * @param title 书名（空串兜底「未命名」）
@@ -25,7 +33,7 @@ internal object LibraryA11y {
         badgeText: String,
         isGhost: Boolean,
     ): String {
-        val base = title.trim().ifEmpty { "未命名" }
+        val base = displayTitle(title)
         val parts = ArrayList<String>(5)
         parts += base
         if (isPrivate) parts += "私密"
