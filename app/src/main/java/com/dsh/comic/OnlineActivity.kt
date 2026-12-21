@@ -73,6 +73,10 @@ class OnlineActivity : AppCompatActivity() {
             cachedCount <= 0 -> "$chapterCount 章 · 点一章即抓图入库"
             else -> "$chapterCount 章 · 已缓存 $cachedCount 章 · 点一章即抓图入库"
         }
+
+        /** 详情页标题：书名优先，空着退源名；两者都空兜底「未命名」，避免标题栏空着。 */
+        internal fun detailTitle(bookName: String, sourceName: String): String =
+            listOf(bookName, sourceName).firstOrNull { it.isNotBlank() }?.trim() ?: "未命名"
     }
 
     private enum class Mode { SOURCES, RESULTS, DETAIL, EXPLORE }
@@ -1117,7 +1121,7 @@ class OnlineActivity : AppCompatActivity() {
     /** 渲染详情页（列表 + 状态栏）；[onResume] 复用它刷新「已缓存」标记。 */
     private fun renderDetail(s: ComicSource, book: Book, chapters: List<Chapter>) {
         mode = Mode.DETAIL
-        titleView.text = book.name.ifEmpty { s.name }
+        titleView.text = detailTitle(book.name, s.name)
         manageBtn.visibility = View.GONE
         healthBtn.visibility = View.GONE
         subsBtn.visibility = View.GONE
@@ -1133,7 +1137,7 @@ class OnlineActivity : AppCompatActivity() {
         if (Prefs.detailFieldVisible(this, Prefs.DETAIL_UPDATE)) parts += book.updateTime
         if (Prefs.detailFieldVisible(this, Prefs.DETAIL_SOURCE)) parts += s.name
         val info = parts.filter { it.isNotEmpty() }.joinToString(" · ")
-        rows.add(Row.Info(if (info.isEmpty()) s.name else info))
+        rows.add(Row.Info(if (info.isEmpty()) detailTitle(book.name, s.name) else info))
         rows.add(Row.Tools(s, book, chapters.size, cachedCount))
         if (chapters.isEmpty()) {
             rows.add(Row.Info("这个源没给出章节列表（chapterList 规则可能不适用）"))

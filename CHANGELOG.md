@@ -2,6 +2,14 @@
 
 本文件记录喵阅面向用户的变更（从 v0.13.343 起）。面向新用户的下载与上手说明见 [Release 说明模板](.github/RELEASE_NOTES.md)。
 
+## [v0.13.443] - 2026-12-20
+
+### 修复 / 优化
+
+- 在线详情标题/信息行兜底：`OnlineActivity` 新增 `detailTitle(bookName, sourceName)`，书名空白退源名、两者皆空显示「未命名」；`OnlineActivityTest` +4
+- 阅读器章节列表缓存体积统一走 `Fmt.bytes`：`ReaderActivity` 新增 `cachedSizeLabel(v)`（`v > 0` 分级显示，否则保留「已缓存」状态标签），删除本地重复分级；`ReaderDialogsSmokeTest` +1
+- 书架体检清单空白书名兜底「未命名」：`Pages.healthEntryLabel` 复用 `LibraryA11y.displayTitle`，不再出现「「」」；`PagesSmokeTest` 补充断言
+
 ## [v0.13.442] - 2026-12-20
 
 ### 修复 / 优化

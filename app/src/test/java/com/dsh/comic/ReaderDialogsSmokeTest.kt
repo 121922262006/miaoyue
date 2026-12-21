@@ -8,6 +8,7 @@ import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import org.json.JSONArray
 import org.json.JSONObject
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Rule
@@ -201,5 +202,15 @@ class ReaderDialogsSmokeTest {
     fun colorizeResultDialogBuildsWithUnsureNote() {
         val bmp = Bitmap.createBitmap(64, 96, Bitmap.Config.ARGB_8888)
         call(launch(), "showColorizeResult", bmp, 12300L, true)
+    }
+
+    /** 章节缓存体积：正数分级走 [Fmt.bytes]，未知体积（<= 0）回落到「已缓存」。 */
+    @Test
+    fun cachedSizeLabelDelegatesToFmtAndKeepsCachedFallback() {
+        assertEquals("1.5 MB", ReaderActivity.cachedSizeLabel(1024L * 1024 * 3 / 2))
+        assertEquals("2 KB", ReaderActivity.cachedSizeLabel(2048))
+        assertEquals("1 B", ReaderActivity.cachedSizeLabel(1))
+        assertEquals("已缓存", ReaderActivity.cachedSizeLabel(0))
+        assertEquals("已缓存", ReaderActivity.cachedSizeLabel(-5))
     }
 }

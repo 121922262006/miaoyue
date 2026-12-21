@@ -24,4 +24,26 @@ class OnlineActivityTest {
     fun detailStatus_showsCachedCountWhenPresent() {
         assertEquals("5 章 · 已缓存 2 章 · 点一章即抓图入库", OnlineActivity.detailStatus(5, 2))
     }
+
+    @Test
+    fun detailTitle_bookNameWins() {
+        assertEquals("书名", OnlineActivity.detailTitle("书名", "源名"))
+    }
+
+    @Test
+    fun detailTitle_fallsBackToSourceName() {
+        assertEquals("源名", OnlineActivity.detailTitle("", "源名"))
+        assertEquals("源名", OnlineActivity.detailTitle("   ", "源名"))
+    }
+
+    @Test
+    fun detailTitle_bothBlankFallsBackToUnnamed() {
+        assertEquals("未命名", OnlineActivity.detailTitle("", ""))
+        assertEquals("未命名", OnlineActivity.detailTitle("   ", "  "))
+    }
+
+    @Test
+    fun detailTitle_nonBlankIsTrimmed() {
+        assertEquals("测试书", OnlineActivity.detailTitle(" 测试书 ", "源"))
+    }
 }

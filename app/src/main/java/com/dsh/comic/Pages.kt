@@ -3497,10 +3497,12 @@ object Pages {
      * 书架体检清单单条文案（纯函数，便于单测）。
      *
      * 页数未知（pageCount <= 0）时省略页段，只留书名，避免显示「0 页」；
-     * 口径与 [metaLine] 的页数未知兜底一致。
+     * 空白书名复用 [LibraryA11y.displayTitle] 兜底「未命名」，避免渲染成「「」」。
      */
-    internal fun healthEntryLabel(title: String, pageCount: Int): String =
-        if (pageCount > 0) "「$title」（$pageCount 页）" else "「$title」"
+    internal fun healthEntryLabel(title: String, pageCount: Int): String {
+        val t = LibraryA11y.displayTitle(title)
+        return if (pageCount > 0) "「$t」（$pageCount 页）" else "「$t」"
+    }
 
     private fun dp(a: LibraryActivity, v: Int): Int = (v * a.resources.displayMetrics.density).toInt()
 

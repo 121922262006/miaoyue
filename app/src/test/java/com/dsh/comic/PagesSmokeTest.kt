@@ -342,6 +342,12 @@ class PagesSmokeTest {
         assertEquals("「本子丙」", Pages.healthEntryLabel("本子丙", -1))
     }
 
+    @Test
+    fun healthEntryLabelBlankTitleFallsBackToUntitled() {
+        assertEquals("「未命名」", Pages.healthEntryLabel("", 0))
+        assertEquals("「未命名」（12 页）", Pages.healthEntryLabel("   ", 12))
+    }
+
     /** 递归找某个文字（页面是代码搭的，没有 id 可查） */
     private fun containsText(v: android.view.View, s: String): Boolean {
         if (v is android.widget.TextView && v.text?.toString() == s) return true

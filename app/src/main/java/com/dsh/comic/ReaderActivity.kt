@@ -71,6 +71,12 @@ class ReaderActivity : AppCompatActivity() {
         private const val STATS_TICK_MS = 10_000L
 
         /**
+         * 章节缓存条目体积文案（纯函数，便于单测）。
+         * 体积未知（<= 0）时只标「已缓存」；正数分级委托 [Fmt.bytes]，与全站体积口径一致。
+         */
+        internal fun cachedSizeLabel(v: Long): String = if (v > 0) Fmt.bytes(v) else "已缓存"
+
+        /**
          * 进度落盘的最小间隔。
          *
          * [onPositionChanged] 挂在 `RecyclerView.onScrolled` 上，**每帧都会调**。
@@ -2378,13 +2384,6 @@ class ReaderActivity : AppCompatActivity() {
             return cacheMap?.get(SourceEngine.originOf(s, chList[i].url))
         }
 
-        fun sizeText(v: Long): String = when {
-            v >= (1L shl 20) -> "%.1f MB".format(v / 1024f / 1024f)
-            v >= (1L shl 10) -> "${v / 1024} KB"
-            v > 0 -> "$v B"
-            else -> "已缓存"
-        }
-
         // 一次算好：标题副行和筛选用同一个数（每章一次 originOf，别在渲染路径里重复算）
         val cachedCount = if (src == null) 0 else chList.indices.count { cached(it) != null }
 
@@ -2600,7 +2599,7 @@ class ReaderActivity : AppCompatActivity() {
                     isCur && !continuous && pageCount > 0 ->
                         "${current.coerceIn(0, pageCount - 1) + 1} / $pageCount 页"
                     isCur -> ""
-                    ce != null -> "✓ " + sizeText(ce.bytes)
+                    ce != null -> "✓ " + cachedSizeLabel(ce.bytes)
                     src != null -> "未缓存"
                     else -> ""
                 }
