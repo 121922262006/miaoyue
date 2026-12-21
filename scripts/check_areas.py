@@ -305,6 +305,7 @@ TEST_FILE_AREA = {
     "SyncEngineTotalTest": "source",
     # translate
     "CloudLlmAssemblyTest": "translate",
+    "CloudLlmProbeTest": "translate",
     "LlmRowRefreshTest": "translate",
     "MangaOcrCloudOcrGateTest": "translate",
     "MangaOcrMergeTest": "translate",

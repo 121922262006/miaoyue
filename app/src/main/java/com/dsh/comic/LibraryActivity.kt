@@ -826,10 +826,16 @@ class LibraryActivity : AppCompatActivity() {
             .setView(view)
             .setCancelable(false)
             .setPositiveButton("开始使用", null)
+            .setNeutralButton("先逛逛", null)
             .create()
         dlg.show()
-        Prefs.setOnboarded(this, true)
+        // 「先逛逛」：不强制立刻选文件夹（只想先看看界面/用网络来源的用户），下次启动不再弹。
+        dlg.getButton(android.app.AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+            Prefs.setOnboarded(this, true)
+            dlg.dismiss()
+        }
         dlg.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            Prefs.setOnboarded(this, true)
             dlg.dismiss()
             if (Prefs.treeUri(this) == null) {
                 Feedback.info(this, "先选一个漫画文件夹吧", bottomMarginDp = 78)

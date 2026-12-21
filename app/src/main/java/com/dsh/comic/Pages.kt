@@ -871,7 +871,7 @@ object Pages {
                 setPadding(0, dp(a, 8), 0, 0)
                 setTextColor(androidx.core.content.ContextCompat.getColor(a, R.color.text_value))
             })
-            androidx.appcompat.app.AlertDialog.Builder(a)
+            val dlg = androidx.appcompat.app.AlertDialog.Builder(a)
                 .setTitle("云端 LLM 翻译")
                 .setView(box3)
                 .setPositiveButton("保存为配置") { _, _ ->
@@ -900,7 +900,25 @@ object Pages {
                     a.flash("已保存配置「$name」")
                 }
                 .setNegativeButton(android.R.string.cancel, null)
+                .setNeutralButton("测试连接", null)
                 .show()
+            // 「测试连接」：保存前先用当前输入测一次，避免存完翻页才发现 Key/URL/模型写错。
+            dlg.getButton(androidx.appcompat.app.AlertDialog.BUTTON_NEUTRAL)?.setOnClickListener {
+                val probeProfile = Prefs.CloudProfile(
+                    name = etName.text.toString().trim(),
+                    url = etUrl.text.toString().trim(),
+                    key = etKey.text.toString().trim(),
+                    model = etModel.text.toString().trim(),
+                )
+                val loading = Feedback.loading(a, "正在测试连接…")
+                a.lifecycleScope.launch {
+                    val r = withContext(Dispatchers.IO) {
+                        com.dsh.comic.llm.CloudLlmProbe.probe(probeProfile)
+                    }
+                    loading.dismiss()
+                    if (r.ok) Feedback.ok(a, r.message, 48) else Feedback.err(a, r.message, 48)
+                }
+            }
         }
 
         // 配置列表入口：一行显示当前配置，点开是「切换 / 新增 / 删除」
@@ -965,11 +983,19 @@ object Pages {
                     UiKit.rowAction(a, R.drawable.ic_delete, "删除当前配置", null) {
                         val idx = Prefs.cloudProfileIndex(a)
                         val name = cur.getOrNull(idx)?.name ?: ""
-                        val left = cur.toMutableList().also { it.removeAt(idx.coerceIn(0, cur.size - 1)) }
-                        Prefs.setCloudProfiles(a, left)
-                        Prefs.setCloudProfileIndex(a, 0)
-                        buildSettings(a, box)
-                        a.flash("已删除「$name」")
+                        // 删除前确认一次：配置里含 Key/地址，误触后只能重填。
+                        androidx.appcompat.app.AlertDialog.Builder(a)
+                            .setTitle("删除配置「$name」？")
+                            .setMessage("只删除这一条云端 LLM 配置（地址 / Key / 模型名），不影响其他配置和已缓存译文。")
+                            .setPositiveButton("删除") { _, _ ->
+                                val left = cur.toMutableList().also { it.removeAt(idx.coerceIn(0, cur.size - 1)) }
+                                Prefs.setCloudProfiles(a, left)
+                                Prefs.setCloudProfileIndex(a, 0)
+                                buildSettings(a, box)
+                                a.flash("已删除「$name」")
+                            }
+                            .setNegativeButton(android.R.string.cancel, null)
+                            .show()
                     }
                 )
             }
@@ -978,11 +1004,23 @@ object Pages {
                 openCloudEditor()
                 return@rowChevron
             }
-            androidx.appcompat.app.AlertDialog.Builder(a)
+            val listDlg = androidx.appcompat.app.AlertDialog.Builder(a)
                 .setTitle("云端 LLM 配置")
                 .setView(sheet)
                 .setNegativeButton("关闭", null)
+                .setNeutralButton("测试当前", null)
                 .show()
+            listDlg.getButton(androidx.appcompat.app.AlertDialog.BUTTON_NEUTRAL)?.setOnClickListener {
+                val p = Prefs.activeCloudProfile(a) ?: return@setOnClickListener
+                val loading = Feedback.loading(a, "正在测试「${p.name}」…")
+                a.lifecycleScope.launch {
+                    val r = withContext(Dispatchers.IO) {
+                        com.dsh.comic.llm.CloudLlmProbe.probe(p)
+                    }
+                    loading.dismiss()
+                    if (r.ok) Feedback.ok(a, r.message, 48) else Feedback.err(a, r.message, 48)
+                }
+            }
         })
         // **清除全部译文**（全局）。
         //
