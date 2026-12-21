@@ -38,7 +38,18 @@ object RemoteSources {
     fun normalize(url: String): String {
         var u = url.trim()
         if (u.isEmpty()) return ""
-        if (!u.startsWith("http://") && !u.startsWith("https://")) u = "https://$u"
+        // scheme 大小写不敏感（HTTP 规范）：大写 HTTPS:// 归一为小写，
+        // 否则会拼成 https://HTTPS://host 这种不可解析的串，之后列目录必失败。
+        val scheme = when {
+            u.startsWith("https://", ignoreCase = true) -> "https://"
+            u.startsWith("http://", ignoreCase = true) -> "http://"
+            else -> null
+        }
+        if (scheme == null) {
+            u = "https://$u"
+        } else if (!u.startsWith(scheme)) {
+            u = scheme + u.substring(scheme.length)
+        }
         val minLen = if (u.startsWith("https://")) 8 else 7
         while (u.length > minLen && u.endsWith("/")) u = u.dropLast(1)
         return u

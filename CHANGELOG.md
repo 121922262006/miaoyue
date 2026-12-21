@@ -2,6 +2,13 @@
 
 本文件记录喵阅面向用户的变更（从 v0.13.343 起）。面向新用户的下载与上手说明见 [Release 说明模板](.github/RELEASE_NOTES.md)。
 
+## [v0.13.432] - 2026-12-20
+
+### 修复 / 优化
+
+- WebDAV 远程源地址大小写兼容：`RemoteSource.normalize` 用 `ignoreCase` 识别 `http://` / `https://` scheme 并归一为小写，修复填入 `HTTPS://…` 会被拼成 `https://HTTPS://…` 导致连接失败的问题；`RemoteSourceNormalizeTest` +1
+- 译文缓存体积显示：`Pages` 三处（摘要行、确认框、清除后提示）改为复用 `Fmt.bytes` 分级显示，修复不足 1 MB 时整数除法误显「0 MB」；`PagesSmokeTest` +1
+
 ## [v0.13.431] - 2026-12-20
 
 ### 修复 / 优化

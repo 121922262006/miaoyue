@@ -30,6 +30,13 @@ class RemoteSourceNormalizeTest {
     }
 
     @Test
+    fun normalizesUppercaseScheme() {
+        // 大写 / 混写 scheme 归一为小写，不重复拼协议（否则会得到 https://HTTPS://host）
+        assertEquals("https://dav.example.com/dav", RemoteSources.normalize("HTTPS://dav.example.com/dav"))
+        assertEquals("http://192.168.1.10:5244", RemoteSources.normalize("Http://192.168.1.10:5244"))
+    }
+
+    @Test
     fun trimsWhitespace() {
         assertEquals("https://example.com", RemoteSources.normalize("  example.com  "))
         assertEquals("https://example.com", RemoteSources.normalize("\texample.com\n"))

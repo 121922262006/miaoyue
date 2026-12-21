@@ -198,6 +198,50 @@ class PagesSmokeTest {
         controller.pause().stop().destroy()
     }
 
+    /** 递归收集视图里全部 TextView 文字（页面是代码搭的，没有 id 可查） */
+    private fun collectTexts(v: android.view.View, out: MutableList<String>) {
+        if (v is android.widget.TextView) {
+            v.text?.toString()?.let { out += it }
+        } else if (v is android.view.ViewGroup) {
+            for (i in 0 until v.childCount) collectTexts(v.getChildAt(i), out)
+        }
+    }
+
+    /**
+     * 译文缓存行的体积文案：不足 1 MB 也要落到 KB 档，不能被整数除法压成「0 MB」。
+     *
+     * 原先 `kb / 1024` 取整，几百 KB 的缓存会显示「0 MB」，确认框里同样写「约 0 MB」，
+     * 用户没法判断到底占了多少空间。这里造两本各 2 KB 的译文，钉死行内文案走 KB。
+     */
+    @Test
+    fun translateCacheSizeShowsKbInsteadOfZeroMb() {
+        val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val root = java.io.File(ctx.filesDir, "translate")
+        root.deleteRecursively()
+
+        val bookA = java.io.File(root, "smoke_tr_a").apply { mkdirs() }
+        java.io.File(bookA, "0.jpg").writeBytes(ByteArray(2048))
+        val bookB = java.io.File(root, "smoke_tr_b").apply { mkdirs() }
+        java.io.File(bookB, "0.jpg").writeBytes(ByteArray(2048))
+
+        val controller = Robolectric.buildActivity(LibraryActivity::class.java).setup()
+        val a = controller.get()
+        drain()
+
+        a.switchTab(LibraryActivity.TAB_SETTINGS)
+        drain()
+
+        val box = a.tabBoxForTest(LibraryActivity.TAB_SETTINGS)
+        val texts = mutableListOf<String>()
+        collectTexts(box, texts)
+        val row = texts.firstOrNull { it.matches(Regex("^\\d+ 本 · 约 .+")) }
+        assertTrue("设置页找不到「清除全部译文」行", row != null)
+        assertTrue("体积应落到 KB 档，实际: [$row]", row!!.contains("KB"))
+        assertTrue("不该出现整数除法压出的 0 MB: [$row]", !row.contains("0 MB"))
+
+        controller.pause().stop().destroy()
+    }
+
     /** 递归找某个文字（页面是代码搭的，没有 id 可查） */
     private fun containsText(v: android.view.View, s: String): Boolean {
         if (v is android.widget.TextView && v.text?.toString() == s) return true
