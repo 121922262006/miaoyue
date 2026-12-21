@@ -108,6 +108,21 @@ object LlmPrompt {
             "示例：おはよう→早上好"
 
     /**
+     * 无术语/占位符时的通用系统指令（去掉 `__T0__` 条款）。
+     *
+     * 2026-12-21 v2 回归发现：没有术语表的页面也会因为 system 里写着「__T0__ 占位符原样保留」，
+     * 被 qwen3-8b 凭空在译文开头吐出 `__T0__`（7 行/600），随后被质量闸门判占位符残留。
+     * 没给占位符就别在 prompt 里提占位符——规则只在实际有 legend 时出现。
+     */
+    private const val SYSTEM_PROMPT_NO_TERMS =
+        "你是日文漫画翻译器，把日文译成简体中文，口语化、简短。\n" +
+            "要求：\n" +
+            "1. 只输出译文，不加解释、引号、前缀或行号。\n" +
+            "2. 逐行翻译，行数与输入相同，不合并不拆分。\n" +
+            "3. 不要照抄日文原文；不会翻时也用中文写出大意。\n" +
+            "示例：おはよう→早上好"
+
+    /**
      * Sakura 专用人设。
      *
      * 第二轮压缩（172 → 105 字符，约省 45 token）
@@ -132,6 +147,16 @@ object LlmPrompt {
             "3. __T0__ 占位符原样保留。\n" +
             "4. 逐行翻译，行数与输入相同，不合并不拆分。\n" +
             "5. 不要照抄日文原文；不会翻时也用中文写出大意。\n" +
+            "示例：おはよう→早上好"
+
+    /** 无术语/占位符时的 Sakura 系统指令（理由同 [SYSTEM_PROMPT_NO_TERMS]）。 */
+    private const val SYSTEM_PROMPT_SAKURA_NO_TERMS =
+        "你是轻小说翻译模型，把日文对白译成简体中文，口语化。\n" +
+            "要求：\n" +
+            "1. 只输出译文，不加解释、引号、前缀或行号。\n" +
+            "2. 人称代词（僕/俺/私）按性别语气处理。\n" +
+            "3. 逐行翻译，行数与输入相同，不合并不拆分。\n" +
+            "4. 不要照抄日文原文；不会翻时也用中文写出大意。\n" +
             "示例：おはよう→早上好"
 
     // - ----- ---- 段落标记 - ----- ----
@@ -240,7 +265,12 @@ object LlmPrompt {
         }
 
         // 末尾多出的那个换行无伤大雅（模型看到的分隔更清晰），parseOutput 不依赖它。
-        val baseSystem = if (style == STYLE_SAKURA) SYSTEM_PROMPT_SAKURA else SYSTEM_PROMPT
+        val baseSystem = when {
+            style == STYLE_SAKURA && legend.isNotEmpty() -> SYSTEM_PROMPT_SAKURA
+            style == STYLE_SAKURA -> SYSTEM_PROMPT_SAKURA_NO_TERMS
+            legend.isNotEmpty() -> SYSTEM_PROMPT
+            else -> SYSTEM_PROMPT_NO_TERMS
+        }
         val suffix = sanitizeStyleSuffix(styleSuffix)
         return Bundle(
             // 后缀放在硬规则之后，写成**纯陈述句、无任何新标记**：

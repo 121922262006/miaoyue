@@ -197,7 +197,7 @@ class LlmPromptTest {
     @Test
     fun `风格后缀追加在硬规则之后且不破坏结构`() {
         val b = LlmPrompt.build(
-            emptyList(), emptyList(), listOf("おはよう"), emptyMap(),
+            emptyList(), emptyList(), listOf("おはよう__T0__"), mapOf("__T0__" to "魔法"),
             styleSuffix = "用敬语",
         )
         assertTrue(b.system.contains("另外，请用敬语。"))
@@ -212,10 +212,10 @@ class LlmPromptTest {
     @Test
     fun `Sakura 风格也追加后缀且不产生编号冲突`() {
         val b = LlmPrompt.build(
-            emptyList(), emptyList(), listOf("おはよう"), emptyMap(),
+            emptyList(), emptyList(), listOf("おはよう__T0__"), mapOf("__T0__" to "魔法"),
             style = LlmPrompt.STYLE_SAKURA, styleSuffix = "更口语",
         )
-        assertTrue(b.system.contains("4. 逐行翻译"))  // 原有第 4 条还在
+        assertTrue(b.system.contains("4. 逐行翻译"))  // 有占位符条款时原有第 4 条还在
         assertTrue(b.system.contains("另外，请更口语。"))
         assertFalse("不能出现第二个 4.", b.system.contains("4. 另外"))
     }
@@ -335,18 +335,33 @@ class LlmPromptTest {
         assertTrue("通用提示要禁止照抄", g.system.contains("不要照抄"))
         assertTrue("通用提示要说明不会翻也用中文", g.system.contains("不会翻时也用中文写出大意"))
         assertTrue("通用提示带示例", g.system.contains("示例：おはよう→早上好"))
-        // 结构标记「要求：」与既有硬规则不能丢（曾因删掉导致小模型复述 prompt）
-        assertTrue(g.system.contains("要求："))
-        assertTrue(g.system.contains("只输出译文"))
-        assertTrue(g.system.contains("行数与输入相同"))
-
+        // 无术语/占位符时不提 __T0__：v2 回归里 qwen3-8b 因此凭空吐出 __T0__（7/600 行）
+        assertTrue("无 legend 不出现 __T0__", !g.system.contains("__T0__"))
+        assertTrue("无 legend 通用提示仍带示例", g.system.contains("示例：おはよう→早上好"))
+        val withLegend = LlmPrompt.build(
+            emptyList(), emptyList(), listOf("おはよう"),
+            mapOf("__T0__" to "魔法"), style = LlmPrompt.STYLE_SAKURA,
+        )
+        assertTrue("Sakura 有 legend 禁止照抄", withLegend.system.contains("5. 不要照抄"))
+        assertTrue("有 legend 保留占位符条款", withLegend.system.contains("3. __T0__ 占位符原样保留"))
+        assertTrue(withLegend.system.contains("示例：おはよう→早上好"))
         val s = LlmPrompt.build(
             emptyList(), emptyList(), listOf("おはよう"), emptyMap(),
             style = LlmPrompt.STYLE_SAKURA,
         )
-        assertTrue("Sakura 提示同样禁止照抄", s.system.contains("5. 不要照抄"))
-        assertTrue(s.system.contains("不会翻时也用中文写出大意"))
-        assertTrue(s.system.contains("示例：おはよう→早上好"))
-        assertTrue("原有 4 条硬规则保留", s.system.contains("4. 逐行翻译"))
+        assertTrue("Sakura 无 legend 不带占位符条款", !s.system.contains("__T0__"))
+        assertTrue("Sakura 无 legend 仍禁止照抄", s.system.contains("4. 不要照抄"))
+        assertTrue("Sakura 无 legend 仍保留行数规则", s.system.contains("3. 逐行翻译"))
+        assertTrue("Sakura 无 legend 也带示例", s.system.contains("示例：おはよう→早上好"))
+        // 有术语表时通用提示保留占位符条款（供 mask/unmask 配合）
+        val genericLegend = LlmPrompt.build(
+            emptyList(), emptyList(), listOf("おはよう"), mapOf("__T0__" to "魔法"),
+        )
+        assertTrue(genericLegend.system.contains("2. __T0__ 占位符原样保留"))
+        assertTrue(genericLegend.system.contains("示例：おはよう→早上好"))
+        // 结构标记「要求：」与既有硬规则不能丢（曾因删掉导致小模型复述 prompt）
+        assertTrue(g.system.contains("要求："))
+        assertTrue(g.system.contains("只输出译文"))
+        assertTrue("通用提示行数规则不丢", g.system.contains("行数与输入相同"))
     }
 }

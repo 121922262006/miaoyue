@@ -113,6 +113,9 @@ class TranslationQualityTest {
         assertFalse("半中半日", acceptable("魔法のリボンを持って", "拿着魔法のリボン"))
         assertFalse("汉字夹假名", acceptable("第１エンジンを失いました", "第１引擎失いました"))
         assertTrue("正常中文不误杀", acceptable("魔法のリボンを持って", "拿着魔法缎带"))
+        // 2026-12-21 v2 回归：Sakura 把西文名译成「艾达伍德・斯塔克公爵的长女」，
+        // 间隔号 ・(U+30FB) 曾被假名范围误伤，7/600 行被错误降级。
+        assertTrue("间隔号不误杀", acceptable("エダード・スターク公の長女です", "艾达伍德・斯塔克公爵的长女"))
         assertTrue("拉丁缩写仍放行", acceptable("NTR", "NTR 剧情"))
     }
 
