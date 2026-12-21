@@ -38,9 +38,21 @@ object LlmModelManager {
         val sha256: String,    // 期望哈希（小写 hex）；空串 = 跳过哈希校验
         val approxBytes: Long, // 近似大小（用于下载前的空间提示与下载后的完整性粗校验）
         val minRamMb: Int,     // 建议最低设备内存（弱机提示用，不做硬限制）
+        /**
+         * true = 评测已证伪、暂停作为主力推荐（仍允许下载试玩，但界面要明确警示）。
+         * 2026-12-21 评测：qwen2.5-3b-q4 在 App 同款 prompt 下 29.7% 整句照抄（两轮复现），
+         * 质量低于 1.5B，不能再挂「强机档」名义误导用户。
+         */
+        val deprecated: Boolean = false,
     )
 
     private const val PART_SUFFIX = ".part"
+
+    /**
+     * 手机端默认推荐模型（2026-12-21 评测：chrF 13.67，手机端第一，无空输出、速度最快）。
+     * 注意：默认值仍是「不启用本地模型」，这里只是推荐口径的单一来源，不在用户未选择时自动加载。
+     */
+    const val DEFAULT_RECOMMENDED_ID = "qwen2.5-1.5b-q4"
 
     /** 模型目录：<files>/llm/。 */
     fun dir(ctx: Context): File = File(ctx.filesDir, "llm")
@@ -489,7 +501,8 @@ object LlmModelManager {
      * 硬编码的候选模型清单。
      *
      * 选型原则：Qwen 官方 GGUF 仓库（HuggingFace），日中能力在同体积里可用，
-     * Q4_K_M 量化是"质量/体积"的常见折中（弱机 1.5B，强机 3B）。
+     * Q4_K_M 量化是"质量/体积"的常见折中。2026-12-21 评测后手机端默认推荐 1.5B
+     * （chrF 13.67，手机端第一）；3B 因 29.7% 整句照抄降为实验档（deprecated=true）。
      *
      * URL 走 **hf-mirror.com**（HF 国内镜像，API 兼容直链）： 真机实测
      * PC 端 10 MB/s 拉满；直连 huggingface.co 在国内网络大多不通，原直链注释保留。
@@ -503,7 +516,8 @@ object LlmModelManager {
     fun bundledModels(): List<Model> = listOf(
         Model(
             id = "qwen2.5-1.5b-q4",
-            name = "Qwen2.5 1.5B (Q4) · 弱机",
+            // 2026-12-21 评测：手机端第一（chrF 13.67 / 46ms·行），改为默认推荐档
+            name = "Qwen2.5 1.5B (Q4) · 手机推荐",
             url = "https://hf-mirror.com/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf",
             // url = "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf",
             sha256 = "6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e",  // HF LFS oid
@@ -524,15 +538,6 @@ object LlmModelManager {
             minRamMb = 4096,
         ),
         Model(
-            id = "qwen2.5-3b-q4",
-            name = "Qwen2.5 3B (Q4) · 强机",
-            url = "https://hf-mirror.com/Qwen/Qwen2.5-3B-Instruct-GGUF/resolve/main/qwen2.5-3b-instruct-q4_k_m.gguf",
-            // url = "https://huggingface.co/Qwen/Qwen2.5-3B-Instruct-GGUF/resolve/main/qwen2.5-3b-instruct-q4_k_m.gguf",
-            sha256 = "626b4a6678b86442240e33df819e00132d3ba7dddfe1cdc4fbb18e0a9615c62d",  // HF LFS oid
-            approxBytes = 2_104_932_768L,  // 实测 Content-Length（1.96 GiB）
-            minRamMb = 6144,
-        ),
-        Model(
             id = "qwen3-1.7b-q4",
             name = "Qwen3 1.7B (Q4) · 新版",
             // 官方 Qwen3-1.7B-GGUF 只有 Q8_0（1.83GB），端侧 Q4_K_M 用 unsloth 的量化。
@@ -542,6 +547,18 @@ object LlmModelManager {
             sha256 = "b139949c5bd74937ad8ed8c8cf3d9ffb1e99c866c823204dc42c0d91fa181897",  // HF LFS oid
             approxBytes = 1_107_409_472L,  // 实测 Content-Length（1.03 GiB）
             minRamMb = 4096,
+        ),
+        Model(
+            id = "qwen2.5-3b-q4",
+            // 2026-12-21 评测：29.7% 整句照抄日文（首轮 194/600、重跑 178/600 两轮复现），
+            // 手机端 chrF 垫底（11.33）低于 1.5B（13.67）→ 撤下「强机档」推荐位，保留下载入口但明确警示。
+            name = "Qwen2.5 3B (Q4) · 实验（易照抄，不推荐）",
+            url = "https://hf-mirror.com/Qwen/Qwen2.5-3B-Instruct-GGUF/resolve/main/qwen2.5-3b-instruct-q4_k_m.gguf",
+            // url = "https://huggingface.co/Qwen/Qwen2.5-3B-Instruct-GGUF/resolve/main/qwen2.5-3b-instruct-q4_k_m.gguf",
+            sha256 = "626b4a6678b86442240e33df819e00132d3ba7dddfe1cdc4fbb18e0a9615c62d",  // HF LFS oid
+            approxBytes = 2_104_932_768L,  // 实测 Content-Length（1.96 GiB）
+            minRamMb = 6144,
+            deprecated = true,
         ),
     )
 }

@@ -2,6 +2,16 @@
 
 本文件记录喵阅面向用户的变更（从 v0.13.343 起）。面向新用户的下载与上手说明见 [Release 说明模板](.github/RELEASE_NOTES.md)。
 
+## [v0.13.444] - 2026-12-21
+
+### 修复 / 优化
+
+- 译文质量闸门收紧（`TranslationQuality`）：假名残留从「过半才判坏」收紧为**含任意假名即判坏**（评测中 qwen3-1.7b-q4 有 20.7% 半中半日行）；新增整句英文/拉丁字母占比 ≥60% 且 ≥8 字母判坏（qwen2.5-1.5b-q4 英文漂移）；新增 `/no_think`、`/think` 开关残留判坏，行尾形式由 `repair` 无损剥掉；`TranslationQualityTest` +4
+- `LlmPrompt.parseOutput` 逐行剥掉行尾 `/no_think`、`/think` 开关回显（qwen3-8b 评测 3/600 行残留），独占一行的开关整行丢弃；`LlmPromptTest` +2
+- 两套系统提示补强（`SYSTEM_PROMPT` / `SYSTEM_PROMPT_SAKURA`）：新增「不要照抄日文原文；不会翻时也用中文写出大意」硬约束 + 极简示例 `おはよう→早上好`；单测钉住新措辞与既有「要求：」结构标记
+- 本地 LLM 翻译管线重排（`MangaOcr.PageTranslator`）：新增 `LlmBatchPlan` 按 4 行小批请求端侧小模型，规避整页照抄/320-token 截断/行数漂移；小批内坏行或行数不符**单句重问一次**；本地只覆盖部分行时，剩余行继续降级云端 LLM → 彩云 → gtx（此前本地返回非空即短路，坏行会被静默丢弃）；新增 `remask` 对降级行重建术语掩码；`LlmBatchPlanTest` +4
+- 手机端本地模型选型更正（`LlmModelManager` / `Pages`）：`qwen2.5-1.5b-q4` 改为默认推荐（文案「手机推荐」、清单首位，`DEFAULT_RECOMMENDED_ID`）；`qwen2.5-3b-q4` 撤下「强机档」主力、标为实验档并移到清单末尾，下载前弹出照抄风险提示；`LlmModelManagerTest` +1
+
 ## [v0.13.443] - 2026-12-20
 
 ### 修复 / 优化

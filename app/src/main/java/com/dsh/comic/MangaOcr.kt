@@ -1293,24 +1293,48 @@ object PageTranslator {
                 ?.takeIf { !it.isReady() }
                 ?.prepare()
         }
-        val fromLocal = LlmBackends.active()?.let { local ->
-            runCatching { translateViaLocal(local, usedGlossary, masked, missing, legend, history) }.getOrNull()
-        }?.let { sanitize(it) }
-        // 云端 LLM 插在本地之后、彩云之前：本地模型没启用/没就绪时由它接管，
-        // 彩云与 gtx 退化成兜底。**顺序理由**：本地离线零成本仍是首选；
-        // 云通道能用大模型 + 同一套 prompt/术语表，质量高于通用机翻。
-        val cloudResult = if (fromLocal == null) {
-            runCatching { cloudLlm(ctx, usedGlossary, masked, missing, legend, history) }
-                .getOrNull()
-        } else null
-        val fromCloud = cloudResult?.translation?.let { sanitize(it) }
-        // 配置类硬错误（401/403/404）不降级：彩云/gtx 只会把这页的时间预算烧光
-        // （实测：108 秒 / 0 条译文），而问题在配置上，降级拿不到好结果。
-        // fatal 只认本次云端尝试返回的分类，不读跨批次共享字段。
-        val allowDegrade = cloudResult == null || !cloudResult.fatal
-        val fromCaiyun = if (fromLocal == null && fromCloud == null && allowDegrade) caiyun(ctx, masked, missing, legend)?.let { sanitize(it) } else null
-        val fromGoogle = if (fromLocal == null && fromCloud == null && fromCaiyun == null && allowDegrade) googleGtx(missing)?.let { sanitize(it) } else null
-        val fresh = fromLocal ?: fromCloud ?: fromCaiyun ?: fromGoogle ?: emptyMap()
+        // 1) 本地 LLM（完全离线）：
+        //    - 小批切分（LlmBatchPlan.LOCAL_MAX_LINES）规避小模型整页照抄/截断/行数漂移；
+        //    - 批内坏行（照抄/假名/英文漂移/占位符或开关残留/空输出）单句重问一次；
+        //    - 返回的 map 只含通过质量闸门的行，未覆盖的行继续按 云端 LLM → 彩云 → gtx 降级，
+        //      绝不让坏行漏给用户（以前 fromLocal 非空就整批短路，坏行被 drop 后无兜底）。
+        val fresh = LinkedHashMap<String, String>()
+        val local = LlmBackends.active()
+        if (local != null) {
+            val localRaw = runCatching {
+                translateViaLocal(local, usedGlossary, masked, missing, legend, history)
+            }.getOrNull()
+            localRaw?.let { sanitize(it) }?.let { fresh.putAll(it) }
+        }
+
+        // 2) 云端 LLM 插在本地之后、彩云之前：本地模型没启用/没就绪/部分行未过闸门时由它接管。
+        //    只对尚未覆盖的行请求，避免重复翻译已通过闸门的句子。
+        val afterLocal = missing.filter { it !in fresh }
+        var fatalCloud = false
+        if (afterLocal.isNotEmpty()) {
+            val (mRem, lRem, gRem) = remask(afterLocal, missing, masked, legend, usedGlossary, glossary)
+            val cloudResult = runCatching {
+                cloudLlm(ctx, gRem, mRem, afterLocal, lRem, history)
+            }.getOrNull()
+            cloudResult?.translation?.let { sanitize(it) }?.let { fresh.putAll(it) }
+            // 配置类硬错误（401/403/404）不降级：彩云/gtx 只会把这页的时间预算烧光
+            // （实测：108 秒 / 0 条译文），而问题在配置上，降级拿不到好结果。
+            // fatal 只认本次云端尝试返回的分类，不读跨批次共享字段。
+            fatalCloud = cloudResult?.fatal == true
+        }
+
+        // 3) 彩云：剩余行仍不为空且云端没有配置类硬错误
+        val afterCloud = missing.filter { it !in fresh }
+        if (afterCloud.isNotEmpty() && !fatalCloud) {
+            val (mRem, lRem, _) = remask(afterCloud, missing, masked, legend, usedGlossary, glossary)
+            caiyun(ctx, mRem, afterCloud, lRem)?.let { sanitize(it) }?.let { fresh.putAll(it) }
+        }
+
+        // 4) Google gtx（最后兜底，逐句翻，不用掩码）
+        val afterCaiyun = missing.filter { it !in fresh }
+        if (afterCaiyun.isNotEmpty() && !fatalCloud) {
+            googleGtx(afterCaiyun)?.let { sanitize(it) }?.let { fresh.putAll(it) }
+        }
 
         if (fresh.isNotEmpty()) {
             // 写回必须在锁内（cached 是共享裸 map）；fresh 的 key 是原句，
@@ -1361,6 +1385,27 @@ object PageTranslator {
         val out = LinkedHashMap<String, String>(fixed.size)
         for ((ja, zh) in fixed) if (!TranslationQuality.broken(ja, zh)) out[ja] = zh
         return out.takeIf { it.isNotEmpty() }
+    }
+
+    /**
+     * 给「降级通道剩下的行」重新准备掩码文本 / 占位符对照 / 命中术语。
+     *
+     * 未降级时（remaining 与原始 missing 完全相同）直接复用原批次结果，保持与旧行为逐字节一致；
+     * 只有本地模型部分覆盖后才重新掩码（Token 编号可能不同，但 legend 同步重建，unmask 仍一致）。
+     */
+    private fun remask(
+        remaining: List<String>,
+        allLines: List<String>,
+        maskedAll: List<String>,
+        legendAll: Map<String, String>,
+        usedAll: List<GlossaryEntry>,
+        glossary: List<GlossaryEntry>,
+    ): Triple<List<String>, Map<String, String>, List<GlossaryEntry>> {
+        if (remaining == allLines) return Triple(maskedAll, legendAll, usedAll)
+        val (mRaw, lg) = TermMasker.mask(remaining, glossary)
+        val m = TermMasker.stripHonorifics(mRaw)
+        val used = TermMasker.entriesUsed(remaining, glossary)
+        return Triple(m, lg, used)
     }
 
     /**
@@ -1559,17 +1604,48 @@ object PageTranslator {
         // 万一取不到就传空后缀，宁可不追加也不传错东西进 prompt。
         val styleSuffix = com.dsh.comic.llm.LlmRuntime.appContext
             ?.let { Prefs.llmStyleSuffix(it) }.orEmpty()
-        val bundle = LlmPrompt.build(
-            glossary, history, masked, legend, style, styleSuffix
-        )
-        val out = local.translate(masked, bundle) ?: return@withContext null
-        if (out.size != masked.size) return@withContext null
-        val m = LinkedHashMap<String, String>()
-        for (i in masked.indices) {
-            val zh = TermMasker.unmask(out[i].trim(), legend)
-            if (zh.isNotEmpty()) m[originals[i]] = zh
+        val out = LinkedHashMap<String, String>()
+        // P1：小批切分。端侧内置模型都是 ≤3B 的 GGUF，整页一次给容易出现整批照抄、
+        // 320-token 截断、行数漂移；按 LlmBatchPlan.LOCAL_MAX_LINES 切小批，批内再用单句重问兜底。
+        for (range in com.dsh.comic.llm.LlmBatchPlan.partitions(masked.size)) {
+            val chunkMasked = masked.subList(range.first, range.last + 1)
+            val chunkOut = localChunk(local, glossary, chunkMasked, legend, history, style, styleSuffix)
+            for (k in chunkMasked.indices) {
+                val idx = range.first + k
+                val ja = originals[idx]
+                val fromBatch = chunkOut?.getOrNull(k)?.let { TranslationQuality.usable(ja, it) }
+                if (fromBatch != null) {
+                    out[ja] = fromBatch
+                    continue
+                }
+                // 行数漂移 / 坏行（照抄、假名、英文漂移、占位符或 /no_think 残留…）→ 单句重问一次。
+                val single = localChunk(
+                    local, glossary, listOf(masked[idx]), legend, emptyList(), style, styleSuffix
+                )
+                val retried = single?.getOrNull(0)?.let { TranslationQuality.usable(ja, it) }
+                if (retried != null) out[ja] = retried
+            }
         }
-        m.takeIf { it.isNotEmpty() }
+        out.takeIf { it.isNotEmpty() }
+    }
+
+    /**
+     * 本地 LLM 翻一个小批：组装 prompt → 推理 → 按行 unmask。
+     * 行数不符 / 推理失败一律返回 null（调用方降级到单句重问或在线通道）。
+     */
+    private suspend fun localChunk(
+        local: LlmTranslator,
+        glossary: List<GlossaryEntry>,
+        maskedLines: List<String>,
+        legend: Map<String, String>,
+        history: List<String>,
+        style: String,
+        styleSuffix: String,
+    ): List<String>? {
+        val bundle = LlmPrompt.build(glossary, history, maskedLines, legend, style, styleSuffix)
+        val lines = local.translate(maskedLines, bundle) ?: return null
+        if (lines.size != maskedLines.size) return null
+        return lines.map { TermMasker.unmask(it.trim(), legend) }
     }
 
     /**

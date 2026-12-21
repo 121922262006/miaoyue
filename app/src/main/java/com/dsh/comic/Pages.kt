@@ -1756,7 +1756,9 @@ object Pages {
             // A 里的 %.1f 会原样显示给用户（真机实测踩到）。
             .setMessage(
                 ("约 %.1f GB，从 hf-mirror.com 下载（HuggingFace 国内镜像）。" +
-                    "支持断点续传：取消或中断后重新下载会接着下。").format(m.approxBytes / 1073741824.0)
+                    "支持断点续传：取消或中断后重新下载会接着下。").format(m.approxBytes / 1073741824.0) +
+                    // 2026-12-21 评测证伪的模型（qwen2.5-3b-q4）仍允许下载，但下载前必须看到风险
+                    (if (m.deprecated) "\n\n注意：该模型评测中约三成句子照抄日文原文，暂停作为主力推荐；手机端建议改用 Qwen2.5 1.5B (Q4)。" else "")
             )
             .setPositiveButton("下载") { _, _ -> startLlmDownload(a, m, box) }
             .setNegativeButton(android.R.string.cancel, null)

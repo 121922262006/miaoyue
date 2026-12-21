@@ -319,4 +319,34 @@ class LlmPromptTest {
         val stacked = LlmPrompt.parseOutput("2、• 译文：你要去哪", expected = 1)
         assertEquals(listOf("你要去哪"), stacked)
     }
+
+    @Test
+    fun `parseOutput 剥掉行尾 no_think 与 think 开关残留`() {
+        // 2026-12-21 评测：qwen3-8b 有 3/600 行行尾回显 " /no_think"
+        val got = LlmPrompt.parseOutput("早上好 /no_think\n你要去哪\n别这样/think", expected = 3)
+        assertEquals(listOf("早上好", "你要去哪", "别这样"), got)
+        // 独占一行的开关是模板残片，整行丢掉，不占译文行数
+        assertEquals(listOf("早上好"), LlmPrompt.parseOutput("早上好\n/no_think", expected = 1))
+    }
+
+    @Test
+    fun `两种系统提示都约束不要照抄并带极简示例`() {
+        val g = LlmPrompt.build(emptyList(), emptyList(), listOf("おはよう"), emptyMap())
+        assertTrue("通用提示要禁止照抄", g.system.contains("不要照抄"))
+        assertTrue("通用提示要说明不会翻也用中文", g.system.contains("不会翻时也用中文写出大意"))
+        assertTrue("通用提示带示例", g.system.contains("示例：おはよう→早上好"))
+        // 结构标记「要求：」与既有硬规则不能丢（曾因删掉导致小模型复述 prompt）
+        assertTrue(g.system.contains("要求："))
+        assertTrue(g.system.contains("只输出译文"))
+        assertTrue(g.system.contains("行数与输入相同"))
+
+        val s = LlmPrompt.build(
+            emptyList(), emptyList(), listOf("おはよう"), emptyMap(),
+            style = LlmPrompt.STYLE_SAKURA,
+        )
+        assertTrue("Sakura 提示同样禁止照抄", s.system.contains("5. 不要照抄"))
+        assertTrue(s.system.contains("不会翻时也用中文写出大意"))
+        assertTrue(s.system.contains("示例：おはよう→早上好"))
+        assertTrue("原有 4 条硬规则保留", s.system.contains("4. 逐行翻译"))
+    }
 }

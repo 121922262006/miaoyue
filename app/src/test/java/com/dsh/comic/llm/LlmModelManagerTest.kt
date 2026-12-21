@@ -185,6 +185,22 @@ class LlmModelManagerTest {
     }
 
     @Test
+    fun `手机端默认推荐 1_5B 且 3B 降为实验档`() {
+        // 2026-12-21 评测：1.5B chrF 13.67（手机端第一）；3B 29.7% 整句照抄（两轮复现）
+        val ms = LlmModelManager.bundledModels()
+        assertEquals("qwen2.5-1.5b-q4", LlmModelManager.DEFAULT_RECOMMENDED_ID)
+        assertEquals("推荐模型排在清单第一位", "qwen2.5-1.5b-q4", ms.first().id)
+        assertTrue(ms.first().name.contains("推荐"))
+        assertTrue("推荐模型不能被标废弃", !ms.first().deprecated)
+
+        val m3 = ms.first { it.id == "qwen2.5-3b-q4" }
+        assertTrue("3B 暂停作为主力推荐", m3.deprecated)
+        assertTrue("3B 文案明确不推荐", m3.name.contains("不推荐"))
+        assertEquals("3B 排到清单末尾", "qwen2.5-3b-q4", ms.last().id)
+        assertTrue("其余模型不被误标", ms.filter { it.id != "qwen2.5-3b-q4" }.none { it.deprecated })
+    }
+
+    @Test
     fun `Qwen3 导入时靠文件名与 1_5B 消歧`() {
         // 1.107GB 与 1.5B 的 1.117GB 只差 ~10MB，在大小容差内 → 必须靠文件名
         val cands = LlmModelManager.matchModelsBySize(1_107_409_472L)

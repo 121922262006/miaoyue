@@ -107,6 +107,41 @@ class TranslationQualityTest {
     }
 
     @Test
+    fun `假名残留 任意一个也判坏`() {
+        // 2026-12-21 评测：qwen3-1.7b-q4 有 20.7% 的行是半中半日；
+        // 旧口径「假名过半」漏掉这些行，收紧为含任意假名即判坏。
+        assertFalse("半中半日", acceptable("魔法のリボンを持って", "拿着魔法のリボン"))
+        assertFalse("汉字夹假名", acceptable("第１エンジンを失いました", "第１引擎失いました"))
+        assertTrue("正常中文不误杀", acceptable("魔法のリボンを持って", "拿着魔法缎带"))
+        assertTrue("拉丁缩写仍放行", acceptable("NTR", "NTR 剧情"))
+    }
+
+    @Test
+    fun `整句英文漂移判坏 合法混排不误杀`() {
+        // qwen2.5-1.5b-q4 的漂移形态：整句输出英文台词
+        assertFalse(acceptable("橋の終わりにあるんだ", "FINISH is on the bridge's end, come on"))
+        assertFalse(acceptable("お前は悪者じゃない", "There's a problem, but I'm not a bad guy."))
+        assertTrue("卡拉OK", acceptable("カラオケに行こう", "去唱卡拉OK吧"))
+        assertTrue("单字母", acceptable("Tシャツ", "T恤"))
+        assertTrue("短英文", acceptable("元気ですか", "OK"))
+    }
+
+    @Test
+    fun `no_think 与 think 开关 行尾无损剥掉 句中判坏`() {
+        assertEquals("早上好", TranslationQuality.repair("早上好 /no_think"))
+        assertEquals("早上好", TranslationQuality.repair("早上好/think  "))
+        assertEquals("早上好", TranslationQuality.usable("おはよう", "早上好 /no_think"))
+        assertFalse("句中残留修不掉", acceptable("おはよう", "早上好 /no_think 啊"))
+    }
+
+    @Test
+    fun `空输出与原句照抄判坏`() {
+        assertFalse(acceptable("おはよう", ""))
+        assertFalse(acceptable("おはよう", "   "))
+        assertFalse(acceptable("おはよう", "おはよう"))
+    }
+
+    @Test
     fun `mostlyBroken 仍按过半判 单行噪声不拖整页降级`() {
         assertFalse(
             TranslationQuality.mostlyBroken(

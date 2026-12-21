@@ -29,7 +29,12 @@ package com.dsh.comic.translate
  * - 空串 / 纯标点；
  * - 与原句完全相同（回声）；
  * - 残留占位符（`__T0__`、`T12` 这类掩码残骸）或私用区字符；
- * - 非空白字符里**假名占一半以上**（日语没译成中文）；
+ * - 译文含任意假名（2026-12-21 评测后收紧：以前只判"假名过半"，
+ *   但 qwen3-1.7b-q4 有 20.7% 的行是「拿着魔法のリボン」这种半中半日，
+ *   含一个假名就已说明模型没译完；误杀只是单句重翻一次）；
+ * - 整句英文 / 拉丁字母占非空白字符 60% 以上且 ≥8 个字母
+ *   （qwen2.5-1.5b-q4 的漂移形态，如 "FINISH is on the bridge's end…"）；
+ * - `/no_think`、`/think` 开关残留（行尾形式由 [repair] 无损剥掉，句中出现即判坏）；
  * - prompt 结构回声、行内装饰符；
  * - 长度爆炸（模型复述整段 prompt 或自行加戏）；
  * - 原文无数字、译文却在中文标点后出现孤立 ASCII 数字。
@@ -58,6 +63,15 @@ object TranslationQuality {
     /** 首尾装饰/控制符：无损，[repair] 直接剥掉。 */
     private val EDGE_DECORATION = Regex("^[<>|~*^=#＃\\s]+|[<>|~*^=#＃\\s]+$")
 
+    /** 行尾 `/no_think` / `/think` 开关残留（可重复）：无损剥掉；句中的数据判坏。 */
+    private val TRAILING_THINK_SWITCH = Regex("(?i)(?:\\s*/(?:no_think|think)\\s*)+$")
+
+    /** 译文中残留的 think 开关（行尾已被 repair 剥掉，这里兜底句中/粘在标点后的）。 */
+    private val INNER_THINK_SWITCH = Regex("(?i)/(?:no_think|think)\\b")
+
+    /** 拉丁字母（A-Z a-z）：整句英文漂移判据用。 */
+    private fun Char.isLatinLetter(): Boolean = this in 'A'..'Z' || this in 'a'..'z'
+
     /** 行内装饰符：剥不掉，出现即判坏（中文对白里不该有 `>` `|` `^` `#`）。 */
     private val INNER_DECORATION = Regex("[<>|^=#＃]")
 
@@ -85,6 +99,7 @@ object TranslationQuality {
      * [broken] 判坏，避免「为了修一个数字把整句改歪」。
      */
     fun repair(zh: String): String = zh.trim()
+        .replace(TRAILING_THINK_SWITCH, "")
         .replace(EDGE_DECORATION, "")
         .replace(MULTI_SPACE, " ")
         .trim()
@@ -109,8 +124,13 @@ object TranslationQuality {
         if (PLACEHOLDER.containsMatchIn(t)) return true
         val body = t.count { !it.isWhitespace() }
         if (body == 0) return true
-        val kana = t.count { it.isKana() }
-        if (kana * 2 >= body) return true
+        // 2026-12-21：含任意假名即判坏（原口径"假名过半"漏掉半中半日的行）。
+        if (t.any { it.isKana() }) return true
+        if (INNER_THINK_SWITCH.containsMatchIn(t)) return true
+        // 整句英文漂移：拉丁字母占非空白字符 60% 以上且至少 8 个字母。
+        // 阈值留出「NTR 剧情」「去唱卡拉OK吧」「OK」这类合法混排。
+        val latin = t.count { it.isLatinLetter() }
+        if (latin >= 8 && latin * 10 >= body * 6) return true
         if (PROMPT_ECHO.containsMatchIn(t)) return true
         if (INNER_DECORATION.containsMatchIn(t)) return true
         // 私用区（U+E000…）是 TermMasker 的占位符；还留着说明 unmask 没还原干净。

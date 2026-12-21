@@ -103,7 +103,9 @@ object LlmPrompt {
             "要求：\n" +
             "1. 只输出译文，不加解释、引号、前缀或行号。\n" +
             "2. __T0__ 占位符原样保留。\n" +
-            "3. 逐行翻译，行数与输入相同，不合并不拆分。"
+            "3. 逐行翻译，行数与输入相同，不合并不拆分。\n" +
+            "4. 不要照抄日文原文；不会翻时也用中文写出大意。\n" +
+            "示例：おはよう→早上好"
 
     /**
      * Sakura 专用人设。
@@ -128,7 +130,9 @@ object LlmPrompt {
             "1. 只输出译文，不加解释、引号、前缀或行号。\n" +
             "2. 人称代词（僕/俺/私）按性别语气处理。\n" +
             "3. __T0__ 占位符原样保留。\n" +
-            "4. 逐行翻译，行数与输入相同，不合并不拆分。"
+            "4. 逐行翻译，行数与输入相同，不合并不拆分。\n" +
+            "5. 不要照抄日文原文；不会翻时也用中文写出大意。\n" +
+            "示例：おはよう→早上好"
 
     // - ----- ---- 段落标记 - ----- ----
     // 用方括号标题给每个段落起头，模型（和排查时的肉眼）都好认；
@@ -166,6 +170,12 @@ object LlmPrompt {
 
     /** 未闭合/闭合的 `<think>…</think>` 思考块（DOTALL）。 */
     private val THINK_BLOCK = Regex("(?is)<think>.*?</think>")
+
+    /**
+     * 行尾残留的 `/no_think` / `/think` 开关（qwen3 系模板回显）。
+     * 2026-12-21 评测：qwen3-8b 有 3/600 行行尾带 ` /no_think`，会在界面上露出指令残片。
+     */
+    private val THINK_SWITCH_SUFFIX = Regex("(?i)(?:\\s*/(?:no_think|think)\\s*)+$")
 
     /**
      * 组装一次翻译的 prompt。
@@ -345,7 +355,8 @@ object LlmPrompt {
 
         val out = ArrayList<String>(expected)
         for (line in body.lines()) {
-            val s = stripPrefix(line.trim())
+            // 行尾的 /no_think、/think 开关是模型模板回显（不是译文），先剥再剥编号前缀。
+            val s = stripPrefix(line.trim().replace(THINK_SWITCH_SUFFIX, ""))
             if (s.isEmpty()) continue
             // 模型复述出来的段标题整行丢掉：它是 prompt 的回声，不是译文。
             // 不做这步的话行数会多出来，`out.size != expected` → 整页降级到在线。
