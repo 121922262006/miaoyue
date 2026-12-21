@@ -2947,7 +2947,7 @@ object Pages {
                     Feedback.ok(a, "体检通过：所有离线副本都能打开", 22)
                     return@launch
                 }
-                val labels = missing.map { "「${it.title}」（${it.pageCount} 页）" }.toTypedArray()
+                val labels = missing.map { healthEntryLabel(it.title, it.pageCount) }.toTypedArray()
                 android.app.AlertDialog.Builder(a)
                     .setTitle("发现 ${missing.size} 本打不开的书")
                     .setItems(labels, null)
@@ -3492,6 +3492,15 @@ object Pages {
         if (pctText.isNotEmpty()) parts += pctText
         return parts.joinToString(" · ")
     }
+
+    /**
+     * 书架体检清单单条文案（纯函数，便于单测）。
+     *
+     * 页数未知（pageCount <= 0）时省略页段，只留书名，避免显示「0 页」；
+     * 口径与 [metaLine] 的页数未知兜底一致。
+     */
+    internal fun healthEntryLabel(title: String, pageCount: Int): String =
+        if (pageCount > 0) "「$title」（$pageCount 页）" else "「$title」"
 
     private fun dp(a: LibraryActivity, v: Int): Int = (v * a.resources.displayMetrics.density).toInt()
 

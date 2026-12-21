@@ -2,6 +2,13 @@
 
 本文件记录喵阅面向用户的变更（从 v0.13.343 起）。面向新用户的下载与上手说明见 [Release 说明模板](.github/RELEASE_NOTES.md)。
 
+## [v0.13.442] - 2026-12-20
+
+### 修复 / 优化
+
+- 文章页标题兜底：`ArticleActivity` 新增 `displayTitle(raw)`，null / 空串 / 纯空白都退回「文章」并去首尾空白，不再出现空标题栏；新建 `ArticleActivityTest` 3 例
+- 书架体检清单页数未知不再显「（0 页）」：抽出 `Pages.healthEntryLabel(title, pageCount)`，`pageCount <= 0` 只留「书名」；`PagesSmokeTest` +2
+
 ## [v0.13.441] - 2026-12-20
 
 ### 修复 / 优化

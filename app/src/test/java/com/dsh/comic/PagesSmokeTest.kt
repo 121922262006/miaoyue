@@ -329,6 +329,19 @@ class PagesSmokeTest {
         assertEquals("5 页 · 0 B", line)
     }
 
+    @Test
+    fun healthEntryLabelKnownPageCountShowsPages() {
+        assertEquals("「本子甲」（12 页）", Pages.healthEntryLabel("本子甲", 12))
+    }
+
+    @Test
+    fun healthEntryLabelUnknownPageCountOmitsPageSegment() {
+        val zero = Pages.healthEntryLabel("本子乙", 0)
+        assertEquals("「本子乙」", zero)
+        assertTrue("页数未知时不该出现 0 页", !zero.contains("0 页"))
+        assertEquals("「本子丙」", Pages.healthEntryLabel("本子丙", -1))
+    }
+
     /** 递归找某个文字（页面是代码搭的，没有 id 可查） */
     private fun containsText(v: android.view.View, s: String): Boolean {
         if (v is android.widget.TextView && v.text?.toString() == s) return true

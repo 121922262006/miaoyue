@@ -29,6 +29,9 @@ class ArticleActivity : AppCompatActivity() {
         const val EXTRA_TITLE = "title"
         const val EXTRA_LINK = "link"
         const val EXTRA_HTML = "html"
+
+        /** 标题兜底：null / 空串 / 纯空白都退回「文章」，避免标题栏空着。 */
+        internal fun displayTitle(raw: String?): String = raw?.trim().orEmpty().ifBlank { "文章" }
     }
 
     private lateinit var web: WebView
@@ -40,7 +43,7 @@ class ArticleActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_article)
 
-        val title = intent.getStringExtra(EXTRA_TITLE) ?: "文章"
+        val title = displayTitle(intent.getStringExtra(EXTRA_TITLE))
         link = intent.getStringExtra(EXTRA_LINK) ?: ""
         val html = intent.getStringExtra(EXTRA_HTML) ?: ""
 
