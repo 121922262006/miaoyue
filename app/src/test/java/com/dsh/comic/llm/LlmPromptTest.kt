@@ -375,6 +375,11 @@ class LlmPromptTest {
         assertTrue("硬规则仍在", b.system.contains("只输出译文"))
         assertTrue("示例仍在", b.system.contains("示例：おはよう→早上好"))
         assertTrue("无占位符不提 __T0__", !b.system.contains("__T0__"))
+        // 第二次单句重问（nameHint）：只换引导句，硬规则/占位符/风格后缀契约不变
+        val named = LlmPrompt.buildRetry("ムトーの可能性も", style = LlmPrompt.STYLE_GENERIC, nameHint = true)
+        assertTrue("第二次重问提示人名地名音译", named.user.startsWith("把这句日文译成简体中文，人名地名用中文音译，不要保留日文假名，只输出中文译文："))
+        assertTrue("原句原样进 user", named.user.endsWith("\nムトーの可能性も\n"))
+        assertTrue("system 与首轮重问一致", named.system == b.system)
         // 带占位符：system 保留占位符条款，原句（掩码后）原样进 user
         val masked = LlmPrompt.buildRetry(
             "__T0__が来た", mapOf("__T0__" to "佐藤"), LlmPrompt.STYLE_SAKURA, "更口语",
@@ -382,8 +387,8 @@ class LlmPromptTest {
         assertTrue(masked.user.contains("__T0__が来た"))
         assertTrue(masked.system.contains("__T0__ 占位符原样保留"))
         assertTrue(masked.system.contains("另外，请更口语。"))
-        // Sakura v2.0（user-only）不能退回 system 模式
-        val v2 = LlmPrompt.buildRetry("おはよう", style = LlmPrompt.STYLE_SAKURA_V2)
+        // Sakura v2.0（user-only）不能退回 system 模式（nameHint 亦然）
+        val v2 = LlmPrompt.buildRetry("おはよう", style = LlmPrompt.STYLE_SAKURA_V2, nameHint = true)
         assertTrue(v2.userOnly)
         assertEquals("", v2.system)
     }

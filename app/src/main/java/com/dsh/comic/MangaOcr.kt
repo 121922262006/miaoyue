@@ -1625,7 +1625,21 @@ object PageTranslator {
                     retry = true,
                 )
                 val retried = single?.getOrNull(0)?.let { TranslationQuality.usable(ja, it) }
-                if (retried != null) out[ja] = retried
+                if (retried != null) {
+                    out[ja] = retried
+                    continue
+                }
+                // 第一次单句重问仍坏：多为残留假名的专名/助词（リリィ也爱你、龙母よ）。
+                // 再给一次带「人名地名用中文音译、不要保留假名」的单句机会（仅失败行多一次调用）。
+                // Sakura v2.0 的 buildRetry 退回 build，重试两次完全等价，跳过。
+                if (style != LlmPrompt.STYLE_SAKURA_V2) {
+                    val second = localChunk(
+                        local, glossary, listOf(masked[idx]), legend, emptyList(), style, styleSuffix,
+                        retry = true, nameHint = true,
+                    )
+                    val rescued = second?.getOrNull(0)?.let { TranslationQuality.usable(ja, it) }
+                    if (rescued != null) out[ja] = rescued
+                }
             }
         }
         out.takeIf { it.isNotEmpty() }
@@ -1644,9 +1658,10 @@ object PageTranslator {
         style: String,
         styleSuffix: String,
         retry: Boolean = false,
+        nameHint: Boolean = false,
     ): List<String>? {
         val bundle = if (retry && maskedLines.size == 1) {
-            LlmPrompt.buildRetry(maskedLines[0], legend, style, styleSuffix)
+            LlmPrompt.buildRetry(maskedLines[0], legend, style, styleSuffix, nameHint = nameHint)
         } else {
             LlmPrompt.build(glossary, history, maskedLines, legend, style, styleSuffix)
         }

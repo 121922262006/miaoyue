@@ -190,6 +190,17 @@ object LlmPrompt {
     private const val SEC_RETRY_TASK = "把这句日文译成简体中文，只输出中文译文："
 
     /**
+     * 坏行第二次单句重问的引导句（带人名/地名提示）。
+     *
+     * 2026-12-21 对照实验（v4 回归里首轮单句重问后仍降级的行，system 不变）：
+     * 1.7B 救回 4/36 → 10/36（首轮 C + 本轮 E 合计 12/36），1.5B 4/11 → 5/11；
+     * 失败行里大量是残留假名的专名/助词（リリィ也爱你、龙母よ、ムトー、サメ）。
+     * 因此首轮仍坏时再用带「人名地名用中文音译、不要保留假名」的一次机会，
+     * 只对仍未通过的个别行多花一次单句调用，不影响首过失败率与正常页面耗时。
+     */
+    private const val SEC_RETRY_TASK_NAMES = "把这句日文译成简体中文，人名地名用中文音译，不要保留日文假名，只输出中文译文："
+
+    /**
      * 模型偶尔仍会复述段标题（尤其术语表/占位符对照非空时）。
      * `parseOutput` 按这些前缀把整行丢掉，避免"标题被当成译文"污染行数校验。
      */
@@ -300,26 +311,31 @@ object LlmPrompt {
     }
 
     /**
-     * 单句重问专用 prompt（坏行单句重问一次 / 小批行数不符后拆单句时用）。
+     * 单句重问专用 prompt（坏行单句重问 / 小批行数不符后拆单句时用）。
      *
      * 与 [build] 的区别只有 user 段：不带【上文】【术语表】【占位符对照】段落，
-     * 用极简直译指令 [SEC_RETRY_TASK] 引导单句；system 仍走同一套硬规则（含占位符条款），
-     * 所以术语掩码的 unmask 契约不变。Sakura v2.0（user-only）直接退回 [build] 保持官方格式。
+     * 用极简直译指令 [SEC_RETRY_TASK]（[nameHint] = true 时用 [SEC_RETRY_TASK_NAMES]）引导单句；
+     * system 仍走同一套硬规则（含占位符条款），所以术语掩码的 unmask 契约不变。
+     * Sakura v2.0（user-only）直接退回 [build] 保持官方格式。
+     *
+     * @param nameHint true = 第二次重问，提示人名地名音译、不要残留假名（[SEC_RETRY_TASK_NAMES]）
      */
     fun buildRetry(
         maskedLine: String,
         legend: Map<String, String> = emptyMap(),
         style: String = STYLE_GENERIC,
         styleSuffix: String = "",
+        nameHint: Boolean = false,
     ): Bundle {
         if (style == STYLE_SAKURA_V2) {
             return build(emptyList(), emptyList(), listOf(maskedLine), legend, style, styleSuffix)
         }
         val baseSystem = pickSystem(style, legend)
         val suffix = sanitizeStyleSuffix(styleSuffix)
+        val guide = if (nameHint) SEC_RETRY_TASK_NAMES else SEC_RETRY_TASK
         return Bundle(
             system = if (suffix.isEmpty()) baseSystem else "$baseSystem\n另外，请$suffix。",
-            user = SEC_RETRY_TASK + "\n" + maskedLine + "\n",
+            user = guide + "\n" + maskedLine + "\n",
             lines = listOf(maskedLine),
             legend = legend,
             style = style,
