@@ -242,6 +242,42 @@ class PagesSmokeTest {
         controller.pause().stop().destroy()
     }
 
+    /**
+     * 离线预增强占用的体积文案：不足 1 MB 也要落到 KB/B 档，不能被手写 MB 格式压成「0.0 MB」。
+     *
+     * 原先行内占用与清除后释放两处都手写 `%.1f MB`，几百 KB 的产物会显示「0.0 MB」，
+     * 与订阅缓存、译文缓存等其它行的 `Fmt.bytes` 分级口径不一致。这里造 2 KB 产物，
+     * 钉死回填文案走 KB。
+     */
+    @Test
+    fun offlineEnhanceSizeShowsKbInsteadOfZeroMb() {
+        val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val root = java.io.File(ctx.filesDir, "offline")
+        root.deleteRecursively()
+        java.io.File(root, "smoke_enh/L0/0.jpg").apply { parentFile?.mkdirs() }
+            .writeBytes(ByteArray(2048))
+
+        val controller = Robolectric.buildActivity(LibraryActivity::class.java).setup()
+        val a = controller.get()
+        drain()
+
+        a.switchTab(LibraryActivity.TAB_SETTINGS)
+        drain()
+        // 占用体积在 IO 线程回填，给本地目录遍历留一点时间（既有测试也有 sleep 兜底先例）
+        Thread.sleep(150)
+        drain()
+
+        val box = a.tabBoxForTest(LibraryActivity.TAB_SETTINGS)
+        val texts = mutableListOf<String>()
+        collectTexts(box, texts)
+        val row = texts.firstOrNull { it.startsWith("当前占用 ") }
+        assertTrue("设置页找不到「清除离线预增强」行", row != null)
+        assertTrue("体积应落到 KB 档，实际: [$row]", row!!.contains("KB"))
+        assertTrue("不该出现手写 MB 压出的 0.0 MB: [$row]", !row.contains("0.0 MB"))
+
+        controller.pause().stop().destroy()
+    }
+
     /** 递归找某个文字（页面是代码搭的，没有 id 可查） */
     private fun containsText(v: android.view.View, s: String): Boolean {
         if (v is android.widget.TextView && v.text?.toString() == s) return true

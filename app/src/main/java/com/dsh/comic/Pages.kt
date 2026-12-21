@@ -737,7 +737,7 @@ object Pages {
                 val freed = withContext(Dispatchers.IO) { OfflineEnhanceStore.clearAll(a) }
                 if (a.isDestroyed || a.isFinishing) return@launch
                 buildSettings(a, box)
-                a.flash("已清除 %.1f MB".format(freed / (1024.0 * 1024.0)) + if (off) "（预增强已关）" else "")
+                a.flash("已清除 ${fmt(freed)}" + if (off) "（预增强已关）" else "")
             }
         }
         box.addView(offRow)
@@ -747,7 +747,7 @@ object Pages {
             val bytes = withContext(Dispatchers.IO) { OfflineEnhanceStore.totalBytes(a) }
             // 页面被重建过就丢弃这次结果（tag 已经不是我们的 token）
             if (offValue.tag !== offToken || a.isDestroyed) return@launch
-            offValue.text = "当前占用 %.1f MB".format(bytes / (1024.0 * 1024.0))
+            offValue.text = "当前占用 ${fmt(bytes)}"
         }
         // 生肉翻译：在线译文走彩云小译（国内直连）。默认官方测试 Token，可换自己的。
         box.addView(UiKit.rowChevron(a, R.drawable.ic_translate, "翻译 API Token",
