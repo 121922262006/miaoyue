@@ -3467,11 +3467,11 @@ object Pages {
     /**
      * 缓存条目「读到哪」一行文案（纯函数，便于单测）。
      *
-     * 页数未知（pageCount <= 0）时不拼 `/0` 分母，进度百分比同样按已知页数折算；
-     * 口径与书架角标（`LibraryAdapter`）、继续阅读横幅（`LibraryActivity`）一致。
+     * 页数未知（pageCount <= 0）时不拼 `/0` 分母；进度百分比按已知页数折算并夹到
+     * 0–100（陈旧进度可能比当前页数大，不能出现 125%），口径与继续阅读横幅一致。
      */
     internal fun progressLine(readPage: Int, pageCount: Int, ago: String): String {
-        val pct = if (pageCount > 0) readPage * 100 / pageCount else 0
+        val pct = if (pageCount > 0) (readPage * 100 / pageCount).coerceIn(0, 100) else 0
         return if (readPage > 0) {
             val frac = if (pageCount > 0) "/$pageCount" else ""
             "读到 $readPage$frac 页（$pct%）· $ago"

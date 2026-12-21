@@ -108,15 +108,17 @@ object Follow {
 
     /**
      * 「上次检查」的时间分组文案（纯函数，便于单测）。
-     * lastCheckAt 为 0 = 还没检查过；其余按分钟 / 小时分组，未来时间按刚刚处理。
+     * lastCheckAt 为 0 = 还没检查过；其余按分钟 / 小时 / 天分组，未来时间按刚刚处理。
      */
     internal fun lastCheckText(lastCheckAt: Long, now: Long): String {
         if (lastCheckAt == 0L) return "还没检查过"
         val min = (now - lastCheckAt) / 60_000
+        val hour = min / 60
         return when {
             min < 1 -> "刚刚检查过"
             min < 60 -> "$min 分钟前检查过"
-            else -> "${min / 60} 小时前检查过"
+            hour < 24 -> "$hour 小时前检查过"
+            else -> "${hour / 24} 天前检查过"
         }
     }
 

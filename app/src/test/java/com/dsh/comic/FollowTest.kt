@@ -137,6 +137,8 @@ class FollowTest {
         assertEquals("半分钟内", "刚刚检查过", Follow.lastCheckText(now - 30_000L, now))
         assertEquals("按分钟分组", "30 分钟前检查过", Follow.lastCheckText(now - 30 * 60_000L, now))
         assertEquals("按小时分组", "2 小时前检查过", Follow.lastCheckText(now - 2 * 3_600_000L, now))
+        assertEquals("满一天按天分组", "1 天前检查过", Follow.lastCheckText(now - 25 * 3_600_000L, now))
+        assertEquals("多天按天分组", "3 天前检查过", Follow.lastCheckText(now - 3 * 86_400_000L, now))
         assertEquals("未来时间按刚刚", "刚刚检查过", Follow.lastCheckText(now + 30_000L, now))
     }
 

@@ -2,6 +2,13 @@
 
 本文件记录喵阅面向用户的变更（从 v0.13.343 起）。面向新用户的下载与上手说明见 [Release 说明模板](.github/RELEASE_NOTES.md)。
 
+## [v0.13.438] - 2026-12-20
+
+### 修复 / 优化
+
+- 追更设置「上次检查时间」补「天前」档：`Follow.lastCheckText` 超过 24 小时显示「N 天前检查过」而非「72 小时前」，与自动备份/缓存进度口径一致；`FollowTest` +2 断言
+- 缓存进度行百分比夹到 0–100：`Pages.progressLine` 对 `readPage * 100 / pageCount` 加 `coerceIn(0, 100)`，陈旧进度不再显示 125% 之类；`PagesSmokeTest` +1
+
 ## [v0.13.437] - 2026-12-20
 
 ### 修复 / 优化

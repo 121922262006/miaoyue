@@ -298,6 +298,13 @@ class PagesSmokeTest {
     }
 
     @Test
+    fun progressLineStaleProgressClampsPercentTo100() {
+        // 陈旧进度（读到的页号比当前页数还大）不能显示成 125%。
+        val line = Pages.progressLine(readPage = 10, pageCount = 8, ago = "刚刚")
+        assertEquals("读到 10/8 页（100%）· 刚刚", line)
+    }
+
+    @Test
     fun progressLineUnreadShowsNotOpened() {
         val line = Pages.progressLine(readPage = 0, pageCount = 20, ago = "刚刚")
         assertEquals("未读 · 打开过 刚刚", line)
