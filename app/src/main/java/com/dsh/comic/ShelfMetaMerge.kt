@@ -13,7 +13,7 @@ package com.dsh.comic
  * 1. 合集名：`to` 非空就保留 `to` 的，否则用 `from` 的（就近原则，别把用户刚设的冲掉）；
  * 2. 标签：取**并集**去重（标签没有互斥性，合起来最不容易丢信息）；
  * 3. 显示标题 / 作者：`to` 非空优先，否则取 `from` 的；
- * 4. 私密标记：任一边为私密就保留（宁可继续隐藏，也不能因 key 迁移意外公开）；
+ * 4. 私密标记 / 置顶：任一边为真就保留（宁可继续隐藏、继续置顶，也不能因 key 迁移意外公开或掉出置顶）；
  * 5. 合并后全空 → 两个键都不留（避免在文件里堆空记录）。
  *
  * **纯逻辑，可单测**（不碰 Context / 文件）。
@@ -36,9 +36,11 @@ object ShelfMetaMerge {
             title = dst.title.ifEmpty { from.title },
             author = dst.author.ifEmpty { from.author },
             privateBook = dst.privateBook || from.privateBook,
+            pinned = dst.pinned || from.pinned,
         )
         val isEmpty = merged.collection.isEmpty() && merged.tags.isEmpty() &&
-            merged.title.isEmpty() && merged.author.isEmpty() && !merged.privateBook
+            merged.title.isEmpty() && merged.author.isEmpty() &&
+            !merged.privateBook && !merged.pinned
         return Result(if (isEmpty) null else merged, true)
     }
 }

@@ -4,10 +4,12 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.IOException
+import java.io.InterruptedIOException
 import java.net.ConnectException
 import java.net.NoRouteToHostException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
+import java.net.UnknownServiceException
 import java.security.cert.CertificateExpiredException
 import java.security.cert.CertificateNotYetValidException
 import javax.net.ssl.SSLException
@@ -228,6 +230,34 @@ class NetErrorsTest {
         // 极端情况：message 为 null，也不能返回空串
         val msg = NetErrors.friendly(IOException())
         assertTrue("不该为空: [$msg]", msg.isNotBlank())
+    }
+
+    @Test
+    fun cleartextPolicyRejectionIsExplainedWithHost() {
+        // OkHttp 对公网 http:// 直接抛 UnknownServiceException；原先落到通用兜底，
+        // 用户只看到一句英文异常。这里要认出「被明文策略拦下」并带出主机与配置位置。
+        val e = UnknownServiceException(
+            "CLEARTEXT communication to 192.168.1.8 not permitted by network security policy"
+        )
+        val msg = NetErrors.friendly(e)
+        assertTrue("应点出被明文策略拦下: $msg", msg.contains("明文"))
+        assertTrue("应带出具体主机: $msg", msg.contains("192.168.1.8"))
+        assertTrue("应给出 network_security_config 这个可执行位置: $msg",
+            msg.contains("network_security_config"))
+    }
+
+    @Test
+    fun interruptedIoIsReportedAsInterruptedRetry() {
+        // 流被中断/超时被打断，归到「网络中断，已自动重试」这一类，不要回退成英文原文。
+        val msg = NetErrors.friendly(InterruptedIOException("stream interrupted"))
+        assertTrue("网络中断应给出已重试提示: $msg", msg.contains("网络中断"))
+    }
+
+    @Test
+    fun genericTimeoutMessageFallsBackToTimeoutHint() {
+        // 非上面那些类型、但 message 里带 timeout 的兜底，也要给超时方向的提示。
+        val msg = NetErrors.friendly(IOException("socket timeout"))
+        assertTrue("含 timeout 的兜底应给超时提示: $msg", msg.contains("超时"))
     }
 
     // ================= 安全底线 =================

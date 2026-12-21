@@ -2,6 +2,13 @@
 
 本文件记录喵阅面向用户的变更（从 v0.13.343 起）。面向新用户的下载与上手说明见 [Release 说明模板](.github/RELEASE_NOTES.md)。
 
+## [v0.13.430] - 2026-12-20
+
+### 修复 / 优化
+
+- 换 key 合并书架元数据时保留置顶标记：`ShelfMetaMerge.decide` 新增「私密标记 / 置顶：任一边为真就保留」，`merged.pinned = dst.pinned || from.pinned`，空记录判定纳入 pinned，只带置顶的条目不再被当空记录丢弃；新增 `ShelfMetaMergeTest` 4 例
+- `NetErrorsTest` +3：明文 HTTP 策略拦截提示（带出主机与 `network_security_config` 指引）、`InterruptedIOException` 归网络中断、通用异常含 timeout 兜底超时提示
+
 ## [v0.13.429] - 2026-12-20
 
 ### 修复 / 优化
