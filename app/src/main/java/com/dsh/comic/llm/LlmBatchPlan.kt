@@ -21,6 +21,17 @@ object LlmBatchPlan {
     const val LOCAL_MAX_LINES = 4
 
     /**
+     * 旗舰档大模型（7B/8B）的单次最大行数：整页 10 行一批。
+     * 小模型 10 行整页容易照抄/截断/漂移（见类注释）；大模型容量足够，
+     * 按整页一批可少付两次 prefill（数据见 `translate-eval\exp_batch_size.json`）。
+     */
+    const val LARGE_MODEL_MAX_LINES = 10
+
+    /** 按模型档位选批上限：旗舰档 = [LARGE_MODEL_MAX_LINES]，其余一律 [LOCAL_MAX_LINES]。 */
+    fun maxLinesFor(largeModel: Boolean): Int =
+        if (largeModel) LARGE_MODEL_MAX_LINES else LOCAL_MAX_LINES
+
+    /**
      * 把 [total] 行切成若干连续下标区间（半开区间 `start until end`）。
      *
      * @param maxLines 每批上限，≤0 时按 1 处理（防呆，不抛异常）

@@ -83,6 +83,14 @@ object LlamaCppNative {
  * - 释放：[close]（删/换模型）、[releaseIfIdle]（`App.onTrimMemory` 在
  * 界面不可见或系统吃紧时调用），进程退出由系统回收。
  */
+/**
+ * 推理线程数策略（纯函数，单测可直接跑，不碰 native）：
+ * - 小模型（1.5B/1.7B/3B/4B/MiniCPM）：`coerceIn(2, 4)`，与 v0.13.448 完全一致；
+ * - 旗舰档大模型（7B/8B）：`coerceIn(2, 6)`，高核数设备多给 2 线程，低核数不超订。
+ */
+internal fun threadsForModel(cores: Int, largeModel: Boolean): Int =
+    if (largeModel) cores.coerceIn(2, 6) else cores.coerceIn(2, 4)
+
 object LlamaCppTranslator : LlmTranslator {
 
     override val id: String = "llama_cpp"
@@ -150,10 +158,11 @@ object LlamaCppTranslator : LlmTranslator {
         if (!LlmModelManager.isDownloaded(ctx, model)) return@withLock false
         if (!LlamaCppNative.lib()) return@withLock false
 
-        // 线程数：**钳到 4**。主流 SoC 是 4 大核 + 4 小核（A73/A55、A78/A55），
+        // 线程数：小模型**钳到 4**。主流 SoC 是 4 大核 + 4 小核（A73/A55、A78/A55），
         // 6 线程会把一半压到小核上——真机实测（Mate9SE/Kirin960）过订阅反而更慢。
         // 剩下 2 个核留给 UI/解码（这个 App 一边翻页一边推理）。
-        val threads = Runtime.getRuntime().availableProcessors().coerceIn(2, 4)
+        // 旗舰档大模型（7B/8B）计算量更大，放宽到 [2, 6]（小模型仍 [2, 4] 不变）。
+        val threads = threadsForModel(Runtime.getRuntime().availableProcessors(), model.largeBatch)
         val wasReady = ready
         val wasModelId = loadedModelId
         val ok = withContext(Dispatchers.IO) {

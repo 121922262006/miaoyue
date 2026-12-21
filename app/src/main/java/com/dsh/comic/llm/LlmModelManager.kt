@@ -46,6 +46,12 @@ object LlmModelManager {
         val deprecated: Boolean = false,
         /** 下载前提示的补充警示（如：实验模型尚未真机验证）；空串 = 不显示。 */
         val warning: String = "",
+        /**
+         * true = 旗舰档大模型（7B/8B）：允许把本地小批上限从 4 行放宽到
+         * [LlmBatchPlan.LARGE_MODEL_MAX_LINES]（10 行整页），并放宽推理线程上限。
+         * 小模型（1.5B/1.7B/3B/4B/MiniCPM）保持 false，行为与 v0.13.448 完全一致。
+         */
+        val largeBatch: Boolean = false,
     )
 
     private const val PART_SUFFIX = ".part"
@@ -537,6 +543,34 @@ object LlmModelManager {
             approxBytes = 2_497_280_256L,  // 实测 Content-Length（2.33 GiB）
             minRamMb = 8192,
             warning = "强机档实验模型：仅 PC 端 Ollama 等价评测过（质量接近云端 8B），手机端真机速度与内存尚未验证，8GB 以下内存设备不建议下载。手机端首选仍是 Qwen2.5 1.5B (Q4)。",
+        ),
+        Model(
+            id = "sakura-7b-iq4xs",
+            // 评测机 sakura-7b:latest 的权重 blob 已核实：SakuraLLM/Sakura-7B-Qwen2.5-v1.0-GGUF 的
+            // sakura-7b-qwen2.5-v1.0-iq4xs.gguf（4_250_298_208 B，sha256 30e82ca1…，HF LFS oid 与实测一致）。
+            // 2026-12-21 v5 基线：chrF 17.97、交付 99.8%；仅 PC Ollama 等价评测，真机未验证。
+            name = "Sakura 7B (iQ4_XS) · 旗舰档（实验，未真机验证）",
+            url = "https://hf-mirror.com/SakuraLLM/Sakura-7B-Qwen2.5-v1.0-GGUF/resolve/main/sakura-7b-qwen2.5-v1.0-iq4xs.gguf",
+            sha256 = "30e82ca13bc1e321f4f7b77459d533d483d46200522dc5c31eef9d2f2a6335d6",  // 实测下载文件 sha256 = HF LFS oid
+            approxBytes = 4_250_298_208L,  // 4.25 GB（3.96 GiB）
+            minRamMb = 12288,
+            warning = "旗舰档实验模型（16GB 内存档）：仅 PC 端 Ollama 等价评测 chrF 17.97，手机端真机 CPU 速度与发热尚未验证，16GB 以下内存设备不建议下载。默认推荐仍是 Qwen2.5 1.5B (Q4)，次选 Qwen3 4B (Q4)。",
+            largeBatch = true,
+        ),
+        Model(
+            id = "qwen3-8b-q4",
+            // 评测里 qwen3:8b 是 Ollama registry 自带打包（blob 5_225_374_496 B / sha256 a3de86cd…，
+            // 公开 GGUF 仓库查不到同字节数文件）；上架改用 Qwen 官方 Qwen/Qwen3-8B-GGUF 的
+            // Qwen3-8B-Q4_K_M.gguf（5_027_783_488 B，sha256 d98cdcbd…，ModelScope / hf-mirror 同一份，
+            // 已下载并实测 sha256 一致）。官方权重未完成 600 句全量复测（评测机 GPU 被其它任务占用），
+            // 警示文案里的 chrF/交付率标注来自 Ollama qwen3:8b 打包，不冒充官方权重结果。
+            name = "Qwen3 8B (Q4) · 旗舰档（实验，未真机验证）",
+            url = "https://hf-mirror.com/Qwen/Qwen3-8B-GGUF/resolve/main/Qwen3-8B-Q4_K_M.gguf",
+            sha256 = "d98cdcbd03e17ce47681435b5150e34c1417f50b5c0019dd560e4882c5745785",  // ModelScope 官方 sha256 = HF LFS oid
+            approxBytes = 5_027_783_488L,  // 5.03 GB（4.68 GiB）
+            minRamMb = 12288,
+            warning = "旗舰档实验模型（16GB 内存档）：仅 PC 端 Ollama 等价评测 chrF 16.89（评测包为 Ollama qwen3:8b；上架为 Qwen 官方 Q4_K_M 权重，哈希已核对、未完成全量复测），交付 100%，手机端真机 CPU 速度与发热尚未验证，16GB 以下内存设备不建议下载。默认推荐仍是 Qwen2.5 1.5B (Q4)，次选 Qwen3 4B (Q4)。",
+            largeBatch = true,
         ),
         Model(
             id = "sakura-1.5b-q4",

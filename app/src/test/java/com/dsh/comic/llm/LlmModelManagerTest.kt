@@ -61,8 +61,9 @@ class LlmModelManagerTest {
 
     @Test
     fun `明显对不上的大小返回空`() {
-        assertTrue(LlmModelManager.matchModelsBySize(5_000_000_000L).isEmpty())
-        assertNull(LlmModelManager.matchModel(5_000_000_000L, "whatever.gguf"))
+        // 7GB 远离清单里所有模型（最大 8B 约 5.03GB，±10% 到 5.53GB 为止）
+        assertTrue(LlmModelManager.matchModelsBySize(7_000_000_000L).isEmpty())
+        assertNull(LlmModelManager.matchModel(7_000_000_000L, "whatever.gguf"))
         assertTrue("1KB 不是模型", LlmModelManager.matchModelsBySize(1024L).isEmpty())
     }
 
@@ -225,5 +226,42 @@ class LlmModelManagerTest {
             "qwen2.5-1.5b-q4",
             LlmModelManager.matchModel(1_117_320_736L, "qwen2.5-1.5b-instruct-q4_k_m.gguf")?.id,
         )
+    }
+
+    // ------------------------------------------------ 旗舰档（16GB 实验，2026-12-21）
+
+    @Test
+    fun `旗舰档 7B 与 8B 排在 4B 之后且不抢默认推荐`() {
+        val ms = LlmModelManager.bundledModels()
+        val i15 = ms.indexOfFirst { it.id == "qwen2.5-1.5b-q4" }
+        val i4 = ms.indexOfFirst { it.id == "qwen3-4b-q4" }
+        val i3 = ms.indexOfFirst { it.id == "qwen2.5-3b-q4" }
+        val sakura7 = ms.first { it.id == "sakura-7b-iq4xs" }
+        val qwen8 = ms.first { it.id == "qwen3-8b-q4" }
+        assertEquals("默认推荐仍是 1.5B", "qwen2.5-1.5b-q4", ms.first().id)
+        assertTrue("1.5B 在 4B 之前", i15 < i4)
+        for (m in listOf(sakura7, qwen8)) {
+            assertTrue("${m.id} 排在 4B 之后", ms.indexOf(m) > i4)
+            assertTrue("${m.id} 排在废弃 3B 之前", ms.indexOf(m) < i3)
+            assertTrue("${m.id} 不标废弃", !m.deprecated)
+            assertTrue("${m.id} 不抢默认推荐", m.id != LlmModelManager.DEFAULT_RECOMMENDED_ID)
+            assertEquals("${m.id} 是 16GB 档门槛", 12288, m.minRamMb)
+            assertTrue("${m.id} 名称标明旗舰档与未真机验证", m.name.contains("旗舰档") && m.name.contains("未真机验证"))
+            assertTrue("${m.id} 警示写明未真机验证", m.warning.contains("未") && m.warning.contains("16GB"))
+            assertTrue("${m.id} 警示保留默认推荐口径", m.warning.contains("默认推荐仍是") && m.warning.contains("1.5B") && m.warning.contains("4B"))
+            assertTrue("${m.id} 有 64 位小写 sha256", Regex("^[0-9a-f]{64}$").matches(m.sha256))
+            assertTrue("${m.id} 走 hf-mirror 直链", m.url.startsWith("https://hf-mirror.com/"))
+            assertTrue("${m.id} 启用大模型批大小/线程放宽", m.largeBatch)
+        }
+        // 其余模型保持小批/小线程原行为
+        for (m in ms.filter { it.id != "sakura-7b-iq4xs" && it.id != "qwen3-8b-q4" }) {
+            assertTrue("${m.id} 不启用旗舰档特殊路径", !m.largeBatch)
+        }
+        // 与评测机实测 blob 对齐的字节数/哈希（HF LFS oid 与本地 Get-FileHash 一致）
+        assertEquals(4_250_298_208L, sakura7.approxBytes)
+        assertEquals("30e82ca13bc1e321f4f7b77459d533d483d46200522dc5c31eef9d2f2a6335d6", sakura7.sha256)
+        // 8B 上架为 Qwen 官方 Q4_K_M（评测机 Ollama blob 为 5_225_374_496 B，公开仓库无同文件）
+        assertEquals(5_027_783_488L, qwen8.approxBytes)
+        assertEquals("d98cdcbd03e17ce47681435b5150e34c1417f50b5c0019dd560e4882c5745785", qwen8.sha256)
     }
 }

@@ -2,6 +2,17 @@
 
 本文件记录喵阅面向用户的变更（从 v0.13.343 起）。面向新用户的下载与上手说明见 [Release 说明模板](.github/RELEASE_NOTES.md)。
 
+## [v0.13.449] - 2026-12-21
+
+### 新增 / 优化（16GB 旗舰档实验，均未真机验证）
+
+- `LlmModelManager.bundledModels()` 新增 2 个「旗舰档（实验，未真机验证）」可选模型（排在 Qwen3 4B 之后，不抢默认推荐，`minRamMb = 12288`，下载前弹警示）：
+  - **Sakura 7B (iQ4_XS)**：`sakura-7b-iq4xs`，hf-mirror 直链 `SakuraLLM/Sakura-7B-Qwen2.5-v1.0-GGUF/sakura-7b-qwen2.5-v1.0-iq4xs.gguf`，4,250,298,208 B（3.96 GiB），sha256 `30e82ca13bc1e321f4f7b77459d533d483d46200522dc5c31eef9d2f2a6335d6`（实测 = HF LFS oid，与评测机 `sakura-7b:latest` blob 一致）；v5 回归 chrF 17.97 / 交付 99.8%
+  - **Qwen3 8B (Q4)**：`qwen3-8b-q4`，hf-mirror 直链 `Qwen/Qwen3-8B-GGUF/Qwen3-8B-Q4_K_M.gguf`，5,027,783,488 B（4.68 GiB），sha256 `d98cdcbd03e17ce47681435b5150e34c1417f50b5c0019dd560e4882c5745785`（已从 ModelScope 下载并实测一致）；警示里的 chrF 16.89 / 交付 100% 来自评测机 Ollama 打包 `qwen3:8b`（blob 5,225,374,496 B / sha256 `a3de86cd…`，公开仓库无同文件），官方 Q4_K_M 权重因评测机 GPU 被本机其它任务占用未完成全量复测，已如实标注
+- **大模型自适应批大小**：`Model.largeBatch`（仅上述 7B/8B 为 true）+ `LlmBatchPlan.LARGE_MODEL_MAX_LINES = 10` + `maxLinesFor(largeModel)`；`MangaOcr.translateViaLocal` 对旗舰档按 10 行整页一批，其余模型（1.5B/1.7B/3B/4B/MiniCPM/自定义导入）仍 4 行小批。离线单过对照（同 600+27 句，10 行 vs 4 行）：Sakura 7B 坏行 0 vs 1、chrF 17.74 vs 17.79、墙钟 192s vs 530s；Qwen3 4B 坏行 2 vs 22、chrF 16.76 vs 16.13、125s vs 105s；Qwen3 8B 坏行 11 vs 10（parse_fail 10 vs 8）、chrF 16.83 vs 17.13、114s vs 305s（测试期 GPU 有它任务争用，墙钟仅作同环境对照；App 管线坏行会单句重问，8B 全管线 4 行口径交付 100%）
+- **线程自适应**：`LlamaCpp.kt` 抽出纯函数 `threadsForModel(cores, largeModel)`：小模型保持 `coerceIn(2, 4)`，旗舰档 7B/8B 放宽为 `coerceIn(2, 6)`（8 核设备 4 → 6，低核数不超订），真机收益未验证
+- 单测：`LlmModelManagerTest` 增旗舰档排序/门槛/名称/警示/哈希/`largeBatch` 断言并更新大小消歧用例；`LlmBatchPlanTest` 增 10 行/4 行档位断言；新增 `LlamaCppThreadsTest`（2 项）；门禁 2382 项全绿
+
 ## [v0.13.448] - 2026-12-21
 
 ### 修复 / 优化

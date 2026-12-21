@@ -1597,9 +1597,12 @@ object PageTranslator {
         if (!local.prepare()) return@withContext null
         // 跨页上下文：整章执行器逐页累积「上一页末两句 原文→译文」，由调用方按开关决定是否传。
         // prompt 风格随当前选中的模型走：Sakura 系模型用它自己的训练人设，其余走通用。
-        val modelId = com.dsh.comic.llm.LlmRuntime.appContext
-            ?.let { com.dsh.comic.llm.LlmRuntime.selectedModel(it)?.id }.orEmpty()
+        val selectedModel = com.dsh.comic.llm.LlmRuntime.appContext
+            ?.let { com.dsh.comic.llm.LlmRuntime.selectedModel(it) }
+        val modelId = selectedModel?.id.orEmpty()
         val style = LlmPrompt.styleFor("", modelId)
+        // 旗舰档大模型（7B/8B）整页 10 行一批；其余模型/未匹配到清单的自定义导入仍按 4 行小批。
+        val maxLines = com.dsh.comic.llm.LlmBatchPlan.maxLinesFor(selectedModel?.largeBatch == true)
         // 本地通道不接 Context，从 LlmRuntime 取 appContext（prepare 已保证它非空）；
         // 万一取不到就传空后缀，宁可不追加也不传错东西进 prompt。
         val styleSuffix = com.dsh.comic.llm.LlmRuntime.appContext
@@ -1607,7 +1610,7 @@ object PageTranslator {
         val out = LinkedHashMap<String, String>()
         // P1：小批切分。端侧内置模型都是 ≤3B 的 GGUF，整页一次给容易出现整批照抄、
         // 320-token 截断、行数漂移；按 LlmBatchPlan.LOCAL_MAX_LINES 切小批，批内再用单句重问兜底。
-        for (range in com.dsh.comic.llm.LlmBatchPlan.partitions(masked.size)) {
+        for (range in com.dsh.comic.llm.LlmBatchPlan.partitions(masked.size, maxLines)) {
             val chunkMasked = masked.subList(range.first, range.last + 1)
             val chunkOut = localChunk(local, glossary, chunkMasked, legend, history, style, styleSuffix)
             for (k in chunkMasked.indices) {

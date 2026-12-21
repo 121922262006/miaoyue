@@ -36,4 +36,14 @@ class LlmBatchPlanTest {
     fun `本地批上限在 3 到 5 行之间`() {
         assertTrue(LlmBatchPlan.LOCAL_MAX_LINES in 3..5)
     }
+
+    @Test
+    fun `旗舰档大模型放宽到整页 10 行，其余模型维持 4 行`() {
+        assertEquals(10, LlmBatchPlan.LARGE_MODEL_MAX_LINES)
+        assertEquals(10, LlmBatchPlan.maxLinesFor(largeModel = true))
+        assertEquals(4, LlmBatchPlan.maxLinesFor(largeModel = false))
+        // 10 行整页：大模型单批一次；小模型仍 4+4+2
+        assertEquals(listOf(0 until 10), LlmBatchPlan.partitions(10, LlmBatchPlan.maxLinesFor(true)))
+        assertEquals(listOf(0 until 4, 4 until 8, 8 until 10), LlmBatchPlan.partitions(10, LlmBatchPlan.maxLinesFor(false)))
+    }
 }
