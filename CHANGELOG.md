@@ -2,6 +2,14 @@
 
 本文件记录喵阅面向用户的变更（从 v0.13.343 起）。面向新用户的下载与上手说明见 [Release 说明模板](.github/RELEASE_NOTES.md)。
 
+## [v0.13.423] - 2026-12-20
+
+### 修复 / 优化
+
+- OPML 嵌套分组导入修复：`OpmlParser.parse` 分组改为栈驱动，两层及以上分组闭合后外层兄弟条目不再错挂内层子组名（平铺单层口径不变）；`OpmlParserTest` +2
+- 更新通知尾行单位参数化：`UpdateNotification.build` 新增 `moreNoun`，在线频道「…还有 N 部在线漫画」与标题一致（追更仍「…还有 N 部」）；`UpdateWorkerTest` +1
+- 失败留痕空白书名兜底：`UpdateFailureMessage` 改 `title.trim().ifBlank { "未命名" }`，不再出现「《》：原因」；`UpdateFailureMessageTest` +2
+
 ## [v0.13.422] - 2026-12-20
 
 ### 修复 / 优化

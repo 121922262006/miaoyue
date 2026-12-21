@@ -99,6 +99,7 @@ class OnlineUpdateWorker(ctx: Context, params: WorkerParameters) : CoroutineWork
             visible.map { it.first.title to it.second },
             singleSuffix = "有新章",
             multiNoun = "部在线漫画",
+            moreNoun = "部在线漫画",
         )
 
         val open = PendingIntent.getActivity(

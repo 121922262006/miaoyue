@@ -164,4 +164,55 @@ class OpmlParserTest {
         val out = roundTrip(emptyList())
         assertTrue("空列表回环仍为空", out.isEmpty())
     }
+
+    // ============ 嵌套分组解析 ============
+
+    /** 直接喂裸 OPML XML，不走 build 回环。 */
+    private fun parseXml(xml: String): List<RssSource> =
+        OpmlParser.parse(ByteArrayInputStream(xml.toByteArray(Charsets.UTF_8)))
+
+    @Test
+    fun nestedTwoLevelGroupsKeepEntriesAndCorrectCategories() {
+        // 两层分组：内层子组闭合后，外层分组下的兄弟条目仍归外层分类
+        val xml = """
+            <opml version="2.0"><body>
+              <outline text="分组A">
+                <outline type="rss" text="源一" xmlUrl="https://x/1"/>
+                <outline text="子组B">
+                  <outline type="rss" text="源二" xmlUrl="https://x/2"/>
+                </outline>
+                <outline type="rss" text="源三" xmlUrl="https://x/3"/>
+              </outline>
+            </body></opml>
+        """.trimIndent()
+        val out = parseXml(xml)
+
+        assertEquals("嵌套分组下条目不丢", 3, out.size)
+        assertEquals("源一", out[0].name)
+        assertEquals("外层分组分类", "分组A", out[0].category)
+        assertEquals("源二", out[1].name)
+        assertEquals("内层子组分类", "子组B", out[1].category)
+        assertEquals("源三", out[2].name)
+        assertEquals("子组闭合后兄弟条目归回外层分组", "分组A", out[2].category)
+    }
+
+    @Test
+    fun flatSingleLevelGroupBehaviorIsUnchanged() {
+        // 单层分组口径不变：条目归所属分组，无分组的顶层条目回填「导入」
+        val xml = """
+            <opml version="2.0"><body>
+              <outline text="科技">
+                <outline type="rss" text="源一" xmlUrl="https://x/1"/>
+                <outline type="rss" text="源二" xmlUrl="https://x/2"/>
+              </outline>
+              <outline type="rss" text="源三" xmlUrl="https://x/3"/>
+            </body></opml>
+        """.trimIndent()
+        val out = parseXml(xml)
+
+        assertEquals(3, out.size)
+        assertEquals("科技", out[0].category)
+        assertEquals("科技", out[1].category)
+        assertEquals("无分组顶层条目回填默认名", "导入", out[2].category)
+    }
 }

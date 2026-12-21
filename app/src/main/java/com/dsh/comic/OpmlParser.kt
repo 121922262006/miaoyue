@@ -20,31 +20,49 @@ object OpmlParser {
         p.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
         p.setInput(input, null)
 
+        // 分组层级栈：分组 outline 入栈，条目 outline 不入栈；
+        // 嵌套分组闭合时按栈型出栈，避免内层分组名污染外层分组下的条目分类。
+        val groups = ArrayDeque<String>()
+        val kinds = ArrayDeque<Char>()   // 'g' 分组 / 'e' 条目（含空名分组与重复条目）
+
         var ev = p.eventType
-        var group = ""
         while (ev != XmlPullParser.END_DOCUMENT) {
-            if (ev == XmlPullParser.START_TAG && p.name.equals("outline", ignoreCase = true)) {
-                val url = p.getAttributeValue(null, "xmlUrl")
-                    ?: p.getAttributeValue(null, "xmlurl")
-                val title = p.getAttributeValue(null, "title")
-                    ?: p.getAttributeValue(null, "text")
-                if (url.isNullOrBlank()) {
-                    // 无 xmlUrl 的分组节点 → 作为后续条目的分类
-                    val g = p.getAttributeValue(null, "text")
-                    if (!g.isNullOrBlank()) group = g.trim()
-                } else if (seen.add(url.trim())) {
-                    val name = title?.trim().takeUnless { it.isNullOrEmpty() }
-                        ?: runCatching { java.net.URI(url).host ?: url }.getOrDefault(url)
-                    out.add(
-                        RssSource(
-                            name = name,
-                            url = url.trim(),
-                            category = group.ifEmpty { "导入" },
-                            desc = "OPML 导入",
-                            enabled = true,
-                            builtin = false
-                        )
-                    )
+            when (ev) {
+                XmlPullParser.START_TAG -> if (p.name.equals("outline", ignoreCase = true)) {
+                    val url = p.getAttributeValue(null, "xmlUrl")
+                        ?: p.getAttributeValue(null, "xmlurl")
+                    val title = p.getAttributeValue(null, "title")
+                        ?: p.getAttributeValue(null, "text")
+                    if (url.isNullOrBlank()) {
+                        // 无 xmlUrl 的分组节点 → 作为后续条目的分类
+                        val g = p.getAttributeValue(null, "text")
+                        if (!g.isNullOrBlank()) {
+                            groups.addLast(g.trim())
+                            kinds.addLast('g')
+                        } else {
+                            kinds.addLast('e')
+                        }
+                    } else {
+                        kinds.addLast('e')
+                        if (seen.add(url.trim())) {
+                            val group = groups.lastOrNull() ?: ""
+                            val name = title?.trim().takeUnless { it.isNullOrEmpty() }
+                                ?: runCatching { java.net.URI(url).host ?: url }.getOrDefault(url)
+                            out.add(
+                                RssSource(
+                                    name = name,
+                                    url = url.trim(),
+                                    category = group.ifEmpty { "导入" },
+                                    desc = "OPML 导入",
+                                    enabled = true,
+                                    builtin = false
+                                )
+                            )
+                        }
+                    }
+                }
+                XmlPullParser.END_TAG -> if (p.name.equals("outline", ignoreCase = true)) {
+                    if (kinds.removeLastOrNull() == 'g') groups.removeLastOrNull()
                 }
             }
             ev = p.next()

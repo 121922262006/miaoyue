@@ -25,4 +25,16 @@ class UpdateFailureMessageTest {
         val msg = UpdateFailureMessage.format("漫画", null)
         assertEquals("《漫画》：请求失败", msg)
     }
+
+    @Test
+    fun blankTitleFallsBackToUntitled() {
+        val msg = UpdateFailureMessage.format("", RuntimeException("网络超时"))
+        assertEquals("《未命名》：网络超时", msg)
+    }
+
+    @Test
+    fun whitespaceTitleFallsBackToUntitled() {
+        val msg = UpdateFailureMessage.format("  \t ", null)
+        assertEquals("《未命名》：请求失败", msg)
+    }
 }

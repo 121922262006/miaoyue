@@ -81,6 +81,7 @@ class UpdateWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
             visible.map { it.first.title to it.second },
             singleSuffix = "更新了",
             multiNoun = "部漫画",
+            moreNoun = "部",
         )
 
         val open = PendingIntent.getActivity(
@@ -141,11 +142,14 @@ internal object UpdateNotification {
      * @param visible 已过可见性过滤的 (书名, 新增章数) 列表；调用方保证非空
      * @param singleSuffix 单本标题后缀（追更「更新了」/ 在线「有新章」）
      * @param multiNoun 多本标题的总数词（追更「部漫画」/ 在线「部在线漫画」）
+     * @param moreNoun 正文尾行「还有 N」的单位（追更「部」/ 在线「部在线漫画」），
+     *   与标题总数词同频道，避免标题写「在线漫画」、尾行仍泛称「部」
      */
     fun build(
         visible: List<Pair<String, Int>>,
         singleSuffix: String,
         multiNoun: String,
+        moreNoun: String,
     ): Parts {
         val title = if (visible.size == 1) {
             "《${visible[0].first.ifBlank { "未命名" }}》$singleSuffix"
@@ -154,7 +158,7 @@ internal object UpdateNotification {
         }
         val body = visible.take(4).joinToString("\n") { (t, n) ->
             "《${t.ifBlank { "未命名" }}》 +$n 章"
-        } + if (visible.size > 4) "\n…还有 ${visible.size - 4} 部" else ""
+        } + if (visible.size > 4) "\n…还有 ${visible.size - 4} $moreNoun" else ""
         return Parts(title, body)
     }
 }
