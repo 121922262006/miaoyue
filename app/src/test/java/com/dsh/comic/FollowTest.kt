@@ -114,4 +114,17 @@ class FollowTest {
         assertNull(Follow.parseItem(mapOf("bookUrl" to "https://h")))
         assertNull(Follow.parseItem(mapOf("sourceId" to "", "bookUrl" to "https://h")))
     }
+
+    // ---------- 字段合并（标题/封面兜底） ----------
+
+    @Test
+    fun mergeField_nonBlankReplacesOld() {
+        assertEquals("新标题", Follow.mergeField("旧标题", "新标题"))
+    }
+
+    @Test
+    fun mergeField_blankOrEmptyKeepsOld() {
+        assertEquals("旧标题", Follow.mergeField("旧标题", "   "))
+        assertEquals("旧标题", Follow.mergeField("旧标题", ""))
+    }
 }

@@ -218,4 +218,14 @@ class DownloadQueueTest {
         assertEquals("正常书名原样保留", "书A", DownloadQueue.failureBookTitle("书A"))
         assertEquals("首尾空白裁剪后保留", "书A", DownloadQueue.failureBookTitle("  书A "))
     }
+
+    // ============ 永久失败留痕的章节名兜底 ============
+
+    @Test
+    fun failureChapterTitleFallsBackToPlaceholder() {
+        assertEquals("空章节名兜底「第 ? 话」", "第 ? 话", DownloadQueue.failureChapterTitle(""))
+        assertEquals("纯空白章节名兜底「第 ? 话」", "第 ? 话", DownloadQueue.failureChapterTitle("   "))
+        assertEquals("正常章节名原样保留", "第3话", DownloadQueue.failureChapterTitle("第3话"))
+        assertEquals("首尾空白裁剪后保留", "第3话", DownloadQueue.failureChapterTitle("  第3话 "))
+    }
 }

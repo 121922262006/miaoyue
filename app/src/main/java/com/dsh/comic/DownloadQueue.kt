@@ -119,6 +119,13 @@ object DownloadQueue {
         bookTitle.trim().ifBlank { "未命名" }
 
     /**
+     * 留痕章节名兜底：空白/纯空白 → 「第 ? 话」，与在线列表章节占位口径一致，
+     * 避免留痕渲染成「《书》：原因」（章节名缺位）。
+     */
+    internal fun failureChapterTitle(chapterTitle: String): String =
+        chapterTitle.trim().ifBlank { "第 ? 话" }
+
+    /**
      * 队列自己的作用域：**与任何 Activity 无关**，进程活多久它活多久。
      *
      * 原来用的是调用方传进来的 **Activity lifecycleScope**，
@@ -397,11 +404,12 @@ object DownloadQueue {
                         // record 内部已 runCatching，落盘在 IO 线程（本任务就在 Dispatchers.IO）。
                         // key = 书+章稳定标识：同书同章反复失败只留首条，不重复追加。
                         val book = failureBookTitle(t.bookTitle)
+                        val chapter = failureChapterTitle(t.chapter.title)
                         FailureLog.record(
                             ctx, "download",
                             buildString {
                                 append("《").append(book).append("》")
-                                append(t.chapter.title).append("：").append(t.error)
+                                append(chapter).append("：").append(t.error)
                             },
                             key = "$book|${t.chapter.url}",
                         )

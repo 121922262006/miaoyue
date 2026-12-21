@@ -2,6 +2,14 @@
 
 本文件记录喵阅面向用户的变更（从 v0.13.343 起）。面向新用户的下载与上手说明见 [Release 说明模板](.github/RELEASE_NOTES.md)。
 
+## [v0.13.427] - 2026-12-20
+
+### 修复 / 优化
+
+- 追更名单重入时空白标题/封面不再清空旧值：`Follow` 新增 `mergeField(old, new)`，`add` 合并标题/封面改用（首次加入行为不变）；`FollowTest` +2
+- 下载永久失败留痕章节名兜底：`DownloadQueue` 新增 `failureChapterTitle`（空白→「第 ? 话」）；`DownloadQueueTest` +1
+- 离线副本压缩报告不再藏漏失败页：`ComicCompress.Report.text()` 区分 `failed`——全失败显示「失败 N 页（文件可能已损坏或不可读）」，跳过与失败并存时两项都显示；`ComicCompressTest` +2
+
 ## [v0.13.426] - 2026-12-20
 
 ### 修复 / 优化

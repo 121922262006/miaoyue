@@ -103,15 +103,21 @@ object Follow {
     fun isFollowed(ctx: Context, sourceId: String, bookUrl: String): Boolean =
         list(ctx).any { it.key == Item.keyOf(sourceId, bookUrl) }
 
+    /** 合并标题/封面字段：新值为空白（含纯空格）时沿用旧值，避免一次空响应把旧标题清空。纯函数，便于单测。 */
+    internal fun mergeField(old: String, new: String): String = new.ifBlank { old }
+
     /** 加入追更；[chapterCount] 是当前已知章节数（作为基线，避免刚关注就报"更新了 N 章"）。 */
     @Synchronized
     fun add(ctx: Context, sourceId: String, bookUrl: String, title: String, coverUrl: String, chapterCount: Int) {
         val cur = list(ctx).toMutableList()
         val key = Item.keyOf(sourceId, bookUrl)
+        val old = cur.firstOrNull { it.key == key }
         cur.removeAll { it.key == key }
         cur.add(
             Item(
-                key = key, sourceId = sourceId, bookUrl = bookUrl, title = title, coverUrl = coverUrl,
+                key = key, sourceId = sourceId, bookUrl = bookUrl,
+                title = mergeField(old?.title ?: "", title),
+                coverUrl = mergeField(old?.coverUrl ?: "", coverUrl),
                 lastCount = chapterCount, lastCheckAt = System.currentTimeMillis(),
             )
         )

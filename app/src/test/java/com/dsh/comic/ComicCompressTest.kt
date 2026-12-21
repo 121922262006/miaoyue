@@ -135,6 +135,21 @@ class ComicCompressTest {
     }
 
     @Test
+    fun report_allFailedDoesNotSayNothingToCompress() {
+        // 可压的页全部转码失败：必须报失败，不能落到"没有需要压缩的页"把失败藏住
+        val r = ComicCompress.Report(failed = 5)
+        assertTrue(r.text(), r.text().contains("失败 5 页"))
+        assertFalse(r.text(), r.text().contains("没有需要压缩的页"))
+    }
+
+    @Test
+    fun report_skippedAndFailedBothShownWhenNoCompressed() {
+        val r = ComicCompress.Report(skipped = 4, failed = 2)
+        assertTrue(r.text(), r.text().contains("跳过 4 页"))
+        assertTrue(r.text(), r.text().contains("失败 2 页"))
+    }
+
+    @Test
     fun report_ratioNeverNegative() {
         // 极端：理论上不该发生（转完更大就保留原文件），但账目也不能给出负数
         val r = ComicCompress.Report(pages = 1, before = 100, after = 200)

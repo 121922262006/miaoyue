@@ -120,8 +120,12 @@ object ComicCompress {
 
         /** 给用户看的一句话。 */
         fun text(): String = when {
-            pages == 0 && skipped == 0 -> "没有需要压缩的页"
-            pages == 0 -> "已全部压过（跳过 $skipped 页）"
+            // 没压成、也没跳过：确实没东西可压
+            pages == 0 && skipped == 0 && failed == 0 -> "没有需要压缩的页"
+            // 可压的页全部转码失败：不能报"没有需要压缩的页"，否则失败被藏住
+            pages == 0 && skipped == 0 -> "失败 $failed 页（文件可能已损坏或不可读）"
+            pages == 0 -> "已全部压过（跳过 $skipped 页）" +
+                (if (failed > 0) "，失败 $failed 页" else "")
             else -> "已压 $pages 页，省 ${mb(saved)}（省 ${(ratio() * 100).toInt()}%）" +
                 (if (skipped > 0) "，跳过 $skipped 页" else "") +
                 (if (failed > 0) "，失败 $failed 页" else "")
