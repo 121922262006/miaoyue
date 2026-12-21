@@ -2,6 +2,14 @@
 
 本文件记录喵阅面向用户的变更（从 v0.13.343 起）。面向新用户的下载与上手说明见 [Release 说明模板](.github/RELEASE_NOTES.md)。
 
+## [v0.13.421] - 2026-12-20
+
+### 修复 / 优化
+
+- 退订/移除 RSS 来源时清理已读标记残留：`Prefs` 抽 `readKeyFor(url)` 统一 `read_<url>` 键口径；`deleteSource`/`deleteSources` 删源后同时移除对应已读标记（锁定源不清）；`PrefsRobolectricTest` +4
+- Atom feed 级 `<link>` 按 `rel` 甄别作为相对链接 base：`self` > `alternate` > 无 rel/其它（RSS 文本 `<link>` 作兜底），高优先级不被后续低优先级覆盖；`RssParserTest` +4
+- `H.shouldLog` 空白消息守卫收紧为 `isNotBlank()`；`HTest` +2
+
 ## [v0.13.420] - 2026-12-20
 
 ### 修复 / 优化

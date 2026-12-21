@@ -61,7 +61,7 @@ object RssParser {
         while (ev != XmlPullParser.END_DOCUMENT) {
             when (ev) {
                 XmlPullParser.START_TAG ->
-                    c.onStart(p.name, p.getAttributeValue(null, "href"))
+                    c.onStart(p.name, p.getAttributeValue(null, "href"), p.getAttributeValue(null, "rel"))
                 XmlPullParser.TEXT -> c.onText(p.text)
                 XmlPullParser.END_TAG -> c.onEnd(p.name)
             }
@@ -90,6 +90,8 @@ object RssParser {
 
         private var feedTitle = ""
         private var feedLink = ""
+        // feed 级 base 优先级：0 未选 / 1 无 rel 或其它 / 2 alternate / 3 self
+        private var feedLinkRank = 0
         private var feedDesc = ""
         private val items = ArrayList<FeedItem>()
 
@@ -100,7 +102,7 @@ object RssParser {
         private var tTitle = ""; private var tLink = ""; private var tDate = ""
         private var tSummary = ""; private var tContent = ""; private var tGuid = ""
 
-        fun onStart(rawName: String?, href: String? = null) {
+        fun onStart(rawName: String?, href: String? = null, rel: String? = null) {
             val name = rawName.orEmpty().lowercase(Locale.ROOT)
             val isContainer = name == "item" || name == "entry" ||
                 name == "rss" || name == "channel" || name == "feed"
@@ -120,9 +122,8 @@ object RssParser {
                 if (inItem) {
                     // Atom: <link href="..."/>
                     if (!href.isNullOrEmpty()) tLink = href
-                } else if (feedLink.isEmpty() && !href.isNullOrEmpty()) {
-                    // feed 级 Atom <link href="..."/>（如 rel="alternate"）作为归约 base，先到先得
-                    feedLink = href
+                } else {
+                    adoptFeedLink(href, rel)
                 }
             }
         }
@@ -169,11 +170,32 @@ object RssParser {
             } else {
                 when (name) {
                     "title" -> if (feedTitle.isEmpty()) feedTitle = RssParser.html(text)
-                    "link" -> if (feedLink.isEmpty()) feedLink = text
+                    "link" -> if (feedLink.isEmpty()) {
+                        feedLink = text
+                        feedLinkRank = 1
+                    }
                     "subtitle", "description" -> if (feedDesc.isEmpty()) feedDesc = RssParser.html(text)
                 }
             }
             fieldDepth = 0   // 字段收尾，允许下一个标签开启新字段
+        }
+
+        /**
+         * feed 级 Atom `<link>` 按 `rel` 甄别作为归约 base：
+         * `self`（feed 自身地址）> `alternate`（站点页）> 无 rel / 其它。
+         * 仅当新候选优先级更高时才替换，高优先级不被后续低优先级覆盖；空 href 不采。
+         */
+        private fun adoptFeedLink(href: String?, rel: String?) {
+            if (href.isNullOrEmpty()) return
+            val rank = when (rel?.lowercase(Locale.ROOT).orEmpty()) {
+                "self" -> 3
+                "alternate" -> 2
+                else -> 1
+            }
+            if (rank > feedLinkRank) {
+                feedLink = href
+                feedLinkRank = rank
+            }
         }
 
         /**

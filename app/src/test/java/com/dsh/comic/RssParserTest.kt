@@ -16,12 +16,12 @@ import java.util.concurrent.TimeUnit
  */
 class RssParserTest {
 
-    /** 便捷驱动器：投喂扁平的 (type, name, href?) 事件序列；"t" 事件带文本。 */
+    /** 便捷驱动器：投喂扁平的 (type, name, href?, rel?) 事件序列；"t" 事件带文本。 */
     private fun collect(vararg events: Array<String>): Feed {
         val c = RssParser.FeedCollector()
         for (e in events) {
             when (e[0]) {
-                "s" -> c.onStart(e[1], e.getOrNull(2))
+                "s" -> c.onStart(e[1], e.getOrNull(2), e.getOrNull(3))
                 "t" -> c.onText(e[1])
                 "e" -> c.onEnd(e[1])
             }
@@ -231,6 +231,68 @@ class RssParserTest {
             arrayOf("e", "channel"),
         )
         assertEquals("https://a.com/post/1", f.items[0].link)
+    }
+
+    @Test
+    fun selfLinkWinsOverAlternateEvenWhenLater() {
+        // rel 优先级：self > alternate；alternate 排前时，后到的 self 仍胜出
+        val f = collect(
+            arrayOf("s", "channel"),
+            arrayOf("s", "link", "https://alt.com/", "alternate"),
+            arrayOf("s", "link", "https://self.com/feed/", "self"),
+            arrayOf("s", "entry"),
+            arrayOf("s", "title"), arrayOf("t", "文章"), arrayOf("e", "title"),
+            arrayOf("s", "link", "/post/1"), arrayOf("e", "link"),
+            arrayOf("e", "entry"),
+            arrayOf("e", "channel"),
+        )
+        assertEquals("https://self.com/post/1", f.items[0].link)
+    }
+
+    @Test
+    fun selfLinkIsNotOverwrittenByLaterAlternate() {
+        // 已有 self 后，低优先级的 alternate 后续到达不覆盖
+        val f = collect(
+            arrayOf("s", "channel"),
+            arrayOf("s", "link", "https://self.com/feed/", "self"),
+            arrayOf("s", "link", "https://alt.com/", "alternate"),
+            arrayOf("s", "entry"),
+            arrayOf("s", "title"), arrayOf("t", "文章"), arrayOf("e", "title"),
+            arrayOf("s", "link", "/post/1"), arrayOf("e", "link"),
+            arrayOf("e", "entry"),
+            arrayOf("e", "channel"),
+        )
+        assertEquals("https://self.com/post/1", f.items[0].link)
+    }
+
+    @Test
+    fun alternateLinkUsedAsBaseWhenNoSelf() {
+        // 只有 alternate（无 self）时，用它作为归约 base
+        val f = collect(
+            arrayOf("s", "channel"),
+            arrayOf("s", "link", "https://alt.com/", "alternate"),
+            arrayOf("s", "entry"),
+            arrayOf("s", "title"), arrayOf("t", "文章"), arrayOf("e", "title"),
+            arrayOf("s", "link", "/post/1"), arrayOf("e", "link"),
+            arrayOf("e", "entry"),
+            arrayOf("e", "channel"),
+        )
+        assertEquals("https://alt.com/post/1", f.items[0].link)
+    }
+
+    @Test
+    fun relLessHrefUsedAsFallbackBase() {
+        // 无 rel 的 href 作为兜底 base，优先级最低
+        val f = collect(
+            arrayOf("s", "channel"),
+            arrayOf("s", "link", "https://plain.com/"),
+            arrayOf("s", "entry"),
+            arrayOf("s", "title"), arrayOf("t", "文章"), arrayOf("e", "title"),
+            arrayOf("s", "link", "/post/1"), arrayOf("e", "link"),
+            arrayOf("e", "entry"),
+            arrayOf("e", "channel"),
+        )
+        assertEquals("https://plain.com/post/1", f.items[0].link)
     }
 
     @Test

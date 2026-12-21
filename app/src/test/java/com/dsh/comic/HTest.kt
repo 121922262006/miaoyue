@@ -29,4 +29,17 @@ class HTest {
         // 空消息在 debug 下也被拦截，纯判定路径不触碰系统日志、不抛异常
         assertFalse(H.shouldLog(debug = true, msg = ""))
     }
+
+    @Test
+    fun whitespaceMessageIsSuppressedUnderDebug() {
+        // 纯空白串（空格 / 换行制表）在 debug 下同样被拦截
+        assertFalse(H.shouldLog(debug = true, msg = "   "))
+        assertFalse(H.shouldLog(debug = true, msg = "\n\t"))
+    }
+
+    @Test
+    fun paddedTextStillPassesThrough() {
+        // 首尾空白不影响：中间有正文仍放行
+        assertTrue(H.shouldLog(debug = true, msg = "  diag storage access  "))
+    }
 }

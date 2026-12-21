@@ -589,4 +589,50 @@ class PrefsRobolectricTest {
         Prefs.setUpdateAvailableTag(ctx, "")
         assertEquals("", Prefs.updateAvailableTag(ctx))
     }
+
+    // ============ 退订/移除订阅源时清理已读标记 SP 残留 ============
+
+    @Test
+    fun deleteSourceAlsoRemovesItsReadMarkers() {
+        val a = RssSource("源A", "https://example.com/feed-a", "自定义", "")
+        val b = RssSource("源B", "https://example.com/feed-b", "自定义", "")
+        Prefs.addSource(ctx, a)
+        Prefs.addSource(ctx, b)
+        Prefs.markRead(ctx, a.url, "guid-a-1")
+        Prefs.markRead(ctx, b.url, "guid-b-1")
+
+        assertTrue(Prefs.deleteSource(ctx, a.url))
+        assertTrue("删除后该源的已读标记应被清理", Prefs.readSet(ctx, a.url).isEmpty())
+        assertEquals("别的源已读标记不受影响", setOf("guid-b-1"), Prefs.readSet(ctx, b.url))
+    }
+
+    @Test
+    fun deleteSourcesAlsoRemovesTheirReadMarkers() {
+        val a = RssSource("源A", "https://example.com/feed-a", "自定义", "")
+        val b = RssSource("源B", "https://example.com/feed-b", "自定义", "")
+        Prefs.addSource(ctx, a)
+        Prefs.addSource(ctx, b)
+        Prefs.markRead(ctx, a.url, "guid-a-1")
+        Prefs.markRead(ctx, b.url, "guid-b-1")
+
+        val n = Prefs.deleteSources(ctx, listOf(a.url, b.url))
+        assertEquals(2, n)
+        assertTrue(Prefs.readSet(ctx, a.url).isEmpty())
+        assertTrue(Prefs.readSet(ctx, b.url).isEmpty())
+    }
+
+    @Test
+    fun lockedSourceDeletionKeepsItsReadMarkers() {
+        val a = RssSource("源A", "https://example.com/feed-a", "自定义", "", locked = true)
+        Prefs.addSource(ctx, a)
+        Prefs.markRead(ctx, a.url, "guid-a-1")
+
+        assertFalse("锁定源删不掉", Prefs.deleteSource(ctx, a.url))
+        assertEquals("锁定源的已读标记必须保留", setOf("guid-a-1"), Prefs.readSet(ctx, a.url))
+    }
+
+    @Test
+    fun readKeyForPrefixesWithReadKey() {
+        assertEquals("read_https://example.com/feed", Prefs.readKeyFor("https://example.com/feed"))
+    }
 }

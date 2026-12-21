@@ -1426,13 +1426,14 @@ object Prefs {
         return true
     }
 
-    /** 删除单个来源；锁定中的不会删，返回是否真的删掉了 */
+    /** 删除单个来源；锁定中的不会删，返回是否真的删掉了；删除后一并清理该源的已读标记 SP 残留。 */
     fun deleteSource(c: Context, url: String): Boolean {
         val list = sources(c)
         val e = list.firstOrNull { it.url == url } ?: return false
         if (e.locked) return false
         list.removeAll { it.url == url }
         saveSources(c, list)
+        sp(c).edit().remove(readKeyFor(url)).apply()
         return true
     }
 
@@ -1599,14 +1600,20 @@ object Prefs {
         return n
     }
 
-    /** 批量删除（跳过锁定的）；返回删除条数 */
+    /** 批量删除（跳过锁定的）；返回删除条数；被删来源的已读标记 SP 残留一并清理。 */
     fun deleteSources(c: Context, urls: Collection<String>): Int {
         val set = urls.toHashSet()
         val list = sources(c)
         val before = list.size
+        val deleted = list.filter { it.url in set && !it.locked }.map { it.url }
         list.removeAll { it.url in set && !it.locked }
         val n = before - list.size
-        if (n > 0) saveSources(c, list)
+        if (n > 0) {
+            saveSources(c, list)
+            val ed = sp(c).edit()
+            deleted.forEach { ed.remove(readKeyFor(it)) }
+            ed.apply()
+        }
         return n
     }
 
@@ -1695,19 +1702,22 @@ object Prefs {
     // ---- 已读标记（按订阅源分别存） ----
     private const val K_READ = "read_"
 
+    /** 已读标记 SP 键：前缀 + 订阅源 URL；抽出纯函数便于单测钉键口径。 */
+    internal fun readKeyFor(url: String): String = K_READ + url
+
     fun readSet(c: Context, feedUrl: String): Set<String> =
-        sp(c).getStringSet(K_READ + feedUrl, emptySet()) ?: emptySet()
+        sp(c).getStringSet(readKeyFor(feedUrl), emptySet()) ?: emptySet()
 
     fun markRead(c: Context, feedUrl: String, guid: String) {
         if (guid.isEmpty()) return
         val s = readSet(c, feedUrl).toMutableSet()
-        if (s.add(guid)) sp(c).edit().putStringSet(K_READ + feedUrl, s).apply()
+        if (s.add(guid)) sp(c).edit().putStringSet(readKeyFor(feedUrl), s).apply()
     }
 
     fun markAllRead(c: Context, feedUrl: String, guids: List<String>) {
         val s = readSet(c, feedUrl).toMutableSet()
         s.addAll(guids)
-        sp(c).edit().putStringSet(K_READ + feedUrl, s).apply()
+        sp(c).edit().putStringSet(readKeyFor(feedUrl), s).apply()
     }
 
     fun unreadCount(c: Context, feedUrl: String, guids: List<String>): Int =

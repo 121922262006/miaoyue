@@ -10,10 +10,10 @@ object H {
     val ON: Boolean = BuildConfig.DEBUG
 
     /**
-     * 纯判定：debug 放行且消息非空才记日志。
+     * 纯判定：debug 放行且消息非空白才记日志（纯空白串不打日志）。
      * 抽出不触碰 Android Log 的纯函数，便于纯 JVM 单测钉住开关口径。
      */
-    internal fun shouldLog(debug: Boolean, msg: String): Boolean = debug && msg.isNotEmpty()
+    internal fun shouldLog(debug: Boolean, msg: String): Boolean = debug && msg.isNotBlank()
 
     fun log(msg: String) {
         if (shouldLog(ON, msg)) runCatching { Log.i(TAG, msg) }
