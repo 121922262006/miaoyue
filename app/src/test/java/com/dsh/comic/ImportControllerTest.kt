@@ -103,17 +103,18 @@ class ImportControllerTest {
     @Test
     fun duplicateSuffixEmptyWhenNone() {
         assertEquals("", existingDuplicateSuffix(0))
-        assertEquals("（2 篇已存在）", existingDuplicateSuffix(2))
+        assertEquals("（1 本已存在）", existingDuplicateSuffix(1))
+        assertEquals("（2 本已存在）", existingDuplicateSuffix(2))
     }
 
     @Test
     fun noNewSummaryAllDuplicates() {
-        assertEquals("没有新导入（3 篇都已存在）", importNoNewSummary(3, 3))
+        assertEquals("没有新导入（3 本都已存在）", importNoNewSummary(3, 3))
     }
 
     @Test
     fun noNewSummaryPartialDuplicates() {
-        assertEquals("没有新导入（2 篇已存在）", importNoNewSummary(5, 2))
+        assertEquals("没有新导入（2 本已存在）", importNoNewSummary(5, 2))
     }
 
     @Test

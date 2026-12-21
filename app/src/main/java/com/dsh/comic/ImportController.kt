@@ -387,9 +387,9 @@ internal fun <T> classifyImportCandidates(
     return ImportCandidates(fresh, dup)
 }
 
-/** 「已存在」段后缀：重复数为 0 时不出现，避免给既有文案挂空括号。 */
+/** 「已存在」段后缀：重复数为 0 时不出现，避免给既有文案挂空括号。量词与导入流程一致用「本」。 */
 internal fun existingDuplicateSuffix(duplicates: Int): String =
-    if (duplicates > 0) "（${duplicates} 篇已存在）" else ""
+    if (duplicates > 0) "（${duplicates} 本已存在）" else ""
 
 /**
  * 「没有新导入」汇总文案（纯函数）。
@@ -398,7 +398,7 @@ internal fun existingDuplicateSuffix(duplicates: Int): String =
  */
 internal fun importNoNewSummary(scanned: Int, duplicates: Int): String =
     when {
-        scanned > 0 && scanned == duplicates -> "没有新导入（$scanned 篇都已存在）"
-        duplicates > 0 -> "没有新导入（$duplicates 篇已存在）"
+        scanned > 0 && scanned == duplicates -> "没有新导入（$scanned 本都已存在）"
+        duplicates > 0 -> "没有新导入（$duplicates 本已存在）"
         else -> "没有新导入"
     }

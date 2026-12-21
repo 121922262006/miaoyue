@@ -119,6 +119,15 @@ class OnlineBooksTest {
     }
 
     @Test
+    fun freshCount_negativeOrZeroNewCountYieldsZero() {
+        // 源回传负数章节数 / 0：不报负更新，也不误报新章
+        assertEquals(0, item("x", 0, lastCount = 10).freshCount(-5))
+        assertEquals(0, item("x", 0, lastCount = 0).freshCount(0))
+        // 基线为 0 时，出现 1 章仍算新章
+        assertEquals(1, item("x", 0, lastCount = 0).freshCount(1))
+    }
+
+    @Test
     fun keyIsStableAcrossSourceAndUrl() {
         assertEquals("s1|http://a/b", OnlineBooks.Item.keyOf("s1", "http://a/b"))
     }
