@@ -21,6 +21,12 @@ import java.util.zip.ZipOutputStream
  */
 object CbzExport {
 
+    /**
+     * 书名前缀截断长度（存图 [PageSave.fileName] 与 CBZ 导出两条路径共用）。
+     * 同一本书走两条路径时前缀长短要一致，避免同书存图名与导出名对不上。
+     */
+    internal const val TITLE_SAFE_MAX = 60
+
     /** 包内页名：按总页数决定补零宽度（0001.jpg / 01.jpg / 1.jpg） */
     fun pageName(index: Int, total: Int, ext: String): String {
         val width = total.coerceAtLeast(1).toString().length
@@ -51,7 +57,7 @@ object CbzExport {
         // 标题里带换行（刮削来的）不该变成 `标题_.cbz` 这种看着像出错的尾巴。
         val base = title.replace(Regex("""[\\/:*?"<>|\n\r\t]"""), "_")
             .trim()
-            .take(60)
+            .take(TITLE_SAFE_MAX)
             .trimEnd('_', ' ', '.')
         return (base.ifEmpty { "漫画" }) + ".cbz"
     }

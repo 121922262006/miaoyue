@@ -70,6 +70,16 @@ class PageSaveTest {
     }
 
     @Test
+    fun truncatedLengthMatchesCbzExport() {
+        val long = "漫".repeat(200)
+        val save = PageSave.fileName(long, 1, 9)
+        val cbz = CbzExport.fileName(long)
+        val saveBase = save.removeSuffix("_1.jpg")
+        assertEquals("存图与 CBZ 导出截断到同一长度", CbzExport.TITLE_SAFE_MAX, saveBase.length)
+        assertEquals("同书两条路径前缀一致", saveBase, cbz.removeSuffix(".cbz"))
+    }
+
+    @Test
     fun pagePaddingFollowsTotalDigits() {
         // 补零宽度跟着"总页数"的位数走：1000 页 → 4 位；9 页 / 1 页 → 1 位（本来就不需要补）
         assertEquals("A_0001.jpg", PageSave.fileName("A", 1, 1000))

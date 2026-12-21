@@ -141,14 +141,18 @@ object RssParser {
             if (inItem && (name == "item" || name == "entry")) {
                 // ★ 容器标签收尾：它本身不是「字段」（never 设 fieldDepth），
                 // 但必须在这里把这一条落进列表 —— 早先漏了这步，所有 item 都收不进来。
+                val resolved = resolveLink(tLink, feedLink)
                 items.add(
                     FeedItem(
                         title = RssParser.html(tTitle).ifEmpty { "(无标题)" },
-                        link = resolveLink(tLink, feedLink),
+                        link = resolved,
                         date = RssParser.parseDate(tDate),
                         summary = RssParser.html(tSummary),
                         content = if (tContent.isNotEmpty()) tContent else tSummary,
-                        guid = tGuid.ifEmpty { tLink }
+                        // 无显式 guid 时用归约后的条目链接兜底：已读标记与正文缓存
+                        // 都按 guid 哈希为键，链接形式与显示值保持一致，避免源站链接
+                        // 形式变化后已读状态/缓存命中对不上。
+                        guid = tGuid.ifEmpty { resolved }
                     )
                 )
                 inItem = false

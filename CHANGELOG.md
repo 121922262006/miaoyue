@@ -2,6 +2,13 @@
 
 本文件记录喵阅面向用户的变更（从 v0.13.343 起）。面向新用户的下载与上手说明见 [Release 说明模板](.github/RELEASE_NOTES.md)。
 
+## [v0.13.425] - 2026-12-20
+
+### 修复 / 优化
+
+- RSS 无 guid 条目兜底键对齐归约后链接：`guid = tGuid.ifEmpty { resolved }`（`resolved` 为归约后的绝对链接），已读标记/正文缓存键与显示链接一致（存量以相对链接为键的已读与缓存首次按新键重算）；`RssParserTest` +2
+- 存图与 CBZ 导出文件名截断长度对齐：`CbzExport` 新增 `TITLE_SAFE_MAX = 60`，`PageSave` 从 48 改为共用同一常量；`CbzExportTest` +1、`PageSaveTest` +1
+
 ## [v0.13.424] - 2026-12-20
 
 ### 修复 / 优化

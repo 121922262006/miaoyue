@@ -296,6 +296,41 @@ class RssParserTest {
     }
 
     @Test
+    fun guidFallsBackToResolvedLink() {
+        // 无显式 guid 时，兜底键用归约后的条目链接（与显示 link 一致）
+        val f = collect(
+            arrayOf("s", "channel"),
+            arrayOf("s", "link", "https://a.com/dir/"),
+            arrayOf("s", "entry"),
+            arrayOf("s", "title"), arrayOf("t", "文章"), arrayOf("e", "title"),
+            arrayOf("s", "link", "/post/1"), arrayOf("e", "link"),
+            arrayOf("e", "entry"),
+            arrayOf("e", "channel"),
+        )
+        val item = f.items[0]
+        assertEquals("归约后的链接", "https://a.com/post/1", item.link)
+        assertEquals("无 guid 时兜底为归约链接", "https://a.com/post/1", item.guid)
+    }
+
+    @Test
+    fun explicitGuidIsNotReplacedByResolvedLink() {
+        // 有显式 guid 时原样保留，不归约链接覆盖
+        val f = collect(
+            arrayOf("s", "channel"),
+            arrayOf("s", "link", "https://a.com/dir/"),
+            arrayOf("s", "entry"),
+            arrayOf("s", "title"), arrayOf("t", "文章"), arrayOf("e", "title"),
+            arrayOf("s", "guid"), arrayOf("t", "guid-1"), arrayOf("e", "guid"),
+            arrayOf("s", "link", "/post/1"), arrayOf("e", "link"),
+            arrayOf("e", "entry"),
+            arrayOf("e", "channel"),
+        )
+        val item = f.items[0]
+        assertEquals("链接仍按 base 归约", "https://a.com/post/1", item.link)
+        assertEquals("显式 guid 原样保留", "guid-1", item.guid)
+    }
+
+    @Test
     fun multiTokenSelfAlternateRanksSelf() {
         // rel 可空白分隔多 token：含 self 即按 self 计，与 token 顺序无关
         assertEquals(3, RssParser.linkRelRank("self alternate"))

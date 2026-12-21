@@ -51,6 +51,13 @@ class CbzExportTest {
     }
 
     @Test
+    fun fileName_longTitleIsTruncatedToSharedMax() {
+        val n = CbzExport.fileName("漫".repeat(200))
+        assertEquals(CbzExport.TITLE_SAFE_MAX + ".cbz".length, n.length)
+        assertTrue(n.endsWith(".cbz"))
+    }
+
+    @Test
     fun write_producesCbzThatOurOwnReaderCanReadBack() {
         val pages = listOf(jpg(), png(), webp())
         val f = tmp.newFile("导出.cbz")

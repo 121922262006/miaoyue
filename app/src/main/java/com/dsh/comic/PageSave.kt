@@ -35,10 +35,11 @@ object PageSave {
     fun fileName(bookTitle: String, page: Int, total: Int, ext: String = "jpg"): String {
         // 尾部的非法字符被换成 "_" 后要再剪掉：否则「标题*」这类书名会落成 `标题__01.jpg`，
         // 与 [CbzExport.fileName] 同一套口径；全非法字符的标题退回「漫画」兜底。
+        // 截断长度与 CBZ 导出共用 [CbzExport.TITLE_SAFE_MAX]，同书两条路径前缀长短一致。
         val safe = bookTitle
             .replace(Regex("""[\\/:*?"<>|\n\r\t]"""), "_")
             .trim()
-            .take(48)
+            .take(CbzExport.TITLE_SAFE_MAX)
             .trimEnd('_', ' ', '.')
             .ifEmpty { "漫画" }
         val width = total.coerceAtLeast(1).toString().length
