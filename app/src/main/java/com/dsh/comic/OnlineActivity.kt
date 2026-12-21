@@ -922,17 +922,17 @@ class OnlineActivity : AppCompatActivity() {
     /** 导出全部：给出条数/大小，然后复制或分享。 */
     private fun exportAllDialog(all: List<ComicSource>) {
         val json = SourceStore.exportJson(this, all)
-        val sizeKb = json.toByteArray(Charsets.UTF_8).size / 1024
+        val sizeBytes = json.toByteArray(Charsets.UTF_8).size.toLong()
         AlertDialog.Builder(this)
             .setTitle("导出全部书源")
             .setMessage(
-                "${all.size} 个源，约 $sizeKb KB。\n" +
+                "${all.size} 个源，约 ${Fmt.bytes(sizeBytes)}。\n" +
                     "导出的是你自己设备上的源，喵阅不内置也不代发任何源。\n" +
                     "JSON 可能包含 Cookie/请求头等自定义配置，对外分享前请先检查。"
             )
             .setPositiveButton("复制到剪贴板") { _, _ ->
                 copyToClipboard(json)
-                Feedback.ok(this, "已复制 ${all.size} 个源（$sizeKb KB）", 24)
+                Feedback.ok(this, "已复制 ${all.size} 个源（${Fmt.bytes(sizeBytes)}）", 24)
             }
             .setNeutralButton("分享") { _, _ -> shareText("喵阅书源备份（${all.size} 个）", json) }
             .setNegativeButton("取消", null)

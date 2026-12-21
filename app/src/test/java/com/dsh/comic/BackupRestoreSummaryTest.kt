@@ -53,4 +53,17 @@ class BackupRestoreSummaryTest {
         assertTrue("锁定态用笼统措辞", locked.contains("离线副本：已恢复"))
         assertFalse("锁定态不报离线副本条数", locked.contains("4 本"))
     }
+
+    // ---------- 备份保存成功提示（体积分级）----------
+
+    @Test
+    fun savedMessage_underOneKbShowsBytes() {
+        assertEquals("备份已保存（512 B）", Backup.savedMessage(512L))
+    }
+
+    @Test
+    fun savedMessageShowsKbAndMb() {
+        assertEquals("备份已保存（2 KB）", Backup.savedMessage(2048L))
+        assertEquals("备份已保存（1.0 MB）", Backup.savedMessage(1048576L))
+    }
 }

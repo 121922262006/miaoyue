@@ -37,7 +37,7 @@ internal object SubscriptionReport {
     /**
      * 分组输出：失败段置顶（逐个列源名 + 原因），成功段在后（逐条列原样结果）。
      * 全成功时不出现失败段；全失败只列失败；空列表返回空串（调用方回退默认文案）。
-     * 源名为空兜底「未命名源」；失败原因为空兜底「无原因」。
+     * 源名为空兜底「未命名源」；失败原因为空兜底「无原因」；成功详情为空白兜底「无详情」。
      */
     fun format(lines: List<Line>): String {
         val fails = lines.filter { !it.ok }
@@ -55,7 +55,7 @@ internal object SubscriptionReport {
         if (oks.isNotEmpty()) {
             if (sb.isNotEmpty()) sb.append("\n")
             sb.append("成功 ${oks.size} 个：")
-            for (o in oks) sb.append("\n· ").append(o.detail)
+            for (o in oks) sb.append("\n· ").append(o.detail.ifBlank { "无详情" })
         }
         return sb.toString()
     }

@@ -307,6 +307,12 @@ object Backup {
     }
 
     /**
+     * 备份保存成功后的提示文案：体积走 [Fmt.bytes] 的 B/KB/MB 分级，
+     * 不再用 KB 整数除法把小备份压成「0 KB」。
+     */
+    internal fun savedMessage(bytes: Long): String = "备份已保存（${Fmt.bytes(bytes)}）"
+
+    /**
      * 恢复：书源/订阅/偏好按备份**覆盖写入**，离线副本索引按 `id` 合并且只保留文件仍在的条目。
      *
      * 口径（刻意为「保留本机新增」，不是干净快照）：

@@ -287,6 +287,7 @@ class LibraryActivity : AppCompatActivity() {
             if (text == null) {
                 loader.dismiss(); Feedback.err(this@LibraryActivity, "导出失败", 20); return@launch
             }
+            val bytes = text.toByteArray(Charsets.UTF_8)
             val ok = withContext(Dispatchers.IO) {
                 runCatching {
                     // `openOutputStream` 允许返回 null（provider 不可写 / 目标被回收）。
@@ -294,13 +295,13 @@ class LibraryActivity : AppCompatActivity() {
                     // 流是 null 时整行被跳过、照样返回 true → 弹「备份已保存」，
                     // 而磁盘上什么都没有。备份是"最后一根救命稻草"，不能假成功。
                     val os = contentResolver.openOutputStream(uri) ?: return@runCatching false
-                    os.use { it.write(text.toByteArray(Charsets.UTF_8)) }
+                    os.use { it.write(bytes) }
                     true
                 }.getOrDefault(false)
             }
             loader.dismiss()
             if (ok) {
-                Feedback.ok(this@LibraryActivity, "备份已保存（${text.toByteArray().size / 1024} KB）", 24)
+                Feedback.ok(this@LibraryActivity, Backup.savedMessage(bytes.size.toLong()), 24)
             } else {
                 Feedback.err(this@LibraryActivity, "写入失败：这个位置不可写", 20)
             }

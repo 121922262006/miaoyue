@@ -2,6 +2,14 @@
 
 本文件记录喵阅面向用户的变更（从 v0.13.343 起）。面向新用户的下载与上手说明见 [Release 说明模板](.github/RELEASE_NOTES.md)。
 
+## [v0.13.434] - 2026-12-20
+
+### 修复 / 优化
+
+- 备份保存提示体积：`Backup` 新增 `savedMessage(bytes)` 复用 `Fmt.bytes` 分级，`LibraryActivity` 保存后提示由「N KB」整数除法改为 B/KB/MB 分级（顺带消除重复的 `toByteArray` 编码）；`BackupRestoreSummaryTest` +2
+- 导出全部书源体积改用 `Fmt.bytes` 分级（对话确认框与复制反馈两处），修复不足 1 KB 显「0 KB」
+- 订阅更新报告成功行空白详情兜底「无详情」，不再留悬空「· 」（对照失败行「无原因」）；`SubscriptionReportTest` +1
+
 ## [v0.13.433] - 2026-12-20
 
 ### 修复 / 优化

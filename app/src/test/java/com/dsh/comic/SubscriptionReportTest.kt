@@ -88,6 +88,13 @@ class SubscriptionReportTest {
     }
 
     @Test
+    fun blankSuccessDetailFallsBackToNoDetail() {
+        val out = SubscriptionReport.format(listOf(line("源A", true, "   ")))
+        assertTrue(out.contains("· 无详情"))
+        assertFalse("成功行不留悬空分隔符", out.contains("· \n"))
+    }
+
+    @Test
     fun blankSourceNameFallsBackToUnnamed() {
         val out = SubscriptionReport.format(listOf(line("", false, "HTTP 503")))
         assertTrue(out.contains("· 未命名源：HTTP 503"))
