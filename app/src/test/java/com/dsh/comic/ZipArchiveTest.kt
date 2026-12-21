@@ -50,9 +50,16 @@ class ZipArchiveTest {
         assertFalse(ZipArchive.isImage("page.txt"))
         assertFalse(ZipArchive.isImage("page.svg"))
         assertFalse(ZipArchive.isImage("page.tar.gz"))
-        // tiff / tif 不在现有扩展名表内，按现状钉住（不擅自扩表）
+        // tiff / tif / svg 不入表（取证结论）：App 内页面解码链路只有 BitmapFactory
+        // 与动画 WebP 专用的 ImageDecoder（PageLoader / PageHasher / ComicCompressor /
+        // OnlineActivity / ServerColorizeBackend），全仓没有 SVG 栅格化或 TIFF 解码器，
+        // 依赖清单也无 androidsvg / libtiff 类库；平台 BitmapFactory 原生不支持 SVG、
+        // 不支持 TIFF。tools/compress_library.py 虽列了 tif/tiff，但那是桌面离线压缩
+        // 工具，不代表 App 内解码能力；按「解码链路实际支持才入表」口径保持现状。
         assertFalse(ZipArchive.isImage("page.tiff"))
         assertFalse(ZipArchive.isImage("page.tif"))
+        assertFalse(ZipArchive.isImage("page.SVG"))
+        assertFalse(ZipArchive.isImage("page.TIFF"))
     }
 
     @Test

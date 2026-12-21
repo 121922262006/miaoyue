@@ -2,6 +2,14 @@
 
 本文件记录喵阅面向用户的变更（从 v0.13.343 起）。面向新用户的下载与上手说明见 [Release 说明模板](.github/RELEASE_NOTES.md)。
 
+## [v0.13.420] - 2026-12-20
+
+### 修复 / 优化
+
+- 调试日志开关 `H.ON` 改为 `BuildConfig.DEBUG`：release 包不再输出存储诊断/导入流程调试日志；新增 `shouldLog(debug, msg)` 纯判定（debug 且消息非空才放行），新增 `HTest` 3 例
+- `MihonClassLoadingTest` +3：宿主优先前缀补全 `java.`/`javax.`/`android.`/`org.jsoup.`、tachiyomi 扩展根包走子加载、前缀匹配大小写敏感；KDoc 注明 `DexClassLoader` 在 JVM 不可桩
+- `ZipArchiveTest`：取证结论写入注释——App 解码链路仅 `BitmapFactory`/`ImageDecoder`（无 TIFF/SVG 解码器与依赖），`tif/tiff/svg` 不入 `IMAGE_EXT` 表，补大写 `page.SVG`/`page.TIFF` 拒绝断言
+
 ## [v0.13.419] - 2026-12-20
 
 ### 修复 / 优化
