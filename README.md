@@ -66,14 +66,17 @@ PC 上的安卓模拟器（MuMu 等）用 [x86_64 APK](https://github.com/121922
 ### 翻译（主攻方向）
 
 - **OCR**：ML Kit 日文识别（端侧）
-- **四级兜底**：本地 llama.cpp（Qwen2.5 GGUF）→ 云端 OpenAI 兼容接口 → 彩云小译 → Google
+- **四级兜底**：本地 llama.cpp（CPU 初稿级）→ 云端 OpenAI 兼容接口 → 彩云小译 → Google
+- **本地模型档位**：默认推荐 Qwen2.5 1.5B（约 1.1 GB，4 GB 内存）；强机档 Qwen3 4B（约 2.33 GB，8 GB+）；旗舰档 Sakura 7B / Qwen3 8B（约 4–5 GB，16 GB 建议，实验未真机验证）；3B / 1.7B 不推荐。详见下方「模型」与[翻译质量评测报告](docs/翻译质量评测报告.md)
+- **本地译文是初稿级**：质量闸门会拦下假名残留、照抄、英文漂移、空输出等硬伤；约 **1–2% 的语句**本地重问后仍不合格，需要在线通道兜底（自建云端 LLM → 彩云 → Google），**没有在线通道时这些行保留原文显示**，不会硬塞坏译文
 - 术语表、跨页上下文、竖排排版（`CjkWrap`）
 - 每页译文写进 `manifest.json`（逐气泡 `{l,t,r,b,ja,zh}` + `schemaVersion` + 原子写），可导出到 PC 精修后回传（批处理脚本见 [`tools/manifest_refine.py`](tools/manifest_refine.py) / [`docs/译文精修工具.md`](docs/译文精修工具.md)）
+- 想要接近汉化组的译文质量：在局域网 PC 自建 Sakura 端点，见[云端翻译自建指南](docs/云端翻译自建指南.md)
 
 ### 上色
 
 - **端侧 ONNX**：实验状态，**默认关闭**，详见「已知限制」
-- **PC 服务端**：局域网内 PC 跑扩散模型，质量最好（服务端脚本和搭建步骤见 [`docs/云端上色自建指南.md`](docs/云端上色自建指南.md)）
+- **PC 服务端**：局域网内 PC 跑扩散模型（ColorizeDiffusion，8 GB 显存起，**必须以书内一张彩页为参考**），质量最好（服务端脚本和搭建步骤见 [`docs/云端上色自建指南.md`](docs/云端上色自建指南.md)；模型横向评测见[上色模型对比评测报告](docs/上色模型对比评测报告.md)）
 - **出书自检（BookQc）**：纸白 / 暗部 / 页边三项任一项超标 → 该页不落盘，阅读时退回原图
 
 ### 其它
@@ -83,6 +86,29 @@ PC 上的安卓模拟器（MuMu 等）用 [x86_64 APK](https://github.com/121922
 - RSS 订阅
 - WebDAV 跨设备进度同步
 - 整库备份 / 恢复（JSON）
+
+---
+
+## 翻译与上色：自己怎么选
+
+**只有手机、想离线用** → 在 App 里下载本地模型，按内存档位选：
+
+| 档位 | 模型 | 下载体积 | 建议 | 质量（600 句评测 chrF） |
+|---|---|---|---|---|
+| 手机推荐（默认） | Qwen2.5 1.5B (Q4) | 1.1 GB | 4 GB 内存即可，最快 | 14.80，约 1.2% 语句需在线兜底 |
+| 强机档（实验） | Qwen3 4B (Q4) | 2.33 GB | 8 GB 以上内存，质量/体积最平衡 | 16.60，约 0.3% 需兜底 |
+| 旗舰档（16 GB 档，实验未真机验证） | Sakura 7B (iQ4_XS) | 3.96 GB | 16 GB 内存建议，ACGN 专调，本评测最高分 | 17.97，约 0.2% 需兜底 |
+| 旗舰档（16 GB 档，实验未真机验证） | Qwen3 8B (Q4) | 4.68 GB | 16 GB 内存建议，正式/长句备选 | 16.89*，交付 100% |
+| 不推荐 | Qwen2.5 3B / Qwen3 1.7B | 2.0 / 1.0 GB | 3B 易照抄且不再默认推荐；1.7B 质量弱于 1.5B、易残留假名/繁体 | 15.11 / 14.02 |
+
+> *Qwen3 8B 的 chrF 来自评测机 Ollama `qwen3:8b` 打包，上架权重为 Qwen 官方 Q4_K_M，哈希已核对但全量复测未完成。所有速度/质量为 PC Ollama 等价口径，手机真机 llama.cpp 表现未验证。
+
+**有电脑、想更高质量或手机内存不够** → 在 PC 上自建服务，手机走局域网调用（手机不用下模型，隐私不出局域网）：
+
+- **翻译**：PC 跑 Sakura / Ollama / 通用 OpenAI 兼容端点（推荐 RTX 8 GB 显卡或纯 CPU 慢跑），App 设置 → 云端 LLM 翻译填地址即可。步骤、模型选择、局域网与排障见 **[云端翻译自建指南](docs/云端翻译自建指南.md)**。
+- **上色**：PC 跑 ColorizeDiffusion 服务端（**NVIDIA 8 GB 显存起**，需要 Python 环境，模型首载 90–100 秒）；**必须使用书内的一张真彩页作为参考**，没有参考页不会上色。步骤、质量档与接口见 **[云端上色自建指南](docs/云端上色自建指南.md)**。
+
+**通道优先级**（App 代码实际顺序）：本地模型（启用且已下载时）→ 云端 LLM（自建或第三方 API）→ 彩云小译 → Google gtx；本地未通过闸门的剩余行才交给云端，云端配置类硬错误（401/403/404）会停止后续降级并提示。全部失败或未配置时显示原文，不崩溃。
 
 ---
 
@@ -140,7 +166,7 @@ export ANDROID_HOME=/path/to/android-sdk
 ### 5. 提交前跑门禁
 
 ```bash
-pwsh -File scripts/gate.ps1          # 编译 + 全量单测（1600+ 项）
+pwsh -File scripts/gate.ps1          # 编译 + 全量单测（2380+ 项）
 pwsh -File scripts/gate.ps1 -Full    # 额外构建 APK，发布前用
 ```
 
@@ -153,10 +179,10 @@ pwsh -File scripts/gate.ps1 -Full    # 额外构建 APK，发布前用
 | 模型 | 体积 | 来源 |
 |---|---|---|
 | 上色（ONNX） | 61.6 MB | **不入库**，`./scripts/fetch_colorize_model.sh` 下载。**官方 Release 包不含它**（连 ORT 运行库也一并排除了，见下） |
-| 翻译（llama.cpp GGUF） | 1–2 GB | App 内按需下载，默认走 `hf-mirror.com`（Qwen2.5-1.5B / 3B，q4_k_m） |
+| 翻译（llama.cpp GGUF） | 1.1–4.68 GB（按档位） | App 内按需下载，不入库。Qwen2.5 1.5B（默认推荐，1.1 GB）/ Qwen3 4B（2.33 GB，8 GB+）/ Sakura 7B（3.96 GB）/ Qwen3 8B（4.68 GB），后两者为 16 GB 旗舰档、实验未真机验证；3B / 1.7B 不推荐。直链走 hf-mirror.com 或 ModelScope 官方源，带 sha256 校验 |
 | OCR | 由 ML Kit 提供 | 随依赖分发（已含在 APK 里） |
 
-不上色、不本地翻译的话，只装 APK 即可，不需要额外下载。
+不上色、不本地翻译的话，只装 APK 即可，不需要额外下载。模型清单与完整评测数据见[翻译质量评测报告](docs/翻译质量评测报告.md)。
 
 > **关于官方 Release 包的端侧上色**：为了让 APK 从 60 MB 降到 27 MB，发布构建
 > 排除了 ONNX Runtime 的 native 库（`libonnxruntime.so`）。端侧上色本就是实验性、
@@ -239,11 +265,13 @@ app/src/main/java/eu/kanade/tachiyomi/   Mihon/Tachiyomi 扩展宿主 API（exte
 
 app/src/main/cpp/           llama_jni（vendored llama.cpp 不入库）
 scripts/                    门禁、模型拉取
-docs/                       使用指南
-tools/                      PC 侧联调脚本（假漫画站 / 最小 WebDAV / OCR 服务）
+docs/                       使用指南、自建指南与评测报告（翻译质量 / 上色模型）
+tools/                      PC 侧联调脚本（假漫画站 / 最小 WebDAV / OCR 服务 / 上色服务端）
 ```
 
 - 区域划分：[`docs/区域划分.md`](docs/区域划分.md) —— 全部源码的 MECE 归属地图；`python scripts/check_areas.py` 校验 0 漏归、0 重归。
+- 评测报告：[翻译质量评测报告](docs/翻译质量评测报告.md)（模型档位、chrF 对照、质量闸门与迭代记录）、[上色模型对比评测报告](docs/上色模型对比评测报告.md)（Cobra / ColorFlow / CD-XL）
+- 自建指南：[云端翻译自建指南](docs/云端翻译自建指南.md)、[云端上色自建指南](docs/云端上色自建指南.md)
 
 ---
 

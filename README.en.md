@@ -62,14 +62,17 @@ Bugs / feature requests: [Issues](https://github.com/121922262006/miaoyue/issues
 ### Translation (main focus)
 
 - **OCR**: on-device ML Kit Japanese recognition
-- **Four-level fallback**: local llama.cpp (Qwen2.5 GGUF) → your OpenAI-compatible endpoint → Caiyun → Google
+- **Four-level fallback**: local llama.cpp (CPU draft-grade) → your OpenAI-compatible endpoint → Caiyun → Google
+- **Local model tiers**: default Qwen2.5 1.5B (~1.1 GB, 4 GB RAM); stronger Qwen3 4B (~2.33 GB, 8 GB+); flagship Sakura 7B / Qwen3 8B (~4–5 GB, 16 GB recommended, experimental and not verified on devices); 3B / 1.7B not recommended. See [translation quality evaluation](docs/翻译质量评测报告.md) (Chinese)
+- **Local output is a draft**: a quality gate rejects leftover kana, copied Japanese, English drift and empty lines; about **1–2% of sentences** still fail local retries and need an online fallback (cloud LLM → Caiyun → Google). With no online channel configured, those lines stay in the original Japanese rather than showing broken translations
 - Glossary, cross-page context, vertical typesetting (`CjkWrap`)
 - Per-page translations are written to `manifest.json` (per-bubble `{l,t,r,b,ja,zh}` + `schemaVersion` + atomic writes); export to a PC for refinement and re-import (batch script: [`tools/manifest_refine.py`](tools/manifest_refine.py) / [`docs/译文精修工具.md`](docs/译文精修工具.md))
+- For publication-grade quality, self-host Sakura on a LAN PC: see [cloud translation setup guide](docs/云端翻译自建指南.md) (Chinese)
 
 ### Colorization
 
 - **On-device ONNX**: experimental, off by default — see [Known limitations](#known-limitations)
-- **PC server**: diffusion model running on a PC on your LAN, best quality (server script and setup guide: [`docs/云端上色自建指南.md`](docs/云端上色自建指南.md))
+- **PC server**: diffusion model running on a PC on your LAN (ColorizeDiffusion, 8 GB VRAM minimum, **requires an in-book color page as reference**), best quality (server script and setup guide: [`docs/云端上色自建指南.md`](docs/云端上色自建指南.md); model comparison: [colorization model evaluation](docs/上色模型对比评测报告.md), both in Chinese)
 - **Book QC**: pages failing the paper-white / shadow / margin checks are not saved; reading falls back to the original
 
 ### Other
@@ -79,6 +82,29 @@ Bugs / feature requests: [Issues](https://github.com/121922262006/miaoyue/issues
 - RSS subscriptions
 - WebDAV cross-device progress sync
 - Full library backup / restore (JSON)
+
+---
+
+## Local models vs self-hosted PC server
+
+**Phone only / offline** — download a local model in the app:
+
+| Tier | Model | Download | Recommended for | Quality (600-sentence eval chrF) |
+|---|---|---|---|---|
+| Phone default | Qwen2.5 1.5B (Q4) | 1.1 GB | 4 GB RAM, fastest | 14.80; ~1.2% sentences need online fallback |
+| Stronger (experimental) | Qwen3 4B (Q4) | 2.33 GB | 8 GB+ RAM, best size/quality balance | 16.60; ~0.3% need fallback |
+| Flagship (16 GB class, experimental, not device-verified) | Sakura 7B (iQ4_XS) | 3.96 GB | 16 GB RAM recommended, ACGN-tuned, highest score here | 17.97; ~0.2% need fallback |
+| Flagship (16 GB class, experimental, not device-verified) | Qwen3 8B (Q4) | 4.68 GB | 16 GB RAM recommended, formal/long-sentence backup | 16.89*; 100% delivered |
+| Not recommended | Qwen2.5 3B / Qwen3 1.7B | 2.0 / 1.0 GB | 3B copies source too often; 1.7B weaker than 1.5B and drifts to kana/Traditional Chinese | 15.11 / 14.02 |
+
+> *Qwen3 8B chrF comes from the Ollama `qwen3:8b` bundle used on the test machine; the published file is Qwen's official Q4_K_M with matching checksum, but a full re-run was not completed. All numbers are PC Ollama equivalents; phone llama.cpp is not verified.
+
+**Have a PC / want higher quality** — run a LAN server and point the app at it (no phone model download; data stays on your LAN):
+
+- **Translation**: run Sakura / Ollama / any OpenAI-compatible endpoint on a PC (8 GB GPU recommended; CPU works slowly), then fill the address in Settings → Cloud LLM translation. Setup, model choices, LAN and troubleshooting: **[cloud translation setup guide](docs/云端翻译自建指南.md)** (Chinese).
+- **Colorization**: run the ColorizeDiffusion server on a PC (**NVIDIA GPU with 8 GB+ VRAM**; Python env required; first load takes 90–100 s). **An in-book color page is mandatory as reference** — without one the server refuses to colorize. Setup, quality tiers and API: **[cloud colorization setup guide](docs/云端上色自建指南.md)** (Chinese).
+
+**Channel priority** (actual app order): local model (when enabled and downloaded) → cloud LLM (self-hosted or third-party) → Caiyun → Google gtx. Only lines not covered by the local pass are sent online; cloud config errors (401/403/404) stop further fallback with a notice. If every channel fails or none is configured, the original text is shown instead of failing.
 
 ---
 
@@ -93,7 +119,7 @@ Requirements: JDK 17, Android SDK (compileSdk / targetSdk 34, minSdk 24), NDK 26
 
 Optional colorization model: `./scripts/fetch_colorize_model.sh` (61.6 MB). Release builds exclude the ONNX Runtime native libraries to save ~33 MB. See the [Chinese README](README.md) for full build details, including network notes for mainland China.
 
-Pre-commit gate: `pwsh -File scripts/gate.ps1` (compile + full unit tests).
+Pre-commit gate: `pwsh -File scripts/gate.ps1` (compile + 2380+ unit tests). Full build details, self-hosted guides and evaluation reports are linked from the [Chinese README](README.md).
 
 ---
 
@@ -102,7 +128,7 @@ Pre-commit gate: `pwsh -File scripts/gate.ps1` (compile + full unit tests).
 | Model | Size | Source |
 |---|---|---|
 | Colorization (ONNX) | 61.6 MB | not in repo, `fetch_colorize_model.sh`. **Not included in official releases** |
-| Translation (llama.cpp GGUF) | 1–2 GB | downloaded on demand in-app via `hf-mirror.com` (Qwen2.5-1.5B / 3B, q4_k_m) |
+| Translation (llama.cpp GGUF) | 1.1–4.7 GB by tier | downloaded on demand in-app via `hf-mirror.com` or ModelScope with sha256 checks: Qwen2.5 1.5B (default, 1.1 GB), Qwen3 4B (2.33 GB, 8 GB+ RAM), Sakura 7B (3.96 GB) and Qwen3 8B (4.68 GB) as 16 GB-class experimental flagships; 3B / 1.7B not recommended. See [translation quality evaluation](docs/翻译质量评测报告.md) (Chinese) |
 | OCR | ML Kit | bundled with dependencies (already inside the APK) |
 
 No extra model is needed if you don't use local translation or colorization.
