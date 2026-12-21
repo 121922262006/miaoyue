@@ -44,6 +44,8 @@ object LlmModelManager {
          * 质量低于 1.5B，不能再挂「强机档」名义误导用户。
          */
         val deprecated: Boolean = false,
+        /** 下载前提示的补充警示（如：实验模型尚未真机验证）；空串 = 不显示。 */
+        val warning: String = "",
     )
 
     private const val PART_SUFFIX = ".part"
@@ -525,6 +527,18 @@ object LlmModelManager {
             minRamMb = 4096,
         ),
         Model(
+            id = "qwen3-4b-q4",
+            // 2026-12-21 评测：chrF 16.59 / 交付 99.7% / gold 草稿参考 33.32，显著强于 3B（15.09）与 1.5B（14.98）→
+            // 作为可选「强机档（实验）」放进清单；端侧真机速度与内存未验证（仅 PC Ollama GPU 等价评测），
+            // 仅提示 8GB 内存以上设备尝试，不改变默认推荐（仍是 1.5B）。
+            name = "Qwen3 4B (Q4) · 强机档（实验，未真机验证）",
+            url = "https://modelscope.cn/models/Qwen/Qwen3-4B-GGUF/resolve/master/Qwen3-4B-Q4_K_M.gguf",
+            sha256 = "7485fe6f11af29433bc51cab58009521f205840f5b4ae3a32fa7f92e8534fdf5",  // 实测下载文件 sha256
+            approxBytes = 2_497_280_256L,  // 实测 Content-Length（2.33 GiB）
+            minRamMb = 8192,
+            warning = "强机档实验模型：仅 PC 端 Ollama 等价评测过（质量接近云端 8B），手机端真机速度与内存尚未验证，8GB 以下内存设备不建议下载。手机端首选仍是 Qwen2.5 1.5B (Q4)。",
+        ),
+        Model(
             id = "sakura-1.5b-q4",
             name = "Sakura 1.5B (Q4) · ACGN 专调",
             // 官方仓（SakuraLLM/Sakura-1.5B-Qwen2.5-v1.0-GGUF）只发 fp16（3.56GB），
@@ -539,7 +553,8 @@ object LlmModelManager {
         ),
         Model(
             id = "qwen3-1.7b-q4",
-            name = "Qwen3 1.7B (Q4) · 新版",
+            // 2026-12-21 评测：chrF 13.77 / 36 行需降级（半中半日 58 行），弱于 1.5B（14.98 / 11 行），仅保留导入入口。
+            name = "Qwen3 1.7B (Q4) · 实验（质量弱于 1.5B）",
             // 官方 Qwen3-1.7B-GGUF 只有 Q8_0（1.83GB），端侧 Q4_K_M 用 unsloth 的量化。
             // Qwen3 默认开 thinking：LlamaCpp 对 qwen3 模型会在 user 末尾加 /no_think
             // （官方 soft switch）关掉，否则输出 <think> 块会撑爆行数校验。
@@ -547,6 +562,8 @@ object LlmModelManager {
             sha256 = "b139949c5bd74937ad8ed8c8cf3d9ffb1e99c866c823204dc42c0d91fa181897",  // HF LFS oid
             approxBytes = 1_107_409_472L,  // 实测 Content-Length（1.03 GiB）
             minRamMb = 4096,
+            // 不标 deprecated（下载入口保留），用 warning 提示其半中半日/照抄风险
+            warning = "评测中半中半日、照抄原文等坏行较多，需频繁单句重问，交付质量弱于 Qwen2.5 1.5B (Q4)。手机端首选仍是 Qwen2.5 1.5B (Q4)。",
         ),
         Model(
             id = "qwen2.5-3b-q4",

@@ -197,7 +197,19 @@ class LlmModelManagerTest {
         assertTrue("3B 暂停作为主力推荐", m3.deprecated)
         assertTrue("3B 文案明确不推荐", m3.name.contains("不推荐"))
         assertEquals("3B 排到清单末尾", "qwen2.5-3b-q4", ms.last().id)
-        assertTrue("其余模型不被误标", ms.filter { it.id != "qwen2.5-3b-q4" }.none { it.deprecated })
+        assertTrue("其余模型不被标废弃", ms.filter { it.id != "qwen2.5-3b-q4" }.none { it.deprecated })
+
+        // 2026-12-21 v4 评测：Qwen3-4B Q4_K_M chrF 16.59 / 交付 99.7%，作为可选强机档（实验）
+        val m4 = ms.first { it.id == "qwen3-4b-q4" }
+        assertTrue("4B 排在第一推荐 1.5B 之后、3B 之前", ms.indexOf(m4) in 1 until ms.indexOfFirst { it.id == "qwen2.5-3b-q4" })
+        assertTrue("4B 需要 8GB 内存门槛", m4.minRamMb >= 8192)
+        assertTrue("4B 下载前必须提示真机未验证", m4.warning.contains("未"))
+        assertTrue("4B 必须有可校验哈希", m4.sha256.length == 64)
+        assertTrue("4B 不抢默认推荐", !m4.deprecated && m4.id != LlmModelManager.DEFAULT_RECOMMENDED_ID)
+        // 1.7B 用 warning 提示弱于 1.5B，而不是套用 3B 的照抄警示
+        val m17 = ms.first { it.id == "qwen3-1.7b-q4" }
+        assertTrue("1.7B 有弱于 1.5B 的提示", m17.warning.contains("1.5B"))
+        assertTrue("1.7B 不套用 3B deprecated 文案", !m17.deprecated)
     }
 
     @Test
