@@ -2,6 +2,13 @@
 
 本文件记录喵阅面向用户的变更（从 v0.13.343 起）。面向新用户的下载与上手说明见 [Release 说明模板](.github/RELEASE_NOTES.md)。
 
+## [v0.13.422] - 2026-12-20
+
+### 修复 / 优化
+
+- 追更/在线书更新通知文案收口：新增 `UpdateNotification.build(visible, singleSuffix, multiNoun)` 纯函数，`UpdateWorker` 与 `OnlineUpdateWorker` 共用（标题/正文/前 4 条与「…还有 N 部」后缀口径一致）；空白书名兜底「未命名」，不再出现「《》更新了」；新增 `UpdateWorkerTest` 6 例
+- `RssParser` 抽 `internal fun linkRelRank(rel)`：rel 按空白拆分 token，含 `self`→3、`alternate`→2、其它→1，支持 `rel="self alternate"` 多值；`RssParserTest` +5
+
 ## [v0.13.421] - 2026-12-20
 
 ### 修复 / 优化

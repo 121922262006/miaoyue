@@ -296,6 +296,40 @@ class RssParserTest {
     }
 
     @Test
+    fun multiTokenSelfAlternateRanksSelf() {
+        // rel 可空白分隔多 token：含 self 即按 self 计，与 token 顺序无关
+        assertEquals(3, RssParser.linkRelRank("self alternate"))
+        assertEquals(3, RssParser.linkRelRank("alternate self"))
+    }
+
+    @Test
+    fun multiTokenAlternateHubRanksAlternate() {
+        // 不含 self、含 alternate 按 alternate 计
+        assertEquals(2, RssParser.linkRelRank("alternate hub"))
+    }
+
+    @Test
+    fun tokenCaseAndWhitespaceAreNormalized() {
+        // 大小写与首尾空白归一后匹配
+        assertEquals(3, RssParser.linkRelRank(" SELF "))
+        assertEquals(2, RssParser.linkRelRank("Alternate"))
+    }
+
+    @Test
+    fun emptyOrWhitespaceRelRanksOne() {
+        // 无 rel / 仅空白落兜底 rank 1
+        assertEquals(1, RssParser.linkRelRank(null))
+        assertEquals(1, RssParser.linkRelRank(""))
+        assertEquals(1, RssParser.linkRelRank("   "))
+    }
+
+    @Test
+    fun unknownRelRanksOne() {
+        // 其它 rel 值不识别，落兜底 rank 1
+        assertEquals(1, RssParser.linkRelRank("hub"))
+    }
+
+    @Test
     fun relativeLinkWithoutFeedBaseStaysRaw() {
         // 缺 feed 级链接时，相对地址原样保留
         val f = collect(

@@ -77,9 +77,11 @@ class UpdateWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
                 }
             )
         }
-        val title = if (visible.size == 1) "《${visible[0].first.title}》更新了" else "${visible.size} 部漫画更新了"
-        val text = visible.take(4).joinToString("\n") { (it, n) -> "《${it.title}》 +$n 章" } +
-            if (visible.size > 4) "\n…还有 ${visible.size - 4} 部" else ""
+        val parts = UpdateNotification.build(
+            visible.map { it.first.title to it.second },
+            singleSuffix = "更新了",
+            multiNoun = "部漫画",
+        )
 
         val open = PendingIntent.getActivity(
             ctx, 0,
@@ -88,9 +90,9 @@ class UpdateWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
         )
         val n = NotificationCompat.Builder(ctx, CHANNEL)
             .setSmallIcon(R.drawable.ic_discover)
-            .setContentTitle(title)
-            .setContentText(text)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setContentTitle(parts.title)
+            .setContentText(parts.body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(parts.body))
             .setContentIntent(open)
             .setAutoCancel(true)
             .build()
@@ -122,5 +124,37 @@ class UpdateWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
         fun cancel(ctx: Context) {
             runCatching { WorkManager.getInstance(ctx).cancelUniqueWork(WORK_NAME) }
         }
+    }
+}
+
+/**
+ * 追更 / 在线书更新通知的标题与条目摘要（纯逻辑，不绑 Context 与通知框架）。
+ *
+ * 两个 worker 原先各写一份拼接：条目上限、「…还有 N 部」后缀、书名兜底口径容易各漂
+ * 一处。收口到这里，标题与正文由调用方按频道传后缀 / 总数词。空白书名兜底「未命名」，
+ * 与全站书名口径一致，避免通知里出现「《》更新了」这种空书名。
+ */
+internal object UpdateNotification {
+    data class Parts(val title: String, val body: String)
+
+    /**
+     * @param visible 已过可见性过滤的 (书名, 新增章数) 列表；调用方保证非空
+     * @param singleSuffix 单本标题后缀（追更「更新了」/ 在线「有新章」）
+     * @param multiNoun 多本标题的总数词（追更「部漫画」/ 在线「部在线漫画」）
+     */
+    fun build(
+        visible: List<Pair<String, Int>>,
+        singleSuffix: String,
+        multiNoun: String,
+    ): Parts {
+        val title = if (visible.size == 1) {
+            "《${visible[0].first.ifBlank { "未命名" }}》$singleSuffix"
+        } else {
+            "${visible.size} ${multiNoun}更新了"
+        }
+        val body = visible.take(4).joinToString("\n") { (t, n) ->
+            "《${t.ifBlank { "未命名" }}》 +$n 章"
+        } + if (visible.size > 4) "\n…还有 ${visible.size - 4} 部" else ""
+        return Parts(title, body)
     }
 }

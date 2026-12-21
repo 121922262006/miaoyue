@@ -187,11 +187,7 @@ object RssParser {
          */
         private fun adoptFeedLink(href: String?, rel: String?) {
             if (href.isNullOrEmpty()) return
-            val rank = when (rel?.lowercase(Locale.ROOT).orEmpty()) {
-                "self" -> 3
-                "alternate" -> 2
-                else -> 1
-            }
+            val rank = linkRelRank(rel)
             if (rank > feedLinkRank) {
                 feedLink = href
                 feedLinkRank = rank
@@ -292,6 +288,21 @@ object RssParser {
             d < 86_400_000L -> "${d / 3_600_000} 小时前"
             d < 7 * 86_400_000L -> "${d / 86_400_000L} 天前"
             else -> SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(java.util.Date(ts))
+        }
+    }
+
+    /**
+     * Atom `<link rel>` 优先级：rel 可为空白分隔的多 token（RFC 4287）。
+     * 含 `self` → 3；否则含 `alternate` → 2；无 rel / 其它 → 1。纯函数，便于单测。
+     */
+    internal fun linkRelRank(rel: String?): Int {
+        val tokens = rel.orEmpty().lowercase(Locale.ROOT)
+            .split(Regex("\\s+"))
+            .filter { it.isNotEmpty() }
+        return when {
+            "self" in tokens -> 3
+            "alternate" in tokens -> 2
+            else -> 1
         }
     }
 

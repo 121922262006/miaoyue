@@ -95,9 +95,11 @@ class OnlineUpdateWorker(ctx: Context, params: WorkerParameters) : CoroutineWork
                 }
             )
         }
-        val title = if (visible.size == 1) "《${visible[0].first.title}》有新章" else "${visible.size} 部在线漫画更新了"
-        val text = visible.take(4).joinToString("\n") { (it, n) -> "《${it.title}》 +$n 章" } +
-            if (visible.size > 4) "\n…还有 ${visible.size - 4} 部" else ""
+        val parts = UpdateNotification.build(
+            visible.map { it.first.title to it.second },
+            singleSuffix = "有新章",
+            multiNoun = "部在线漫画",
+        )
 
         val open = PendingIntent.getActivity(
             ctx, 0,
@@ -106,9 +108,9 @@ class OnlineUpdateWorker(ctx: Context, params: WorkerParameters) : CoroutineWork
         )
         val n = NotificationCompat.Builder(ctx, CHANNEL)
             .setSmallIcon(R.drawable.ic_discover)
-            .setContentTitle(title)
-            .setContentText(text)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setContentTitle(parts.title)
+            .setContentText(parts.body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(parts.body))
             .setContentIntent(open)
             .setAutoCancel(true)
             .build()
