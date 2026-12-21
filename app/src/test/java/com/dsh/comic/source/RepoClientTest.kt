@@ -76,6 +76,29 @@ class RepoClientTest {
         assertEquals("r", r.repo)
     }
 
+    @Test
+    fun parse_rejectsCredentialsInUrl() {
+        // 带账号密码的地址不接受：凭证不该进仓库标识，避免被拼进后续请求
+        assertNull(RepoRef.parse("https://user:pass@github.com/u/r"))
+    }
+
+    @Test
+    fun parse_rejectsMalformedRepoSegments() {
+        // 仓库路径不足两段、多段带杂符的写法都判不可识别
+        assertNull(RepoRef.parse("github.com/u"))
+        assertNull(RepoRef.parse("u/r/extra"))
+        assertNull(RepoRef.parse("github.com/u/r@x"))
+    }
+
+    @Test
+    fun parse_acceptsUppercaseScheme() {
+        // scheme 大小写不敏感，HTTPS 直通应能正常解析
+        val r = RepoRef.parse("HTTPS://github.com/u/r")!!
+        assertEquals("github", r.host)
+        assertEquals("u", r.user)
+        assertEquals("r", r.repo)
+    }
+
     // ---------- fetchMeta ----------
 
     @Test

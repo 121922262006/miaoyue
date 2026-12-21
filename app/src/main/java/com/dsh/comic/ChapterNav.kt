@@ -73,9 +73,11 @@ object ChapterNav {
         else -> "第 ${nav.index + 1}/${nav.total} 章 · 已读完"
     }
 
-    /** 按钮文案：带邻居标题（太长截断，按钮宽度有限）。 */
-    fun buttonLabel(prefix: String, ch: Ch?): String =
-        if (ch == null) prefix else "$prefix：${ellipsis(ch.title)}"
+    /** 按钮文案：带邻居标题（太长截断，按钮宽度有限）；邻居标题为空时只留前缀，不挂冒号。 */
+    fun buttonLabel(prefix: String, ch: Ch?): String {
+        val title = if (ch == null) "" else ellipsis(ch.title)
+        return if (title.isBlank()) prefix else "$prefix：$title"
+    }
 
     /** 标题截断（按字符数，中文场景够用；不做省略号对齐那种花活）。 */
     fun ellipsis(title: String, max: Int = 12): String {

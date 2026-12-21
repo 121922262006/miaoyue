@@ -102,6 +102,12 @@ class ChapterNavTest {
     }
 
     @Test
+    fun buttonLabelBlankTitleDropsColon() {
+        assertEquals("上一章", ChapterNav.buttonLabel("上一章", ChapterNav.Ch("", "u")))
+        assertEquals("下一章", ChapterNav.buttonLabel("下一章", ChapterNav.Ch("   ", "u")))
+    }
+
+    @Test
     fun ellipsis_boundary() {
         assertEquals("短标题", ChapterNav.ellipsis("短标题"))
         assertEquals("123456789012", ChapterNav.ellipsis("123456789012"))
