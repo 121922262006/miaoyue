@@ -3667,7 +3667,7 @@ object Pages {
             else "正在盯 ${items.size} 部：" + items.take(4).joinToString("、") {
                 // 有足够更新历史的书直接显示预测，用户能看懂"为什么这轮没查"
                 val lb = UpdatePredictor.label(it.updateLog, now)
-                if (lb == null) "《${it.title}》" else "《${it.title}》（$lb）"
+                LibraryA11y.formatUpdateLine(it.title, lb)
             } + if (items.size > 4) "…等" else "")
             append(
                 if (smart) "\n\n智能调度：开——学会每本书的更新节奏，没到期就不请求源站（源站按 IP 限速，少打扰更稳）。"
@@ -3772,13 +3772,13 @@ object Pages {
                 }
                 append("\n$label\n")
                 for (e in d.items) {
-                    append("　《${e.title}》 ${fmtTime.format(e.expectedAt)} · ${UpdateCalendar.rhythmLabel(e.intervalMs)}\n")
+                    append("　《${LibraryA11y.displayTitle(e.title)}》 ${fmtTime.format(e.expectedAt)} · ${UpdateCalendar.rhythmLabel(e.intervalMs)}\n")
                 }
             }
             if (cal.overdue.isNotEmpty()) {
                 append("\n已过预计时间（还没见到新章）\n")
                 for (e in cal.overdue.take(5)) {
-                    append("　《${e.title}》 预计 ${fmtDay.format(e.expectedAt)} · ${UpdateCalendar.rhythmLabel(e.intervalMs)}\n")
+                    append("　《${LibraryA11y.displayTitle(e.title)}》 预计 ${fmtDay.format(e.expectedAt)} · ${UpdateCalendar.rhythmLabel(e.intervalMs)}\n")
                 }
                 if (cal.overdue.size > 5) append("　…还有 ${cal.overdue.size - 5} 部\n")
             }

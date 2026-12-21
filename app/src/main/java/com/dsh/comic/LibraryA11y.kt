@@ -18,6 +18,17 @@ internal object LibraryA11y {
     internal fun displayTitle(title: String): String = title.trim().ifBlank { "未命名" }
 
     /**
+     * 在线更新名单弹窗里的单行文案：书名兜底「未命名」，有预测节奏标签时括注在书名后。
+     *
+     * 在线登记册可能带着空标题（源章节名 / 书名都缺失，或旧 JSON 里就是空串），
+     * 不能在弹窗里列出「《》」；标签为空白时也不挂空括号。
+     */
+    internal fun formatUpdateLine(title: String, label: String?): String {
+        val t = displayTitle(title)
+        return if (label.isNullOrBlank()) "《$t》" else "《$t》（$label）"
+    }
+
+    /**
      * 组装封面内容描述。
      *
      * @param title 书名（空串兜底「未命名」）

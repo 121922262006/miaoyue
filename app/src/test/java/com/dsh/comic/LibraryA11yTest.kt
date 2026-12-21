@@ -77,6 +77,27 @@ class LibraryA11yTest {
     }
 
     @Test
+    fun updateLineNormalTitleWithoutLabel() {
+        assertEquals("《火影忍者》", LibraryA11y.formatUpdateLine("火影忍者", null))
+    }
+
+    @Test
+    fun updateLineAppendsLabelInParentheses() {
+        assertEquals("《火影忍者》（预计周三）", LibraryA11y.formatUpdateLine("火影忍者", "预计周三"))
+    }
+
+    @Test
+    fun updateLineBlankTitleFallsBackToUnnamed() {
+        assertEquals("《未命名》", LibraryA11y.formatUpdateLine("", null))
+        assertEquals("《未命名》（预计周三）", LibraryA11y.formatUpdateLine("  ", "预计周三"))
+    }
+
+    @Test
+    fun updateLineBlankLabelDropsParentheses() {
+        assertEquals("《火影忍者》", LibraryA11y.formatUpdateLine("火影忍者", "   "))
+    }
+
+    @Test
     fun combinationMarkersAssembledInOrder() {
         assertEquals(
             "标题，私密，新书，无离线副本，12/40",

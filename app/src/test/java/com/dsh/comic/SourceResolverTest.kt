@@ -137,4 +137,26 @@ class SourceResolverTest {
         val unmatched = SourceResolver.score(100, now, 100, 50, 0.0, now)
         assertTrue("匹配度为 0 时热度加分不计入", matched > unmatched)
     }
+
+    @Test
+    fun score_clampsOutOfRangeInputs() {
+        // 章节数超出 500 归一上限，按 500 计（不继续拉高总分）
+        assertEquals(
+            SourceResolver.score(500, now, 100, 50, 1.0, now),
+            SourceResolver.score(2000, now, 100, 50, 1.0, now),
+            1e-9
+        )
+        // 健康分负数夹到 0
+        assertEquals(
+            SourceResolver.score(100, now, 0, 50, 1.0, now),
+            SourceResolver.score(100, now, -30, 50, 1.0, now),
+            1e-9
+        )
+        // 热度超出 50 封顶，按 50 计
+        assertEquals(
+            SourceResolver.score(100, now, 100, 50, 1.0, now),
+            SourceResolver.score(100, now, 100, 200, 1.0, now),
+            1e-9
+        )
+    }
 }

@@ -2,6 +2,13 @@
 
 本文件记录喵阅面向用户的变更（从 v0.13.343 起）。面向新用户的下载与上手说明见 [Release 说明模板](.github/RELEASE_NOTES.md)。
 
+## [v0.13.428] - 2026-12-20
+
+### 修复 / 优化
+
+- 在线更新/追更日历弹窗空书名兜底：`LibraryA11y` 新增 `formatUpdateLine(title, label)`（复用 `displayTitle`，标签空白不挂空括号），`Pages` 在线更新名单行与日历当日/已过期条目统一走兜底，不再出现「《》」；`LibraryA11yTest` +4
+- `SourceResolverTest` +1：`score` 既有夹取口径（章节数上限 500、健康分 0–100、热度上限 50）
+
 ## [v0.13.427] - 2026-12-20
 
 ### 修复 / 优化
