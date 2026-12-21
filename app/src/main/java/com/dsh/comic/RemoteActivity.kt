@@ -41,6 +41,10 @@ class RemoteActivity : AppCompatActivity() {
          * 24 够覆盖首屏 + 一次下滑，再往上翻也不会把服务器打进限流。
          */
         private const val DIR_PROBE_BUDGET = 24
+
+        /** 下载进度百分比（纯函数）：Content-Length 与实际写入有出入时钳到 0..100，避免显示 >100%。 */
+        internal fun progressPercent(done: Long, total: Long): Int =
+            if (total <= 0) 0 else ((done * 100) / total).toInt().coerceIn(0, 100)
     }
 
     private lateinit var list: RecyclerView
@@ -489,7 +493,7 @@ class RemoteActivity : AppCompatActivity() {
                     val t = if (total > 0) total else e.size
                     runOnUiThread {
                         loader.setText(
-                            if (t > 0) "正在下载\n${e.name}\n${done * 100 / t}%  ·  ${Pages.fmt(done)} / ${Pages.fmt(t)}"
+                            if (t > 0) "正在下载\n${e.name}\n${progressPercent(done, t)}%  ·  ${Pages.fmt(done)} / ${Pages.fmt(t)}"
                             else "正在下载\n${e.name}\n${Pages.fmt(done)}"
                         )
                     }

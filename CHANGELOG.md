@@ -2,6 +2,13 @@
 
 本文件记录喵阅面向用户的变更（从 v0.13.343 起）。面向新用户的下载与上手说明见 [Release 说明模板](.github/RELEASE_NOTES.md)。
 
+## [v0.13.440] - 2026-12-20
+
+### 修复 / 优化
+
+- 远程下载进度百分比夹到 0–100：`RemoteActivity` 新增 `progressPercent(done, total)`（total ≤ 0 返 0），Content-Length 与实际写入有出入时不再出现「104%」；新建 `RemoteActivityTest` 3 例
+- `ReaderBrightnessTest` +2：满档值 `max <= 0` 回中性 50、窗口亮度 `0f` 边界原样返回不触发回退
+
 ## [v0.13.439] - 2026-12-20
 
 ### 修复 / 优化

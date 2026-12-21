@@ -75,4 +75,17 @@ class ReaderBrightnessTest {
         assertEquals(0.02f, ReaderBrightness.floatFromPct(ReaderBrightness.pctFromSystemBrightness(0)), 0f)
         assertEquals(1f, ReaderBrightness.floatFromPct(ReaderBrightness.pctFromSystemBrightness(255)), 0f)
     }
+
+    @Test
+    fun pctWithNonPositiveMaxFallsBackHalf() {
+        // 满档非法（0 或负数）时不能除出 NaN / 负值，固定回到中性 50
+        assertEquals(50, ReaderBrightness.pctFromSystemBrightness(0, 0))
+        assertEquals(50, ReaderBrightness.pctFromSystemBrightness(128, -1))
+    }
+
+    @Test
+    fun initialBrightnessZeroWindowValueIsKept() {
+        // 0f 落在有效亮度区间内，应按窗口亮度返回，不能被当成缺失值回退
+        assertEquals(0f, ReaderBrightness.initialBrightness(0f, null), 0.0001f)
+    }
 }
