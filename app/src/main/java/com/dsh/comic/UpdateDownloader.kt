@@ -221,12 +221,8 @@ object UpdateDownloader {
         return Hex.encode(md.digest())
     }
 
-    /** 字节数 → 人话（与 LlmModelManager.fmtBytes 同口径；那边是 private，这里复制最小实现）。 */
-    fun fmtBytes(n: Long): String = when {
-        n >= 1L shl 20 -> "%.1f MB".format(n / 1048576.0)
-        n >= 1L shl 10 -> "%.0f KB".format(n / 1024.0)
-        else -> "$n B"
-    }
+    /** 字节数 → 人话：直接复用 [Fmt.bytes]，口径与书架 / 缓存 / 模型下载各处一致，不再单独抄一份分级。 */
+    fun fmtBytes(n: Long): String = Fmt.bytes(n)
 
     // - ----- ---- 安装 - ----- ----
 

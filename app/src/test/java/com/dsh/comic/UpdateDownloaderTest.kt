@@ -1,5 +1,6 @@
 package com.dsh.comic
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -76,5 +77,15 @@ class UpdateDownloaderTest {
         val f = write("app-x86_64-release.apk", bytes)
         val asset = UpdateChecker.Apk(f.name, "https://example.test", bytes.size.toLong(), "")
         assertTrue(UpdateDownloader.contentMatches(f, asset))
+    }
+
+    @Test
+    fun fmtBytesUsesCommonSizeFormat() {
+        // 大小文案与 Fmt.bytes 全站口径一致：B / KB 整数截断 / MB 一位小数
+        assertEquals("0 B", UpdateDownloader.fmtBytes(0))
+        assertEquals("1023 B", UpdateDownloader.fmtBytes(1023))
+        assertEquals("1 KB", UpdateDownloader.fmtBytes(1024))
+        assertEquals("2 KB", UpdateDownloader.fmtBytes(2048))
+        assertEquals("1.0 MB", UpdateDownloader.fmtBytes(1024L * 1024))
     }
 }

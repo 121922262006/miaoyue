@@ -241,7 +241,8 @@ class ImportController(
         var ok = 0
         var currentTitle = ""
         var duplicates = 0
-        val failed = ArrayList<String>()
+        var lastFailure: Throwable? = null
+        val failed = ArrayList<ImportFailure>()
     }
 
     /**
@@ -264,7 +265,7 @@ class ImportController(
         itemLabel: (T) -> String,
         importer: suspend (T, (String) -> Unit) -> R?,
         onResult: (R?, Stats) -> Unit = { r, st ->
-            if (r == null) st.failed.add(st.currentTitle) else st.ok++
+            if (r == null) st.failed.add(ImportFailure(st.currentTitle, normalizeFailureReason(st.lastFailure))) else st.ok++
         },
         summaryOf: (Stats) -> String = { "导入完成：${it.ok} 本" },
         emptyErr: String = "导入失败：文件可能不可读",
@@ -277,15 +278,16 @@ class ImportController(
             st.duplicates = duplicates
             for ((i, x) in items.withIndex()) {
                 st.currentTitle = itemLabel(x)
-                val r = withContext(Dispatchers.IO) {
+                val result = withContext(Dispatchers.IO) {
                     runCatching {
                         // ★ 必须传对象本身、不能传它的 title/下标 ——
                         // 原来本机那条路的进度回调里写的是 `${i + 1}/${picked.size}`，
                         // 在这里由通用层补给，语义一致。
                         importer(x) { msg -> ctx.runOnUiThread { loader.setText("(${i + 1}/${st.total})  $msg") } }
-                    }.getOrNull()
+                    }
                 }
-                onResult(r, st)
+                st.lastFailure = result.exceptionOrNull()
+                onResult(result.getOrNull(), st)
             }
             loader.dismiss()
             host.mergeLibrary()
@@ -302,7 +304,7 @@ class ImportController(
             if (st.failed.isNotEmpty()) {
                 AlertDialog.Builder(ctx)
                     .setTitle("这些没导进来")
-                    .setMessage(st.failed.take(20).joinToString("\n"))
+                    .setMessage(st.failed.take(20).joinToString("\n") { "${it.title}：${it.reason}" })
                     .setPositiveButton("知道了", null)
                     .show()
             }
@@ -402,3 +404,18 @@ internal fun importNoNewSummary(scanned: Int, duplicates: Int): String =
         duplicates > 0 -> "没有新导入（$duplicates 本已存在）"
         else -> "没有新导入"
     }
+
+/** 单本导入失败项：书名 + 归一化后的失败原因。 */
+internal data class ImportFailure(val title: String, val reason: String)
+
+/**
+ * 归一化失败原因（纯函数，便于单测）：异常消息空白/缺失时退回异常类名，再兜底通用文案；
+ * 与 [UpdateFailureMessage] 口径一致，避免失败清单里出现空白原因。
+ */
+internal fun normalizeFailureReason(t: Throwable?): String {
+    val msg = t?.message?.trim().orEmpty()
+    if (msg.isNotEmpty()) return msg
+    val cls = t?.javaClass?.simpleName.orEmpty()
+    if (cls.isNotEmpty()) return cls
+    return "请求失败"
+}

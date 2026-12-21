@@ -122,4 +122,33 @@ class ImportControllerTest {
         assertEquals("没有新导入", importNoNewSummary(0, 0))
         assertEquals("没有新导入", importNoNewSummary(4, 0))
     }
+
+    // ============ 导入失败原因归一化 ============
+
+    @Test
+    fun failureReasonFallsBackWhenNull() {
+        assertEquals("请求失败", normalizeFailureReason(null))
+    }
+
+    @Test
+    fun failureReasonUsesMessageWhenPresent() {
+        assertEquals("损坏的压缩包", normalizeFailureReason(RuntimeException("损坏的压缩包")))
+    }
+
+    @Test
+    fun failureReasonTrimsMessage() {
+        assertEquals("缺页", normalizeFailureReason(RuntimeException("  缺页  ")))
+    }
+
+    @Test
+    fun failureReasonFallsBackToClassNameOnBlankMessage() {
+        assertEquals("IllegalStateException", normalizeFailureReason(IllegalStateException("   ")))
+    }
+
+    @Test
+    fun failureItemKeepsTitleAndReason() {
+        val item = ImportFailure("本子甲", "文件不可读")
+        assertEquals("本子甲", item.title)
+        assertEquals("文件不可读", item.reason)
+    }
 }

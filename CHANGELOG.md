@@ -2,6 +2,13 @@
 
 本文件记录喵阅面向用户的变更（从 v0.13.343 起）。面向新用户的下载与上手说明见 [Release 说明模板](.github/RELEASE_NOTES.md)。
 
+## [v0.13.441] - 2026-12-20
+
+### 修复 / 优化
+
+- 导入失败汇总带上失败原因：`ImportController` 新增 `ImportFailure(title, reason)` 与 `normalizeFailureReason(t)`（异常消息非空取消息、空白退回异常类名、再兜底「请求失败」），失败弹窗每行改为「书名：原因」，不再只列书名；`ImportControllerTest` +5
+- `UpdateDownloader.fmtBytes` 改为委托 `Fmt.bytes`，消除重复字节分级并统一 KB 截断口径；`UpdateDownloaderTest` +1
+
 ## [v0.13.440] - 2026-12-20
 
 ### 修复 / 优化
