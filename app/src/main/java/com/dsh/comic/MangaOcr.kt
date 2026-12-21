@@ -1619,8 +1619,10 @@ object PageTranslator {
                     continue
                 }
                 // 行数漂移 / 坏行（照抄、假名、英文漂移、占位符或 /no_think 残留…）→ 单句重问一次。
+                // 单句重问走极简直译指令（LlmPrompt.buildRetry），对照实验救回率显著更高。
                 val single = localChunk(
-                    local, glossary, listOf(masked[idx]), legend, emptyList(), style, styleSuffix
+                    local, glossary, listOf(masked[idx]), legend, emptyList(), style, styleSuffix,
+                    retry = true,
                 )
                 val retried = single?.getOrNull(0)?.let { TranslationQuality.usable(ja, it) }
                 if (retried != null) out[ja] = retried
@@ -1641,8 +1643,13 @@ object PageTranslator {
         history: List<String>,
         style: String,
         styleSuffix: String,
+        retry: Boolean = false,
     ): List<String>? {
-        val bundle = LlmPrompt.build(glossary, history, maskedLines, legend, style, styleSuffix)
+        val bundle = if (retry && maskedLines.size == 1) {
+            LlmPrompt.buildRetry(maskedLines[0], legend, style, styleSuffix)
+        } else {
+            LlmPrompt.build(glossary, history, maskedLines, legend, style, styleSuffix)
+        }
         val lines = local.translate(maskedLines, bundle) ?: return null
         if (lines.size != maskedLines.size) return null
         return lines.map { TermMasker.unmask(it.trim(), legend) }

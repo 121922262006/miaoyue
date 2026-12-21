@@ -179,6 +179,17 @@ object LlmPrompt {
     private const val SEC_TASK = "【待译】逐行翻译，输出相同行数的简体中文："
 
     /**
+     * 单句重问的极简直译引导句（比多行【待译】任务指令更直接）。
+     *
+     * 2026-12-21 实验（对 v0.13.444 回归里首过被闸门拦截的行做对照）：
+     * 单句重问沿用原多行任务指令时救回率 1.5B 57.1% / 3B 61.0% / 1.7B 45.8% / MiniCPM 42.3%；
+     * 换成「把这句日文译成简体中文，只输出中文译文：\n<原句>」后分别为
+     * 89.3% / 92.7% / 72.0% / 84.5%（MiniCPM 的行数解析失败从 24 降到 0）。
+     * 原因：小模型在「多行任务」模式里容易切换到英文/照抄模式；极简单句指令把它拉回「翻译」任务本身。
+     */
+    private const val SEC_RETRY_TASK = "把这句日文译成简体中文，只输出中文译文："
+
+    /**
      * 模型偶尔仍会复述段标题（尤其术语表/占位符对照非空时）。
      * `parseOutput` 按这些前缀把整行丢掉，避免"标题被当成译文"污染行数校验。
      */
@@ -265,12 +276,7 @@ object LlmPrompt {
         }
 
         // 末尾多出的那个换行无伤大雅（模型看到的分隔更清晰），parseOutput 不依赖它。
-        val baseSystem = when {
-            style == STYLE_SAKURA && legend.isNotEmpty() -> SYSTEM_PROMPT_SAKURA
-            style == STYLE_SAKURA -> SYSTEM_PROMPT_SAKURA_NO_TERMS
-            legend.isNotEmpty() -> SYSTEM_PROMPT
-            else -> SYSTEM_PROMPT_NO_TERMS
-        }
+        val baseSystem = pickSystem(style, legend)
         val suffix = sanitizeStyleSuffix(styleSuffix)
         return Bundle(
             // 后缀放在硬规则之后，写成**纯陈述句、无任何新标记**：
@@ -280,6 +286,41 @@ object LlmPrompt {
             system = if (suffix.isEmpty()) baseSystem else "$baseSystem\n另外，请$suffix。",
             user = sb.toString(),
             lines = maskedLines,
+            legend = legend,
+            style = style,
+        )
+    }
+
+    /** 按风格 + 是否有占位符选系统指令（有 legend 才带 `__T0__` 条款）。 */
+    private fun pickSystem(style: String, legend: Map<String, String>): String = when {
+        style == STYLE_SAKURA && legend.isNotEmpty() -> SYSTEM_PROMPT_SAKURA
+        style == STYLE_SAKURA -> SYSTEM_PROMPT_SAKURA_NO_TERMS
+        legend.isNotEmpty() -> SYSTEM_PROMPT
+        else -> SYSTEM_PROMPT_NO_TERMS
+    }
+
+    /**
+     * 单句重问专用 prompt（坏行单句重问一次 / 小批行数不符后拆单句时用）。
+     *
+     * 与 [build] 的区别只有 user 段：不带【上文】【术语表】【占位符对照】段落，
+     * 用极简直译指令 [SEC_RETRY_TASK] 引导单句；system 仍走同一套硬规则（含占位符条款），
+     * 所以术语掩码的 unmask 契约不变。Sakura v2.0（user-only）直接退回 [build] 保持官方格式。
+     */
+    fun buildRetry(
+        maskedLine: String,
+        legend: Map<String, String> = emptyMap(),
+        style: String = STYLE_GENERIC,
+        styleSuffix: String = "",
+    ): Bundle {
+        if (style == STYLE_SAKURA_V2) {
+            return build(emptyList(), emptyList(), listOf(maskedLine), legend, style, styleSuffix)
+        }
+        val baseSystem = pickSystem(style, legend)
+        val suffix = sanitizeStyleSuffix(styleSuffix)
+        return Bundle(
+            system = if (suffix.isEmpty()) baseSystem else "$baseSystem\n另外，请$suffix。",
+            user = SEC_RETRY_TASK + "\n" + maskedLine + "\n",
+            lines = listOf(maskedLine),
             legend = legend,
             style = style,
         )

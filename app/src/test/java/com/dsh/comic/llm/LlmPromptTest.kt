@@ -364,4 +364,27 @@ class LlmPromptTest {
         assertTrue(g.system.contains("只输出译文"))
         assertTrue("通用提示行数规则不丢", g.system.contains("行数与输入相同"))
     }
+
+    @Test
+    fun `单句重问走极简直译提示且保留硬规则与占位符`() {
+        // 2026-12-21 对照实验：坏行重问改用「把这句日文译成简体中文，只输出中文译文：」后
+        // 1.5B 救回率 57.1% → 89.3%、3B 61.0% → 92.7%、1.7B 45.8% → 72.0%、MiniCPM 42.3% → 84.5%。
+        val b = LlmPrompt.buildRetry("おはよう")
+        assertEquals("把这句日文译成简体中文，只输出中文译文：\nおはよう\n", b.user)
+        assertEquals(listOf("おはよう"), b.lines)
+        assertTrue("硬规则仍在", b.system.contains("只输出译文"))
+        assertTrue("示例仍在", b.system.contains("示例：おはよう→早上好"))
+        assertTrue("无占位符不提 __T0__", !b.system.contains("__T0__"))
+        // 带占位符：system 保留占位符条款，原句（掩码后）原样进 user
+        val masked = LlmPrompt.buildRetry(
+            "__T0__が来た", mapOf("__T0__" to "佐藤"), LlmPrompt.STYLE_SAKURA, "更口语",
+        )
+        assertTrue(masked.user.contains("__T0__が来た"))
+        assertTrue(masked.system.contains("__T0__ 占位符原样保留"))
+        assertTrue(masked.system.contains("另外，请更口语。"))
+        // Sakura v2.0（user-only）不能退回 system 模式
+        val v2 = LlmPrompt.buildRetry("おはよう", style = LlmPrompt.STYLE_SAKURA_V2)
+        assertTrue(v2.userOnly)
+        assertEquals("", v2.system)
+    }
 }
