@@ -47,9 +47,9 @@ object LlmModelManager {
         /** 下载前提示的补充警示（如：实验模型尚未真机验证）；空串 = 不显示。 */
         val warning: String = "",
         /**
-         * true = 旗舰档大模型（7B/8B）：允许把本地小批上限从 4 行放宽到
+         * true = 大模型批次（4B 强机档 / 7B / 8B 旗舰档）：允许把本地小批上限从 4 行放宽到
          * [LlmBatchPlan.LARGE_MODEL_MAX_LINES]（10 行整页），并放宽推理线程上限。
-         * 小模型（1.5B/1.7B/3B/4B/MiniCPM）保持 false，行为与 v0.13.448 完全一致。
+         * 小模型（1.5B/1.7B/3B/MiniCPM）保持 false，行为与 v0.13.448 完全一致。
          */
         val largeBatch: Boolean = false,
     )
@@ -543,6 +543,7 @@ object LlmModelManager {
             approxBytes = 2_497_280_256L,  // 实测 Content-Length（2.33 GiB）
             minRamMb = 8192,
             warning = "强机档实验模型：仅 PC 端 Ollama 等价评测过（质量接近云端 8B），手机端真机速度与内存尚未验证，8GB 以下内存设备不建议下载。手机端首选仍是 Qwen2.5 1.5B (Q4)。",
+            largeBatch = true,
         ),
         Model(
             id = "sakura-7b-iq4xs",

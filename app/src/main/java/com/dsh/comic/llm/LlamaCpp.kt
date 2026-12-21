@@ -91,6 +91,20 @@ object LlamaCppNative {
 internal fun threadsForModel(cores: Int, largeModel: Boolean): Int =
     if (largeModel) cores.coerceIn(2, 6) else cores.coerceIn(2, 4)
 
+/**
+ * 单次生成 token 止损线（按本批行数动态）：
+ * - 小批（≤4 行，含单句重问）：维持 320，保留「没吐 EOS 也不能等太久」的止损思想；
+ * - 5–6 行：512；
+ * - 大模型 10 行批（≥7 行）：768，避免长页 320 token 截断（截断会导致行数校验失败→无谓降级）。
+ * 真机教训：768 上限 × 没吐 EOS × 老 Kirin 960 ≈ 烧 14 分钟才走降级，所以只对 7 行以上批次放开，
+ * 小模型 4 行批仍是 320，不把老设备风险带回来。
+ */
+internal fun maxTokensForLines(lineCount: Int): Int = when {
+    lineCount <= 4 -> 320
+    lineCount <= 6 -> 512
+    else -> 768
+}
+
 object LlamaCppTranslator : LlmTranslator {
 
     override val id: String = "llama_cpp"
@@ -106,8 +120,8 @@ object LlamaCppTranslator : LlmTranslator {
      */
     private const val CONTEXT_SIZE = 2048
 
-    /** 单次生成的上限。一页对白译文 ~几十 token；320 是「没吐 EOS 也不会等太久」的止损线。
-     * 真机教训：768 上限 × 没吐 EOS × Kirin 960 ≈ 烧 14 分钟才走降级。 */
+    /** 单次生成的默认止损线（≤4 行批）。7 行以上批按 [maxTokensForLines] 动态放宽到 768。
+     * 真机教训：768 上限 × 没吐 EOS × Kirin 960 ≈ 烧 14 分钟才走降级；所以只对 7 行以上批次放开。 */
     private const val MAX_TOKENS = 320
 
     private val loadMutex = Mutex()
@@ -193,7 +207,7 @@ object LlamaCppTranslator : LlmTranslator {
                     val user = if (loadedModelId?.startsWith("qwen3", ignoreCase = true) == true) {
                         prompt.user.trimEnd() + "\n/no_think"
                     } else prompt.user
-                    LlamaCppNative.complete(prompt.system, user, MAX_TOKENS, isSakura)
+                    LlamaCppNative.complete(prompt.system, user, maxTokensForLines(prompt.lines.size), isSakura)
                 }.getOrNull()
                 // 推理统计落盘（files/llm/last_infer.txt）：EMUI 真机吞应用 logcat，
                 // 排障只能看文件。覆盖写，只留最近一次；complete 失败也要记录。

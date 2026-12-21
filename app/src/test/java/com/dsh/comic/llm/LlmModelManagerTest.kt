@@ -207,6 +207,7 @@ class LlmModelManagerTest {
         assertTrue("4B 下载前必须提示真机未验证", m4.warning.contains("未"))
         assertTrue("4B 必须有可校验哈希", m4.sha256.length == 64)
         assertTrue("4B 不抢默认推荐", !m4.deprecated && m4.id != LlmModelManager.DEFAULT_RECOMMENDED_ID)
+        assertTrue("4B 走大模型 10 行批（离线对照坏行 2 vs 22）", m4.largeBatch)
         // 1.7B 用 warning 提示弱于 1.5B，而不是套用 3B 的照抄警示
         val m17 = ms.first { it.id == "qwen3-1.7b-q4" }
         assertTrue("1.7B 有弱于 1.5B 的提示", m17.warning.contains("1.5B"))
@@ -253,9 +254,10 @@ class LlmModelManagerTest {
             assertTrue("${m.id} 走 hf-mirror 直链", m.url.startsWith("https://hf-mirror.com/"))
             assertTrue("${m.id} 启用大模型批大小/线程放宽", m.largeBatch)
         }
-        // 其余模型保持小批/小线程原行为
-        for (m in ms.filter { it.id != "sakura-7b-iq4xs" && it.id != "qwen3-8b-q4" }) {
-            assertTrue("${m.id} 不启用旗舰档特殊路径", !m.largeBatch)
+        // 其余模型（1.5B/1.7B/3B/MiniCPM 等）保持小批/小线程原行为
+        val largeIds = setOf("qwen3-4b-q4", "sakura-7b-iq4xs", "qwen3-8b-q4")
+        for (m in ms.filter { it.id !in largeIds }) {
+            assertTrue("${m.id} 不启用大模型批大小/线程放宽", !m.largeBatch)
         }
         // 与评测机实测 blob 对齐的字节数/哈希（HF LFS oid 与本地 Get-FileHash 一致）
         assertEquals(4_250_298_208L, sakura7.approxBytes)

@@ -16,11 +16,13 @@ class LlamaCppThreadsTest {
     }
 
     @Test
-    fun `大模型线程数放宽到 2 到 6`() {
-        assertEquals(2, threadsForModel(1, largeModel = true))
-        assertEquals(2, threadsForModel(2, largeModel = true))
-        assertEquals(4, threadsForModel(4, largeModel = true))
-        assertEquals(6, threadsForModel(8, largeModel = true))
-        assertEquals(6, threadsForModel(16, largeModel = true))
+    fun `动态生成上限按批行数分档且小批保持 320`() {
+        assertEquals(320, maxTokensForLines(1))
+        assertEquals(320, maxTokensForLines(4))
+        assertEquals(512, maxTokensForLines(5))
+        assertEquals(512, maxTokensForLines(6))
+        assertEquals(768, maxTokensForLines(7))
+        assertEquals(768, maxTokensForLines(10))
+        assertEquals(768, maxTokensForLines(20))
     }
 }

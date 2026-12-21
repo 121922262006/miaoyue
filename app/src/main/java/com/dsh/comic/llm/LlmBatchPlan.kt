@@ -21,7 +21,8 @@ object LlmBatchPlan {
     const val LOCAL_MAX_LINES = 4
 
     /**
-     * 旗舰档大模型（7B/8B）的单次最大行数：整页 10 行一批。
+     * 大模型批（4B 强机档 / 7B / 8B 旗舰档）的单次最大行数：整页 10 行一批。
+     * 4B 离线对照（627 句）：10 行批坏行 2、chrF 16.76，优于 4 行批 22、16.13（exp_batch_size_4b.json）。
      * 小模型 10 行整页容易照抄/截断/漂移（见类注释）；大模型容量足够，
      * 按整页一批可少付两次 prefill（数据见 `translate-eval\exp_batch_size.json`）。
      */
