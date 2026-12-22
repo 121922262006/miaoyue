@@ -47,10 +47,17 @@ class ShelfCardStyleTest {
 
     @Test
     fun progressBarOnlyForStartedBooksWithKnownTotal() {
-        assertFalse("没读过不画条", ShelfCardProgress.visible(0, 40))
-        assertTrue("读过且有总页数才画", ShelfCardProgress.visible(1, 40))
-        assertFalse("总页数未知不画", ShelfCardProgress.visible(1, 0))
-        assertFalse("都没有不画", ShelfCardProgress.visible(0, 0))
+        assertFalse("没读过不画条", ShelfCardProgress.visible(0, 40, opened = false))
+        assertTrue("翻到过第 2 页以后就画", ShelfCardProgress.visible(1, 40, opened = false))
+        assertFalse("总页数未知不画", ShelfCardProgress.visible(1, 0, opened = true))
+        assertFalse("都没有不画", ShelfCardProgress.visible(0, 0, opened = false))
+    }
+
+    @Test
+    fun openedButStillOnFirstPageStillShowsBar() {
+        // v0.13.464：只读到第 1 页（last=0）但打开过的书，横幅显示 34%、卡片也要有进度条
+        assertTrue(ShelfCardProgress.visible(0, 40, opened = true))
+        assertTrue(ShelfCardProgress.visible(0, 3, opened = true))
     }
 
     // ================= ContinueCopy.progressLine =================

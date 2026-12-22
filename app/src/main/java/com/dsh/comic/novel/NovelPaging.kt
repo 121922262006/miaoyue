@@ -25,6 +25,14 @@ object NovelPaging {
         val textSizePx: Float,
         val lineSpacingMultiplier: Float,
         val paraGapPx: Int,
+        /**
+         * 正文颜色（v0.13.464 补）。
+         *
+         * 原来 [paintOf] 把颜色写死成黑色，翻页模式 `NovelPageView` 又从没用过 `colors.text` ——
+         * 夜间 / 夜间背景档下是黑字压黑底，正文几乎不可读（MuMu 实机截图证实）。
+         * 默认黑字保持既有单测与调用兼容；阅读页在 `NovelPageView.loadChapter` 里用当前配色覆盖。
+         */
+        val textColor: Int = 0xFF000000.toInt(),
     )
 
     /** 段距：给段落末的换行符加底部间距（只影响该行高度，不改字符内容）。 */
@@ -65,7 +73,7 @@ object NovelPaging {
 
     private fun paintOf(cfg: Config): TextPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         textSize = cfg.textSizePx.coerceAtLeast(1f)
-        color = 0xFF000000.toInt()
+        color = cfg.textColor
         typeface = Typeface.SERIF
     }
 

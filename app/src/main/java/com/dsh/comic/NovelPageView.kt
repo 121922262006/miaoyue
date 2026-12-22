@@ -70,7 +70,8 @@ class NovelPageView @JvmOverloads constructor(
             invalidate()
             return false
         }
-        val l = NovelPaging.buildLayout(text, cfg)
+        // 正文颜色跟当前配色走（v0.13.464）：此前布局用写死的黑字，夜间黑压黑不可读
+        val l = NovelPaging.buildLayout(text, cfg.copy(textColor = colors.text))
         layout = l
         pages = if (text.isEmpty()) listOf(0) else NovelPaging.paginateFromLayout(l, cfg.heightPx, cfg.paddingPx)
         pageIndex = NovelPaging.pageOfOffset(pages, startOffset.coerceAtLeast(0))

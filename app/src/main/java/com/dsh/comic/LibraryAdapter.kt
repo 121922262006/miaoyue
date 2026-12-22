@@ -8,6 +8,7 @@ import android.widget.ImageView
 import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.RecyclerView
 import kotlinx.coroutines.Dispatchers
@@ -90,7 +91,10 @@ class LibraryAdapter(
             holder.newDot.visibility = View.GONE
             holder.badge.visibility = View.VISIBLE
             holder.badge.text = if (picked) "✓ 已选" else "未选"
-            setBadgeColor(holder.badge, if (picked) 0xE6FF7A59.toInt() else 0x99000000.toInt())
+            setBadgeColor(
+                holder.badge,
+                badgeColor(if (picked) R.color.badge_selected else R.color.badge_unselected),
+            )
             holder.itemView.alpha = if (picked) 1f else 0.62f
         } else {
             holder.itemView.alpha = 1f
@@ -104,12 +108,12 @@ class LibraryAdapter(
                 ReadProgress.isFinished(last, total) -> {
                     holder.badge.visibility = View.VISIBLE
                     holder.badge.text = "已读"
-                    setBadgeColor(holder.badge, FINISHED_BG)
+                    setBadgeColor(holder.badge, badgeColor(R.color.badge_finished))
                 }
                 last > 0 -> {
                     holder.badge.visibility = View.VISIBLE
                     holder.badge.text = if (total > 0) "${last + 1}/$total" else "${last + 1}"
-                    setBadgeColor(holder.badge, 0xB3000000.toInt())
+                    setBadgeColor(holder.badge, badgeColor(R.color.badge_reading))
                 }
                 else -> holder.badge.visibility = View.GONE
             }
@@ -117,7 +121,10 @@ class LibraryAdapter(
 
         // ⑤ 封面下的细进度条（UI P1 / v0.13.462）：读过的书才显示，多选态让位给勾选。
         // 进度口径与「继续阅读」横幅、角标页码同源（ShelfCardProgress）。
-        val showBar = !multi && ShelfCardProgress.visible(last, total)
+        // v0.13.464：只读到第 1 页（last=0）但打开过的书也算读过 —— 否则横幅显示 34%、
+        // 卡片却没有进度条（MuMu 走查发现）。
+        val opened = Prefs.openedAt(activity, comic.key) > 0
+        val showBar = !multi && ShelfCardProgress.visible(last, total, opened)
         holder.progress.visibility = if (showBar) View.VISIBLE else View.GONE
         if (showBar) holder.progress.progress = ShelfCardProgress.percent(last, total)
 
@@ -171,6 +178,9 @@ class LibraryAdapter(
         // 点击 / 长按 / 按压反馈在 `onCreateViewHolder` 里只装一次（见那里的注释）
     }
 
+    /** 角标 / 高亮色一律从 `colors.xml` 命名资源取（v0.13.464 收口，原来写死在代码里）。 */
+    private fun badgeColor(res: Int): Int = ContextCompat.getColor(activity, res)
+
     /**
      * 角标底色：小标签圆角（token `radius_tag` = 6dp）。
      *
@@ -202,7 +212,7 @@ class LibraryAdapter(
         return android.text.SpannableString(title).apply {
             for (r in ranges) {
                 setSpan(
-                    android.text.style.BackgroundColorSpan(HIGHLIGHT_BG),
+                    android.text.style.BackgroundColorSpan(badgeColor(R.color.search_highlight)),
                     r.start, r.end,
                     android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
                 )
@@ -264,12 +274,6 @@ class LibraryAdapter(
     }
 
     private companion object {
-        /** 命中高亮底色：半透明琥珀色，深浅主题下都能看见。 */
-        const val HIGHLIGHT_BG = 0x66FFB300
-
-        /** 「已读」角标底色：半透明绿，与进行中的黑角标区分开。 */
-        const val FINISHED_BG = 0xB3247A4B.toInt()
-
         /** 瀑布流占位比例（图未加载时），接近常见漫画封面 1.45。 */
         const val PLACEHOLDER_RATIO = 1.45f
         const val MIN_RATIO = 0.8f
@@ -293,7 +297,15 @@ class LibraryAdapter(
  */
 internal object ShelfCardProgress {
 
-    fun visible(last: Int, total: Int): Boolean = last > 0 && total > 0
+    /**
+     * 是否画细进度条：总页数已知，且「读过」—— `last > 0`（翻到过第 2 页以后）或
+     * `opened`（打开过这本书，含只停在第一页的 last=0）。
+     *
+     * `opened` 由调用方从 `Prefs.openedAt(key) > 0` 取：单看 `last > 0` 会把
+     * 「打开过、停在第 1 页」的书漏掉，横幅有百分比、卡片没进度条（v0.13.464 修正）。
+     */
+    fun visible(last: Int, total: Int, opened: Boolean): Boolean =
+        total > 0 && (last > 0 || opened)
 
     fun percent(last: Int, total: Int): Int {
         if (total <= 0) return 0

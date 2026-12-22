@@ -124,6 +124,24 @@ class NovelReaderCoreRobolectricTest {
         assertEquals(NovelReaderStyle.colors(0, false), NovelReaderStyle.colors(99, false))
     }
 
+    /**
+     * 翻页模式的正文颜色要跟配色走（v0.13.464）。
+     * 原来 [NovelPaging.buildLayout] 的 paint 写死黑色，夜间 / 夜间背景档黑字压黑底不可读。
+     */
+    @Test
+    fun pageModeLayoutUsesConfiguredTextColor() {
+        // 默认仍是黑字（兼容既有调用与单测）
+        assertEquals(0xFF000000.toInt(), NovelPaging.buildLayout("正文", cfg()).paint.color)
+        // 夜间配色（跟随日夜 · 夜间）：文字色 #C9C2BC 进 layout 的 paint
+        val night = NovelReaderStyle.colors(0, true)
+        val nightLayout = NovelPaging.buildLayout("正文", cfg().copy(textColor = night.text))
+        assertEquals(night.text, nightLayout.paint.color)
+        // 夜间背景档（3）：文字色 #B8B1AA
+        val dark = NovelReaderStyle.colors(3, false)
+        val darkLayout = NovelPaging.buildLayout("正文", cfg().copy(textColor = dark.text))
+        assertEquals(dark.text, darkLayout.paint.color)
+    }
+
     // ---------------- NovelCoverFactory ----------------
 
     @Test
