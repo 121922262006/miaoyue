@@ -266,4 +266,74 @@ class LlmModelManagerTest {
         assertEquals(5_027_783_488L, qwen8.approxBytes)
         assertEquals("d98cdcbd03e17ce47681435b5150e34c1417f50b5c0019dd560e4882c5745785", qwen8.sha256)
     }
+
+    // ---------- v0.13.459：模型存储占用汇总 + 下载进度快照 ----------
+
+    private fun fakeModel(id: String) =
+        LlmModelManager.Model(id, "模型 $id", "https://example.invalid/$id", "", 1_000_000_000L, 4096)
+
+    @Test
+    fun `没有已下载模型时汇总提示不占空间`() {
+        val usage = LlmModelManager.storageUsageOf(listOf(fakeModel("a"))) { 0L to 0L }
+        val text = LlmModelManager.fmtStorageSummary(usage)
+        assertTrue(text.contains("尚未下载模型"))
+        assertTrue(text.contains("不占存储空间"))
+        assertTrue("仍要提示可以清理", text.contains("释放空间"))
+        assertEquals(0L, usage.downloadedBytes)
+    }
+
+    @Test
+    fun `已下载模型按实际字节合计并走十进制 GB`() {
+        val m1 = fakeModel("a")
+        val m2 = fakeModel("b")
+        val usage = LlmModelManager.storageUsageOf(listOf(m1, m2)) { m ->
+            if (m.id == "a") 1_117_320_736L to 0L else 2_503_000_000L to 0L
+        }
+        assertEquals(2, usage.downloaded.size)
+        assertEquals(3_620_320_736L, usage.downloadedBytes)
+        val text = LlmModelManager.fmtStorageSummary(usage)
+        assertTrue("个数与合计体积：$text", text.contains("已下载 2 个模型 · 共 3.6 GB"))
+        assertTrue(text.contains("删除释放空间"))
+        assertTrue("没有 .part 时不提未完成下载", !text.contains("未完成下载"))
+    }
+
+    @Test
+    fun `未完成的 part 单独列出并计入可清理提示`() {
+        val done = fakeModel("done")
+        val half = fakeModel("half")
+        val usage = LlmModelManager.storageUsageOf(listOf(done, half)) { m ->
+            if (m.id == "done") 1_117_320_736L to 0L else 0L to 250L * 1024 * 1024
+        }
+        assertEquals(1, usage.downloaded.size)
+        assertEquals(1, usage.partial.size)
+        assertEquals("part 不计入已下载合计", 1_117_320_736L, usage.downloadedBytes)
+        assertEquals(250L * 1024 * 1024, usage.partialBytes)
+        val text = LlmModelManager.fmtStorageSummary(usage)
+        assertTrue(text.contains("已下载 1 个模型 · 共 1.1 GB"))
+        assertTrue(text.contains("另有 1 个未完成下载占 250 MB"))
+        assertTrue(text.contains("删除释放空间"))
+    }
+
+    @Test
+    fun `只有未完成 part 时也提示占用与清理`() {
+        val usage = LlmModelManager.storageUsageOf(listOf(fakeModel("half"))) { 0L to 10L * 1024 * 1024 }
+        val text = LlmModelManager.fmtStorageSummary(usage)
+        assertTrue(text.contains("另有 1 个未完成下载占 10 MB"))
+        assertTrue(!text.contains("已下载 "))
+        assertTrue(text.contains("释放空间"))
+    }
+
+    @Test
+    fun `下载进度快照可更新可清除`() {
+        assertNull(LlmModelManager.activeDownloadState())
+        LlmModelManager.updateDownloadState(LlmModelManager.DownloadState("qwen2.5-1.5b-q4", 100, 1000, 2048.0))
+        val d = LlmModelManager.activeDownloadState()
+        assertNotNull(d)
+        assertEquals("qwen2.5-1.5b-q4", d!!.modelId)
+        assertEquals(100L, d.got)
+        assertEquals(1000L, d.total)
+        assertEquals(2048.0, d.speedBps, 0.001)
+        LlmModelManager.updateDownloadState(null)
+        assertNull("结束后必须清空，别让设置行卡在「正在下载」", LlmModelManager.activeDownloadState())
+    }
 }

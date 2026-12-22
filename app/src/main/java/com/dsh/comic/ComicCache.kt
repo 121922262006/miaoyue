@@ -460,6 +460,9 @@ object ComicCache {
     fun import(ctx: Context, comic: Comic): Entry? {
         val id = idOf(comic)
         if (list(ctx).any { it.id == id }) return list(ctx).first { it.id == id }
+        // 损坏 / 纯文本改名的 ZIP 扫出来页数是 0：别把它收成一本 0 页空书，
+        // 返回 null 让批量导入把它列进「这些没导进来」失败清单（v0.13.459）。
+        if (comic.kind == Comic.Kind.ZIP && comic.pageCount <= 0) return null
 
         return runCatching {
             when (comic.kind) {

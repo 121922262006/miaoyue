@@ -123,4 +123,22 @@ class LibraryA11yTest {
             LibraryA11y.coverDescription("某漫画", isPrivate = false, isNew = false, badgeText = "", isGhost = false),
         )
     }
+
+    // ---------- v0.13.459：自定义行 contentDescription ----------
+
+    @Test
+    fun rowDescriptionJoinsTitleAndValue() {
+        assertEquals("本地翻译模型，Qwen2.5 1.5B · 已就绪", LibraryA11y.rowDescription("本地翻译模型", "Qwen2.5 1.5B · 已就绪"))
+    }
+
+    @Test
+    fun rowDescriptionOmitsBlankValue() {
+        assertEquals("新增配置", LibraryA11y.rowDescription("新增配置", null))
+        assertEquals("新增配置", LibraryA11y.rowDescription("新增配置", "   "))
+    }
+
+    @Test
+    fun rowDescriptionFallsBackWhenTitleBlank() {
+        assertEquals("未命名，值", LibraryA11y.rowDescription("  ", "值"))
+    }
 }

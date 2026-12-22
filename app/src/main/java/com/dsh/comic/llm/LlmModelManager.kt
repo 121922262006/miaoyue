@@ -297,6 +297,75 @@ object LlmModelManager {
         runCatching { activeConn?.disconnect() }
     }
 
+    /** 进程级下载进度快照（v0.13.459）：设置页那一行与模型列表都能据此显示「正在下载」。 */
+    data class DownloadState(
+        val modelId: String,
+        val got: Long,
+        val total: Long,
+        val speedBps: Double = 0.0,
+    )
+
+    @Volatile
+    private var activeDownload: DownloadState? = null
+
+    /** 当前是否有下载在跑；没有返回 null。 */
+    fun activeDownloadState(): DownloadState? = activeDownload
+
+    /** 下载进度回调每 ~100ms 更新一次（见 Pages.startLlmDownload）；结束时传 null 清除。 */
+    fun updateDownloadState(state: DownloadState?) {
+        activeDownload = state
+    }
+
+    /**
+     * 存储占用汇总（v0.13.459）：设置页模型管理里告诉用户现在占了多少、能不能清。
+     *
+     * 已下载按实际文件字节算（不是清单里的 approxBytes）；未完成的 `.part` 单独列出来并
+     * 提示「可清理」，避免用户以为取消下载就一点没占。
+     */
+    data class StorageEntry(
+        val model: Model,
+        val downloadedBytes: Long,
+        val partialBytes: Long,
+    )
+
+    data class StorageUsage(val entries: List<StorageEntry>) {
+        val downloaded: List<StorageEntry> get() = entries.filter { it.downloadedBytes > 0 }
+        val partial: List<StorageEntry> get() = entries.filter { it.downloadedBytes <= 0 && it.partialBytes > 0 }
+        val downloadedBytes: Long get() = downloaded.sumOf { it.downloadedBytes }
+        val partialBytes: Long get() = partial.sumOf { it.partialBytes }
+    }
+
+    /** 纯函数版汇总：给定每个模型「已下载字节 / .part 字节」即可计算，便于单测。 */
+    internal fun storageUsageOf(models: List<Model>, sizeOf: (Model) -> Pair<Long, Long>): StorageUsage =
+        StorageUsage(models.map { m ->
+            val (downloaded, partial) = sizeOf(m)
+            StorageEntry(m, downloaded.coerceAtLeast(0), partial.coerceAtLeast(0))
+        })
+
+    /** 实际磁盘占用（按 files/llm 下的正式文件与 .part 统计）。 */
+    fun storageUsage(ctx: Context, models: List<Model> = bundledModels()): StorageUsage =
+        storageUsageOf(models) { m ->
+            if (isDownloaded(ctx, m)) file(ctx, m).length() to 0L
+            else 0L to partBytes(ctx, m)
+        }
+
+    /**
+     * 存储占用汇总文案（纯函数）。
+     *
+     * 例：`已下载 1 个模型 · 共 1.1 GB（可在列表里点已下载模型删除释放空间）`；
+     * 有未完成下载时追加 `；另有 1 个未完成下载占 240 MB`。体积与设置页其余位置统一走
+     * 十进制 GB（[fmtGigabytes]），`.part` 继续用 [fmtBytes]。
+     */
+    fun fmtStorageSummary(u: StorageUsage): String {
+        val d = u.downloaded
+        val p = u.partial
+        if (d.isEmpty() && p.isEmpty()) return "尚未下载模型，不占存储空间（下载后可在列表里删除释放空间）"
+        val parts = ArrayList<String>(2)
+        if (d.isNotEmpty()) parts += "已下载 ${d.size} 个模型 · 共 ${fmtGigabytes(u.downloadedBytes)}"
+        if (p.isNotEmpty()) parts += "另有 ${p.size} 个未完成下载占 ${fmtBytes(u.partialBytes)}"
+        return parts.joinToString("；") + "（可在列表里点已下载模型删除释放空间）"
+    }
+
     /** 已下载但还没校验完成的 `.part` 字节数（0 = 没有）。取消 / 失败后给用户看「已保留多少」。 */
     fun partBytes(ctx: Context, m: Model): Long {
         val part = File(file(ctx, m).path + PART_SUFFIX)

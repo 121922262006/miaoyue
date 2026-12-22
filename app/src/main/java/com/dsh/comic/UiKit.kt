@@ -234,6 +234,8 @@ object UiKit {
         setImageResource(R.drawable.ic_chevron)
         setColorFilter(cValue(ctx))
         layoutParams = LinearLayout.LayoutParams(dp(ctx, 18), dp(ctx, 18)).apply { marginStart = dp(ctx, 6) }
+        // 装饰性箭头：行本身已带 contentDescription，别再让 TalkBack 念「未加标签的图片」。
+        importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO
     }
 
     /**
@@ -324,6 +326,7 @@ object UiKit {
         row.addView(icon(ctx, iconRes))
         row.addView(title(ctx, text))
         row.addView(value(ctx, value))
+        row.contentDescription = LibraryA11y.rowDescription(text, value)
         row.setOnClickListener { onClick() }
         return row
     }
@@ -353,6 +356,7 @@ object UiKit {
         // 保持原行为：没有值就**不加**这个 TextView（空串虽不占宽，但会多一个子 View）
         if (!value.isNullOrEmpty()) row.addView(v)
         row.addView(chevron(ctx))
+        row.contentDescription = LibraryA11y.rowDescription(text, value)
         row.setOnClickListener { onClick() }
         return row to v
     }
@@ -382,6 +386,7 @@ object UiKit {
         row.addView(title(ctx, text))
         val v = value(ctx, value.orEmpty())
         if (!value.isNullOrEmpty()) row.addView(v)
+        row.contentDescription = LibraryA11y.rowDescription(text, value)
         row.setOnClickListener { onClick() }
         return row to v
     }

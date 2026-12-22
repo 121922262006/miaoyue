@@ -151,4 +151,55 @@ class ImportControllerTest {
         assertEquals("本子甲", item.title)
         assertEquals("文件不可读", item.reason)
     }
+
+    // ============ 导入失败清单（v0.13.459） ============
+
+    @Test
+    fun failureLinesEmptyListIsEmpty() {
+        assertEquals("", formatImportFailureLines(emptyList()))
+        assertEquals("", formatImportFailureCopy(emptyList()))
+    }
+
+    @Test
+    fun failureLinesIncludeTitleAndReasonPerLine() {
+        val list = listOf(
+            ImportFailure("vol01.cbz", "压缩包损坏"),
+            ImportFailure("vol02.cbz", "文件不可读"),
+        )
+        assertEquals("vol01.cbz：压缩包损坏\nvol02.cbz：文件不可读", formatImportFailureLines(list))
+        assertEquals("vol01.cbz：压缩包损坏\nvol02.cbz：文件不可读", formatImportFailureCopy(list))
+    }
+
+    @Test
+    fun failureLinesTruncateAtLimitWithOverflowHint() {
+        val list = (1..25).map { ImportFailure("卷$it.cbz", "不可读") }
+        val shown = formatImportFailureLines(list)
+        assertTrue("前 20 条应列出", shown.contains("卷20.cbz：不可读"))
+        assertFalse("第 21 条不在弹窗摘要里", shown.contains("卷21.cbz"))
+        assertTrue("提示剩余 5 条", shown.contains("…另有 5 本失败"))
+        assertTrue("提示可以复制全部", shown.contains("复制清单"))
+    }
+
+    @Test
+    fun failureCopyIsNeverTruncated() {
+        val list = (1..25).map { ImportFailure("卷$it.cbz", "不可读") }
+        val copy = formatImportFailureCopy(list)
+        assertEquals("完整清单 25 行", 25, copy.split("\n").size)
+        assertTrue("最后一条也在复制清单里", copy.contains("卷25.cbz：不可读"))
+        assertFalse("复制文本不带省略提示", copy.contains("另有"))
+    }
+
+    @Test
+    fun failureLinesAtExactLimitHaveNoOverflowHint() {
+        val list = (1..IMPORT_FAILURE_SHOW_LIMIT).map { ImportFailure("卷$it.cbz", "不可读") }
+        val shown = formatImportFailureLines(list)
+        assertEquals(IMPORT_FAILURE_SHOW_LIMIT, shown.split("\n").size)
+        assertFalse(shown.contains("另有"))
+    }
+
+    @Test
+    fun importFailureReasonFallsBackWhenUnderlyingSwallowsException() {
+        assertEquals("文件不可读或已损坏", importFailureReason(null))
+        assertEquals("压缩包损坏", importFailureReason(RuntimeException("压缩包损坏")))
+    }
 }

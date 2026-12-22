@@ -29,6 +29,19 @@ internal object LibraryA11y {
     }
 
     /**
+     * 自定义设置行（[UiKit.rowChevronPair] / [UiKit.rowActionPair] / [UiKit.rowValue]）的读屏描述：
+     * 标题 + 可选当前值，用中文逗号连接；右侧值为空白时不挂多余逗号。
+     *
+     * 这些行是自己拼的 LinearLayout（不是原生列表项），不设 contentDescription 时
+     * TalkBack 只能逐个念子 View，读不出「这一行是干什么的、现在是什么值」。
+     */
+    fun rowDescription(title: String, value: String?): String {
+        val t = displayTitle(title)
+        val v = value?.trim().orEmpty()
+        return if (v.isEmpty()) t else "$t，$v"
+    }
+
+    /**
      * 组装封面内容描述。
      *
      * @param title 书名（空串兜底「未命名」）

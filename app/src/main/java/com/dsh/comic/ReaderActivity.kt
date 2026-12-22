@@ -373,6 +373,11 @@ class ReaderActivity : AppCompatActivity() {
     /** 遮光层（夜间调光）。 */
     private var dimView: View? = null
 
+    // 单页翻译失败后的页内提示卡（v0.13.459）：失败文案 + 重试 / 关闭，成功或翻页即清除。
+    private val translateFailure = TranslateFailureState()
+    private var translateFailView: View? = null
+    private var translateFailText: TextView? = null
+
     /** 墨闪层（电纸书残影清除）。 */
     private var flashView: View? = null
     private var pagesSinceFlash = 0
@@ -1325,6 +1330,8 @@ class ReaderActivity : AppCompatActivity() {
 
     private fun onPositionChanged() {
         if (pageCount <= 0) return
+        // 翻到别的页时，上一页的「翻译失败 + 重试」提示不该继续挂着。
+        syncTranslateFailure()
         val changed = current != lastCountedPage
         lastCountedPage = current
         // 页码分母：窗口模式下要用**视口所在章**的页数，否则跨章后显示 "6/12"（其实是 6/6）
@@ -1465,6 +1472,9 @@ class ReaderActivity : AppCompatActivity() {
             Feedback.ok(this, "本页正在翻译中", 24)
             return
         }
+        // 失败提示只属于发起翻译的这一页；重试或再次点翻译时先收起旧卡片。
+        val failPage = current
+        clearTranslateFailureFor(failPage)
         pageTranslateJob = lifecycleScope.launch {
             val dlg = Feedback.loading(this@ReaderActivity, "正在识别这一页的文字…")
             // getForOcr 返回新建位图（不进缓存），必须自己回收；get 返回缓存位图，绝不能回收。
@@ -1484,7 +1494,9 @@ class ReaderActivity : AppCompatActivity() {
                 }
                 if (bmp == null) {
                     dlg.dismiss()
-                    Feedback.err(this@ReaderActivity, "这一页没能读出来", 26)
+                    val msg = "这一页没能读出来"
+                    Feedback.err(this@ReaderActivity, msg, 26)
+                    showTranslateFailure(failPage, msg)
                     return@launch
                 }
                 // 两个 key 分开用：术语表查书级（全书译法统一），落盘用章级
@@ -1501,10 +1513,9 @@ class ReaderActivity : AppCompatActivity() {
                 }
                 if (res == null) {
                     dlg.dismiss()
-                    Feedback.err(
-                        this@ReaderActivity,
-                        "识别失败（${MangaOcr.lastError() ?: "未知原因"}）", 30
-                    )
+                    val msg = "识别失败（${MangaOcr.lastError() ?: "未知原因"}）"
+                    Feedback.err(this@ReaderActivity, msg, 30)
+                    showTranslateFailure(failPage, msg)
                     return@launch
                 }
                 val (bubbles, zh) = res
@@ -1514,7 +1525,9 @@ class ReaderActivity : AppCompatActivity() {
                 val allCached = PageTranslator.lastAllCached()
                 if (bubbles.isEmpty()) {
                     dlg.dismiss()
-                    Feedback.ok(this@ReaderActivity, "这一页没认到文字", 26)
+                    val msg = "这一页没认到文字"
+                    Feedback.ok(this@ReaderActivity, msg, 26)
+                    showTranslateFailure(failPage, msg)
                     return@launch
                 }
                 // 渲染失败不放弃落盘：bitmap 传 null 只存文本，页面上仍显示原文
@@ -1533,6 +1546,8 @@ class ReaderActivity : AppCompatActivity() {
                     TranslateStore.savePage(this@ReaderActivity, chapterKey, current, bubbles, zh, rendered)
                 }
                 dlg.dismiss()
+                // 成功路径：清掉这一页可能残留的失败提示，再展示译文。
+                clearTranslateFailureFor(failPage)
                 showTranslatedOnPage(bmp, rendered, bubbles, zh, hits, allCached)
             } catch (e: CancellationException) {
                 // Activity 销毁 / 协程取消：取消不是失败，关掉遮罩后按惯例向上抛，
@@ -1542,7 +1557,9 @@ class ReaderActivity : AppCompatActivity() {
             } catch (e: Exception) {
                 // 兜底：任何一步抛异常都不能让 loading 遮罩卡死在屏幕上
                 runCatching { dlg.dismiss() }
-                Feedback.err(this@ReaderActivity, "翻译失败（${e.message ?: "未知原因"}）", 30)
+                val msg = "翻译失败（${e.message ?: "未知原因"}）"
+                Feedback.err(this@ReaderActivity, msg, 30)
+                showTranslateFailure(failPage, msg)
             } finally {
                 // 只回收 getForOcr 自己新建的那张（renderPage 已产出独立副本，original 不再被持有）
                 hiRes?.recycle()
@@ -1550,6 +1567,108 @@ class ReaderActivity : AppCompatActivity() {
                 pageTranslateJob = null
             }
         }
+    }
+
+    // ================= 单页翻译失败：页内提示 + 重试（v0.13.459） =================
+
+    /** 记录失败并画页内提示卡；[message] 与 Feedback 的现有错误文案逐字一致。 */
+    private fun showTranslateFailure(page: Int, message: String) {
+        translateFailure.onFailure(page, message)
+        renderTranslateFailure()
+    }
+
+    /** 该页翻译成功 / 重新发起翻译时清掉失败提示。 */
+    private fun clearTranslateFailureFor(page: Int) {
+        translateFailure.onSuccess(page)
+        renderTranslateFailure()
+    }
+
+    /** 翻页回调里调用：翻到别的页清掉旧提示，同页则保持。 */
+    private fun syncTranslateFailure() {
+        translateFailure.onPageChanged(current)
+        renderTranslateFailure()
+    }
+
+    /**
+     * 把状态画成一张不遮罩的底部卡片：失败文案 + 「重试 / 关闭」。
+     * 卡片挂在 content 根上（与一次性翻译提示同层），不拦卡片外的阅读手势。
+     */
+    private fun renderTranslateFailure() {
+        val existing = translateFailView
+        if (!translateFailure.showing) {
+            if (existing != null) {
+                (existing.parent as? ViewGroup)?.removeView(existing)
+                translateFailView = null
+                translateFailText = null
+            }
+            return
+        }
+        if (existing != null) {
+            translateFailText?.text = translateFailure.message
+            return
+        }
+        val ctx = this
+        val card = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(ContextCompat.getColor(ctx, R.color.bg_card))
+                cornerRadius = UiKit.dp(ctx, 14).toFloat()
+            }
+            elevation = UiKit.dp(ctx, 6).toFloat()
+            setPadding(UiKit.dp(ctx, 14), UiKit.dp(ctx, 12), UiKit.dp(ctx, 14), UiKit.dp(ctx, 8))
+        }
+        val msg = UiKit.text(ctx, translateFailure.message, 13f, UiKit.cTitle(ctx)).apply {
+            setLineSpacing(UiKit.dp(ctx, 2).toFloat(), 1f)
+        }
+        val row = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END
+            setPadding(0, UiKit.dp(ctx, 4), 0, 0)
+        }
+        val retry = UiKit.text(ctx, "重试", 13f, ContextCompat.getColor(ctx, R.color.accent_deep), true).apply {
+            setPadding(UiKit.dp(ctx, 14), UiKit.dp(ctx, 6), UiKit.dp(ctx, 6), UiKit.dp(ctx, 6))
+            isClickable = true
+            setOnClickListener {
+                // 双重守卫：状态要求「还是这一页且没有任务在跑」，translateCurrentPage 自己也会再挡一次
+                if (!translateFailure.onRetryRequested(current, pageTranslateJob?.isActive == true)) {
+                    return@setOnClickListener
+                }
+                translateFailure.clear()
+                renderTranslateFailure()
+                translateCurrentPage()
+            }
+        }
+        val close = UiKit.text(ctx, "关闭", 13f, UiKit.cValue(ctx)).apply {
+            setPadding(UiKit.dp(ctx, 6), UiKit.dp(ctx, 6), UiKit.dp(ctx, 6), UiKit.dp(ctx, 6))
+            isClickable = true
+            setOnClickListener {
+                translateFailure.clear()
+                renderTranslateFailure()
+            }
+        }
+        row.addView(retry)
+        row.addView(close)
+        card.addView(msg, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ))
+        card.addView(row, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ))
+        val root = android.widget.FrameLayout(ctx).apply {
+            addView(card, android.widget.FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ))
+        }
+        val lp = android.widget.FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM
+        ).apply {
+            leftMargin = UiKit.dp(ctx, 12)
+            rightMargin = UiKit.dp(ctx, 12)
+            bottomMargin = UiKit.dp(ctx, 88)
+        }
+        addContentView(root, lp)
+        translateFailView = root
+        translateFailText = msg
     }
 
     /**

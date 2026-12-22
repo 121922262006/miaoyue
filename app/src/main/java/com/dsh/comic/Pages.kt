@@ -794,7 +794,12 @@ object Pages {
         // 原来的痛点（用户原话）：「每次换个模型都要改一次，用 deepseek 也要换一个 key」——
         // 换端点要重填 URL/Key/模型三项，漏一项就静默降级到彩云。
         // 现在：点这一行 → 列出所有配置 → 点一下切换；要加新的才进编辑框。
-        val openCloudEditor: () -> Unit = {
+        // editIdx = null 为新增（字段留空）；非 null 为就地编辑当前配置（回填名称/地址/模型，Key 不回显）。
+        val openCloudEditor: (Int?) -> Unit = { editIdx ->
+            val profilesBefore = Prefs.cloudProfiles(a)
+            val editIndex = editIdx?.takeIf { it in profilesBefore.indices }
+            val editing = editIndex?.let { profilesBefore[it] }
+            val prefill = com.dsh.comic.llm.CloudProfileEdit.prefill(editing)
             val on = UiKit.tintSwitch(a, androidx.appcompat.widget.SwitchCompat(a).apply {
                 text = "启用云端 LLM 通道"
                 isChecked = Prefs.cloudLlmOn(a)
@@ -804,19 +809,22 @@ object Pages {
                 hint = "配置名（如 家里 Sakura / DeepSeek）"
                 maxLines = 1
                 inputType = android.text.InputType.TYPE_CLASS_TEXT
+                setText(prefill.name)
             }
-            // **新增配置时字段一律留空**。
+            // **新增配置时字段一律留空**（prefill 为全空）。
             // 原来三个字段都预填「当前生效配置」的值，用户输入会**追加**在后面，
             // 拼出 `https://api.deepseek.com/https://xxx…` 这种垃圾配置，保存后才发现
             // （真机踩到，还连累 model 变成 `sakura-7bdeepseek-chat`）。
-            // 列表里只有「新增」没有「编辑」，所以从空开始才是正确语义。
+            // 编辑时回填的是**被编辑的那一条**（不是当前生效配置），保存走替换而不是追加。
             val etUrl = EditText(a).apply {
                 hint = "https://…/v1/chat/completions"
                 maxLines = 1
                 inputType = android.text.InputType.TYPE_TEXT_VARIATION_URI
+                setText(prefill.url)
             }
             val etKey = EditText(a).apply {
-                hint = "API Key（自建端点可留空）"
+                // 编辑时不回显已有 Key：留空保存沿用原 Key（见 CloudProfileEdit.resolveKey）。
+                hint = com.dsh.comic.llm.CloudProfileEdit.keyHint(editing != null)
                 maxLines = 1
                 inputType = android.text.InputType.TYPE_CLASS_TEXT or
                     android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
@@ -825,6 +833,7 @@ object Pages {
                 hint = "模型名（如 sakura-7b / deepseek-chat）"
                 maxLines = 1
                 inputType = android.text.InputType.TYPE_CLASS_TEXT
+                setText(prefill.model)
             }
             // 云端 OCR 地址已从这里**移走**（提成设置页独立一行）。
             // 留在这儿的副作用是：保存任意一条 LLM 配置都会顺带覆盖全局 OCR 地址，
@@ -872,42 +881,44 @@ object Pages {
                 setTextColor(androidx.core.content.ContextCompat.getColor(a, R.color.text_value))
             })
             val dlg = androidx.appcompat.app.AlertDialog.Builder(a)
-                .setTitle("云端 LLM 翻译")
+                .setTitle(if (editing != null) "编辑云端 LLM 配置" else "云端 LLM 翻译")
                 .setView(box3)
-                .setPositiveButton("保存为配置") { _, _ ->
+                .setPositiveButton(if (editing != null) "保存修改" else "保存为配置") { _, _ ->
                     val url = etUrl.text.toString().trim()
                     if (url.isNotEmpty()) {
                         CleartextPolicy.hint(url)?.let { Feedback.warn(a, it, 30) }
                     }
                     // ★ 存成**一条配置**而不是三个散字段：
                     // 这样以后切换端点只需点一下，不用重填 URL/Key/模型。
-                    val name = etName.text.toString().trim().ifEmpty { "配置 ${Prefs.cloudProfiles(a).size + 1}" }
-                    val list = Prefs.cloudProfiles(a).toMutableList()
-                    list.add(
-                        Prefs.CloudProfile(
-                            name = name,
-                            url = url,
-                            key = etKey.text.toString().trim(),
-                            model = etModel.text.toString().trim(),
-                        )
+                    // 编辑态由 CloudProfileEdit 原位替换（Key 留空沿用原 Key），新增才追加。
+                    val form = com.dsh.comic.llm.CloudProfileEdit.Form(
+                        name = etName.text.toString(),
+                        url = url,
+                        keyInput = etKey.text.toString(),
+                        model = etModel.text.toString(),
                     )
+                    val list = com.dsh.comic.llm.CloudProfileEdit.apply(profilesBefore, editIndex, form)
                     Prefs.setCloudProfiles(a, list)
-                    Prefs.setCloudProfileIndex(a, list.size - 1)
+                    Prefs.setCloudProfileIndex(
+                        a, com.dsh.comic.llm.CloudProfileEdit.targetIndex(profilesBefore.size, editIndex, list.size)
+                    )
                     // 这里**不再**动 OCR 地址（已提成设置页独立一行）。
                     // 原来这一行会让「新建 LLM 配置」顺带覆盖全局 OCR 地址。
                     Prefs.setCloudLlmOn(a, on.isChecked && url.isNotEmpty())
                     buildSettings(a, box)
-                    a.flash("已保存配置「$name」")
+                    val savedName = list.getOrNull(Prefs.cloudProfileIndex(a))?.name ?: ""
+                    a.flash(if (editing != null) "已更新配置「$savedName」" else "已保存配置「$savedName」")
                 }
                 .setNegativeButton(android.R.string.cancel, null)
                 .setNeutralButton("测试连接", null)
                 .show()
             // 「测试连接」：保存前先用当前输入测一次，避免存完翻页才发现 Key/URL/模型写错。
+            // 编辑态 Key 留空时用原 Key 测（输入新 Key 则用新 Key，但绝不回显）。
             dlg.getButton(androidx.appcompat.app.AlertDialog.BUTTON_NEUTRAL)?.setOnClickListener {
                 val probeProfile = Prefs.CloudProfile(
                     name = etName.text.toString().trim(),
                     url = etUrl.text.toString().trim(),
-                    key = etKey.text.toString().trim(),
+                    key = com.dsh.comic.llm.CloudProfileEdit.resolveKey(editing, etKey.text.toString()),
                     model = etModel.text.toString().trim(),
                 )
                 val loading = Feedback.loading(a, "正在测试连接…")
@@ -974,9 +985,20 @@ object Pages {
                 rows += Triple(row, row.getChildAt(1) as android.widget.TextView, value)
                 sheet.addView(row)
             }
+            var listDlg: androidx.appcompat.app.AlertDialog? = null
             if (cur.isNotEmpty()) sheet.addView(UiKit.gap(a, 6))
             sheet.addView(
-                UiKit.rowAction(a, R.drawable.ic_add_folder, "新增配置", null) { openCloudEditor() }
+                UiKit.rowAction(a, R.drawable.ic_translate, "编辑当前配置", null) {
+                    val idx = Prefs.cloudProfileIndex(a)
+                    listDlg?.dismiss()
+                    if (idx >= 0) openCloudEditor(idx)
+                }
+            )
+            sheet.addView(
+                UiKit.rowAction(a, R.drawable.ic_add_folder, "新增配置", null) {
+                    listDlg?.dismiss()
+                    openCloudEditor(null)
+                }
             )
             if (cur.isNotEmpty()) {
                 sheet.addView(
@@ -991,6 +1013,7 @@ object Pages {
                                 val left = cur.toMutableList().also { it.removeAt(idx.coerceIn(0, cur.size - 1)) }
                                 Prefs.setCloudProfiles(a, left)
                                 Prefs.setCloudProfileIndex(a, 0)
+                                listDlg?.dismiss()
                                 buildSettings(a, box)
                                 a.flash("已删除「$name」")
                             }
@@ -1001,16 +1024,17 @@ object Pages {
             }
             if (cur.isEmpty()) {
                 // 一条都没有：直接进编辑框，少一次点击
-                openCloudEditor()
+                openCloudEditor(null)
                 return@rowChevron
             }
-            val listDlg = androidx.appcompat.app.AlertDialog.Builder(a)
+            val created = androidx.appcompat.app.AlertDialog.Builder(a)
                 .setTitle("云端 LLM 配置")
                 .setView(sheet)
                 .setNegativeButton("关闭", null)
                 .setNeutralButton("测试当前", null)
                 .show()
-            listDlg.getButton(androidx.appcompat.app.AlertDialog.BUTTON_NEUTRAL)?.setOnClickListener {
+            listDlg = created
+            created.getButton(androidx.appcompat.app.AlertDialog.BUTTON_NEUTRAL)?.setOnClickListener {
                 val p = Prefs.activeCloudProfile(a) ?: return@setOnClickListener
                 val loading = Feedback.loading(a, "正在测试「${p.name}」…")
                 a.lifecycleScope.launch {
@@ -1679,6 +1703,12 @@ object Pages {
 
     /** 「本地翻译模型」那行的摘要文案。 */
     fun llmModelSummary(a: LibraryActivity): String {
+        // 下载进行中：设置页这一行直接显示实时进度（v0.13.459），
+        // 不必只靠下载对话框里的进度条；下载结束/取消后状态清空，恢复常规摘要。
+        LlmModelManager.activeDownloadState()?.let { d ->
+            val nm = LlmModelManager.bundledModels().firstOrNull { it.id == d.modelId }?.name ?: d.modelId
+            return "正在下载 $nm · ${LlmModelManager.fmtProgress(d.got, d.total, d.speedBps)}"
+        }
         val id = Prefs.llmModelId(a)
         if (id.isEmpty()) return "未启用（走在线翻译）"
         val m = LlmModelManager.bundledModels().firstOrNull { it.id == id }
@@ -1725,8 +1755,26 @@ object Pages {
             }
             items += label to Runnable { onLlmModelPicked(a, m, box) }
         }
+        // 标题区带存储占用汇总（v0.13.459）：已下载体积合计 + 未完成 .part + 可清理提示。
+        val usage = LlmModelManager.storageUsage(a)
+        val titleBox = LinearLayout(a).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(a, 20), dp(a, 16), dp(a, 20), 0)
+            addView(TextView(a).apply {
+                text = "本地翻译模型（下载后完全离线、零外传）"
+                textSize = 17f
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                setTextColor(UiKit.cTitle(a))
+            })
+            addView(TextView(a).apply {
+                text = LlmModelManager.fmtStorageSummary(usage)
+                textSize = 12f
+                setPadding(0, dp(a, 4), 0, 0)
+                setTextColor(UiKit.cValue(a))
+            })
+        }
         androidx.appcompat.app.AlertDialog.Builder(a)
-            .setTitle("本地翻译模型（下载后完全离线、零外传）")
+            .setCustomTitle(titleBox)
             // ★ 不能 setMessage + setItems 同用：appcompat 1.7 上列表会被吞掉
             // （真机实测只剩 message + 取消）。说明文字并进条目里的 1.5B 标签。
             .setItems(items.map { it.first }.toTypedArray()) { _, which -> items[which].second.run() }
@@ -1857,47 +1905,58 @@ object Pages {
         var lastSampleBytes = 0L
         var speedBps = 0.0
         val job = a.lifecycleScope.launch {
-            val r = LlmModelManager.download(a, m) { got, total ->
-                val now = android.os.SystemClock.elapsedRealtime()
-                if (now - lastUiAt < 100 && got < total) return@download
-                if (lastSampleAt > 0 && now > lastSampleAt) {
-                    val inst = (got - lastSampleBytes) * 1000.0 / (now - lastSampleAt)
-                    // 指数滑动平均，速度数字不来回跳
-                    speedBps = if (speedBps <= 0.0) inst else speedBps * 0.7 + inst * 0.3
+            try {
+                val r = LlmModelManager.download(a, m) { got, total ->
+                    val now = android.os.SystemClock.elapsedRealtime()
+                    if (now - lastUiAt < 100 && got < total) return@download
+                    if (lastSampleAt > 0 && now > lastSampleAt) {
+                        val inst = (got - lastSampleBytes) * 1000.0 / (now - lastSampleAt)
+                        // 指数滑动平均，速度数字不来回跳
+                        speedBps = if (speedBps <= 0.0) inst else speedBps * 0.7 + inst * 0.3
+                    }
+                    lastSampleAt = now
+                    lastSampleBytes = got
+                    lastUiAt = now
+                    val pct = if (total > 0) (got * 1000 / total).toInt().coerceIn(0, 1000) else 0
+                    val line = LlmModelManager.fmtProgress(got, total, speedBps)
+                    // 进程级快照：设置页「本地翻译模型」那一行同步显示下载进度。
+                    LlmModelManager.updateDownloadState(LlmModelManager.DownloadState(m.id, got, total, speedBps))
+                    a.runOnUiThread {
+                        bar.isIndeterminate = total <= 0
+                        if (total > 0) bar.progress = pct
+                        status.text = line
+                        a.llmRowValue?.text = llmModelSummary(a)
+                    }
                 }
-                lastSampleAt = now
-                lastSampleBytes = got
-                lastUiAt = now
-                val pct = if (total > 0) (got * 1000 / total).toInt().coerceIn(0, 1000) else 0
-                val line = LlmModelManager.fmtProgress(got, total, speedBps)
-                a.runOnUiThread {
-                    bar.isIndeterminate = total <= 0
-                    if (total > 0) bar.progress = pct
-                    status.text = line
+                prog.dismiss()
+                LlmModelManager.updateDownloadState(null)
+                when (r) {
+                    is LlmModelManager.DownloadResult.Ok -> {
+                        Prefs.setLlmModelId(a, m.id)
+                        a.flash("下载完成，正在加载模型…")
+                        LlmRuntime.reload()
+                        a.flash(
+                            if (LlamaCppTranslator.isReadyFor(m.id)) "模型已就绪，翻译将优先走本地"
+                            else "模型加载失败，翻译走在线（文件已保留）"
+                        )
+                    }
+                    // ★ 失败原因要照实说：校验类失败会把 .part 删掉，这时候再说
+                    // 「已保留进度」就是骗人 —— 用户重试从 0 开始，还以为是自己网络的问题。
+                    // 弹框给「重试」：原来只 flash 一句，用户得重新点模型 → 确认下载两步才回到这里。
+                    is LlmModelManager.DownloadResult.Failed -> showDownloadFailed(a, m, r, box)
                 }
+                buildSettings(a, box)
+            } finally {
+                // 正常结束、取消、Activity 销毁任何一条路径都不能把「正在下载」留在设置行上
+                LlmModelManager.updateDownloadState(null)
+                runCatching { prog.dismiss() }
             }
-            prog.dismiss()
-            when (r) {
-                is LlmModelManager.DownloadResult.Ok -> {
-                    Prefs.setLlmModelId(a, m.id)
-                    a.flash("下载完成，正在加载模型…")
-                    LlmRuntime.reload()
-                    a.flash(
-                        if (LlamaCppTranslator.isReadyFor(m.id)) "模型已就绪，翻译将优先走本地"
-                        else "模型加载失败，翻译走在线（文件已保留）"
-                    )
-                }
-                // ★ 失败原因要照实说：校验类失败会把 .part 删掉，这时候再说
-                // 「已保留进度」就是骗人 —— 用户重试从 0 开始，还以为是自己网络的问题。
-                // 弹框给「重试」：原来只 flash 一句，用户得重新点模型 → 确认下载两步才回到这里。
-                is LlmModelManager.DownloadResult.Failed -> showDownloadFailed(a, m, r, box)
-            }
-            buildSettings(a, box)
         }
         prog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_NEGATIVE).setOnClickListener {
             // 取消协程 + 断开连接：阻塞在 read() 里的下载立刻退出（否则要等下一个块 / 30s 超时）
             job.cancel()
             LlmModelManager.cancelActiveDownload()
+            LlmModelManager.updateDownloadState(null)
             prog.dismiss()
             val kept = LlmModelManager.partBytes(a, m)
             a.flash(

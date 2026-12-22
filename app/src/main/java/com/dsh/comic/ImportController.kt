@@ -265,7 +265,12 @@ class ImportController(
         itemLabel: (T) -> String,
         importer: suspend (T, (String) -> Unit) -> R?,
         onResult: (R?, Stats) -> Unit = { r, st ->
-            if (r == null) st.failed.add(ImportFailure(st.currentTitle, normalizeFailureReason(st.lastFailure))) else st.ok++
+            if (r == null) {
+                // ComicCache.import 内部吞掉异常返回 null（如损坏 ZIP 被婉拒），
+                // 此时 lastFailure 为空，给一句用户看得懂的原因而不是「请求失败」。
+                val reason = importFailureReason(st.lastFailure)
+                st.failed.add(ImportFailure(st.currentTitle, reason))
+            } else st.ok++
         },
         summaryOf: (Stats) -> String = { "导入完成：${it.ok} 本" },
         emptyErr: String = "导入失败：文件可能不可读",
@@ -302,11 +307,27 @@ class ImportController(
                 host.toastOk(summaryOf(st) + hint)
             } else host.toastErr(emptyErr)
             if (st.failed.isNotEmpty()) {
-                AlertDialog.Builder(ctx)
-                    .setTitle("这些没导进来")
-                    .setMessage(st.failed.take(20).joinToString("\n") { "${it.title}：${it.reason}" })
-                    .setPositiveButton("知道了", null)
-                    .show()
+                val all = st.failed.toList()
+                // 失败清单（v0.13.459）：列表最多先展示 20 条（防弹窗撑爆），
+                // 完整清单可「查看全部」，或一键「复制清单」带走排查。
+                val builder = AlertDialog.Builder(ctx)
+                    .setTitle("这些没导进来（${all.size} 本）")
+                    .setMessage(formatImportFailureLines(all))
+                    .setPositiveButton("复制清单") { _, _ ->
+                        copyImportFailureList(all)
+                        host.toastOk("已复制 ${all.size} 本失败清单")
+                    }
+                    .setNegativeButton("关闭", null)
+                if (all.size > IMPORT_FAILURE_SHOW_LIMIT) {
+                    builder.setNeutralButton("查看全部") { _, _ ->
+                        AlertDialog.Builder(ctx)
+                            .setTitle("全部失败文件（${all.size} 本）")
+                            .setMessage(formatImportFailureCopy(all))
+                            .setPositiveButton("关闭", null)
+                            .show()
+                    }
+                }
+                builder.show()
             }
             // 导入后应用一次字号（与旧实现一致：导入路径会顺带刷新排版）
             host.applySpan()
@@ -341,6 +362,16 @@ class ImportController(
             .setNegativeButton("取消", null)
             .show()
         return false
+    }
+
+    /** 把失败清单（全部条目）写进系统剪贴板；剪贴板异常时静默（不打断收尾流程）。 */
+    private fun copyImportFailureList(failures: List<ImportFailure>) {
+        runCatching {
+            val cm = ctx.getSystemService(android.content.ClipboardManager::class.java)
+            cm?.setPrimaryClip(
+                android.content.ClipData.newPlainText("导入失败清单", formatImportFailureCopy(failures))
+            )
+        }
     }
 }
 
@@ -419,3 +450,30 @@ internal fun normalizeFailureReason(t: Throwable?): String {
     if (cls.isNotEmpty()) return cls
     return "请求失败"
 }
+
+/** 导入失败清单里给用户看的原因：有异常用归一化后的异常原因，否则用「文件不可读或已损坏」（底层吞异常返回 null）。 */
+internal fun importFailureReason(t: Throwable?): String =
+    t?.let { normalizeFailureReason(it) } ?: "文件不可读或已损坏"
+
+/** 导入失败清单弹窗里最多先列出的条数（超出提示看全部/复制）。 */
+internal const val IMPORT_FAILURE_SHOW_LIMIT = 20
+
+/**
+ * 导入失败清单的弹窗文案（纯函数，v0.13.459）：每条一行「文件名：原因」；
+ * 超过 [limit] 条时截到 limit 并提示还有多少条（完整清单走 [formatImportFailureCopy]）。
+ * 空清单返回空串。
+ */
+internal fun formatImportFailureLines(
+    failures: List<ImportFailure>,
+    limit: Int = IMPORT_FAILURE_SHOW_LIMIT,
+): String {
+    if (failures.isEmpty()) return ""
+    val safeLimit = limit.coerceAtLeast(1)
+    val shown = failures.take(safeLimit).joinToString("\n") { "${it.title}：${it.reason}" }
+    val rest = failures.size - safeLimit
+    return if (rest > 0) "$shown\n…另有 $rest 本失败，点「复制清单」可复制全部" else shown
+}
+
+/** 复制到剪贴板的完整失败清单：每条「文件名：原因」一行，不截断。 */
+internal fun formatImportFailureCopy(failures: List<ImportFailure>): String =
+    failures.joinToString("\n") { "${it.title}：${it.reason}" }

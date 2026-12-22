@@ -98,6 +98,7 @@ ROOT_FILE_AREA = {
     "ReaderBrightness": "reader",
     "ReaderOnboarding": "reader",
     "TranslateFirstRunTip": "reader",
+    "TranslateFailureState": "reader",
     "ReaderPrefsActivity": "reader",
     "ReaderPresets": "reader",
     "ReaderScene": "reader",
