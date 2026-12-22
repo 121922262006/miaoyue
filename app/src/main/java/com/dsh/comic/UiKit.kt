@@ -80,8 +80,8 @@ object UiKit {
         (ctx.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager).isLowRamDevice
     }.getOrDefault(false)
 
-    /** 组之间的浅灰间隔 */
-    fun gap(ctx: Context, heightDp: Int = 10): View = View(ctx).apply {
+    /** 组之间的浅灰间隔（默认 12dp，UI P1 / v0.13.462：原 10dp 不在 spacing token 档位上） */
+    fun gap(ctx: Context, heightDp: Int = 12): View = View(ctx).apply {
         layoutParams = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, dp(ctx, heightDp)
         )
@@ -95,10 +95,14 @@ object UiKit {
      * 原来 12sp 常规体，日间 #9C9490 / 夜间 #9A908A，
      * 日夜都要凑近看才认得出这是分组。提到 13sp + 加粗 + 字距 0.04，
      * 跟正文行标题（16sp 常规）拉开层级、跟 [pageHeader]（20sp 加粗）也不混淆。
+     *
+     * UI P1（v0.13.462）：颜色从 `text_value`（日间 #9C9490 在 #FAF7F3 上约 2.7:1，
+     * 达不到 13sp 正文 4.5:1）改用 `text_title`；层级靠字号 + 加粗 + 字距区分，
+     * 不再靠「灰到看不清」。
      */
     fun groupTitle(ctx: Context, text: String): View = TextView(ctx).apply {
         this.text = text
-        setTextColor(cValue(ctx))
+        setTextColor(cTitle(ctx))
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
         setTypeface(typeface, Typeface.BOLD)
         letterSpacing = 0.04f
@@ -167,7 +171,8 @@ object UiKit {
         layoutParams = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
         )
-        minimumHeight = dp(ctx, 56)
+        // 单行行高下限 56dp（token `row_height`）；带副标题的行在 [rowSwitchSub] 里抬到 64dp
+        minimumHeight = ctx.resources.getDimensionPixelSize(R.dimen.row_height)
         isClickable = true
         val tv = TypedValue()
         ctx.theme.resolveAttribute(android.R.attr.selectableItemBackground, tv, true)
@@ -294,6 +299,8 @@ object UiKit {
         onChange: (Boolean) -> Unit,
     ): Pair<View, TextView> {
         val row = baseRow(ctx)
+        // 带副标题的行：下限抬到 64dp（token `row_height_sub`，UI P1 / v0.13.462）
+        row.minimumHeight = ctx.resources.getDimensionPixelSize(R.dimen.row_height_sub)
         row.addView(icon(ctx, iconRes))
         val col = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
@@ -415,6 +422,13 @@ object UiKit {
     /**
      * 空状态 / 错误状态卡片：大圆形图标 + 标题 + 说明 + 可选主按钮。
      * 用在「还没有内容」「加载失败」这类地方，比空荡荡一片更能告诉用户下一步做什么。
+     *
+     * UI P1（v0.13.462）两处收口：
+     * 1. `moreText`：说明超过 2 行时收口（maxLines=2 + 省略号），多余的收进
+     *    「了解更多」展开区（再点收起）。空书架原来把「支持格式 + 模型清单 + 云端配置」
+     *    三句全堆在首屏，13sp 灰字一大段。
+     * 2. 次级动作：原来是无底无边的 14sp 文字链接，可点区域只有一行字高；
+     *    改成描边按钮（MaterialButton outlined，高 48dp = `touch_min`）。
      */
     fun stateCard(
         ctx: Context,
@@ -423,14 +437,22 @@ object UiKit {
         desc: String,
         actionText: String? = null,
         actionIcon: Int = 0,
-        onAction: (() -> Unit)? = null,
-        // 2026-12-19：可选的次级文字动作（如空书架上的「看示例漫画」），
-        // 默认 null 不影响既有调用；放在主按钮下方，弱化成文字链接。
+        // 2026-12-19：可选的次级动作（如空书架上的「看示例漫画」），放在主按钮下方。
         // v0.13.458：上下留白可调。空书架卡片带翻译说明会变高，竖屏会被底栏挤掉次级按钮；
-        // 保留默认 44dp 不改其它空态。必须放在 onSecondary 之前，否则末尾 lambda 会绑到这个 Int。
+        // 保留默认 44dp 不改其它空态。
         verticalPaddingDp: Int = 44,
         secondaryText: String? = null,
-        onSecondary: (() -> Unit)? = null
+        onSecondary: (() -> Unit)? = null,
+        // v0.13.462（UI P1）：说明超出 2 行的部分，点击「了解更多」展开。默认 null = 不折叠。
+        moreText: String? = null,
+        // ⚠⚠ onAction 必须保持在**最后一个参数** ⚠⚠
+        // 全仓 12 处调用（书架 NOT_FOUND / FAILED / FILTERED、发现流、在线书源、网络来源…）
+        // 用「6 个位置参数 + 尾随 lambda」传主按钮回调，Kotlin 的尾随 lambda 永远绑到最后一个
+        // 形参。ff98f98 把 secondaryText / onSecondary 追加到 onAction 后面，结果所有尾随
+        // lambda 静默改绑到 onSecondary —— secondaryText 是 null，按钮整块不渲染、回调永不触发：
+        // 空态主按钮从 2026-12-19 起一直没出现过（v0.13.462 编译期发现并修复，
+        // 回归测试见 UiKitStateCardTest.trailingLambdaBindsToOnAction）。
+        onAction: (() -> Unit)? = null,
     ): View {
         val wrap = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
@@ -462,11 +484,35 @@ object UiKit {
             gravity = Gravity.CENTER
             setPadding(0, dp(ctx, 18), 0, 0)
         })
-        wrap.addView(text(ctx, desc, 13f, cValue(ctx)).apply {
+        val collapsible = !moreText.isNullOrEmpty()
+        val descTv = text(ctx, desc, 13f, cValue(ctx)).apply {
             gravity = Gravity.CENTER
             setLineSpacing(dp(ctx, 5).toFloat(), 1f)
             setPadding(dp(ctx, 8), dp(ctx, 9), dp(ctx, 8), 0)
-        })
+            if (collapsible) {
+                maxLines = DESC_COLLAPSED_LINES
+                ellipsize = android.text.TextUtils.TruncateAt.END
+            }
+        }
+        wrap.addView(descTv)
+        if (collapsible) {
+            var expanded = false
+            val toggle = text(ctx, MORE_TEXT, 14f, ContextCompat.getColor(ctx, R.color.accent), true).apply {
+                gravity = Gravity.CENTER
+                // 触控目标 ≥ 48dp（原来纯文字链接只有一行字高）
+                minimumHeight = dp(ctx, 48)
+                setPadding(dp(ctx, 16), 0, dp(ctx, 16), 0)
+                setOnClickListener {
+                    expanded = !expanded
+                    descTv.text = if (expanded) desc + "\n" + moreText else desc
+                    descTv.maxLines = if (expanded) Int.MAX_VALUE else DESC_COLLAPSED_LINES
+                    descTv.ellipsize = if (expanded) null else android.text.TextUtils.TruncateAt.END
+                    text = if (expanded) LESS_TEXT else MORE_TEXT
+                }
+            }
+            Feedback.pressEffect(toggle)
+            wrap.addView(toggle)
+        }
 
         if (!actionText.isNullOrEmpty() && onAction != null) {
             val btn = com.google.android.material.button.MaterialButton(ctx).apply {
@@ -492,16 +538,35 @@ object UiKit {
             wrap.addView(btn)
         }
         if (!secondaryText.isNullOrEmpty() && onSecondary != null) {
-            val link = text(ctx, secondaryText, 14f, ContextCompat.getColor(ctx, R.color.accent), true).apply {
-                gravity = Gravity.CENTER
-                setPadding(dp(ctx, 16), dp(ctx, 16), dp(ctx, 16), 0)
+            // 描边按钮（UI P1 / v0.13.462）：原来是纯文字链接，可点区域只有文字行高。
+            val btn = com.google.android.material.button.MaterialButton(
+                ctx, null, com.google.android.material.R.attr.materialButtonOutlinedStyle
+            ).apply {
+                text = secondaryText
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                minWidth = 0
+                minimumWidth = 0
+                setPadding(dp(ctx, 24), 0, dp(ctx, 24), 0)
+                setTextColor(ContextCompat.getColor(ctx, R.color.accent))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, dp(ctx, 48)
+                ).apply { topMargin = dp(ctx, 12) }
                 setOnClickListener { onSecondary() }
             }
-            Feedback.pressEffect(link)
-            wrap.addView(link)
+            Feedback.pressEffect(btn)
+            wrap.addView(btn)
         }
         return wrap
     }
+
+    /** 空态说明折叠时的行数上限（见 [stateCard] 的 moreText）。 */
+    const val DESC_COLLAPSED_LINES = 2
+
+    /** 「了解更多」展开按钮文案 */
+    const val MORE_TEXT = "了解更多"
+
+    /** 展开后的收起按钮文案 */
+    const val LESS_TEXT = "收起"
 
     /** 给任意可点控件加「按下缩小」反馈 */
     fun pressable(v: View): View {

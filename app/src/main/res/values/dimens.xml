@@ -55,4 +55,8 @@
     <!-- 触控目标下限（无障碍） -->
     <dimen name="touch_min">48dp</dimen>
 
+    <!-- 设置 / 列表行高（UI P1 / v0.13.462）：单行 56dp、带副标题 64dp（UiKit.baseRow / rowSwitchSub） -->
+    <dimen name="row_height">56dp</dimen>
+    <dimen name="row_height_sub">64dp</dimen>
+
 </resources>

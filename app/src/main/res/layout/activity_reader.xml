@@ -17,22 +17,23 @@
 
     <!-- 常驻页码浮层（用户体验轮）：工具栏收起时也能看见当前页码，
          带半透明底衬 → 在淡色漫画页上也读得清。不可点击，不抢点击区的触摸
-         （TextView 非 clickable，触摸会穿透到下面的 pager/vscroll）。 -->
+         （TextView 非 clickable，触摸会穿透到下面的 pager/vscroll）。
+         UI P1（v0.13.462）：字号 / 内边距与底栏 page_info 统一走 token（12sp + spacing_12/4）。 -->
     <TextView
         android:id="@+id/page_overlay"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_gravity="bottom|center_horizontal"
-        android:layout_marginBottom="16dp"
+        android:layout_marginBottom="@dimen/spacing_16"
         android:background="@drawable/page_badge_bg"
         android:clickable="false"
         android:focusable="false"
-        android:paddingStart="12dp"
-        android:paddingTop="3dp"
-        android:paddingEnd="12dp"
-        android:paddingBottom="3dp"
+        android:paddingStart="@dimen/spacing_12"
+        android:paddingTop="@dimen/spacing_4"
+        android:paddingEnd="@dimen/spacing_12"
+        android:paddingBottom="@dimen/spacing_4"
         android:textColor="@color/reader_page_num"
-        android:textSize="12sp"
+        android:textSize="@dimen/text_caption"
         android:textStyle="bold"
         android:visibility="gone" />
 
@@ -164,12 +165,12 @@
                 android:id="@+id/page_info"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="10dp"
+                android:layout_marginStart="@dimen/spacing_12"
                 android:gravity="end"
                 android:minWidth="52dp"
                 android:text="1 / 1"
                 android:textColor="@color/reader_slider_text"
-                android:textSize="12.5sp" />
+                android:textSize="@dimen/text_caption" />
         </LinearLayout>
 
         <LinearLayout
@@ -183,7 +184,7 @@
                 android:id="@+id/btn_dir"
                 android:layout_width="0dp"
                 android:layout_height="32dp"
-                android:layout_marginEnd="6dp"
+                android:layout_marginEnd="@dimen/spacing_8"
                 android:layout_weight="1"
                 android:background="@drawable/bg_reader_chip"
                 android:clickable="true"
@@ -196,12 +197,12 @@
                 android:maxLines="1"
                 android:text="右→左"
                 android:textColor="@color/reader_chip_text"
-                android:textSize="11.5sp" />
+                android:textSize="@dimen/text_micro" />
             <TextView
                 android:id="@+id/btn_fit"
                 android:layout_width="0dp"
                 android:layout_height="32dp"
-                android:layout_marginEnd="6dp"
+                android:layout_marginEnd="@dimen/spacing_8"
                 android:layout_weight="1"
                 android:background="@drawable/bg_reader_chip"
                 android:clickable="true"
@@ -214,12 +215,12 @@
                 android:maxLines="1"
                 android:text="整页"
                 android:textColor="@color/reader_chip_text"
-                android:textSize="11.5sp" />
+                android:textSize="@dimen/text_micro" />
             <TextView
                 android:id="@+id/btn_mode"
                 android:layout_width="0dp"
                 android:layout_height="32dp"
-                android:layout_marginEnd="6dp"
+                android:layout_marginEnd="@dimen/spacing_8"
                 android:layout_weight="1"
                 android:background="@drawable/bg_reader_chip"
                 android:clickable="true"
@@ -232,11 +233,11 @@
                 android:maxLines="1"
                 android:text="翻页"
                 android:textColor="@color/reader_chip_text"
-                android:textSize="11.5sp" />
+                android:textSize="@dimen/text_micro" />
             <LinearLayout
                 android:id="@+id/btn_chapters"
-                android:layout_width="44dp"
-                android:layout_height="46dp"
+                android:layout_width="@dimen/touch_min"
+                android:layout_height="@dimen/touch_min"
                 android:background="?attr/selectableItemBackgroundBorderless"
                 android:clickable="true"
                 android:focusable="true"
@@ -246,8 +247,8 @@
 
                 <ImageView
                     android:id="@+id/ic_chapters"
-                    android:layout_width="20dp"
-                    android:layout_height="20dp"
+                    android:layout_width="@dimen/icon_size"
+                    android:layout_height="@dimen/icon_size"
                     android:contentDescription="目录"
                     android:src="@drawable/ic_list"
                     android:tint="@color/reader_icon" />
@@ -259,12 +260,12 @@
                     android:layout_marginTop="1dp"
                     android:text="目录"
                     android:textColor="@color/reader_icon"
-                    android:textSize="10sp" />
+                    android:textSize="@dimen/text_micro" />
             </LinearLayout>
             <LinearLayout
                 android:id="@+id/btn_auto"
-                android:layout_width="44dp"
-                android:layout_height="46dp"
+                android:layout_width="@dimen/touch_min"
+                android:layout_height="@dimen/touch_min"
                 android:background="?attr/selectableItemBackgroundBorderless"
                 android:clickable="true"
                 android:focusable="true"
@@ -273,8 +274,8 @@
 
                 <ImageView
                     android:id="@+id/ic_auto"
-                    android:layout_width="20dp"
-                    android:layout_height="20dp"
+                    android:layout_width="@dimen/icon_size"
+                    android:layout_height="@dimen/icon_size"
                     android:contentDescription="自动"
                     android:src="@drawable/ic_play"
                     android:tint="@color/reader_icon" />
@@ -286,12 +287,12 @@
                     android:layout_marginTop="1dp"
                     android:text="自动"
                     android:textColor="@color/reader_icon"
-                    android:textSize="10sp" />
+                    android:textSize="@dimen/text_micro" />
             </LinearLayout>
             <LinearLayout
                 android:id="@+id/btn_bookmark"
-                android:layout_width="44dp"
-                android:layout_height="46dp"
+                android:layout_width="@dimen/touch_min"
+                android:layout_height="@dimen/touch_min"
                 android:background="?attr/selectableItemBackgroundBorderless"
                 android:clickable="true"
                 android:focusable="true"
@@ -300,8 +301,8 @@
 
                 <ImageView
                     android:id="@+id/ic_bookmark"
-                    android:layout_width="20dp"
-                    android:layout_height="20dp"
+                    android:layout_width="@dimen/icon_size"
+                    android:layout_height="@dimen/icon_size"
                     android:contentDescription="书签"
                     android:src="@drawable/ic_bookmark"
                     android:tint="@color/reader_icon" />
@@ -313,7 +314,7 @@
                     android:layout_marginTop="1dp"
                     android:text="书签"
                     android:textColor="@color/reader_icon"
-                    android:textSize="10sp" />
+                    android:textSize="@dimen/text_micro" />
             </LinearLayout>
         </LinearLayout>
     </LinearLayout>

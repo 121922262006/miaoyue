@@ -1555,13 +1555,16 @@ class LibraryActivity : AppCompatActivity() {
         val card = when (kind) {
             EmptyKind.NO_FOLDER -> UiKit.stateCard(
                 this, R.drawable.ic_add_folder, "还没有漫画",
-                "选漫画文件夹开始（支持 .cbz / .zip / .pdf 或图片）\n" + FirstUseCopy.emptyShelfHint(),
+                // UI P1（v0.13.462）：首屏只留一行「怎么开始」；翻译模型 / 云端配置那几句
+                // 收进「了解更多」展开区（原来三句全堆在 13sp 灰字里）。
+                "选漫画文件夹开始（支持 .cbz / .zip / .pdf 或图片）",
                 "选择漫画文件夹", R.drawable.ic_add_folder,
                 onAction = { pickTree.launch(null) },
                 // 2026-12-19：没现成文件的人也能先看阅读器长什么样（内置 5 页演示）
                 secondaryText = "看示例漫画",
                 onSecondary = { openDemoComic() },
-                verticalPaddingDp = 16
+                verticalPaddingDp = 16,
+                moreText = FirstUseCopy.emptyShelfHint()
             )
 
             EmptyKind.NOT_FOUND -> UiKit.stateCard(
@@ -2890,17 +2893,12 @@ class LibraryActivity : AppCompatActivity() {
         // `lastPage` 只读一次。原来这里读了两次（页码文案 + 进度百分比），
         // 每次都是一次 SP 读 + 一次键名拼接，而这段代码每次按键都会重跑。
         val lastPage = Prefs.lastPage(this, c.key)
-        val page = lastPage + 1
-        findViewById<TextView>(R.id.continue_page).text = buildString {
-            append("上次读到 第 ")
-            append(page)
-            if (c.pageCount > 0) append(" / ${c.pageCount}")
-            append(" 页")
-        }
+        // 页码 + 百分比合并成一行（UI P1 / v0.13.462）：百分比与卡片细进度条同源
+        // （ShelfCardProgress.percent），第一页读完不会再显示「进度 0%」。
+        findViewById<TextView>(R.id.continue_page).text =
+            ContinueCopy.progressLine(lastPage + 1, c.pageCount)
 
-        // 进度胶囊 + 阅读日期（横幅右下角）
-        val pct = if (c.pageCount > 0) (lastPage * 100 / c.pageCount).coerceIn(0, 100) else 0
-        findViewById<TextView>(R.id.continue_pct).text = "进度 $pct%"
+        // 阅读日期降为副行（12sp 弱化色），不再和「进度 xx%」胶囊混排
         val at = Prefs.openedAt(this, c.key)
         findViewById<TextView>(R.id.continue_date).text = if (at > 0)
             "阅读日期 " + headerDateFmt.format(java.util.Date(at))
@@ -3022,4 +3020,24 @@ internal object ShelfHeaderPolicy {
     fun topPaddingDp(statusBarInsetPx: Int, density: Float): Int =
         if (statusBarInsetPx <= 0 || density <= 0f) 0
         else (statusBarInsetPx / density).toInt()
+}
+
+/**
+ * 「继续阅读」横幅的文案口径（UI P1 / v0.13.462）。
+ *
+ * 纯函数、不碰视图，单测见 `ShelfCardStyleTest`。百分比复用
+ * [ShelfCardProgress.percent]（以「已读页数 = last + 1」计），
+ * 与书架卡片细进度条、角标页码保持同一口径。
+ */
+internal object ContinueCopy {
+
+    /** 「上次读到 第 12 / 40 页 · 30%」；总页数未知（<=0）时只显示页码。 */
+    fun progressLine(page: Int, total: Int): String {
+        val p = page.coerceAtLeast(1)
+        return if (total > 0) {
+            "上次读到 第 $p / $total 页 · ${ShelfCardProgress.percent(p - 1, total)}%"
+        } else {
+            "上次读到 第 $p 页"
+        }
+    }
 }

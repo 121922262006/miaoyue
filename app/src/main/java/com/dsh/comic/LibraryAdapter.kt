@@ -5,6 +5,7 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.ImageView
+import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
@@ -114,6 +115,12 @@ class LibraryAdapter(
             }
         }
 
+        // ⑤ 封面下的细进度条（UI P1 / v0.13.462）：读过的书才显示，多选态让位给勾选。
+        // 进度口径与「继续阅读」横幅、角标页码同源（ShelfCardProgress）。
+        val showBar = !multi && ShelfCardProgress.visible(last, total)
+        holder.progress.visibility = if (showBar) View.VISIBLE else View.GONE
+        if (showBar) holder.progress.progress = ShelfCardProgress.percent(last, total)
+
         // 无障碍：封面描述带上私密 / 新书 / 收藏位 / 进度角标状态；纯装饰的圆点与虚影
         // 子树不进读屏播报，避免和封面描述重复。后缀口径与上面的可见分支一致
         // （多选态这些角标被让位隐藏，描述里也不带）。
@@ -165,16 +172,18 @@ class LibraryAdapter(
     }
 
     /**
-     * 角标底色：圆角胶囊。
+     * 角标底色：小标签圆角（token `radius_tag` = 6dp）。
      *
      * 以前用 setBackgroundColor，四个角是死的 —— 11sp 的小方块压在封面上很硬。
+     * v0.13.462 起圆角改读 dimens token（原写死 dp(9)，与「小标签 6dp」口径不一致）。
      * 这里缓存 drawable（badge.tag 存颜色），滚动时同一本书不会反复 new GradientDrawable。
      */
     private fun setBadgeColor(tv: TextView, color: Int) {
         if (tv.tag == color) return
         tv.tag = color
+        val r = activity.resources.getDimensionPixelSize(R.dimen.radius_tag).toFloat()
         tv.background = android.graphics.drawable.GradientDrawable().apply {
-            cornerRadius = dp(9).toFloat()
+            cornerRadius = r
             setColor(color)
         }
     }
@@ -251,6 +260,7 @@ class LibraryAdapter(
         val lockBadge: ImageView = v.findViewById(R.id.lock_badge)
         val newDot: View = v.findViewById(R.id.new_dot)
         val ghostBox: View = v.findViewById(R.id.ghost_box)
+        val progress: ProgressBar = v.findViewById(R.id.card_progress)
     }
 
     private companion object {
@@ -264,5 +274,32 @@ class LibraryAdapter(
         const val PLACEHOLDER_RATIO = 1.45f
         const val MIN_RATIO = 0.8f
         const val MAX_RATIO = 2.4f
+    }
+}
+
+/**
+ * 书架卡片 / 继续阅读横幅共用的进度口径（UI P1 / v0.13.462）。
+ *
+ * 为什么要抽出来：同一个「读到哪」原来有三套算法 ——
+ *  - 网格角标：`${last + 1}/$total`（LibraryAdapter）
+ *  - 继续阅读横幅：`进度 pct%` 用 `last * 100 / total`（LibraryActivity）
+ *  - 已读判定：`ReadProgress.isFinished(last, total)`
+ * 第一页读完时横幅显示「进度 0%」，与角标的「1/40」自相矛盾。
+ *
+ * 统一口径（以「已读页数 = last + 1」计）：
+ *  - `percent(last, total)` = (last + 1) * 100 / total，夹在 0..100；
+ *  - `visible(last, total)` = 读过（last > 0）且总页数已知（total > 0）才画细进度条。
+ * 纯函数，无 Android 依赖，单测见 `ShelfCardStyleTest`。
+ */
+internal object ShelfCardProgress {
+
+    fun visible(last: Int, total: Int): Boolean = last > 0 && total > 0
+
+    fun percent(last: Int, total: Int): Int {
+        if (total <= 0) return 0
+        val read = last + 1
+        if (read <= 0) return 0
+        // 向上取整：只要读过（read >= 1）就至少显示 1%，不再出现「读了第 1 页却 0%」
+        return ((read.toLong() * 100 + total - 1) / total).toInt().coerceIn(0, 100)
     }
 }

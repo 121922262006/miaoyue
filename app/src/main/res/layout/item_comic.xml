@@ -13,7 +13,7 @@
     android:layout_height="wrap_content"
     android:layout_margin="6dp"
     app:cardBackgroundColor="@color/bg_card"
-    app:cardCornerRadius="8dp"
+    app:cardCornerRadius="@dimen/radius_cover"
     app:cardElevation="1dp">
 
     <LinearLayout
@@ -75,32 +75,49 @@
                 android:background="@drawable/bg_dot_new"
                 android:visibility="gone" />
 
-            <!-- 读进度 / 已读 / 多选勾选：右下角。圆角在代码里用 GradientDrawable 画 -->
+            <!-- 读进度 / 已读 / 多选勾选：右下角小标签（圆角 radius_tag 在代码里用 GradientDrawable 画） -->
             <TextView
                 android:id="@+id/badge"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_gravity="end|bottom"
                 android:layout_margin="5dp"
-                android:paddingHorizontal="6dp"
-                android:paddingVertical="2dp"
+                android:paddingHorizontal="@dimen/spacing_8"
+                android:paddingVertical="@dimen/spacing_4"
                 android:textColor="@color/text_header"
-                android:textSize="10sp"
+                android:textSize="@dimen/text_micro"
                 android:visibility="gone" />
         </FrameLayout>
 
+        <!-- 书名：14sp 单行省略（UI P1 / v0.13.462）。原来 13sp 允许两行 + minHeight 38dp，
+             书名一长就折成两行把同一排的卡片撑得高低不齐；统一单行后每张卡片等高。 -->
         <TextView
             android:id="@+id/title"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:ellipsize="end"
-            android:maxLines="2"
-            android:minHeight="38dp"
-            android:paddingHorizontal="8dp"
-            android:paddingTop="6dp"
-            android:paddingBottom="2dp"
+            android:maxLines="1"
+            android:paddingHorizontal="@dimen/spacing_8"
+            android:paddingTop="@dimen/spacing_8"
+            android:paddingBottom="@dimen/spacing_4"
             android:textColor="@color/text_title"
-            android:textSize="13sp" />
+            android:textSize="@dimen/text_secondary" />
+
+        <!-- 细进度条（2dp）：读过的书才显示，把「读到哪」从角标里单独拎出来一眼可见；
+             未读 / 收藏位 / 多选态隐藏，不占视觉噪音。进度由 LibraryAdapter 按
+             ShelfCardProgress.percent 绑定。 -->
+        <ProgressBar
+            android:id="@+id/card_progress"
+            style="?android:attr/progressBarStyleHorizontal"
+            android:layout_width="match_parent"
+            android:layout_height="2dp"
+            android:layout_marginStart="@dimen/spacing_8"
+            android:layout_marginEnd="@dimen/spacing_8"
+            android:layout_marginBottom="@dimen/spacing_8"
+            android:max="100"
+            android:progressBackgroundTint="@color/divider"
+            android:progressTint="@color/accent"
+            android:visibility="gone" />
     </LinearLayout>
 
 </com.google.android.material.card.MaterialCardView>

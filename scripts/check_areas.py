@@ -306,6 +306,9 @@ TEST_FILE_AREA = {
     "PrivateShelfFilterTest": "library",
     # v0.13.460 UI P0：书架底部导航装配 + 头图高度/inset 策略（被测对象在 LibraryActivity）
     "ShelfNavHeaderTest": "library",
+    # v0.13.462 UI P1：书架卡片进度口径 ShelfCardProgress + 继续阅读文案 ContinueCopy
+    # （被测对象在 LibraryAdapter / LibraryActivity）
+    "ShelfCardStyleTest": "library",
     # v0.13.461 小说模式：书架/阅读页界面冒烟（Activity 在 library / reader 两个区域）
     "NovelUiSmokeTest": "library",
     # reader
@@ -335,6 +338,8 @@ TEST_FILE_AREA = {
     "PrefsRobolectricTest": "core",
     "SecretEnvelopeTest": "core",
     "UiKitPadBottomTest": "core",
+    # v0.13.462 UI P1：空态折叠/描边次级按钮/设置行高与分组标题（被测对象在 UiKit）
+    "UiKitStateCardTest": "core",
     "WorkManagerInitTest": "core",
     # qa：跨域回归 / 通用契约
     "SecondRoundRegressionTest": "qa",
