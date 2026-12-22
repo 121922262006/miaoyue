@@ -88,6 +88,10 @@ object ComicCache {
                         o.optInt("pageCount"), o.optLong("bytes"), o.optBoolean("isDir"),
                         o.optLong("addedAt"), o.optString("originUri"),
                         o.optString("author"), o.optString("series"), o.optString("dhash"),
+                        // refPath 必须读回来：引用式条目（皮皮喵零拷贝引用 / 本机扫描目录引用）
+                        // 不复制文件，localFile()/isRef()/keyOfEntry() 全指着它；漏读会退化成本地副本、
+                        // 指向从未创建过的私有目录 → 书架显示 0 B、点开失败，且下一次写索引把 refPath 抹掉。
+                        refPath = o.optString("refPath"),
                         bookTitle = o.optString("bookTitle")
                     )
                 )
@@ -158,6 +162,9 @@ object ComicCache {
                 if (e.author.isNotEmpty()) put("author", e.author)
                 if (e.series.isNotEmpty()) put("series", e.series)
                 if (e.dhash.isNotEmpty()) put("dhash", e.dhash)
+                // refPath 必须落盘：漏写会让引用式条目在每次索引重写（updateMeta/updateBytes/导入/恢复）后
+                // 变回空串 —— 书架上书还在、点开必然失败；isRef() 变 false 还会被报成「文件已丢失」。
+                if (e.refPath.isNotEmpty()) put("refPath", e.refPath)
                 if (e.bookTitle.isNotEmpty()) put("bookTitle", e.bookTitle)
             })
         }

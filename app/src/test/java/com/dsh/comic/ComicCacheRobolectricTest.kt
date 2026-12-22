@@ -585,4 +585,70 @@ class ComicCacheRobolectricTest {
         assertEquals("新导入的 C 不能被旧快照抹掉", 300L, after.getValue(ec.id).bytes)
         assertNull("已删除的 B 不能被旧快照复活", after[eb.id])
     }
+
+    // ---------- v0.13.467：引用式条目（refPath）索引往返 ----------
+
+    /**
+     * 引用模式条目（皮皮喵零拷贝引用 / 本机扫描目录引用）不复制任何文件，`localFile()` / `isRef()` /
+     * `keyOfEntry()` 全指着 `refPath`。此前 `saveIndex` 漏写 + `list` 漏读，索引一写就把 refPath 抹掉：
+     * 书架上书还在、显示 0 B、点开必然失败（旧版 0.13.365 写下的引用式条目升级后全部打不开）。
+     */
+    @Test
+    fun refPathSurvivesReplaceIndexAndList() {
+        val refDir = java.io.File(ctx.filesDir, "ref-book").apply { mkdirs() }
+        val e = ComicCache.Entry(
+            id = "ref-1", title = "引用书", kind = "FOLDER", pageCount = 2, bytes = 0L,
+            isDir = true, addedAt = 1L, originUri = "local://ref-book",
+            refPath = refDir.absolutePath,
+        )
+        ComicCache.replaceIndex(ctx, listOf(e))
+
+        val raw = java.io.File(ComicCache.dir(ctx), "index.json").readText()
+        assertTrue("index.json 必须落盘 refPath", raw.contains("\"refPath\""))
+
+        val got = ComicCache.list(ctx).single()
+        assertEquals("list() 必须读回 refPath", refDir.absolutePath, got.refPath)
+        assertTrue(ComicCache.isRef(got))
+        assertEquals(refDir, ComicCache.localFile(ctx, got))
+        assertEquals(refDir.name, ComicCache.keyOfEntry(got))
+    }
+
+    /** 旧版写下的 index.json（带 refPath、没有 author 等字段）要能读回；之后任何索引重写都不能把 refPath 抹掉。 */
+    @Test
+    fun legacyIndexRefPathIsReadAndKeptAcrossRewrite() {
+        val refDir = java.io.File(ctx.filesDir, "legacy-ref").apply { mkdirs() }
+        val json = org.json.JSONArray().put(org.json.JSONObject().apply {
+            put("id", "legacy-1"); put("title", "老引用"); put("kind", "FOLDER")
+            put("pageCount", 3); put("bytes", 0L); put("isDir", true)
+            put("addedAt", 10L); put("originUri", "file:///sdcard/Comics/legacy-ref")
+            put("refPath", refDir.absolutePath)
+        })
+        java.io.File(ComicCache.dir(ctx), "index.json").writeText(json.toString())
+
+        val before = ComicCache.list(ctx).single()
+        assertEquals("list() 必须读回 refPath", refDir.absolutePath, before.refPath)
+
+        ComicCache.updateMeta(ctx, "legacy-1", author = "作者")
+        ComicCache.updateBytes(ctx, "legacy-1", bytes = 123L)
+
+        val after = ComicCache.list(ctx).single()
+        assertEquals("索引重写后 refPath 不能被抹掉", refDir.absolutePath, after.refPath)
+        assertEquals("作者", after.author)
+        assertEquals(123L, after.bytes)
+        assertTrue(java.io.File(ComicCache.dir(ctx), "index.json").readText().contains("\"refPath\""))
+    }
+
+    /** 扫描目录引用登记（registerDir refPath 分支）写下的条目，再次读取仍为引用态。 */
+    @Test
+    fun registerDirRefEntryKeepsRefPathOnLaterWrites() {
+        val refDir = java.io.File(ctx.filesDir, "scan-dir").apply { mkdirs() }
+        val e = ComicCache.registerDir(
+            ctx, "scan-1", "扫描书", 2, 0L, "local://scan-dir", refPath = refDir.absolutePath
+        )!!
+        assertEquals(refDir.absolutePath, e.refPath)
+        ComicCache.updateBytes(ctx, "scan-1", bytes = 456L)
+        val got = ComicCache.list(ctx).single()
+        assertEquals(refDir.absolutePath, got.refPath)
+        assertEquals(456L, got.bytes)
+    }
 }

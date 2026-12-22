@@ -3238,6 +3238,88 @@ object Pages {
 
         // - ----- ---- 漫画离线缓存 - ----- ----
         box.addView(UiKit.groupTitle(a, "漫画离线缓存"))
+        // - ----- ---- 压缩离线副本（转 WebP，省空间） ----- -----
+        // 为什么放在手机上做：弱机（4GB/Android 9）不支持 USB 调试，电脑压好也推不进去；
+        // 而这些页本来就在手机上。判据与安全约定见 ComicCompress / ComicCompressor。
+        run {
+            val compressing = ComicCompressor.isRunning()
+            // `ComicCompressor.scan` 会**逐页打开离线副本里的每个条目、读 16 字节头**
+            // （`scan` → `forEachPage` → `readHead`），几百页 = 几百次磁盘随机读。
+            // 原来在 `buildCache` 里同步调，而 `buildCache` 跑在主线程（设置页点「缓存」就调），
+            // 大库上打开这一页会明显卡顿。改成：先建行、再后台扫描、回来后只刷新那一行的副标题。
+            // `scan` 只在同一协程里写、UI 线程里读；用普通 var 即可
+            // （原来是 @Volatile 局部变量 —— 注解不允许加在局部变量上，编译不过）。
+            var scan: ComicCompressor.Scan? = null
+            val row = UiKit.rowAction(a, R.drawable.ic_cache,
+                if (compressing) "压缩离线副本（进行中）" else "压缩离线副本（转 WebP）",
+                when {
+                    compressing -> "点一下停止（已压的保留，下次继续）"
+                    else -> "正在统计…"
+                }) {
+                    if (ComicCompressor.isRunning()) {
+                        ComicCompressor.cancel()
+                        a.flash("正在停止…（当前这页压完就停，已压的保留）")
+                        return@rowAction
+                    }
+                    val s = scan ?: return@rowAction
+                    if (s.compressiblePages == 0) {
+                        Feedback.info(a, s.text(), 24)
+                        return@rowAction
+                    }
+                    confirmClear(
+                        a, "压缩离线副本？",
+                        "将把 ${s.compressiblePages} 页重编码为 WebP（质量 ${ComicCompress.QUALITY}），" +
+                            "预计省 ${fmt(s.estimatedSaving)}。\n\n" +
+                            "· 只动喵阅自己的离线副本，原漫画文件都不受影响；\n" +
+                            "· 动图（GIF）与已压过的页会跳过；转完更大的页保留原样；\n" +
+                            "· 用的是原子替换，中途没电/退出也不会留下坏页；\n" +
+                            "· 压完可以继续用 App，随时能停，下次接着压。",
+                        "开始压缩"
+                    ) {
+                        val loading = Feedback.loading(a, "准备中…")
+                        QueueScope.app.launch {
+                            val rep = ComicCompressor.run(a) { done, total, saved ->
+                                a.runOnUiThread {
+                                    runCatching {
+                                        // 用户可能已按返回键关掉 loading，
+                                        // View 销毁后再 setText 会崩 / 泄漏 —— 先判存活。
+                                        if (!a.isDestroyed && !a.isFinishing) {
+                                            loading.setText("压缩中 $done / $total\n已省 ${fmt(saved)}")
+                                        }
+                                    }
+                                }
+                            }
+                            a.runOnUiThread {
+                                runCatching { loading.dismiss() }
+                                if (!a.isDestroyed && !a.isFinishing) {
+                                    buildCache(a, box)
+                                    a.refreshShelf()
+                                }
+                                Feedback.ok(a, rep.text(), 24)
+                            }
+                        }
+                    }
+                }
+            box.addView(row)
+            // 统计放后台（见上面 ★）：回来后把那一行的副标题补上。
+            if (!compressing) {
+                QueueScope.app.launch {
+                    val s = withContext(Dispatchers.IO) {
+                        runCatching { ComicCompressor.scan(a) }.getOrNull()
+                    }
+                    scan = s
+                    a.runOnUiThread {
+                        if (a.isDestroyed || a.isFinishing) return@runOnUiThread
+                        runCatching {
+                            // 「正在统计…」那个副标题是第 3 个子 View（icon / title / value）
+                            (row as? android.view.ViewGroup)?.getChildAt(2)
+                                ?.let { it as? android.widget.TextView }
+                                ?.text = s?.text() ?: "点一下开始"
+                        }
+                    }
+                }
+            }
+        }
         // 【崩溃修复】这里原来有一行主线程 `ComicCache.repairZeroBytes(a)`。
         // 它对索引里每本 `bytes=0` 的条目做 walkTopDown 逐页 stat，而紧接着的
         // StorageAudit 后台对账又是 `@Synchronized` 占着同一把 ComicCache 对象锁
@@ -3576,88 +3658,6 @@ object Pages {
                 box.addView(row)
             }
             box.addView(UiKit.gap(a))
-        }
-        // - ----- ---- 压缩离线副本（转 WebP，省空间） ----- -----
-        // 为什么放在手机上做：弱机（4GB/Android 9）不支持 USB 调试，电脑压好也推不进去；
-        // 而这些页本来就在手机上。判据与安全约定见 ComicCompress / ComicCompressor。
-        run {
-            val compressing = ComicCompressor.isRunning()
-            // `ComicCompressor.scan` 会**逐页打开离线副本里的每个条目、读 16 字节头**
-            // （`scan` → `forEachPage` → `readHead`），几百页 = 几百次磁盘随机读。
-            // 原来在 `buildCache` 里同步调，而 `buildCache` 跑在主线程（设置页点「缓存」就调），
-            // 大库上打开这一页会明显卡顿。改成：先建行、再后台扫描、回来后只刷新那一行的副标题。
-            // `scan` 只在同一协程里写、UI 线程里读；用普通 var 即可
-            // （原来是 @Volatile 局部变量 —— 注解不允许加在局部变量上，编译不过）。
-            var scan: ComicCompressor.Scan? = null
-            val row = UiKit.rowAction(a, R.drawable.ic_cache,
-                if (compressing) "压缩离线副本（进行中）" else "压缩离线副本（转 WebP）",
-                when {
-                    compressing -> "点一下停止（已压的保留，下次继续）"
-                    else -> "正在统计…"
-                }) {
-                    if (ComicCompressor.isRunning()) {
-                        ComicCompressor.cancel()
-                        a.flash("正在停止…（当前这页压完就停，已压的保留）")
-                        return@rowAction
-                    }
-                    val s = scan ?: return@rowAction
-                    if (s.compressiblePages == 0) {
-                        Feedback.info(a, s.text(), 24)
-                        return@rowAction
-                    }
-                    confirmClear(
-                        a, "压缩离线副本？",
-                        "将把 ${s.compressiblePages} 页重编码为 WebP（质量 ${ComicCompress.QUALITY}），" +
-                            "预计省 ${fmt(s.estimatedSaving)}。\n\n" +
-                            "· 只动喵阅自己的离线副本，原漫画文件都不受影响；\n" +
-                            "· 动图（GIF）与已压过的页会跳过；转完更大的页保留原样；\n" +
-                            "· 用的是原子替换，中途没电/退出也不会留下坏页；\n" +
-                            "· 压完可以继续用 App，随时能停，下次接着压。",
-                        "开始压缩"
-                    ) {
-                        val loading = Feedback.loading(a, "准备中…")
-                        QueueScope.app.launch {
-                            val rep = ComicCompressor.run(a) { done, total, saved ->
-                                a.runOnUiThread {
-                                    runCatching {
-                                        // 用户可能已按返回键关掉 loading，
-                                        // View 销毁后再 setText 会崩 / 泄漏 —— 先判存活。
-                                        if (!a.isDestroyed && !a.isFinishing) {
-                                            loading.setText("压缩中 $done / $total\n已省 ${fmt(saved)}")
-                                        }
-                                    }
-                                }
-                            }
-                            a.runOnUiThread {
-                                runCatching { loading.dismiss() }
-                                if (!a.isDestroyed && !a.isFinishing) {
-                                    buildCache(a, box)
-                                    a.refreshShelf()
-                                }
-                                Feedback.ok(a, rep.text(), 24)
-                            }
-                        }
-                    }
-                }
-            box.addView(row)
-            // 统计放后台（见上面 ★）：回来后把那一行的副标题补上。
-            if (!compressing) {
-                QueueScope.app.launch {
-                    val s = withContext(Dispatchers.IO) {
-                        runCatching { ComicCompressor.scan(a) }.getOrNull()
-                    }
-                    scan = s
-                    a.runOnUiThread {
-                        if (a.isDestroyed || a.isFinishing) return@runOnUiThread
-                        runCatching {
-                            // 「正在统计…」那个副标题是第 3 个子 View（icon / title / value）
-                            (row as? android.view.ViewGroup)?.getChildAt(2)
-                                ?.let { it as? android.widget.TextView }
-                                ?.text = s?.text() ?: "点一下开始"
-                        }
-                    }
-                }
-            }
         }
         // - ----- ---- 离线缓存上限 - ----- ----
         val limitMb = Prefs.cacheLimitMb(a)
