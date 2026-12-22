@@ -3298,13 +3298,17 @@ object Pages {
                     .setTitle("发现 ${missing.size} 本打不开的书")
                     .setItems(labels, null)
                     .setNeutralButton("转为收藏（保留书架位）") { _, _ ->
-                        missing.forEach { ShelfGhosts.keepFromEntry(a, it); ComicCache.remove(a, it.id) }
+                        // v0.13.466：走 removeFor 迁移 ShelfMeta key（与书架单本删副本同口径）
+                        missing.forEach {
+                            ShelfGhosts.keepFromEntry(a, it)
+                            ComicCache.removeFor(a, ComicCache.toComic(a, it))
+                        }
                         buildCache(a, box)
                         a.refreshShelf()
                         Feedback.ok(a, "已转为收藏位（进度与分组保留）", 22)
                     }
                     .setPositiveButton("直接移除") { _, _ ->
-                        missing.forEach { ComicCache.remove(a, it.id) }
+                        missing.forEach { ComicCache.removeFor(a, ComicCache.toComic(a, it)) }
                         buildCache(a, box)
                         a.refreshShelf()
                         Feedback.info(a, "已移除 ${missing.size} 条失效条目", 22)
@@ -3529,7 +3533,8 @@ object Pages {
                         "删除"
                     ) {
                         ShelfGhosts.keepFromEntry(a, e)   // 收藏位：删缓存后书仍留书架
-                        val ok = ComicCache.remove(a, e.id)
+                        // v0.13.466：有 comicObj 时走 removeFor 迁移 ShelfMeta key（同书架单本删副本）
+                        val ok = comicObj?.let { ComicCache.removeFor(a, it) } ?: ComicCache.remove(a, e.id)
                         buildCache(a, box)
                         a.refreshShelf()
                         a.flash(

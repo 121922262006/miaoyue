@@ -234,7 +234,10 @@ class ShelfBatch(
                     chosen.forEach { c ->
                         ComicCache.entryFor(ctx, c)?.let {
                             ShelfGhosts.keepFromEntry(ctx, it)   // 收藏位：删缓存后书仍留书架
-                            ComicCache.remove(ctx, it.id); done++
+                            // v0.13.466：走 removeFor 而不是 remove(id) —— 扫描态书的标签/合集/置顶
+                            // 存在副本 key 下，删副本后要搬回扫描 key（见 ComicCache.removeFor 的说明）；
+                            // 直接 remove(id) 会让批量删副本比单本删多丢一份分组。
+                            if (ComicCache.removeFor(ctx, ComicCache.toComic(ctx, it))) done++
                         }
                     }
                     host.toastOk("已删除 $done 个离线副本（书架保留收藏位）")

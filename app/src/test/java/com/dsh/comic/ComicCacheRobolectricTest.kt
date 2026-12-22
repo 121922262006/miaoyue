@@ -536,4 +536,53 @@ class ComicCacheRobolectricTest {
         assertFalse(d.exists())
         assertFalse(f.exists())
     }
+
+    // ---------- v0.13.466：删副本的元数据迁移 / 对账回写竞态 ----------
+
+    /**
+     * 扫描态书（SAF documentId）被缓存后，书架显示的是副本 key（`<id>`），
+     * 合集/标签挂在副本 key 下；删副本走 `removeFor` 要把元数据搬回来源 key，
+     * 否则删副本后分组消失（批量删副本 / 缓存页删单本此前绕过了这一步）。
+     */
+    @Test
+    fun removeForMigratesShelfMetaFromCopyKeyToOriginKey() {
+        val c = comic("Comics/带标签的书", "带标签的书")
+        val e = entryFor(c)
+        ComicCache.replaceIndex(ctx, listOf(e))
+        // 副本 key 按 removeFor 的口径取（toComic(e).key）：Android 上等于 <id>；
+        // 本机 Windows 上 Robolectric 的 Uri.fromFile 不把反斜杠当分隔符，会得到完整路径 ——
+        // 两种环境都按同一口径取值，测试不依赖平台路径分隔符。
+        val copyKey = ComicCache.toComic(ctx, e).key
+        val originKey = Uri.parse(e.originUri).lastPathSegment!!
+        assertNotEquals(copyKey, originKey)
+        ShelfMeta.put(ctx, copyKey, ShelfMeta.Meta(collection = "收藏夹", tags = listOf("必看")))
+
+        assertTrue(ComicCache.removeFor(ctx, ComicCache.toComic(ctx, e)))
+
+        val migrated = ShelfMeta.get(ctx, originKey)
+        assertEquals("合集要搬到来源 key，否则删副本后分组消失", "收藏夹", migrated.collection)
+        assertEquals(listOf("必看"), migrated.tags)
+        assertTrue("旧副本 key 的条目应被搬走", ShelfMeta.get(ctx, copyKey).collection.isEmpty())
+    }
+
+    @Test
+    fun applyByteFixesOnlyTouchesExistingEntries() {
+        val a = comic("Comics/A", "A")
+        val b = comic("Comics/B", "B")
+        val c = comic("Comics/C", "C")
+        val ea = entryFor(a, bytes = 100L)
+        val eb = entryFor(b, bytes = 200L)
+        val ec = entryFor(c, bytes = 300L)
+        // 对账读快照时索引是 {A,B}；算 fixes 期间 B 被删、又新导入了 C
+        ComicCache.replaceIndex(ctx, listOf(ea, ec))
+
+        val fixed = ComicCache.applyByteFixes(ctx, mapOf(ea.id to 999L, eb.id to 222L, "ghost" to 1L))
+
+        assertEquals("只修还在索引里的 A", 1, fixed)
+        val after = ComicCache.list(ctx).associateBy { it.id }
+        assertEquals(setOf(ea.id, ec.id), after.keys)
+        assertEquals(999L, after.getValue(ea.id).bytes)
+        assertEquals("新导入的 C 不能被旧快照抹掉", 300L, after.getValue(ec.id).bytes)
+        assertNull("已删除的 B 不能被旧快照复活", after[eb.id])
+    }
 }

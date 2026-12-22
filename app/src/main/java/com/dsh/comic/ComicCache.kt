@@ -218,19 +218,43 @@ object ComicCache {
     fun repairZeroBytes(ctx: Context): Int = synchronized(auditLock) {
         val cur = list(ctx)
         if (cur.none { it.bytes <= 0L }) return@synchronized 0
-        var fixed = 0
-        val next = cur.map { e ->
-            if (e.bytes > 0L) return@map e
+        val fixes = HashMap<String, Long>()
+        for (e in cur) {
+            if (e.bytes > 0L) continue
             // ⚠ 引用条目 bytes 恒为 0 是**正确的**（不占私有空间），
             // 而且 sizeOf(原目录) 会把用户那 84 GB 记到缓存头上 —— 必须跳过。
-            if (isRef(e)) return@map e
+            if (isRef(e)) continue
             val real = sizeOf(localFile(ctx, e))
-            if (real <= 0L) return@map e
-            fixed++
-            e.copy(bytes = real)
+            if (real <= 0L) continue
+            fixes[e.id] = real
+        }
+        if (fixes.isEmpty()) return@synchronized 0
+        applyByteFixes(ctx, fixes)
+    }
+
+    /**
+     * 把对账算出的「id → 正确字节数」写回索引（v0.13.466）。
+     *
+     * 为什么单独抽出来、且在对象锁内**重读索引**再改：对账（[repairZeroBytes] / [verifyBytes]）
+     * 要逐条 stat / walkTopDown，慢 IO 不能在对象锁里做（会 ANR，见 [auditLock] 的说明），
+     * 所以它在 `auditLock` 下算完 fixes 再回写。但「读全表 → 改 → 写全表」若拿的是算 fixes
+     * 时那份旧快照，期间用户删掉的条目会被原样写回（复活）、新导入的条目会被抹掉。
+     * 这里在对象锁内重新读一遍索引，只按 id 改 bytes，其余条目以磁盘最新为准。
+     */
+    @Synchronized
+    internal fun applyByteFixes(ctx: Context, fixes: Map<String, Long>): Int {
+        if (fixes.isEmpty()) return 0
+        val cur = list(ctx)
+        var fixed = 0
+        val next = cur.map { e ->
+            val b = fixes[e.id]
+            if (b != null && b != e.bytes) {
+                fixed++
+                e.copy(bytes = b)
+            } else e
         }
         if (fixed > 0) saveIndex(ctx, next)
-        fixed
+        return fixed
     }
 
     /**
@@ -264,21 +288,20 @@ object ComicCache {
         val cur = list(ctx)
         if (cur.isEmpty()) return@synchronized 0
         val tol = if (tolerance.isNaN() || tolerance < 0.0) 0.05 else tolerance
-        var fixed = 0
-        val next = cur.map { e ->
-            if (only != null && e.id !in only) return@map e
+        val fixes = HashMap<String, Long>()
+        for (e in cur) {
+            if (only != null && e.id !in only) continue
             val f = localFile(ctx, e)
-            if (!f.exists()) return@map e
+            if (!f.exists()) continue
             val real = sizeOf(f)
-            if (real <= 0L) return@map e
+            if (real <= 0L) continue
             val off = if (e.bytes <= 0L) Double.MAX_VALUE
             else kotlin.math.abs(real - e.bytes).toDouble() / e.bytes.toDouble()
-            if (off <= tol) return@map e
-            fixed++
-            e.copy(bytes = real)
+            if (off <= tol) continue
+            fixes[e.id] = real
         }
-        if (fixed > 0) saveIndex(ctx, next)
-        fixed
+        if (fixes.isEmpty()) return@synchronized 0
+        applyByteFixes(ctx, fixes)
     }
 
     /** 孤儿副本：磁盘上有、索引里没有的东西（中断的导入/下载、旧版本残留） */
