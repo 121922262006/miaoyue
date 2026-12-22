@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  模型选择弹窗：选中态卡片行底（仅本弹窗使用）。
+  强调色浅底 + 1.5dp 强调色描边，选中态不靠 ✓ 前缀，扫一眼即可分辨。
+-->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="@color/accent_soft" />
+    <corners android:radius="@dimen/radius_card" />
+    <stroke android:width="1.5dp" android:color="@color/accent" />
+</shape>

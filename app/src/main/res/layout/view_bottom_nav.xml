@@ -1,0 +1,204 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  共享底部导航（书架 / 发现 / 缓存 / 设置 四项）。
+
+  从 activity_library.xml 抽出（原 680–822 行的四个硬编码块）：
+  - 四项等宽：每项 weight=1，图标在上、文字在下竖排；
+  - 尺寸全部走 dimens token：图标 @dimen/icon_size（24dp）、
+    标签 @dimen/text_caption（12sp）、指示条 @dimen/nav_indicator_width ×
+    @dimen/nav_indicator_height（20×2dp）；
+  - 标签常显（见 activity_library.xml 原注释）：选中态只靠「颜色 + 指示条」双通道，
+    代码侧（LibraryActivity.switchTab）不改显隐逻辑。
+
+  第 5 项扩展点（本轮隐藏，不加「小说」入口）：
+  `nav_novel_*` 一组 id 预留，默认 visibility="gone"；装配是否纳入由
+  `NavModel.build(includeExtension = ...)` 控制。以后加第 5 项时：
+  翻 EXTENSION_ENABLED / 传入 true → 补 TAB 常量与页面容器即可，不用再改四个平行 list 的下标。
+-->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="@dimen/nav_height"
+    android:layout_gravity="bottom"
+    android:background="@color/bg_row"
+    android:elevation="8dp"
+    android:orientation="horizontal">
+
+    <!-- 书架 -->
+    <LinearLayout
+        android:id="@+id/nav_shelf"
+        android:layout_width="0dp"
+        android:layout_height="match_parent"
+        android:layout_weight="1"
+        android:background="?attr/selectableItemBackground"
+        android:gravity="center"
+        android:orientation="vertical">
+
+        <ImageView
+            android:id="@+id/nav_shelf_icon"
+            android:layout_width="@dimen/icon_size"
+            android:layout_height="@dimen/icon_size"
+            android:contentDescription="@null"
+            android:src="@drawable/ic_shelf" />
+
+        <TextView
+            android:id="@+id/nav_shelf_text"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/nav_label_gap"
+            android:text="书架"
+            android:textColor="@color/text_title"
+            android:textSize="@dimen/text_caption" />
+
+        <View
+            android:id="@+id/nav_shelf_ind"
+            android:layout_width="@dimen/nav_indicator_width"
+            android:layout_height="@dimen/nav_indicator_height"
+            android:layout_marginTop="@dimen/nav_indicator_gap"
+            android:background="@color/accent" />
+    </LinearLayout>
+
+    <!-- 发现 -->
+    <LinearLayout
+        android:id="@+id/nav_discover"
+        android:layout_width="0dp"
+        android:layout_height="match_parent"
+        android:layout_weight="1"
+        android:background="?attr/selectableItemBackground"
+        android:gravity="center"
+        android:orientation="vertical">
+
+        <ImageView
+            android:id="@+id/nav_discover_icon"
+            android:layout_width="@dimen/icon_size"
+            android:layout_height="@dimen/icon_size"
+            android:contentDescription="@null"
+            android:src="@drawable/ic_discover" />
+
+        <TextView
+            android:id="@+id/nav_discover_text"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/nav_label_gap"
+            android:text="发现"
+            android:textColor="@color/text_title"
+            android:textSize="@dimen/text_caption" />
+
+        <View
+            android:id="@+id/nav_discover_ind"
+            android:layout_width="@dimen/nav_indicator_width"
+            android:layout_height="@dimen/nav_indicator_height"
+            android:layout_marginTop="@dimen/nav_indicator_gap"
+            android:background="@color/accent"
+            android:visibility="invisible" />
+    </LinearLayout>
+
+    <!-- 缓存 -->
+    <LinearLayout
+        android:id="@+id/nav_cache"
+        android:layout_width="0dp"
+        android:layout_height="match_parent"
+        android:layout_weight="1"
+        android:background="?attr/selectableItemBackground"
+        android:gravity="center"
+        android:orientation="vertical">
+
+        <ImageView
+            android:id="@+id/nav_cache_icon"
+            android:layout_width="@dimen/icon_size"
+            android:layout_height="@dimen/icon_size"
+            android:contentDescription="@null"
+            android:src="@drawable/ic_cache" />
+
+        <TextView
+            android:id="@+id/nav_cache_text"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/nav_label_gap"
+            android:text="缓存"
+            android:textColor="@color/text_title"
+            android:textSize="@dimen/text_caption" />
+
+        <View
+            android:id="@+id/nav_cache_ind"
+            android:layout_width="@dimen/nav_indicator_width"
+            android:layout_height="@dimen/nav_indicator_height"
+            android:layout_marginTop="@dimen/nav_indicator_gap"
+            android:background="@color/accent"
+            android:visibility="invisible" />
+    </LinearLayout>
+
+    <!-- 设置 -->
+    <LinearLayout
+        android:id="@+id/nav_settings"
+        android:layout_width="0dp"
+        android:layout_height="match_parent"
+        android:layout_weight="1"
+        android:background="?attr/selectableItemBackground"
+        android:gravity="center"
+        android:orientation="vertical">
+
+        <ImageView
+            android:id="@+id/nav_settings_icon"
+            android:layout_width="@dimen/icon_size"
+            android:layout_height="@dimen/icon_size"
+            android:contentDescription="@null"
+            android:src="@drawable/ic_settings" />
+
+        <TextView
+            android:id="@+id/nav_settings_text"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/nav_label_gap"
+            android:text="设置"
+            android:textColor="@color/text_title"
+            android:textSize="@dimen/text_caption" />
+
+        <View
+            android:id="@+id/nav_settings_ind"
+            android:layout_width="@dimen/nav_indicator_width"
+            android:layout_height="@dimen/nav_indicator_height"
+            android:layout_marginTop="@dimen/nav_indicator_gap"
+            android:background="@color/accent"
+            android:visibility="invisible" />
+    </LinearLayout>
+
+    <!--
+      第 5 项扩展槽（预留，本轮隐藏）：
+      id 前缀 nav_novel_*；图标/文字/指示条待后续接入。
+      注意：本容器 weight=1，隐藏期间不占宽度；后续显示时四项 + 扩展项按 weight 等分。
+    -->
+    <LinearLayout
+        android:id="@+id/nav_novel_item"
+        android:layout_width="0dp"
+        android:layout_height="match_parent"
+        android:layout_weight="1"
+        android:background="?attr/selectableItemBackground"
+        android:gravity="center"
+        android:orientation="vertical"
+        android:visibility="gone">
+
+        <ImageView
+            android:id="@+id/nav_novel_icon"
+            android:layout_width="@dimen/icon_size"
+            android:layout_height="@dimen/icon_size"
+            android:contentDescription="@null" />
+
+        <TextView
+            android:id="@+id/nav_novel_text"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/nav_label_gap"
+            android:text=""
+            android:textColor="@color/text_title"
+            android:textSize="@dimen/text_caption" />
+
+        <View
+            android:id="@+id/nav_novel_ind"
+            android:layout_width="@dimen/nav_indicator_width"
+            android:layout_height="@dimen/nav_indicator_height"
+            android:layout_marginTop="@dimen/nav_indicator_gap"
+            android:background="@color/accent"
+            android:visibility="invisible" />
+    </LinearLayout>
+
+</LinearLayout>

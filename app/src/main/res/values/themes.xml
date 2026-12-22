@@ -43,6 +43,9 @@
 
         <!-- 弹窗圆角（更柔和） -->
         <item name="materialAlertDialogTheme">@style/Theme.Comic.Dialog</item>
+        <!-- AppCompat 弹窗（AlertDialog.Builder）不吃 materialAlertDialogTheme，
+             得单独给 alertDialogTheme，否则一直是直角。 -->
+        <item name="alertDialogTheme">@style/Theme.Comic.Dialog.AppCompat</item>
         <item name="android:windowAnimationStyle">@style/Anim.Comic.Window</item>
     </style>
 
@@ -50,9 +53,18 @@
         <item name="shapeAppearanceOverlay">@style/Shape.Comic.Dialog</item>
     </style>
 
+    <!--
+      AppCompat 弹窗圆角：走 @dimen/radius_dialog token（UI P0 / v0.13.460）。
+      底色沿用平台默认（@color/dialog_bg），本轮只收口圆角，不动既有弹窗的配色对比。
+    -->
+    <style name="Theme.Comic.Dialog.AppCompat" parent="ThemeOverlay.AppCompat.Dialog.Alert">
+        <item name="android:windowBackground">@drawable/bg_dialog</item>
+    </style>
+
+    <!-- 弹窗圆角：走设计 token（UI P0 / v0.13.460），不再写死 20dp -->
     <style name="Shape.Comic.Dialog" parent="">
         <item name="cornerFamily">rounded</item>
-        <item name="cornerSize">20dp</item>
+        <item name="cornerSize">@dimen/radius_dialog</item>
     </style>
 
     <!-- 页面进出：淡入 + 轻微上移，比默认的左右滑更柔和 -->

@@ -294,11 +294,15 @@ TEST_FILE_AREA = {
     "ShelfEnhancementsTest": "library",
     "ShelfMetaRobolectricTest": "library",
     "PrivateShelfFilterTest": "library",
+    # v0.13.460 UI P0：书架底部导航装配 + 头图高度/inset 策略（被测对象在 LibraryActivity）
+    "ShelfNavHeaderTest": "library",
     # reader
     "ComicSessionSizeWarmTest": "reader",
     "LoadTokenTest": "reader",
     "ReaderDialogsSmokeTest": "reader",
     "ReaderSettingsResetTest": "reader",
+    # v0.13.460 UI P0：阅读器顶/底栏系统栏避让纯计算（被测对象在 ReaderActivity）
+    "ReaderBarInsetsTest": "reader",
     # source
     "OnlineUpdateSummaryTest": "source",
     "RemoteSourceNormalizeTest": "source",
@@ -310,6 +314,8 @@ TEST_FILE_AREA = {
     "CloudLlmAssemblyTest": "translate",
     "CloudLlmProbeTest": "translate",
     "LlmRowRefreshTest": "translate",
+    # v0.13.460 UI P0：本地翻译模型弹窗行格式化（状态徽标/尺寸列/无障碍描述）
+    "LlmModelRowFormatTest": "translate",
     "MangaOcrCloudOcrGateTest": "translate",
     "MangaOcrMergeTest": "translate",
     "PageTranslatorCacheVariantTest": "translate",

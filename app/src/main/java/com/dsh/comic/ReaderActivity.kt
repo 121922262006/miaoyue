@@ -2,8 +2,10 @@ package com.dsh.comic
 
 import android.app.Dialog
 import android.graphics.Bitmap
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
+import android.view.ViewTreeObserver
 import android.widget.Toast
 import android.os.SystemClock
 import android.provider.Settings
@@ -314,14 +316,13 @@ class ReaderActivity : AppCompatActivity() {
     private var barsShown = false
 
     /**
-     * 上一次应用到窗口的 `decorFitsSystemWindows` 值（null = 还没设过）。
+     * 最近一次分发到的系统栏 insets；null = 首帧还没拿到。
      *
-     * 只在值变化时才重新设置并请求 insets：沉浸阅读（false）↔ 工具栏可见（true）
-     * 切换时，DecorView 不会自己重新分发 insets —— 表现是状态栏冒出来了、顶栏却还画在
-     * 它下面（模拟器实测标题与状态栏时间重叠）。而每次翻页都 requestApplyInsets
-     * 则会多一次无谓布局，所以门控在这里。
+     * 顶/底栏的系统栏避让不再依赖 `decorFitsSystemWindows` 分支：由 [applyReaderBarInsets]
+     * 把 statusBars 顶部 / navigationBars 底部 inset 算进两栏自己的 padding。沉浸 ↔
+     * 状态栏可见切换、冷启动、配置变更都重走同一条重放路径（幂等，重复调用不叠加）。
      */
-    private var decorFitsApplied: Boolean? = null
+    private var lastBarInsets: WindowInsetsCompat? = null
 
     /**
      * 菜单自动收起（残余「菜单隐藏灵敏度」）。
@@ -429,6 +430,10 @@ class ReaderActivity : AppCompatActivity() {
         lbBookmark = findViewById(R.id.lb_bookmark)
         subtitle = findViewById(R.id.subtitle)
         loading = findViewById(R.id.loading)
+
+        // 显式消费系统栏 inset：顶栏补状态栏顶部、底栏补导航栏底部（见 [attachReaderBarInsets]）
+        attachReaderBarInsets()
+        setupSeekThumb()
 
         // 顶栏标题 = 打开时的章名（在线书）或书名（书架书）。跨章滚动时在滚动回调里
         // 跟着换（见 onScrolled），不然滚到第 2 章顶栏还挂着第 1 章的名字。
@@ -3865,6 +3870,74 @@ class ReaderActivity : AppCompatActivity() {
         return null
     }
 
+    /**
+     * 挂接系统栏 inset 监听，显式消费 statusBars / navigationBars inset。
+     *
+     * NPE 兜底（沿用 [UiKit.padBottom] 教训）：首帧 `rootWindowInsets` 可能为 null，
+     * 此时不能直接 `WindowInsetsCompat.toWindowInsetsCompat(null)`（内部 checkNotNull
+     * 抛 NPE）。取不到就等首次全局布局再补一次，补一次即摘监听。
+     */
+    private fun attachReaderBarInsets() {
+        val listener = View.OnApplyWindowInsetsListener { _, insets ->
+            applyReaderBarInsets(WindowInsetsCompat.toWindowInsetsCompat(insets))
+            insets
+        }
+        topBar.setOnApplyWindowInsetsListener(listener)
+        bottomBar.setOnApplyWindowInsetsListener(listener)
+
+        if (topBar.rootWindowInsets == null) {
+            val vto = topBar.viewTreeObserver
+            vto?.addOnGlobalLayoutListener(object : ViewTreeObserver.OnGlobalLayoutListener {
+                override fun onGlobalLayout() {
+                    topBar.viewTreeObserver.removeOnGlobalLayoutListener(this)
+                    val raw = topBar.rootWindowInsets ?: return
+                    applyReaderBarInsets(WindowInsetsCompat.toWindowInsetsCompat(raw))
+                }
+            })
+        }
+        window.decorView.requestApplyInsets()
+    }
+
+    /**
+     * 按最近一次拿到的系统栏 inset 重算顶/底栏 padding（纯计算见 [ReaderBarInsets]）。
+     *
+     * insets 取不到（首帧未分发）时安静返回，不动现有 padding —— 避免叠出凭空空白；
+     * 等首帧布局回调或下一次 inset 分发再补。
+     */
+    private fun applyReaderBarInsets(insets: WindowInsetsCompat?) {
+        val ins = insets ?: lastBarInsets ?: return
+        lastBarInsets = ins
+        val statusTop = ins.getInsets(WindowInsetsCompat.Type.statusBars()).top
+        val navBottom = ins.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom
+        val pads = ReaderBarInsets.paddings(
+            statusTop = statusTop,
+            navBottom = navBottom,
+            barsShown = barsShown,
+            baseTopPadPx = UiKit.dp(this, 8),
+            baseBottomPadPx = UiKit.dp(this, 4),
+        )
+        topBar.setPadding(
+            topBar.paddingLeft, pads.topBarTop, topBar.paddingRight, topBar.paddingBottom,
+        )
+        bottomBar.setPadding(
+            bottomBar.paddingLeft, bottomBar.paddingTop, bottomBar.paddingRight, pads.bottomBarBottom,
+        )
+    }
+
+    /**
+     * 进度滑块 thumb：视觉圆点 20dp（不要过大）；触控目标由 48dp 高的控件高度兜底
+     * （布局 `seek` 用 `touch_min`）。椭圆在源码内画，避免额外 drawable 资源。
+     */
+    private fun setupSeekThumb() {
+        val thumbSize = UiKit.dp(this, 20)
+        val thumb = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(ContextCompat.getColor(this@ReaderActivity, R.color.reader_thumb))
+            setSize(thumbSize, thumbSize)
+        }
+        seek.thumb = thumb
+    }
+
     private fun updateBarVisibility() {
         topBar.visibility = if (barsShown) View.VISIBLE else View.GONE
         bottomBar.visibility = if (barsShown) View.VISIBLE else View.GONE
@@ -3892,15 +3965,13 @@ class ReaderActivity : AppCompatActivity() {
             ctrl.systemBarsBehavior =
                 WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         }
-        // 状态真的变了才重新设置 + 强制重新分发 insets。
-        // 原来无条件 setDecorFitsSystemWindows 但不 requestApplyInsets：从沉浸切回
-        // 显示状态栏时 DecorView 不会自己重排，content 仍从 y=0 开始，顶栏被
-        // 状态栏压住（MuMu 模拟器实测：标题「fourkoma」与状态栏时间重叠）。
-        if (decorFitsApplied != wantStatusBar) {
-            decorFitsApplied = wantStatusBar
-            WindowCompat.setDecorFitsSystemWindows(window, wantStatusBar)
-            window.decorView.requestApplyInsets()
-        }
+        // 边到边：DecorView 不再自动 fit 系统栏，顶/底栏避让由 [applyReaderBarInsets]
+        // 把 statusBars / navigationBars inset 算进两栏自己的 padding。沉浸 ↔ 状态栏
+        // 可见切换后强制重发一次 insets，并按当前 barsShown 重放避让；幂等 —— 同一状态
+        // 重复调用不会叠加 padding。
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        window.decorView.requestApplyInsets()
+        applyReaderBarInsets(lastBarInsets)
 
         // 菜单自动收起：每次刷新都重新计时；隐藏状态立即取消（见 [autoHideBars]）
         window.decorView.removeCallbacks(autoHideBars)
@@ -4013,5 +4084,36 @@ class ReaderActivity : AppCompatActivity() {
         pageWindow = null
         prefetchJob?.cancel()
         prefetchJob = null
+    }
+}
+
+/**
+ * 阅读器顶/底栏系统栏避让的纯计算（不碰 Android 视图，可单测）。
+ *
+ * 给定状态栏顶部 / 导航栏底部 inset 与工具栏是否展开，返回两栏应加的 padding（px）。
+ * 沉浸态（[barsShown] = false）两栏 GONE，inset 不计入 padding。
+ */
+internal object ReaderBarInsets {
+    data class Paddings(val topBarTop: Int, val bottomBarBottom: Int)
+
+    /**
+     * @param statusTop 状态栏顶部 inset（px）；null = 取不到按 0 计，负值钳到 0
+     * @param navBottom 导航栏底部 inset（px）；null = 取不到按 0 计，负值钳到 0
+     * @param barsShown 工具栏是否展开
+     * @param baseTopPadPx 顶栏设计内边距（px，不含 inset）
+     * @param baseBottomPadPx 底栏设计内边距（px，不含 inset）
+     */
+    fun paddings(
+        statusTop: Int?,
+        navBottom: Int?,
+        barsShown: Boolean,
+        baseTopPadPx: Int,
+        baseBottomPadPx: Int,
+    ): Paddings {
+        val topInset = statusTop?.coerceAtLeast(0) ?: 0
+        val bottomInset = navBottom?.coerceAtLeast(0) ?: 0
+        val top = if (barsShown) baseTopPadPx + topInset else baseTopPadPx
+        val bottom = if (barsShown) baseBottomPadPx + bottomInset else baseBottomPadPx
+        return Paddings(top, bottom)
     }
 }

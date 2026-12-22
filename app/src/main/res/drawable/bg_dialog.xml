@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  AppCompat 弹窗（AlertDialog.Builder）的窗口底：圆角走 @dimen/radius_dialog，
+  底色走 @color/dialog_bg（与平台默认一致，只为统一圆角）。
+  用在 themes.xml 的 alertDialogTheme 上 —— AppCompat 弹窗不吃 materialAlertDialogTheme，
+  以前一直是直角。
+-->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="@color/dialog_bg" />
+    <corners android:radius="@dimen/radius_dialog" />
+</shape>

@@ -7,6 +7,8 @@
     <color name="bg_header">#FF0F0D0B</color>
     <color name="bg_header_end">#FF241C18</color>
     <color name="bg_cover_ph">#FF2A2521</color>
+    <!-- AppCompat 弹窗底色：沿用平台夜间默认 #424242（只统一圆角，不改底色） -->
+    <color name="dialog_bg">#FF424242</color>
 
     <color name="text_title">#FFF0EAE5</color>
     <color name="text_value">#FF9A908A</color>

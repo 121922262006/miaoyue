@@ -44,7 +44,7 @@
         android:background="@color/reader_bar_bg"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:padding="8dp"
+        android:padding="@dimen/spacing_8"
         android:visibility="gone">
 
         <ImageButton
@@ -136,7 +136,7 @@
         android:paddingStart="10dp"
         android:paddingTop="2dp"
         android:paddingEnd="10dp"
-        android:paddingBottom="4dp"
+        android:paddingBottom="@dimen/spacing_4"
         android:visibility="gone">
 
         <LinearLayout
@@ -145,15 +145,17 @@
             android:gravity="center_vertical"
             android:orientation="horizontal">
 
+            <!-- 滑块 thumb 为代码绘制的 20dp 圆（半径 10dp），左右内边距需大于半径，
+                 否则 thumb 在两端会被自身视图边界裁成平边（v0.13.460 实机量测后修正）。 -->
             <SeekBar
                 android:id="@+id/seek"
                 android:layout_width="0dp"
-                android:layout_height="wrap_content"
+                android:layout_height="@dimen/touch_min"
                 android:layout_weight="1"
-                android:maxHeight="16dp"
-                android:minHeight="16dp"
-                android:paddingStart="0dp"
-                android:paddingEnd="0dp"
+                android:maxHeight="@dimen/touch_min"
+                android:minHeight="@dimen/touch_min"
+                android:paddingStart="@dimen/spacing_16"
+                android:paddingEnd="@dimen/spacing_16"
                 android:progressBackgroundTint="@color/reader_progress_track"
                 android:progressTint="@color/accent"
                 android:thumbTint="@color/reader_thumb" />

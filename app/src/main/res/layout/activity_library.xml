@@ -19,7 +19,7 @@
     <com.google.android.material.appbar.CollapsingToolbarLayout
         android:id="@+id/header"
         android:layout_width="match_parent"
-        android:layout_height="250dp"
+        android:layout_height="188dp"
         android:background="@drawable/bg_header"
         android:clickable="true"
         android:focusable="true"
@@ -41,13 +41,16 @@
             android:layout_height="match_parent"
             android:background="@drawable/scrim_cover" />
 
-        <!-- 左上：应用名 + 下面一行状态/数量 -->
+        <!-- 左上：应用名 + 下面一行状态/数量。
+             顶部内边距由状态栏 inset 消费（见 LibraryActivity.applyHeaderInsets），
+             这里的 marginTop 只是安全区之内的基础间距。 -->
         <LinearLayout
+            android:id="@+id/header_title_block"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_gravity="start|top"
-            android:layout_marginStart="16dp"
-            android:layout_marginTop="12dp"
+            android:layout_marginStart="@dimen/spacing_16"
+            android:layout_marginTop="@dimen/spacing_12"
             android:layout_marginEnd="64dp"
             android:orientation="vertical">
 
@@ -86,7 +89,7 @@
             android:layout_width="42dp"
             android:layout_height="42dp"
             android:layout_gravity="end|top"
-            android:layout_margin="8dp"
+            android:layout_margin="@dimen/spacing_8"
             android:background="?attr/selectableItemBackgroundBorderless"
             android:contentDescription="@string/rescan"
             android:src="@drawable/ic_scan"
@@ -660,165 +663,9 @@
             app:tint="@color/chrome_bar_icon" />
     </LinearLayout>
 
-    <!-- ===== 底部导航：四项 =====
-        ：原来**只有选中项显示文字**，未选中的三项是纯图标。
-         两个问题：
-         1. 第一次打开时用户看到三个没有标签的图标（书架/发现/缓存/设置），
-            得逐个点开才知道是什么 —— 底部导航的价值恰恰是"不用点就知道"；
-         2. 选中项的文字出现/消失会让该图标**横向跳动**，切页时四个图标一起挪，
-            看着像卡了一下。
-         四项 × 90dp（360dp 屏）装「24dp 图标 + 6dp + 2 字标签」绰绰有余，
-         所以改成常显，选中态只靠颜色（见 switchTab）。
-
-         ：改成 Material 标准的「图标在上、文字在下」竖排，
-         并给选中项加一条 2dp 指示条。原来是横排（24dp 图标 + 6dp + 13sp 文字），
-         四项的文字起点各不相同（书架 2 字、发现 2 字…但图标左右不等距），
-         扫视时对不齐；而且只靠颜色区分选中态，色弱用户分不出。
-         ⚠ **文字必须保持常显** —— 上面 那条修复就是"只有选中项显示文字"
-         会让图标横向跳动。竖排后即使显隐也只会纵向跳动，但常显更好，
-         所以 switchTab 里不做任何显隐切换。 -->
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="56dp"
-        android:layout_gravity="bottom"
-        android:background="@color/bg_row"
-        android:elevation="8dp"
-        android:orientation="horizontal">
-
-        <LinearLayout
-            android:id="@+id/nav_shelf"
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_weight="1"
-            android:background="?attr/selectableItemBackground"
-            android:gravity="center"
-            android:orientation="vertical">
-
-            <ImageView
-                android:id="@+id/nav_shelf_icon"
-                android:layout_width="24dp"
-                android:layout_height="24dp"
-                android:contentDescription="@null"
-                android:src="@drawable/ic_shelf" />
-
-            <TextView
-                android:id="@+id/nav_shelf_text"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
-                android:text="书架"
-                android:textColor="@color/text_title"
-                android:textSize="12sp" />
-
-            <View
-                android:id="@+id/nav_shelf_ind"
-                android:layout_width="20dp"
-                android:layout_height="2dp"
-                android:layout_marginTop="3dp"
-                android:background="@color/accent" />
-        </LinearLayout>
-
-        <LinearLayout
-            android:id="@+id/nav_discover"
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_weight="1"
-            android:background="?attr/selectableItemBackground"
-            android:gravity="center"
-            android:orientation="vertical">
-
-            <ImageView
-                android:id="@+id/nav_discover_icon"
-                android:layout_width="24dp"
-                android:layout_height="24dp"
-                android:contentDescription="@null"
-                android:src="@drawable/ic_discover" />
-
-            <TextView
-                android:id="@+id/nav_discover_text"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
-                android:text="发现"
-                android:textColor="@color/text_title"
-                android:textSize="12sp" />
-
-            <View
-                android:id="@+id/nav_discover_ind"
-                android:layout_width="20dp"
-                android:layout_height="2dp"
-                android:layout_marginTop="3dp"
-                android:background="@color/accent"
-                android:visibility="invisible" />
-        </LinearLayout>
-
-        <LinearLayout
-            android:id="@+id/nav_cache"
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_weight="1"
-            android:background="?attr/selectableItemBackground"
-            android:gravity="center"
-            android:orientation="vertical">
-
-            <ImageView
-                android:id="@+id/nav_cache_icon"
-                android:layout_width="24dp"
-                android:layout_height="24dp"
-                android:contentDescription="@null"
-                android:src="@drawable/ic_cache" />
-
-            <TextView
-                android:id="@+id/nav_cache_text"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
-                android:text="缓存"
-                android:textColor="@color/text_title"
-                android:textSize="12sp" />
-
-            <View
-                android:id="@+id/nav_cache_ind"
-                android:layout_width="20dp"
-                android:layout_height="2dp"
-                android:layout_marginTop="3dp"
-                android:background="@color/accent"
-                android:visibility="invisible" />
-        </LinearLayout>
-
-        <LinearLayout
-            android:id="@+id/nav_settings"
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_weight="1"
-            android:background="?attr/selectableItemBackground"
-            android:gravity="center"
-            android:orientation="vertical">
-
-            <ImageView
-                android:id="@+id/nav_settings_icon"
-                android:layout_width="24dp"
-                android:layout_height="24dp"
-                android:contentDescription="@null"
-                android:src="@drawable/ic_settings" />
-
-            <TextView
-                android:id="@+id/nav_settings_text"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
-                android:text="设置"
-                android:textColor="@color/text_title"
-                android:textSize="12sp" />
-
-            <View
-                android:id="@+id/nav_settings_ind"
-                android:layout_width="20dp"
-                android:layout_height="2dp"
-                android:layout_marginTop="3dp"
-                android:background="@color/accent"
-                android:visibility="invisible" />
-        </LinearLayout>
-    </LinearLayout>
+    <!-- ===== 底部导航：四项（共享布局 view_bottom_nav.xml） =====
+         抽取说明、常显约束与第 5 项隐藏扩展槽见 view_bottom_nav.xml 头注释。
+         选中态：颜色 + 指示条双通道，文字常显；switchTab 不改文字显隐。 -->
+    <include layout="@layout/view_bottom_nav" />
 
 </androidx.coordinatorlayout.widget.CoordinatorLayout>

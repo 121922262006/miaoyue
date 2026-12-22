@@ -2,6 +2,20 @@
 
 本文件记录喵阅面向用户的变更（从 v0.13.343 起）。面向新用户的下载与上手说明见 [Release 说明模板](.github/RELEASE_NOTES.md)。
 
+## [v0.13.460] - 2026-12-22
+
+### UI 专项 P0
+
+- 新增设计 token（`res/values/dimens.xml`）：间距 / 圆角 / 字号 / 图标 / 导航 / 触控六类，布局与代码里的写死尺寸开始改走 token
+- 书架头图重排：高度按「有阅读记录 188dp / 仅书 120dp / 空书架 96dp」三档收敛（默认 250dp → 188dp），标题块按状态栏 inset 下移，首屏多出一截封面网格
+- 底部导航抽成共享布局 `view_bottom_nav.xml`，四项图标统一 24dp 线性；导航项改为数据驱动，并预留第 5 项位（小说模式 N1 启用）
+- 阅读器顶/底栏改为恒定边到边 + 系统栏 inset 重放：工具栏内容不再压状态栏，沉浸 ↔ 状态栏切换、冷启动、配置变更走同一条幂等重放路径
+- 阅读器底栏滑块：触控目标提到 48dp，thumb 改为 20dp 自绘圆并留足内边距（此前两端会被视图边界裁成平边）
+- 本地翻译模型弹窗重构为卡片列表：状态徽标、尺寸列、长名截断、选中态描边与勾
+- AppCompat 弹窗圆角统一到 `@dimen/radius_dialog`（此前 `AlertDialog.Builder` 不吃 `materialAlertDialogTheme`，一直是直角），底色沿用平台默认
+- 新增 `ShelfNavHeaderTest` / `ReaderBarInsetsTest` / `LlmModelRowFormatTest` 共 36 项单测；门禁 2465 项全绿，lint 基线外 0 error
+- MuMu 12 模拟器量测与截图（`docs/screenshots/v0.13.460/`，16 张），详见 `docs/迭代记录_UI_P0_v0.13.460.md`
+
 ## [v0.13.459] - 2026-12-22
 
 ### UI / UX P2 收尾

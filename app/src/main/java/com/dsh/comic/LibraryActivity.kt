@@ -10,6 +10,8 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import com.dsh.comic.source.Book
 import com.dsh.comic.source.ComicSource
 import androidx.appcompat.app.AppCompatActivity
@@ -29,6 +31,12 @@ class LibraryActivity : AppCompatActivity() {
         const val TAB_DISCOVER = 1
         const val TAB_CACHE = 2
         const val TAB_SETTINGS = 3
+
+        /**
+         * 预留的第 5 项页签（小说书架）。本轮不显示、不装配（见 [NavModel.EXTENSION_ENABLED]），
+         * 常量先占位，后续接入扩展槽时直接用，避免再改 tab 下标约定。
+         */
+        const val TAB_NOVEL = 4
 
         private const val FILTER_ALL = 0
         private const val FILTER_RECENT = 1
@@ -623,25 +631,17 @@ class LibraryActivity : AppCompatActivity() {
         }
         setupShelfFilter()
 
-        navItems = listOf(
-            findViewById(R.id.nav_shelf), findViewById(R.id.nav_discover),
-            findViewById(R.id.nav_cache), findViewById(R.id.nav_settings)
-        )
-        navTexts = listOf(
-            findViewById(R.id.nav_shelf_text), findViewById(R.id.nav_discover_text),
-            findViewById(R.id.nav_cache_text), findViewById(R.id.nav_settings_text)
-        )
-        navIcons = listOf(
-            findViewById(R.id.nav_shelf_icon), findViewById(R.id.nav_discover_icon),
-            findViewById(R.id.nav_cache_icon), findViewById(R.id.nav_settings_icon)
-        )
+        // 导航项按 id 列表装配：item/text/icon/ind 四个平行 list 由同一组
+        // NavModel.Entry 派生；以后加第 5 项只改 NavModel，不用再对齐四个 list 的下标。
+        // 第 5 项「小说」扩展槽本轮隐藏（EXTENSION_ENABLED=false），见 view_bottom_nav.xml。
+        val navModel = NavModel.build(includeExtension = NavModel.EXTENSION_ENABLED)
+        navItems = navModel.map { findViewById<LinearLayout>(it.itemId) }
+        navTexts = navModel.map { findViewById<TextView>(it.textId) }
+        navIcons = navModel.map { findViewById<ImageView>(it.iconId) }
         // 选中指示条。竖排后颜色 + 指示条双通道区分选中态，
         // 不再只靠颜色（色弱用户分不出）。
-        navInds = listOf(
-            findViewById(R.id.nav_shelf_ind), findViewById(R.id.nav_discover_ind),
-            findViewById(R.id.nav_cache_ind), findViewById(R.id.nav_settings_ind)
-        )
-        navItems.forEachIndexed { i, v -> v.setOnClickListener { switchTab(i) } }
+        navInds = navModel.map { findViewById<View>(it.indicatorId) }
+        navItems.forEachIndexed { i, v -> v.setOnClickListener { switchTab(navModel[i].tab) } }
         // 空状态「顶栏该不该收」的监听要等 navItems 就绪才挂（判定里要读底栏坐标）
         watchEmptyFit()
 
@@ -680,6 +680,8 @@ class LibraryActivity : AppCompatActivity() {
 
         // 黑头图 = 继续阅读
         findViewById<View>(R.id.header).setOnClickListener { continueReading() }
+        // 显式消费状态栏 inset：标题/扫描按钮不再压进状态栏区域（对照表 #1）
+        applyHeaderInsets()
 
         // 这两句只负责把标签/导航的选中态摆正 —— 书架数据在**下面几行**
         // 才到位（快照 → `mergeLibrary` → `applyFilter`）。原来它们各自还会触发一次
@@ -936,10 +938,15 @@ class LibraryActivity : AppCompatActivity() {
         if (!isShelf) continueRow.visibility = View.GONE
         // 头图高度跟着"有没有继续阅读"走（见 updateContinueHint 的注释）：
         // 这里不能只切 continueRow 的可见性，否则切页回来会出现
-        // 「继续阅读横幅塞在 168dp 的短头图里」或「占位块占着 250dp」。
+        // 「继续阅读横幅塞在短头图里」或「占位块占着高头图」。
         // 书架页这一步用的是上一帧的状态，紧接着的 applyFilter 会校正；
         // 两者在同一个消息里跑完，绘制前已经是最终值（setHeaderHeight 自身也做了等值早退）。
-        setHeaderHeight(if (continueRow.visibility == View.VISIBLE) 250 else 168)
+        setHeaderHeight(
+            ShelfHeaderPolicy.headerHeightDp(
+                hasRecord = continueRow.visibility == View.VISIBLE,
+                hasBooks = all.isNotEmpty(),
+            )
+        )
         findViewById<ImageButton>(R.id.btn_scan).visibility = if (isShelf) View.VISIBLE else View.GONE
 
         for (i in navItems.indices) {
@@ -1471,12 +1478,12 @@ class LibraryActivity : AppCompatActivity() {
      *
      * 为什么必须做这件事：内容区的实际高度不是屏幕高，而是
      * 「折叠后整屏 - 顶栏最小高」—— `HeaderScrollingViewBehavior` 按
-     * 「250dp 头图可以滚上去」的设计算的，顶栏展开时只露出其中
+     * 「头图可以滚上去」的设计算的，顶栏展开时只露出其中
      * 屏幕高 - 顶栏高 那一段。横屏 2560x1080 实测：内容区 842px，展开时只露 464px，
      * 底栏再吃掉 126px，**净剩 338px**；而空状态卡片（76dp 圆 + 标题 + 两行说明 +
      * 46dp 按钮 + 44dp 上下留白）约 300dp，必然有一截压在底栏下面 —— 实测
      * 「选择漫画文件夹」按钮整个看不见。真机（1080x2388 @480dpi）转横屏更极端：
-     * 250dp 头图在 1080px 高的窗口里几乎吃满，内容区只剩 20 多 px。
+     * 原 250dp 头图在 1080px 高的窗口里几乎吃满，内容区只剩 20 多 px。
      *
      * 而且这条路径不会自愈：空状态内容比视口矮，ScrollView 没有可滚的距离，
      * 拖拽产生的 nested scroll 没有 delta 可派发，顶栏也就永远不会自己收起来。
@@ -2328,6 +2335,32 @@ class LibraryActivity : AppCompatActivity() {
         header.layoutParams = lp
     }
 
+    /**
+     * 显式消费状态栏 inset：头图根节点原来从 y=0 起铺，左上标题与扫描按钮落在状态栏
+     * 区域内被压住（对照表 #1）。这里把 statusBars 顶部高度换算成 dp 内边距，垫到
+     * 标题块与扫描按钮顶部；头图背景仍满铺到状态栏下沿（沉浸式封面观感），只把文字
+     * 内容让进安全区。
+     *
+     * 取不到 inset 时（视图尚未挂窗口 / 横屏手势条 / Robolectric 环境）padding 保持 0，
+     * 不凭空留白；不改动原有 marginTop 间距。
+     */
+    private fun applyHeaderInsets() {
+        val header = findViewById<View>(R.id.header)
+        val titleBlock = findViewById<View>(R.id.header_title_block)
+        val scanBtn = findViewById<ImageButton>(R.id.btn_scan)
+        ViewCompat.setOnApplyWindowInsetsListener(header) { _, insets ->
+            val topPx = insets.getInsets(WindowInsetsCompat.Type.statusBars()).top
+            val topPad = UiKit.dp(this, ShelfHeaderPolicy.topPaddingDp(topPx, resources.displayMetrics.density))
+            titleBlock.setPadding(
+                titleBlock.paddingLeft, topPad, titleBlock.paddingRight, titleBlock.paddingBottom,
+            )
+            scanBtn.setPadding(
+                scanBtn.paddingLeft, topPad, scanBtn.paddingRight, scanBtn.paddingBottom,
+            )
+            insets
+        }
+    }
+
     // ================= 重复书检测（P1-⑬） =================
 
     /**
@@ -2822,23 +2855,16 @@ class LibraryActivity : AppCompatActivity() {
             val noBooks = all.isEmpty()
             placeholder.visibility = if (noBooks) View.GONE else View.VISIBLE
             findViewById<TextView>(R.id.header_hint).text = "点一本书开始读，这里会显示上次看到哪"
-            // 没有"继续阅读"时把头图**收短**。
-            // 头图本来是给整幅封面用的（250dp），但没有阅读记录时它只是
-            // 一块写着 App 名的色块 —— 在 640dp 高的机器上，它 + 标签行 + 搜索框
-            // 加起来占掉首屏七成，用户打开只看到不到一行书。
-            // 收短后首屏能多露出一行多封面；有阅读记录时仍用原来的 250dp。
-            //
-            // 按内容再收一档 —— 头图高度跟着"里面到底放没放东西"走：
-            // 完全空书架（hint 整块隐藏、只剩左上品牌字）→ 124dp，别留一大片空色块；
-            // 有书但没有阅读记录（hint 贴底显示）→ 168dp，和以前一样。
-            // 真机 1080x2388 空书架实测：168dp 时深色带里只有「喵阅」四个字，
-            // 下面 100 多像素纯空；收短后首屏能多露半行空状态卡片。
-            setHeaderHeight(if (noBooks) 124 else 168)
+            // 没有"继续阅读"时把头图**收短**：头图高度按"里面放没放东西"分三档，
+            // 具体数值见 [ShelfHeaderPolicy]（有记录 / 有书无记录 / 空书架）。
+            // 原来的 250dp 头图 + 标签行 + 搜索框会把首屏封面挤到一行多；收口档位后
+            // 给首屏两行封面让出空间。
+            setHeaderHeight(ShelfHeaderPolicy.headerHeightDp(hasRecord = false, hasBooks = !noBooks))
             return
         }
         continueRow.visibility = View.VISIBLE
         placeholder.visibility = View.GONE
-        setHeaderHeight(250)
+        setHeaderHeight(ShelfHeaderPolicy.HEIGHT_WITH_RECORD)
 
         findViewById<TextView>(R.id.continue_hint).text = c.title
         // `lastPage` 只读一次。原来这里读了两次（页码文案 + 进度百分比），
@@ -2899,4 +2925,81 @@ class LibraryActivity : AppCompatActivity() {
             putExtra(ReaderActivity.EXTRA_KIND, comic.kind.name)
         })
     }
+}
+
+/**
+ * 底部导航装配模型（纯逻辑，可单测）。
+ *
+ * 四个常驻页签（书架 / 发现 / 缓存 / 设置）按 [NavModel.Entry] 列表装配；第 5 项扩展槽
+ * （小说）由 [EXTENSION_ENABLED] 控制是否纳入。后续加第 5 项时：打开开关 → 补 TAB 常量
+ * 与页面容器即可，不需要再对齐 Activity 里四个平行 list 的下标。
+ */
+internal object NavModel {
+    /** 扩展项（第 5 项「小说」）本轮是否纳入装配。false = 布局里的 nav_novel_* 保持 gone。 */
+    const val EXTENSION_ENABLED = false
+
+    data class Entry(
+        val tab: Int,
+        val itemId: Int,
+        val textId: Int,
+        val iconId: Int,
+        val indicatorId: Int,
+    )
+
+    private val baseEntries: List<Entry> = listOf(
+        Entry(
+            LibraryActivity.TAB_SHELF,
+            R.id.nav_shelf, R.id.nav_shelf_text, R.id.nav_shelf_icon, R.id.nav_shelf_ind,
+        ),
+        Entry(
+            LibraryActivity.TAB_DISCOVER,
+            R.id.nav_discover, R.id.nav_discover_text, R.id.nav_discover_icon, R.id.nav_discover_ind,
+        ),
+        Entry(
+            LibraryActivity.TAB_CACHE,
+            R.id.nav_cache, R.id.nav_cache_text, R.id.nav_cache_icon, R.id.nav_cache_ind,
+        ),
+        Entry(
+            LibraryActivity.TAB_SETTINGS,
+            R.id.nav_settings, R.id.nav_settings_text, R.id.nav_settings_icon, R.id.nav_settings_ind,
+        ),
+    )
+
+    /** 预留的第 5 项扩展槽（id 见 view_bottom_nav.xml）；本轮不装配、不可见。 */
+    val extensionEntry: Entry = Entry(
+        tab = LibraryActivity.TAB_NOVEL,
+        itemId = R.id.nav_novel_item,
+        textId = R.id.nav_novel_text,
+        iconId = R.id.nav_novel_icon,
+        indicatorId = R.id.nav_novel_ind,
+    )
+
+    fun build(includeExtension: Boolean): List<Entry> =
+        if (includeExtension) baseEntries + extensionEntry else baseEntries
+}
+
+/**
+ * 书架头图高度 / 顶部 inset 策略（纯逻辑，可单测）。
+ *
+ * 三档高度（dp）：有继续阅读记录 / 有书但无记录 / 空书架。原实现为 250 / 168 / 124，
+ * 头图 + 标签行 + 搜索框把首屏封面挤到一行多；本轮收口到下面三档，给首屏两行封面让出空间。
+ * 数值若继续调整，只改这里的常量。
+ */
+internal object ShelfHeaderPolicy {
+    const val HEIGHT_WITH_RECORD = 188
+    const val HEIGHT_BOOKS_ONLY = 120
+    const val HEIGHT_EMPTY = 96
+
+    fun headerHeightDp(hasRecord: Boolean, hasBooks: Boolean): Int = when {
+        hasRecord -> HEIGHT_WITH_RECORD
+        hasBooks -> HEIGHT_BOOKS_ONLY
+        else -> HEIGHT_EMPTY
+    }
+
+    /**
+     * 状态栏 inset（px）换算成 dp 顶部内边距；inset 非正或密度非法时返回 0（不凭空留白）。
+     */
+    fun topPaddingDp(statusBarInsetPx: Int, density: Float): Int =
+        if (statusBarInsetPx <= 0 || density <= 0f) 0
+        else (statusBarInsetPx / density).toInt()
 }

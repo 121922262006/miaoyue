@@ -1729,61 +1729,298 @@ object Pages {
         }
     }
 
+    /**
+     * 模型选择弹窗的纯展示逻辑（不依赖 Context / Android 控件，便于单测）。
+     *
+     * 状态口径与旧版纯文本列表一一对应：
+     * - 已下载且当前加载的就是它 → [LlmModelStatus.READY]（旧「✓ 名称（已就绪）」）
+     * - 已下载待加载 → [LlmModelStatus.DOWNLOADED]（旧「名称（已下载，点按启用）」）
+     * - 下载进行中 → [LlmModelStatus.DOWNLOADING]
+     * - 下载失败（清单外传入）→ [LlmModelStatus.FAILED]
+     * - 有 .part 残留（中断 / 取消）→ [LlmModelStatus.PAUSED]
+     * - 无公开直链 → [LlmModelStatus.NO_LINK]（旧「无直链 · 用「从文件导入」」）
+     * - 其余 → [LlmModelStatus.NOT_DOWNLOADED]
+     */
+    internal enum class LlmModelStatus {
+        READY, DOWNLOADED, DOWNLOADING, FAILED, PAUSED, NO_LINK, NOT_DOWNLOADED, UNKNOWN,
+    }
+
+    /** 徽标语义色阶：只决定文字取哪支语义色，具体色值仍从 colors.xml 取。 */
+    internal enum class LlmBadgeTone { OK, INFO, WARN, ERR, NEUTRAL }
+
+    internal object LlmModelRow {
+        /** 模型名单行截断上限（字符）；超出末尾加省略号。 */
+        const val NAME_MAX_CHARS = 24
+
+        fun statusOf(
+            downloaded: Boolean,
+            readyFor: Boolean,
+            downloading: Boolean,
+            failed: Boolean,
+            hasPartial: Boolean,
+            hasUrl: Boolean,
+        ): LlmModelStatus = when {
+            downloading -> LlmModelStatus.DOWNLOADING
+            failed -> LlmModelStatus.FAILED
+            readyFor && downloaded -> LlmModelStatus.READY
+            downloaded -> LlmModelStatus.DOWNLOADED
+            hasPartial -> LlmModelStatus.PAUSED
+            !hasUrl -> LlmModelStatus.NO_LINK
+            else -> LlmModelStatus.NOT_DOWNLOADED
+        }
+
+        fun badgeText(status: LlmModelStatus): String = when (status) {
+            LlmModelStatus.READY -> "已就绪"
+            LlmModelStatus.DOWNLOADED -> "已下载"
+            LlmModelStatus.DOWNLOADING -> "下载中"
+            LlmModelStatus.FAILED -> "下载失败"
+            LlmModelStatus.PAUSED -> "已中断"
+            LlmModelStatus.NO_LINK -> "需导入"
+            LlmModelStatus.NOT_DOWNLOADED -> "未下载"
+            LlmModelStatus.UNKNOWN -> "未知"
+        }
+
+        fun badgeTone(status: LlmModelStatus): LlmBadgeTone = when (status) {
+            LlmModelStatus.READY -> LlmBadgeTone.OK
+            LlmModelStatus.DOWNLOADED -> LlmBadgeTone.INFO
+            LlmModelStatus.DOWNLOADING -> LlmBadgeTone.INFO
+            LlmModelStatus.FAILED -> LlmBadgeTone.ERR
+            LlmModelStatus.PAUSED -> LlmBadgeTone.ERR
+            LlmModelStatus.NO_LINK -> LlmBadgeTone.WARN
+            LlmModelStatus.NOT_DOWNLOADED -> LlmBadgeTone.NEUTRAL
+            LlmModelStatus.UNKNOWN -> LlmBadgeTone.NEUTRAL
+        }
+
+        /**
+         * 尺寸列文本：有直链给近似体积（十进制 GB，口径同 [LlmModelManager.fmtGigabytes]）；
+         * 无直链不挂体积（旧版就不在无直链模型上写「约 x GB」误导用户）。
+         */
+        fun sizeText(hasUrl: Boolean, approxBytes: Long): String =
+            if (hasUrl) LlmModelManager.fmtGigabytes(approxBytes) else "无直链"
+
+        /** 模型名截断：空白兜底「未命名」；超长截断到 [maxChars] 并加省略号。 */
+        fun truncateName(name: String, maxChars: Int = NAME_MAX_CHARS): String {
+            val t = name.trim()
+            if (t.isEmpty()) return "未命名"
+            return if (t.length <= maxChars) t else t.substring(0, maxChars).trimEnd() + "…"
+        }
+
+        /**
+         * 无障碍描述：模型名 + 状态徽标 + 尺寸列 + 是否选中。
+         * 卡片内的徽标 / 勾选图标是纯装饰，不单独进读屏，全部汇总到这一条描述里。
+         */
+        fun describe(name: String, badge: String, size: String, selected: Boolean): String {
+            val sel = if (selected) "，已选中" else "，未选中"
+            return "$name，$badge，$size$sel"
+        }
+    }
+
     private fun showLlmModelDialog(a: LibraryActivity, box: LinearLayout) {
         val models = LlmModelManager.bundledModels()
         val cur = Prefs.llmModelId(a)
-        val items = ArrayList<Pair<String, Runnable>>()
-        items += (
-            if (cur.isEmpty()) "✓ 不使用（走在线翻译）" else "不使用（走在线翻译）"
-            ) to Runnable {
-            Prefs.setLlmModelId(a, "")
-            a.lifecycleScope.launch { LlmRuntime.reload() }
-            a.flash("已停用本地模型，翻译走在线")
-            buildSettings(a, box)
-        }
-        models.forEach { m ->
-            // 勾选条件同样收紧到 isReadyFor：只有"已下载 **且** 实际加载的就是它"
-            // 才打勾。否则切模型失败时会看见两个都打勾、或者新模型打勾但跑旧模型。
-            val label = when {
-                LlmModelManager.isDownloaded(a, m) && LlamaCppTranslator.isReadyFor(m.id) ->
-                    "✓ ${m.name}（已就绪）"
-                LlmModelManager.isDownloaded(a, m) -> "${m.name}（已下载，点按启用）"
-                // 没有直链的模型（Sakura 自制量化）App 内下不了：别写「未下载 · 约 1.0 GB」
-                // 骗用户点进去 —— 真机实测点「下载」只会弹一句「没有下载直链」。
-                m.url.isBlank() -> "${m.name}（无直链 · 用「从文件导入」）"
-                else -> "${m.name}（未下载 · ${LlmModelManager.fmtGigabytes(m.approxBytes)}）"
-            }
-            items += label to Runnable { onLlmModelPicked(a, m, box) }
-        }
-        // 标题区带存储占用汇总（v0.13.459）：已下载体积合计 + 未完成 .part + 可清理提示。
+        val active = LlmModelManager.activeDownloadState()
+
+        // 标题区（沿用 v0.13.459 的存储占用汇总：已下载体积 + 未完成 .part + 可清理提示）。
         val usage = LlmModelManager.storageUsage(a)
         val titleBox = LinearLayout(a).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(a, 20), dp(a, 16), dp(a, 20), 0)
+            setPadding(
+                dim(a, R.dimen.spacing_20), dim(a, R.dimen.spacing_16),
+                dim(a, R.dimen.spacing_20), 0,
+            )
             addView(TextView(a).apply {
                 text = "本地翻译模型（下载后完全离线、零外传）"
-                textSize = 17f
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(a, R.dimen.text_title))
                 setTypeface(typeface, android.graphics.Typeface.BOLD)
                 setTextColor(UiKit.cTitle(a))
             })
             addView(TextView(a).apply {
                 text = LlmModelManager.fmtStorageSummary(usage)
-                textSize = 12f
-                setPadding(0, dp(a, 4), 0, 0)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(a, R.dimen.text_caption))
+                setPadding(0, dim(a, R.dimen.spacing_4), 0, 0)
                 setTextColor(UiKit.cValue(a))
             })
         }
+
+        val listColumn = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL }
+
+        // 首行固定为「不使用（走在线翻译）」：回调与旧版纯文本列表一致。
+        val onlineSelected = cur.isEmpty()
+        listColumn.addView(
+            llmModelOptionRow(
+                a,
+                title = "不使用（走在线翻译）",
+                badgeText = "在线",
+                badgeTone = LlmBadgeTone.NEUTRAL,
+                sizeText = "—",
+                selected = onlineSelected,
+                onClick = Runnable {
+                    Prefs.setLlmModelId(a, "")
+                    a.lifecycleScope.launch { LlmRuntime.reload() }
+                    a.flash("已停用本地模型，翻译走在线")
+                    buildSettings(a, box)
+                },
+            ),
+        )
+
+        models.forEach { m ->
+            val downloaded = LlmModelManager.isDownloaded(a, m)
+            val readyFor = LlamaCppTranslator.isReadyFor(m.id)
+            val downloading = active?.modelId == m.id
+            val partial = LlmModelManager.partBytes(a, m) > 0
+            val hasUrl = m.url.isNotBlank()
+            val status = LlmModelRow.statusOf(
+                downloaded = downloaded,
+                readyFor = readyFor,
+                downloading = downloading,
+                failed = false,
+                hasPartial = partial,
+                hasUrl = hasUrl,
+            )
+            val badge = LlmModelRow.badgeText(status)
+            val tone = LlmModelRow.badgeTone(status)
+            // 下载中的尺寸列展示实时进度（口径同下载对话框）；其余状态给体积 / 无直链。
+            val size = if (downloading && active != null) {
+                LlmModelManager.fmtProgress(active.got, active.total, active.speedBps)
+            } else {
+                LlmModelRow.sizeText(hasUrl, m.approxBytes)
+            }
+            val selected = cur == m.id
+            listColumn.addView(
+                llmModelOptionRow(
+                    a,
+                    title = LlmModelRow.truncateName(m.name),
+                    badgeText = badge,
+                    badgeTone = tone,
+                    sizeText = size,
+                    selected = selected,
+                    onClick = Runnable { onLlmModelPicked(a, m, box) },
+                ),
+            )
+        }
+
+        // 列表区独立滚动；「从文件导入 / 取消」走平台按钮面板，固定在列表下方，
+        // 长列表不会把按钮挤走，末行也不会被按钮区裁切。
+        val scroll = android.widget.ScrollView(a).apply { addView(listColumn) }
+        val root = LinearLayout(a).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(titleBox)
+            addView(scroll)
+        }
         androidx.appcompat.app.AlertDialog.Builder(a)
-            .setCustomTitle(titleBox)
-            // ★ 不能 setMessage + setItems 同用：appcompat 1.7 上列表会被吞掉
-            // （真机实测只剩 message + 取消）。说明文字并进条目里的 1.5B 标签。
-            .setItems(items.map { it.first }.toTypedArray()) { _, which -> items[which].second.run() }
-            // 没有直链的模型（Sakura 自制量化）只能走这条路：
+            .setView(root)
+            // 无直链模型（Sakura 自制量化）只能走这条路：
             // 系统文件选择器挑 .gguf → 按大小匹配清单 → 复制进 files/llm/。
             .setNeutralButton("从文件导入…") { _, _ -> a.pickModelFile() }
             .setNegativeButton(android.R.string.cancel, null)
             .show()
     }
+
+    /**
+     * 模型选择弹窗的一行卡片（单选列表）。
+     * 结构：模型名（单行截断）+ 状态徽标 + 尺寸列；选中态靠卡片底色 / 描边 + 右侧勾选，
+     * 不只靠 ✓ 前缀。点击行为由 [onClick] 决定，与旧版纯文本列表的回调一一对应。
+     */
+    private fun llmModelOptionRow(
+        a: LibraryActivity,
+        title: String,
+        badgeText: String,
+        badgeTone: LlmBadgeTone,
+        sizeText: String,
+        selected: Boolean,
+        onClick: Runnable,
+    ): LinearLayout {
+        val row = LinearLayout(a).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = dim(a, R.dimen.touch_min)
+            setPadding(
+                dim(a, R.dimen.spacing_16), dim(a, R.dimen.spacing_12),
+                dim(a, R.dimen.spacing_16), dim(a, R.dimen.spacing_12),
+            )
+            background = ContextCompat.getDrawable(
+                a,
+                if (selected) R.drawable.bg_llm_model_card_selected else R.drawable.bg_llm_model_card,
+            )
+            isClickable = true
+            contentDescription = LlmModelRow.describe(title, badgeText, sizeText, selected)
+            setOnClickListener { onClick.run() }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = dim(a, R.dimen.spacing_8) }
+        }
+
+        val col = LinearLayout(a).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        col.addView(TextView(a).apply {
+            text = title
+            setTextColor(UiKit.cTitle(a))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(a, R.dimen.text_body))
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        })
+        val sub = LinearLayout(a).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dim(a, R.dimen.spacing_4), 0, 0)
+        }
+        // 状态徽标：pill 底复用现有 chip 背景，文字取语义色；纯装饰，不单独进读屏。
+        sub.addView(TextView(a).apply {
+            text = badgeText
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(a, R.dimen.text_caption))
+            setTextColor(ContextCompat.getColor(a, llmBadgeColorRes(badgeTone)))
+            background = ContextCompat.getDrawable(a, R.drawable.bg_chip)
+            setPadding(
+                dim(a, R.dimen.spacing_8), dim(a, R.dimen.spacing_4),
+                dim(a, R.dimen.spacing_8), dim(a, R.dimen.spacing_4),
+            )
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        })
+        sub.addView(TextView(a).apply {
+            text = sizeText
+            setTextColor(UiKit.cValue(a))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(a, R.dimen.text_secondary))
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            layoutParams = LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f,
+            ).apply { marginStart = dim(a, R.dimen.spacing_8) }
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        })
+        col.addView(sub)
+        row.addView(col)
+
+        // 右侧勾选：选中态强化，纯装饰；行描述已汇总到 row.contentDescription。
+        if (selected) {
+            row.addView(ImageView(a).apply {
+                setImageResource(R.drawable.ic_ok)
+                setColorFilter(UiKit.cTitle(a))
+                layoutParams = LinearLayout.LayoutParams(
+                    dim(a, R.dimen.icon_size), dim(a, R.dimen.icon_size),
+                ).apply { marginStart = dim(a, R.dimen.spacing_12) }
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            })
+        }
+        return row
+    }
+
+    private fun llmBadgeColorRes(tone: LlmBadgeTone): Int = when (tone) {
+        LlmBadgeTone.OK -> R.color.ok
+        LlmBadgeTone.INFO -> R.color.info
+        LlmBadgeTone.WARN -> R.color.warn
+        LlmBadgeTone.ERR -> R.color.err
+        LlmBadgeTone.NEUTRAL -> R.color.text_value
+    }
+
+    /** 读 dimens token（像素）。 */
+    private fun dim(a: LibraryActivity, res: Int): Int =
+        a.resources.getDimensionPixelSize(res)
+
+    /** 读 dimens token（字号，sp）：getDimension 回的是像素，按 scaledDensity 折回 sp。 */
+    private fun sp(a: LibraryActivity, res: Int): Float =
+        a.resources.getDimension(res) / a.resources.displayMetrics.scaledDensity
 
     private fun onLlmModelPicked(a: LibraryActivity, m: LlmModelManager.Model, box: LinearLayout) {
         if (LlmModelManager.isDownloaded(a, m)) {

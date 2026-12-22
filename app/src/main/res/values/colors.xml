@@ -9,6 +9,13 @@
     <color name="bg_header_end">#FF3A2C27</color>    <!-- 头图渐变终点 -->
     <color name="bg_cover_ph">#FFF0EAE4</color>
 
+    <!--
+      AppCompat 弹窗（AlertDialog.Builder）底色：沿用平台默认（日间纯白 / 夜间 #424242）。
+      它存在只为统一圆角（见 themes.xml 的 alertDialogTheme）—— 底色保持现状，
+      免得动到既有弹窗里按默认底色调过的文字与卡片对比。
+    -->
+    <color name="dialog_bg">#FFFFFFFF</color>
+
     <!-- ===== 文字 ===== -->
     <color name="text_title">#FF2B2B2B</color>
     <color name="text_value">#FF9C9490</color>
