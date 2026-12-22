@@ -5,6 +5,10 @@ import com.dsh.comic.source.ComicSource
 import com.dsh.comic.source.Json
 import org.json.JSONArray
 import org.json.JSONObject
+import com.dsh.comic.novel.Novel
+import com.dsh.comic.novel.NovelFormat
+import com.dsh.comic.novel.NovelStore
+import java.io.File
 
 /**
  * 整库备份 / 恢复（本地优先的刚需）。
@@ -23,6 +27,8 @@ import org.json.JSONObject
 object Backup {
 
     const val VERSION = 1
+    /** 备份里 `novels` 数组的 schema 版本（顶层可选字段 `novels` + `novelSchema`）。 */
+    const val NOVEL_SCHEMA = 1
     private const val PREFS = "comic_reader"
 
     /**
@@ -105,6 +111,11 @@ object Backup {
         "reader_show_indicator", "rss_sources_v1", "shelf_saved_searches_v1",
         "ch_skip_read_v1", "ch_skip_dup_v1", "ch_filter_keywords_v1", "remote_sources_v1",
         "remote_sort", "source_repo_subs_v1",
+        // 小说模式全局键（v0.13.461）：进度/书签/最近打开是按书前缀键，不在本清单；
+        // 这里只登记全局的阅读设置与书架排序（被管理键，不进保留白名单）。
+        "novel_reader_font_size", "novel_reader_line_gap", "novel_reader_para_gap",
+        "novel_reader_margin", "novel_reader_bg", "novel_reader_mode", "novel_reader_volkey",
+        "novel_shelf_sort",
     )
 
     /**
@@ -168,12 +179,32 @@ object Backup {
 
         val dq = downloadQueueJson(DownloadQueuePersist.load(ctx))
 
+        // 小说索引独立存档（不进 comicIndex / shelfMeta）；进度/书签/设置随 prefs（novel_* 键）走。
+        val novels = JSONArray()
+        NovelStore.list(ctx).forEach { n ->
+            novels.put(
+                JSONObject().apply {
+                    put("id", n.id); put("title", n.title); put("author", n.author)
+                    put("format", n.format.name); put("localFile", n.localFile)
+                    put("sizeBytes", n.sizeBytes); put("chapterCount", n.chapterCount)
+                    put("totalChars", n.totalChars)
+                    if (n.encoding != null) put("encoding", n.encoding)
+                    put("addedAt", n.addedAt); put("originUri", n.originUri)
+                    put("hasCover", n.hasCover)
+                }
+            )
+        }
+
         return JSONObject().apply {
             put("version", VERSION)
             put("exportedAt", System.currentTimeMillis())
             put("sources", sources)
             put("subs", subs)
             put("comicIndex", index)
+            if (novels.length() > 0) {
+                put("novels", novels)
+                put("novelSchema", NOVEL_SCHEMA)
+            }
             // 合集/标签/显示标题/私密标记存在独立 files/shelf_meta.json，也必须进备份。
             put("shelfMeta", ShelfMetaCodec.encode(ShelfMeta.all(ctx)))
             //手动声明的（可能为空的）合集与收藏位同样进备份 ——
@@ -202,11 +233,15 @@ object Backup {
         val subs: Int,
         val index: Int,
         val prefs: Int,
-        /** 备份里记录、但本机找不到对应文件而未恢复的离线副本条目数 */
+        /** 备份里记录、但本机找不到对应文件而未恢复的离线副本条目数（含小说） */
         val missing: Int = 0,
         /** 从备份合并进来的下载待办条目数（与本机重复的不计） */
         val downloadQueue: Int = 0,
         val note: String = "",
+        /** 从备份恢复的小说索引条目数 */
+        val novels: Int = 0,
+        /** 备份里记录、但本机找不到正文文件而未恢复的小说条目数 */
+        val novelMissing: Int = 0,
     )
 
     /**
@@ -297,10 +332,13 @@ object Backup {
                 "离线副本 ${res.index} 本（只恢复文件还在的）"
             else "离线副本：已恢复（只恢复文件还在的）"
         }
+        if (res.novels > 0) lines += "小说 ${res.novels} 本（正文需在本机）"
         if (res.missing > 0) {
-            lines += if (unlocked)
-                "另有 ${res.missing} 本离线副本备份记录了但本机没有文件，未恢复"
-            else "另有部分备份记录在本机找不到文件，未恢复"
+            lines += if (unlocked) {
+                if (res.novelMissing > 0 && res.novelMissing == res.missing)
+                    "另有 ${res.missing} 本小说备份里有记录但本机没有文件，未恢复"
+                else "另有 ${res.missing} 本在备份里有记录但本机没有文件，未恢复"
+            } else "另有部分备份记录在本机找不到文件，未恢复"
         }
         if (res.downloadQueue > 0) {
             lines += if (unlocked) "下载待办 ${res.downloadQueue} 条已恢复"
@@ -455,6 +493,21 @@ object Backup {
             if (nIndex > 0) ComicCache.replaceIndex(ctx, existing.values.toList())
         }
 
+        // 4.5) 小说索引（独立于 comicIndex；旧备份没有 novels 字段就跳过，不动本机小说）
+        var nNovels = 0
+        var nNovelMissing = 0
+        root.optJSONArray("novels")?.let { arr ->
+            val (incoming, miss) = parseNovelEntries(arr, NovelStore.booksDir(ctx))
+            nNovelMissing = miss
+            if (incoming.isNotEmpty()) {
+                val merged = LinkedHashMap<String, Novel>()
+                NovelStore.list(ctx).forEach { merged[it.id] = it }
+                incoming.forEach { merged[it.id] = it }
+                if (NovelStore.saveIndex(ctx, merged.values.toList())) nNovels = incoming.size
+                NovelStore.clearMemory()
+            }
+        }
+
         // 5) 偏好（进度、阅读设置、RSS 源都在这里）
         var nPrefs = 0
         root.optJSONObject("prefs")?.let { o ->
@@ -484,7 +537,52 @@ object Backup {
             edit.commit()
         }
 
-        return Result(nSources, nSubs, nIndex, nPrefs, missing = nMissing, downloadQueue = nDq)
+        return Result(
+            nSources, nSubs, nIndex, nPrefs,
+            missing = nMissing + nNovelMissing,
+            downloadQueue = nDq,
+            novels = nNovels,
+            novelMissing = nNovelMissing,
+        )
+    }
+
+    /**
+     * 备份 `novels` 数组 → 本机可恢复的小说条目（纯分拣，便于单测）。
+     *
+     * 只保留「正文文件仍在本机 `books/` 下」的条目；缺失文件计入第二个返回值；
+     * 字段非法（无 id / localFile 带路径分隔符 / 未知格式）的脏条目直接跳过。
+     */
+    internal fun parseNovelEntries(arr: JSONArray, booksDir: File): Pair<List<Novel>, Int> {
+        val out = ArrayList<Novel>()
+        var missing = 0
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val id = o.optString("id")
+            val local = o.optString("localFile")
+            if (id.isEmpty() || local.isEmpty() || local.contains('/') || local.contains('\\')) continue
+            val fmt = runCatching { NovelFormat.valueOf(o.optString("format")) }.getOrNull() ?: continue
+            if (!File(booksDir, local).exists()) {
+                missing++
+                continue
+            }
+            out.add(
+                Novel(
+                    id = id,
+                    title = o.optString("title"),
+                    author = o.optString("author"),
+                    format = fmt,
+                    localFile = local,
+                    sizeBytes = o.optLong("sizeBytes"),
+                    chapterCount = o.optInt("chapterCount"),
+                    totalChars = o.optInt("totalChars"),
+                    encoding = o.optString("encoding").takeIf { it.isNotEmpty() },
+                    addedAt = o.optLong("addedAt"),
+                    originUri = o.optString("originUri"),
+                    hasCover = o.optBoolean("hasCover", false),
+                )
+            )
+        }
+        return out to missing
     }
 
     /**

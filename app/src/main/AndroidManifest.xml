@@ -122,6 +122,15 @@
             android:configChanges="orientation|screenSize|keyboardHidden|uiMode"
             android:theme="@style/Theme.Comic.Reader" />
 
+        <!-- 小说模式（N1/N2，v0.13.461）：独立书架与独立阅读页，不注册为外部打开入口 -->
+        <activity
+            android:name=".NovelShelfActivity"
+            android:exported="false" />
+        <activity
+            android:name=".NovelReaderActivity"
+            android:exported="false"
+            android:theme="@style/Theme.Comic.Reader" />
+
         <!-- 阅读设置独立页：原先是阅读器里的底部抽屉，设置项太多挤成一团；
              全部迁到这里（翻译不迁，那是工具栏入口）。沿用阅读器主题，视觉连续。 -->
         <activity

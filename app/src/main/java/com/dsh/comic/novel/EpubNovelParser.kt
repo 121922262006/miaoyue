@@ -1,0 +1,152 @@
+package com.dsh.comic.novel
+
+import java.io.File
+
+/**
+ * EPUB 解析器：`META-INF/container.xml` → OPF（metadata / manifest / spine）→
+ * 按 spine 顺序逐章解压 XHTML，用 jsoup 提取纯文本（`<img>` → `[图片]` 占位），
+ * 封面按 `properties="cover-image"` → `<meta name="cover">` → 文件名含 cover 的图片 三级回退。
+ */
+object EpubNovelParser : NovelParser {
+
+    override val format: NovelFormat = NovelFormat.EPUB
+
+    private const val FAIL_BROKEN = "EPUB 已加密或文件损坏，暂不支持"
+    private const val FAIL_EMPTY = "没有找到章节内容"
+
+    override fun probe(ext: String, head: ByteArray): Boolean {
+        if (ext != "epub") return false
+        return head.size >= 4 && head[0] == 'P'.code.toByte() && head[1] == 'K'.code.toByte() &&
+            head[2] == 3.toByte() && head[3] == 4.toByte()
+    }
+
+    private data class Item(val id: String, val href: String, val mediaType: String, val properties: String)
+
+    override fun parse(file: File, sink: ChapterSink): NovelParseResult {
+        val zip = try {
+            NovelZip.open(file)
+        } catch (e: Exception) {
+            throw NovelParseException(FAIL_BROKEN)
+        }
+        zip.use { z ->
+            if (z.find("META-INF/encryption.xml") != null) throw NovelParseException(FAIL_BROKEN)
+            val container = z.read("META-INF/container.xml") ?: throw NovelParseException(FAIL_BROKEN)
+            val cdoc = NovelXml.parse(NovelXml.stripBom(String(container, Charsets.UTF_8)))
+            val rootfile = NovelXml.firstByLocal(cdoc, "rootfile") ?: throw NovelParseException(FAIL_BROKEN)
+            val opfPath = NovelXml.attr(rootfile, "full-path") ?: throw NovelParseException(FAIL_BROKEN)
+            val opfBytes = z.read(opfPath) ?: throw NovelParseException(FAIL_BROKEN)
+            val opf = NovelXml.parse(NovelXml.stripBom(String(opfBytes, Charsets.UTF_8)))
+            val opfDir = if (opfPath.contains('/')) opfPath.substringBeforeLast('/') else ""
+
+            val title = NovelXml.firstByLocal(opf, "title")?.text()?.trim().orEmpty()
+            val author = NovelXml.firstByLocal(opf, "creator")?.text()?.trim().orEmpty()
+
+            val items = HashMap<String, Item>()
+            for (el in NovelXml.allByLocal(opf, "item")) {
+                val id = NovelXml.attr(el, "id") ?: continue
+                val href = NovelXml.attr(el, "href") ?: continue
+                items[id] = Item(
+                    id = id,
+                    href = NovelXml.resolvePath(opfDir, href),
+                    mediaType = NovelXml.attr(el, "media-type").orEmpty(),
+                    properties = NovelXml.attr(el, "properties").orEmpty(),
+                )
+            }
+            val spine = NovelXml.allByLocal(opf, "itemref").mapNotNull { NovelXml.attr(it, "idref") }
+            if (spine.isEmpty()) throw NovelParseException(FAIL_EMPTY)
+
+            val labels = parseTocLabels(z, items, opfDir)
+            val manifestCoverId = NovelXml.allByLocal(opf, "meta")
+                .firstOrNull { NovelXml.attr(it, "name")?.equals("cover", ignoreCase = true) == true }
+                ?.let { NovelXml.attr(it, "content") }
+
+            val chapters = ArrayList<ChapterToc>()
+            for (idref in spine) {
+                val item = items[idref] ?: continue
+                val bytes = z.read(item.href) ?: continue
+                val html = String(bytes, Charsets.UTF_8)
+                val text = NovelText.htmlToText(html)
+                if (text.isEmpty()) continue
+                val fallbackTitle = "第 ${chapters.size + 1} 章"
+                val heading = runCatching {
+                    org.jsoup.Jsoup.parse(html).selectFirst("h1, h2, h3")?.text()?.trim().orEmpty()
+                }.getOrDefault("")
+                val chapterTitle = labels[item.href]?.takeIf { it.isNotBlank() }
+                    ?: heading.takeIf { it.isNotBlank() && it.length <= 40 }
+                    ?: fallbackTitle
+                val idx = chapters.size
+                sink.write(idx, text)
+                chapters.add(
+                    ChapterToc(
+                        index = idx,
+                        title = chapterTitle,
+                        charCount = NovelText.countChars(text),
+                        ref = ChapterRef.ZipEntry(item.href),
+                    )
+                )
+            }
+            if (chapters.isEmpty()) throw NovelParseException(FAIL_EMPTY)
+
+            val coverBytes = findCover(z, items, manifestCoverId)
+            val total = chapters.sumOf { it.charCount }
+            return NovelParseResult(
+                meta = NovelMeta(
+                    title = title,
+                    author = author,
+                    format = NovelFormat.EPUB,
+                    sizeBytes = file.length(),
+                    chapterCount = chapters.size,
+                    totalChars = total,
+                    encoding = null,
+                ),
+                chapters = chapters,
+                coverBytes = coverBytes,
+            )
+        }
+    }
+
+    private fun parseTocLabels(z: NovelZip, items: Map<String, Item>, opfDir: String): Map<String, String> {
+        val out = HashMap<String, String>()
+        // EPUB3：properties 含 nav 的 XHTML
+        items.values.firstOrNull { it.properties.split(' ').contains("nav") }?.let { nav ->
+            val bytes = z.read(nav.href) ?: return@let
+            val dir = if (nav.href.contains('/')) nav.href.substringBeforeLast('/') else ""
+            runCatching {
+                val doc = org.jsoup.Jsoup.parse(String(bytes, Charsets.UTF_8))
+                for (a in doc.select("nav a[href]")) {
+                    val href = a.attr("href"); val label = a.text().trim()
+                    if (href.isNotEmpty() && label.isNotEmpty()) {
+                        out[NovelXml.resolvePath(dir, href)] = label
+                    }
+                }
+            }
+        }
+        // EPUB2：NCX
+        items.values.firstOrNull { it.mediaType.contains("dtbncx") || it.href.endsWith(".ncx", true) }?.let { ncx ->
+            val bytes = z.read(ncx.href) ?: return@let
+            val dir = if (ncx.href.contains('/')) ncx.href.substringBeforeLast('/') else ""
+            runCatching {
+                val doc = NovelXml.parse(String(bytes, Charsets.UTF_8))
+                for (np in NovelXml.allByLocal(doc, "navpoint")) {
+                    val src = NovelXml.firstByLocal(np, "content")?.let { NovelXml.attr(it, "src") } ?: continue
+                    val label = NovelXml.firstByLocal(np, "text")?.text()?.trim().orEmpty()
+                    if (label.isNotEmpty()) out[NovelXml.resolvePath(dir, src)] = label
+                }
+            }
+        }
+        return out
+    }
+
+    private fun findCover(z: NovelZip, items: Map<String, Item>, manifestCoverId: String?): ByteArray? {
+        val byProp = items.values.firstOrNull { it.properties.split(' ').contains("cover-image") }
+        val byMeta = manifestCoverId?.let { items[it] }
+        val byName = items.values.firstOrNull {
+            it.mediaType.startsWith("image/") && it.href.substringAfterLast('/').contains("cover", ignoreCase = true)
+        }
+        for (candidate in listOfNotNull(byProp, byMeta, byName)) {
+            val b = z.read(candidate.href)
+            if (b != null && b.isNotEmpty()) return b
+        }
+        return null
+    }
+}

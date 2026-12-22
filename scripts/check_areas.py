@@ -65,6 +65,7 @@ SUBPACKAGE_RULES = [
     ("source",    DSH_ROOT + "source/"),
     ("mihon",     DSH_ROOT + "mihon/"),
     ("mihon",     KANADE_ROOT),
+    ("library",   DSH_ROOT + "novel/"),
 ]
 
 # 主包根目录下的散文件：文件名（去掉 .kt）→ 区域。
@@ -136,6 +137,9 @@ ROOT_FILE_AREA = {
     "WebpAnim": "reader",
     "BorderCrop": "reader",
     "CropSampling": "reader",
+    # 小说模式（v0.13.461）：独立小说阅读页 + 左右翻页视图
+    "NovelReaderActivity": "reader",
+    "NovelPageView": "reader",
 
     # --- library：书架与本地书库 ---
     "LibraryActivity": "library",
@@ -185,6 +189,10 @@ ROOT_FILE_AREA = {
     "OpenFileActivity": "library",
     "ComicCompress": "library",
     "ComicCompressor": "library",
+    # 小说模式（v0.13.461）：书架/导入归 library；阅读页与分页视图归 reader
+    "NovelShelfActivity": "library",
+    "NovelShelfAdapter": "library",
+    "NovelImportController": "library",
 
     # --- source：在线书源、订阅与网络仓储 ---
     "ArticleActivity": "source",
@@ -279,6 +287,8 @@ TEST_FILE_AREA = {
     "PaperWashTest": "enhance",
     # library
     "BackupDownloadQueueTest": "library",
+    # v0.13.461 小说模式：备份 novels 字段 / 恢复与缺失计数
+    "BackupNovelTest": "library",
     "BackupReadTest": "library",
     "BackupRestoreIndexTest": "library",
     "BackupRestoreSummaryTest": "library",
@@ -296,6 +306,8 @@ TEST_FILE_AREA = {
     "PrivateShelfFilterTest": "library",
     # v0.13.460 UI P0：书架底部导航装配 + 头图高度/inset 策略（被测对象在 LibraryActivity）
     "ShelfNavHeaderTest": "library",
+    # v0.13.461 小说模式：书架/阅读页界面冒烟（Activity 在 library / reader 两个区域）
+    "NovelUiSmokeTest": "library",
     # reader
     "ComicSessionSizeWarmTest": "reader",
     "LoadTokenTest": "reader",

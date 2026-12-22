@@ -33,10 +33,13 @@ class LibraryActivity : AppCompatActivity() {
         const val TAB_SETTINGS = 3
 
         /**
-         * 预留的第 5 项页签（小说书架）。本轮不显示、不装配（见 [NavModel.EXTENSION_ENABLED]），
-         * 常量先占位，后续接入扩展槽时直接用，避免再改 tab 下标约定。
+         * 第 5 项页签（小说书架）：底部导航「小说」不进入 LibraryActivity 的页面容器，
+         * 而是启动独立 [NovelShelfActivity]。TAB_NOVEL 仅作导航模型里的稳定标识。
          */
         const val TAB_NOVEL = 4
+
+        /** 从小说书架点前 4 项回到本页时指定要切换到的页签（缺省不切）。 */
+        const val EXTRA_TAB = "extra_tab"
 
         private const val FILTER_ALL = 0
         private const val FILTER_RECENT = 1
@@ -632,8 +635,8 @@ class LibraryActivity : AppCompatActivity() {
         setupShelfFilter()
 
         // 导航项按 id 列表装配：item/text/icon/ind 四个平行 list 由同一组
-        // NavModel.Entry 派生；以后加第 5 项只改 NavModel，不用再对齐四个 list 的下标。
-        // 第 5 项「小说」扩展槽本轮隐藏（EXTENSION_ENABLED=false），见 view_bottom_nav.xml。
+        // NavModel.Entry 派生；第 5 项「小说」由 NavModel.EXTENSION_ENABLED=true 纳入，
+        // 点击启动独立 NovelShelfActivity（不进入本 Activity 的 Tab 容器）。
         val navModel = NavModel.build(includeExtension = NavModel.EXTENSION_ENABLED)
         navItems = navModel.map { findViewById<LinearLayout>(it.itemId) }
         navTexts = navModel.map { findViewById<TextView>(it.textId) }
@@ -641,7 +644,13 @@ class LibraryActivity : AppCompatActivity() {
         // 选中指示条。竖排后颜色 + 指示条双通道区分选中态，
         // 不再只靠颜色（色弱用户分不出）。
         navInds = navModel.map { findViewById<View>(it.indicatorId) }
-        navItems.forEachIndexed { i, v -> v.setOnClickListener { switchTab(navModel[i].tab) } }
+        navItems.forEachIndexed { i, v ->
+            v.setOnClickListener {
+                val t = navModel[i].tab
+                if (t == TAB_NOVEL) startActivity(Intent(this@LibraryActivity, NovelShelfActivity::class.java))
+                else switchTab(t)
+            }
+        }
         // 空状态「顶栏该不该收」的监听要等 navItems 就绪才挂（判定里要读底栏坐标）
         watchEmptyFit()
 
@@ -694,6 +703,9 @@ class LibraryActivity : AppCompatActivity() {
         // ⑤ 见 `onResume` —— 冷启动的完整过滤从 5 次降到 1 次。
         setShelfTab(FILTER_ALL, quiet = true)
         switchTab(TAB_SHELF, quiet = true)
+        // 从独立小说书架点前 4 项回来：切到指定页签（只在合法 1..3 范围内生效）
+        val requestedTab = intent?.getIntExtra(EXTRA_TAB, -1) ?: -1
+        if (requestedTab in TAB_DISCOVER..TAB_SETTINGS) switchTab(requestedTab)
 
         val saved = Prefs.treeUri(this)
         if (saved != null) {
@@ -1008,6 +1020,14 @@ class LibraryActivity : AppCompatActivity() {
             )
             Feedback.bump(navIcons[t])
         }
+    }
+
+    /** 从独立小说书架带 EXTRA_TAB 返回时（单实例复用）切到指定页签。 */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val requestedTab = intent.getIntExtra(EXTRA_TAB, -1)
+        if (requestedTab in TAB_DISCOVER..TAB_SETTINGS) switchTab(requestedTab)
     }
 
     /**
@@ -2935,8 +2955,8 @@ class LibraryActivity : AppCompatActivity() {
  * 与页面容器即可，不需要再对齐 Activity 里四个平行 list 的下标。
  */
 internal object NavModel {
-    /** 扩展项（第 5 项「小说」）本轮是否纳入装配。false = 布局里的 nav_novel_* 保持 gone。 */
-    const val EXTENSION_ENABLED = false
+    /** 扩展项（第 5 项「小说」）是否纳入装配。true = 布局里的 nav_novel_* 显示并参与高亮循环。 */
+    const val EXTENSION_ENABLED = true
 
     data class Entry(
         val tab: Int,

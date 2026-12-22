@@ -163,9 +163,8 @@
     </LinearLayout>
 
     <!--
-      第 5 项扩展槽（预留，本轮隐藏）：
-      id 前缀 nav_novel_*；图标/文字/指示条待后续接入。
-      注意：本容器 weight=1，隐藏期间不占宽度；后续显示时四项 + 扩展项按 weight 等分。
+      第 5 项「小说」（N1 / v0.13.461 启用）：进入独立 NovelShelfActivity。
+      与其余四项等宽、同高度 token；图标 ic_novel（24dp 线性）。
     -->
     <LinearLayout
         android:id="@+id/nav_novel_item"
@@ -174,21 +173,21 @@
         android:layout_weight="1"
         android:background="?attr/selectableItemBackground"
         android:gravity="center"
-        android:orientation="vertical"
-        android:visibility="gone">
+        android:orientation="vertical">
 
         <ImageView
             android:id="@+id/nav_novel_icon"
             android:layout_width="@dimen/icon_size"
             android:layout_height="@dimen/icon_size"
-            android:contentDescription="@null" />
+            android:contentDescription="@null"
+            android:src="@drawable/ic_novel" />
 
         <TextView
             android:id="@+id/nav_novel_text"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="@dimen/nav_label_gap"
-            android:text=""
+            android:text="小说"
             android:textColor="@color/text_title"
             android:textSize="@dimen/text_caption" />
 

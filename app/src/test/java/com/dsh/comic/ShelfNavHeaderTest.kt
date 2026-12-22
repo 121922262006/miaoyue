@@ -61,12 +61,12 @@ class ShelfNavHeaderTest {
         }
     }
 
-    // ================= NavModel：第 5 项扩展槽（本轮隐藏） =================
+    // ================= NavModel：第 5 项扩展槽（v0.13.461 已启用） =================
 
     @Test
-    fun extensionSlotIsDisabledThisRound() {
-        // 本轮不把「小说」入口显示出来：装配开关必须保持 false。
-        assertFalse(NavModel.EXTENSION_ENABLED)
+    fun extensionSlotIsEnabled() {
+        // N1 起底部导航显示第 5 项「小说」入口：装配开关必须为 true。
+        assertTrue(NavModel.EXTENSION_ENABLED)
     }
 
     @Test

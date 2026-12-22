@@ -1,0 +1,424 @@
+package com.dsh.comic.novel
+
+import android.content.Context
+import com.dsh.comic.AtomicWrite
+import com.dsh.comic.Hex
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.util.concurrent.ConcurrentHashMap
+
+/**
+ * 小说数据层（N1 / v0.13.461）。
+ *
+ * 存储布局（全部在应用私有目录 `files/novels/`，与漫画 `files/` 根目录、`covers/` 完全隔离）：
+ * ```
+ *   index.json              索引（version=1，原子写）
+ *   books/<id>.<ext>        导入即复制的私有副本
+ *   covers/<id>.png         封面（EPUB 等原图或 Canvas 文字封面）
+ *   meta/<id>.toc.json      章节目录与懒加载引用
+ *   cache/<id>/<idx>.txt    非 TXT 格式解析出的章节正文缓存
+ * ```
+ * 索引损坏 / 版本不符时 [list] 返回空列表且**不删文件**；任何写索引都走 [AtomicWrite]。
+ */
+object NovelStore {
+
+    const val INDEX_VERSION = 1
+    const val NOVEL_PREFS = "comic_reader"
+    private const val DIR_NAME = "novels"
+
+    private const val K_PROGRESS = "novel_progress_"
+    private const val K_BOOKMARKS = "novel_bookmarks_"
+    private const val K_OPENED = "novel_opened_at_"
+
+    /** 目录级缓存：小说列表小且变动少，但章节绑定会反复读目录（按 id 缓存，删除/导入时失效）。 */
+    private val tocCache = ConcurrentHashMap<String, List<ChapterToc>>()
+
+    fun dir(ctx: Context): File = File(ctx.filesDir, DIR_NAME)
+    fun booksDir(ctx: Context): File = File(dir(ctx), "books")
+    fun coversDir(ctx: Context): File = File(dir(ctx), "covers")
+    fun metaDir(ctx: Context): File = File(dir(ctx), "meta")
+    fun cacheDir(ctx: Context): File = File(dir(ctx), "cache")
+    fun indexFile(ctx: Context): File = File(dir(ctx), "index.json")
+
+    fun localFile(ctx: Context, novel: Novel): File = File(booksDir(ctx), novel.localFile)
+    fun coverFile(ctx: Context, id: String): File = File(coversDir(ctx), "$id.png")
+    fun metaFile(ctx: Context, id: String): File = File(metaDir(ctx), "$id.toc.json")
+    fun chapterCacheFile(ctx: Context, id: String, index: Int): File =
+        File(cacheDir(ctx), id).let { File(it, "$index.txt") }
+
+    /** 小说 ID：来源 URI 加命名空间后 md5，与漫画 `ComicCache.idOf` 防撞。 */
+    fun idOf(originKey: String): String = Hex.md5("novel:$originKey")
+
+    // ------------------------------------------------------------------
+    // 索引
+    // ------------------------------------------------------------------
+
+    fun list(ctx: Context): List<Novel> {
+        val f = indexFile(ctx)
+        if (!f.exists()) return emptyList()
+        val text = runCatching { f.readText() }.getOrNull() ?: return emptyList()
+        return decodeIndex(text)
+    }
+
+    /** 原子写索引（先写 tmp 再替换）。返回是否成功。 */
+    fun saveIndex(ctx: Context, novels: List<Novel>): Boolean =
+        AtomicWrite.write(indexFile(ctx), encodeIndex(novels))
+
+    /** 新增或覆盖一条索引（按 id 替换），其它条目保留。 */
+    fun upsert(ctx: Context, novel: Novel): Boolean {
+        val all = list(ctx).filter { it.id != novel.id } + novel
+        return saveIndex(ctx, all)
+    }
+
+    /** 只改索引里的某条（标题/打开时间等），找不到返回 false。 */
+    fun update(ctx: Context, id: String, transform: (Novel) -> Novel): Boolean {
+        val all = list(ctx)
+        val idx = all.indexOfFirst { it.id == id }
+        if (idx < 0) return false
+        val next = all.toMutableList()
+        next[idx] = transform(next[idx])
+        return saveIndex(ctx, next)
+    }
+
+    internal fun encodeIndex(novels: List<Novel>): String {
+        val arr = JSONArray()
+        for (n in novels) {
+            arr.put(
+                JSONObject().apply {
+                    put("id", n.id)
+                    put("title", n.title)
+                    put("author", n.author)
+                    put("format", n.format.name)
+                    put("localFile", n.localFile)
+                    put("sizeBytes", n.sizeBytes)
+                    put("chapterCount", n.chapterCount)
+                    put("totalChars", n.totalChars)
+                    if (n.encoding != null) put("encoding", n.encoding)
+                    put("addedAt", n.addedAt)
+                    put("originUri", n.originUri)
+                    put("hasCover", n.hasCover)
+                }
+            )
+        }
+        return JSONObject().apply {
+            put("version", INDEX_VERSION)
+            put("novels", arr)
+        }.toString()
+    }
+
+    internal fun decodeIndex(text: String): List<Novel> {
+        val root = runCatching { JSONObject(text) }.getOrNull() ?: return emptyList()
+        if (root.optInt("version", 0) != INDEX_VERSION) return emptyList()
+        val arr = root.optJSONArray("novels") ?: return emptyList()
+        val out = ArrayList<Novel>(arr.length())
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val id = o.optString("id")
+            val local = o.optString("localFile")
+            if (id.isEmpty() || local.isEmpty() || local.contains('/') || local.contains('\\')) continue
+            val fmt = runCatching { NovelFormat.valueOf(o.optString("format")) }.getOrNull() ?: continue
+            out.add(
+                Novel(
+                    id = id,
+                    title = o.optString("title"),
+                    author = o.optString("author"),
+                    format = fmt,
+                    localFile = local,
+                    sizeBytes = o.optLong("sizeBytes"),
+                    chapterCount = o.optInt("chapterCount"),
+                    totalChars = o.optInt("totalChars"),
+                    encoding = o.optString("encoding").takeIf { it.isNotEmpty() },
+                    addedAt = o.optLong("addedAt"),
+                    originUri = o.optString("originUri"),
+                    hasCover = o.optBoolean("hasCover", false),
+                )
+            )
+        }
+        return out
+    }
+
+    // ------------------------------------------------------------------
+    // 目录（meta/<id>.toc.json）
+    // ------------------------------------------------------------------
+
+    fun saveToc(ctx: Context, id: String, chapters: List<ChapterToc>): Boolean {
+        val ok = AtomicWrite.write(metaFile(ctx, id), encodeToc(chapters))
+        if (ok) tocCache[id] = chapters else tocCache.remove(id)
+        return ok
+    }
+
+    fun loadToc(ctx: Context, id: String): List<ChapterToc> {
+        tocCache[id]?.let { return it }
+        val f = metaFile(ctx, id)
+        if (!f.exists()) return emptyList()
+        val text = runCatching { f.readText() }.getOrNull() ?: return emptyList()
+        val list = decodeToc(text)
+        if (list.isNotEmpty()) tocCache[id] = list
+        return list
+    }
+
+    internal fun encodeToc(chapters: List<ChapterToc>): String {
+        val arr = JSONArray()
+        for (c in chapters) {
+            val ref = JSONObject()
+            when (val r = c.ref) {
+                is ChapterRef.TextOffset -> { ref.put("t", "text"); ref.put("start", r.start); ref.put("end", r.end) }
+                is ChapterRef.ZipEntry -> { ref.put("t", "zip"); ref.put("entry", r.entry) }
+                is ChapterRef.RecordRange -> { ref.put("t", "rec"); ref.put("start", r.recordStart); ref.put("end", r.recordEnd) }
+                is ChapterRef.InlineRange -> { ref.put("t", "inline"); ref.put("start", r.start); ref.put("end", r.end) }
+            }
+            arr.put(
+                JSONObject().apply {
+                    put("i", c.index)
+                    put("title", c.title)
+                    put("chars", c.charCount)
+                    put("ref", ref)
+                }
+            )
+        }
+        return JSONObject().apply {
+            put("version", INDEX_VERSION)
+            put("chapters", arr)
+        }.toString()
+    }
+
+    internal fun decodeToc(text: String): List<ChapterToc> {
+        val root = runCatching { JSONObject(text) }.getOrNull() ?: return emptyList()
+        if (root.optInt("version", 0) != INDEX_VERSION) return emptyList()
+        val arr = root.optJSONArray("chapters") ?: return emptyList()
+        val out = ArrayList<ChapterToc>(arr.length())
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val refObj = o.optJSONObject("ref") ?: continue
+            val ref: ChapterRef = (when (refObj.optString("t")) {
+                "text" -> ChapterRef.TextOffset(refObj.optLong("start"), refObj.optLong("end"))
+                "zip" -> ChapterRef.ZipEntry(refObj.optString("entry"))
+                "rec" -> ChapterRef.RecordRange(refObj.optInt("start"), refObj.optInt("end"))
+                "inline" -> ChapterRef.InlineRange(refObj.optInt("start"), refObj.optInt("end"))
+                else -> null
+            }) ?: continue
+            out.add(ChapterToc(i, o.optString("title"), o.optInt("chars"), ref))
+        }
+        return out
+    }
+
+    // ------------------------------------------------------------------
+    // 章节正文（懒加载）
+    // ------------------------------------------------------------------
+
+    /**
+     * 读某章正文：
+     * - 非 TXT：优先读 `cache/<id>/<idx>.txt`；缓存被清时重解析一次重新落盘再读；
+     * - TXT：按 `TextOffset` 直接 seek 读该段（不落缓存，1 MB 截断由解析器处理）。
+     */
+    fun readChapter(ctx: Context, novel: Novel, chapterIndex: Int): String {
+        if (chapterIndex < 0) return ""
+        if (novel.format == NovelFormat.TXT) {
+            val toc = loadToc(ctx, novel.id).getOrNull(chapterIndex) ?: return ""
+            val ref = toc.ref as? ChapterRef.TextOffset ?: return ""
+            return runCatching {
+                TxtNovelParser.readChapter(localFile(ctx, novel), novel.encoding, ref.start, ref.end)
+            }.getOrDefault("")
+        }
+        val cache = chapterCacheFile(ctx, novel.id, chapterIndex)
+        if (cache.exists()) return runCatching { cache.readText() }.getOrDefault("")
+        // 缓存被清（清理缓存/重装升级）：重解析一次回填
+        if (repopulateCache(ctx, novel)) {
+            return runCatching { cache.readText() }.getOrDefault("")
+        }
+        return ""
+    }
+
+    private fun repopulateCache(ctx: Context, novel: Novel): Boolean {
+        val file = localFile(ctx, novel)
+        if (!file.exists()) return false
+        val parser = NovelParsers.byFormat(novel.format) ?: return false
+        val cacheDir = File(cacheDir(ctx), novel.id)
+        val sink = object : ChapterSink {
+            override fun write(index: Int, text: String) {
+                runCatching { AtomicWrite.write(File(cacheDir, "$index.txt"), text) }
+            }
+        }
+        return runCatching { parser.parse(file, sink) }.isSuccess
+    }
+
+    /** 删一本书：私有副本、封面、目录、缓存与全部 `novel_*` 键（不碰漫画目录）。 */
+    fun remove(ctx: Context, novel: Novel) {
+        val ctx2 = ctx
+        runCatching { localFile(ctx2, novel).delete() }
+        runCatching { coverFile(ctx2, novel.id).delete() }
+        runCatching { metaFile(ctx2, novel.id).delete() }
+        runCatching { File(cacheDir(ctx2), novel.id).deleteRecursively() }
+        tocCache.remove(novel.id)
+        val sp = ctx2.getSharedPreferences(NOVEL_PREFS, Context.MODE_PRIVATE)
+        sp.edit()
+            .remove(K_PROGRESS + novel.id)
+            .remove(K_BOOKMARKS + novel.id)
+            .remove(K_OPENED + novel.id)
+            .apply()
+        saveIndex(ctx2, list(ctx2).filter { it.id != novel.id })
+    }
+
+    // ------------------------------------------------------------------
+    // 进度 / 书签 / 最近打开
+    // ------------------------------------------------------------------
+
+    data class NovelProgress(val ch: Int, val off: Int, val updatedAt: Long, val percent: Int)
+
+    data class NovelBookmark(
+        val ch: Int,
+        val off: Int,
+        val chapterTitle: String,
+        val excerpt: String,
+        val createdAt: Long,
+    )
+
+    private fun sp(ctx: Context) = ctx.getSharedPreferences(NOVEL_PREFS, Context.MODE_PRIVATE)
+
+    fun progress(ctx: Context, id: String): NovelProgress? {
+        val raw = sp(ctx).getString(K_PROGRESS + id, null) ?: return null
+        val o = runCatching { JSONObject(raw) }.getOrNull() ?: return null
+        return NovelProgress(
+            ch = o.optInt("ch", 0).coerceAtLeast(0),
+            off = o.optInt("off", 0).coerceAtLeast(0),
+            updatedAt = o.optLong("updatedAt", 0L),
+            percent = o.optInt("percent", 0).coerceIn(0, 100),
+        )
+    }
+
+    fun saveProgress(ctx: Context, id: String, ch: Int, off: Int, percent: Int) {
+        val o = JSONObject().apply {
+            put("ch", ch)
+            put("off", off)
+            put("updatedAt", System.currentTimeMillis())
+            put("percent", percent.coerceIn(0, 100))
+        }
+        sp(ctx).edit().putString(K_PROGRESS + id, o.toString()).apply()
+    }
+
+    fun bookmarks(ctx: Context, id: String): List<NovelBookmark> {
+        val raw = sp(ctx).getString(K_BOOKMARKS + id, null) ?: return emptyList()
+        val arr = runCatching { JSONArray(raw) }.getOrNull() ?: return emptyList()
+        val out = ArrayList<NovelBookmark>(arr.length())
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            out.add(
+                NovelBookmark(
+                    ch = o.optInt("ch", 0),
+                    off = o.optInt("off", 0),
+                    chapterTitle = o.optString("chapterTitle"),
+                    excerpt = o.optString("excerpt"),
+                    createdAt = o.optLong("createdAt"),
+                )
+            )
+        }
+        return out
+    }
+
+    fun saveBookmarks(ctx: Context, id: String, list: List<NovelBookmark>) {
+        val arr = JSONArray()
+        for (b in list) {
+            arr.put(
+                JSONObject().apply {
+                    put("ch", b.ch)
+                    put("off", b.off)
+                    put("chapterTitle", b.chapterTitle)
+                    put("excerpt", b.excerpt)
+                    put("createdAt", b.createdAt)
+                }
+            )
+        }
+        sp(ctx).edit().putString(K_BOOKMARKS + id, arr.toString()).apply()
+    }
+
+    fun openedAt(ctx: Context, id: String): Long = sp(ctx).getLong(K_OPENED + id, 0L)
+
+    fun markOpened(ctx: Context, id: String, at: Long = System.currentTimeMillis()) {
+        sp(ctx).edit().putLong(K_OPENED + id, at).apply()
+    }
+
+    /** 全书进度百分比：按「已读字符 / 全书字数」口径。 */
+    fun percentOf(toc: List<ChapterToc>, chapter: Int, offsetInChapter: Int): Int {
+        var done = 0
+        var total = 0
+        for ((i, c) in toc.withIndex()) {
+            total += c.charCount
+            if (i < chapter) done += c.charCount
+            else if (i == chapter) done += offsetInChapter.coerceIn(0, c.charCount)
+        }
+        return NovelText.percentOf(done, total)
+    }
+
+    /** 清空小说内存里的目录缓存（测试/恢复备份后调用）。 */
+    fun clearMemory() {
+        tocCache.clear()
+    }
+}
+
+/** 小说阅读设置（独立 `novel_reader_*` 键，落同一个 `comic_reader` SP 随备份走）。 */
+object NovelReaderPrefs {
+
+    const val K_FONT = "novel_reader_font_size"
+    const val K_LINE_GAP = "novel_reader_line_gap"
+    const val K_PARA_GAP = "novel_reader_para_gap"
+    const val K_MARGIN = "novel_reader_margin"
+    const val K_BG = "novel_reader_bg"
+    const val K_MODE = "novel_reader_mode"
+    const val K_VOLKEY = "novel_reader_volkey"
+    const val K_SHELF_SORT = "novel_shelf_sort"
+
+    const val FONT_MIN = 14
+    const val FONT_MAX = 30
+    const val DEFAULT_FONT = 18
+    const val LINE_GAP_MIN = 100
+    const val LINE_GAP_MAX = 200
+    const val DEFAULT_LINE_GAP = 130
+    const val DEFAULT_PARA_GAP = 10
+    const val DEFAULT_MARGIN = 20
+
+    /** 背景：0 跟随日夜 / 1 纸张 1 / 2 纸张 2 / 3 夜间 */
+    const val BG_FOLLOW = 0
+    const val BG_PAPER1 = 1
+    const val BG_PAPER2 = 2
+    const val BG_NIGHT = 3
+
+    /** 翻页方式：0 上下滚动 / 1 左右翻页 */
+    const val MODE_SCROLL = 0
+    const val MODE_PAGE = 1
+
+    /** 书架排序：0 按加入时间（新→旧）/ 1 按书名 / 2 按最近阅读 / 3 按进度 */
+    const val SORT_ADDED = 0
+    const val SORT_TITLE = 1
+    const val SORT_RECENT = 2
+    const val SORT_PROGRESS = 3
+
+    private fun sp(c: Context) = c.getSharedPreferences(NovelStore.NOVEL_PREFS, Context.MODE_PRIVATE)
+
+    fun fontSp(c: Context): Int = sp(c).getInt(K_FONT, DEFAULT_FONT).coerceIn(FONT_MIN, FONT_MAX)
+    fun setFontSp(c: Context, v: Int) = sp(c).edit().putInt(K_FONT, v.coerceIn(FONT_MIN, FONT_MAX)).apply()
+
+    fun lineGapPercent(c: Context): Int =
+        sp(c).getInt(K_LINE_GAP, DEFAULT_LINE_GAP).coerceIn(LINE_GAP_MIN, LINE_GAP_MAX)
+
+    fun setLineGapPercent(c: Context, v: Int) =
+        sp(c).edit().putInt(K_LINE_GAP, v.coerceIn(LINE_GAP_MIN, LINE_GAP_MAX)).apply()
+
+    fun paraGapDp(c: Context): Int = sp(c).getInt(K_PARA_GAP, DEFAULT_PARA_GAP).coerceIn(0, 32)
+    fun setParaGapDp(c: Context, v: Int) = sp(c).edit().putInt(K_PARA_GAP, v.coerceIn(0, 32)).apply()
+
+    fun marginDp(c: Context): Int = sp(c).getInt(K_MARGIN, DEFAULT_MARGIN).coerceIn(8, 40)
+    fun setMarginDp(c: Context, v: Int) = sp(c).edit().putInt(K_MARGIN, v.coerceIn(8, 40)).apply()
+
+    fun bgMode(c: Context): Int = sp(c).getInt(K_BG, BG_FOLLOW).coerceIn(0, 3)
+    fun setBgMode(c: Context, v: Int) = sp(c).edit().putInt(K_BG, v.coerceIn(0, 3)).apply()
+
+    fun pageMode(c: Context): Int = sp(c).getInt(K_MODE, MODE_SCROLL).coerceIn(0, 1)
+    fun setPageMode(c: Context, v: Int) = sp(c).edit().putInt(K_MODE, v.coerceIn(0, 1)).apply()
+
+    fun volKey(c: Context): Boolean = sp(c).getBoolean(K_VOLKEY, true)
+    fun setVolKey(c: Context, v: Boolean) = sp(c).edit().putBoolean(K_VOLKEY, v).apply()
+
+    fun shelfSort(c: Context): Int = sp(c).getInt(K_SHELF_SORT, SORT_ADDED).coerceIn(0, 3)
+    fun setShelfSort(c: Context, v: Int) = sp(c).edit().putInt(K_SHELF_SORT, v.coerceIn(0, 3)).apply()
+}

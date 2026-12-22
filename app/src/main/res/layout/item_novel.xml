@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  小说卡片：封面 3:4 + 标题 + 次行「N 章 · X 万字」，右下角阅读进度胶囊（不显示页数）。
+  骨架与漫画 item_comic.xml 同源，但数据结构是独立 Novel（不进漫画适配器）。
+-->
+<com.google.android.material.card.MaterialCardView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/novel_card"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:layout_margin="6dp"
+    app:cardBackgroundColor="@color/bg_card"
+    app:cardCornerRadius="@dimen/radius_cover"
+    app:cardElevation="1dp">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical">
+
+        <FrameLayout
+            android:layout_width="match_parent"
+            android:layout_height="152dp">
+
+            <ImageView
+                android:id="@+id/cover"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:background="@color/bg_cover_ph"
+                android:contentDescription="@null"
+                android:scaleType="centerCrop" />
+
+            <TextView
+                android:id="@+id/badge"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="end|bottom"
+                android:layout_margin="5dp"
+                android:paddingHorizontal="6dp"
+                android:paddingVertical="2dp"
+                android:textColor="@color/text_header"
+                android:textSize="10sp"
+                android:visibility="gone" />
+
+            <ImageView
+                android:id="@+id/check_badge"
+                android:layout_width="20dp"
+                android:layout_height="20dp"
+                android:layout_gravity="start|top"
+                android:layout_margin="6dp"
+                android:background="@drawable/bg_lock_circle"
+                android:contentDescription="已选中"
+                android:padding="3dp"
+                android:src="@drawable/ic_ok"
+                app:tint="@android:color/white"
+                android:visibility="gone" />
+        </FrameLayout>
+
+        <TextView
+            android:id="@+id/title"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:maxLines="2"
+            android:minHeight="38dp"
+            android:paddingHorizontal="@dimen/spacing_8"
+            android:paddingTop="@dimen/spacing_4"
+            android:paddingBottom="2dp"
+            android:textColor="@color/text_title"
+            android:textSize="13sp" />
+
+        <TextView
+            android:id="@+id/sub"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:paddingHorizontal="@dimen/spacing_8"
+            android:paddingBottom="@dimen/spacing_8"
+            android:singleLine="true"
+            android:textColor="@color/text_value"
+            android:textSize="@dimen/text_micro" />
+    </LinearLayout>
+</com.google.android.material.card.MaterialCardView>

@@ -1,0 +1,191 @@
+package com.dsh.comic.novel
+
+import android.content.Context
+import com.dsh.comic.AtomicWrite
+import java.io.File
+import java.io.InputStream
+
+/**
+ * 小说导入统一入口：校验 → 复制私有副本 → 解析（章节写缓存）→ 目录/封面落盘 → 原子写索引。
+ *
+ * 任何一步失败都会清理已写文件且**不产生索引条目**（最后一步才 upsert 索引）；
+ * 失败原因统一抛 [NovelParseException]，文案直接进导入失败清单给用户看。
+ */
+object NovelImporter {
+
+    /** 单文件上限 512 MB（txt 大文件常见，但也挡住误选的视频/镜像） */
+    const val MAX_FILE_BYTES = 512L * 1024 * 1024
+
+    const val FAIL_UNSUPPORTED = "不支持的文件类型（支持 TXT / EPUB / FB2 / DOCX / MOBI / AZW3）"
+    const val FAIL_LEGACY_DOC = "旧版 .doc 格式不支持，请另存为 .docx 后导入"
+    const val FAIL_EMPTY_FILE = "文件为空或没有可读文本"
+    const val FAIL_MISMATCH = "文件格式不受支持或文件已损坏"
+    const val FAIL_TOO_LARGE = "文件过大（上限 512 MB）"
+    const val FAIL_BROKEN = "文件已损坏或格式不受支持"
+    const val FAIL_WRITE = "无法写入小说存储空间"
+    const val FAIL_EXISTS = "这本书已在小说书架里了"
+
+    val SUPPORTED_EXTS = setOf("txt", "text", "epub", "fb2", "fb2.zip", "docx", "mobi", "prc", "azw3", "azw")
+
+    /** 从文件名取书名（去扩展名）。 */
+    internal fun titleFromFileName(name: String): String {
+        val base = name.substringAfterLast('/').substringAfterLast('\\').trim()
+        val low = base.lowercase()
+        val stripped = when {
+            low.endsWith(".fb2.zip") -> base.dropLast(8)
+            low.endsWith(".txt") || low.endsWith(".text") || low.endsWith(".epub") ||
+                low.endsWith(".fb2") || low.endsWith(".docx") || low.endsWith(".mobi") ||
+                low.endsWith(".prc") || low.endsWith(".azw3") || low.endsWith(".azw") ->
+                base.substringBeforeLast('.')
+            else -> base
+        }.trim()
+        return stripped.ifEmpty { base.ifEmpty { "未命名小说" } }.take(120)
+    }
+
+    private fun normalizedExt(ext: String): String = when (ext) {
+        "text" -> "txt"
+        "prc", "azw", "mobi" -> "mobi"
+        else -> ext
+    }
+
+    /**
+     * 导入一个小说文件。
+     *
+     * @param originUri 来源标识（SAF uri 字符串或本机路径），与 `"novel:"` 拼后 md5 作 ID
+     * @param open 打开输入流的回调（调用方负责 contentResolver / FileInputStream）
+     * @throws NovelParseException 失败原因
+     */
+    fun import(ctx: Context, displayName: String, originUri: String, open: () -> InputStream?): Novel {
+        val name = displayName.trim().ifEmpty { "未命名.txt" }
+        val ext = NovelParsers.extOf(name)
+        if (ext == "doc") {
+            // 旧版 Word 复合文档：单独提示另存
+            throw NovelParseException(FAIL_LEGACY_DOC)
+        }
+        if (ext !in SUPPORTED_EXTS) throw NovelParseException(FAIL_UNSUPPORTED)
+
+        val id = NovelStore.idOf(originUri.ifEmpty { name })
+        if (NovelStore.list(ctx).any { it.id == id }) throw NovelParseException(FAIL_EXISTS)
+
+        val booksDir = NovelStore.booksDir(ctx)
+        val coversDir = NovelStore.coversDir(ctx)
+        val metaDir = NovelStore.metaDir(ctx)
+        val cacheDir = File(NovelStore.cacheDir(ctx), id)
+        if (!booksDir.exists() && !booksDir.mkdirs()) throw NovelParseException(FAIL_WRITE)
+        if (!coversDir.exists() && !coversDir.mkdirs()) throw NovelParseException(FAIL_WRITE)
+        if (!metaDir.exists() && !metaDir.mkdirs()) throw NovelParseException(FAIL_WRITE)
+
+        val localName = if (ext == "fb2.zip") "$id.fb2.zip" else "$id.${normalizedExt(ext)}"
+        val localFile = File(booksDir, localName)
+        val coverFile = NovelStore.coverFile(ctx, id)
+        val metaFile = NovelStore.metaFile(ctx, id)
+
+        fun cleanup() {
+            runCatching { localFile.delete() }
+            runCatching { coverFile.delete() }
+            runCatching { metaFile.delete() }
+            runCatching { cacheDir.deleteRecursively() }
+        }
+
+        try {
+            // 1) 复制私有副本（读原流，写临时名再改名，避免半截文件占用正式名）
+            val tmp = File(booksDir, "$localName.tmp")
+            runCatching { tmp.delete() }
+            val input = open() ?: throw NovelParseException(FAIL_BROKEN)
+            var copied = 0L
+            try {
+                input.use { ins ->
+                    tmp.outputStream().use { outs ->
+                        val buf = ByteArray(64 * 1024)
+                        while (true) {
+                            val n = ins.read(buf)
+                            if (n <= 0) break
+                            copied += n
+                            if (copied > MAX_FILE_BYTES) throw NovelParseException(FAIL_TOO_LARGE)
+                            outs.write(buf, 0, n)
+                        }
+                    }
+                }
+            } catch (e: NovelParseException) {
+                runCatching { tmp.delete() }
+                throw e
+            } catch (t: Throwable) {
+                runCatching { tmp.delete() }
+                throw NovelParseException(FAIL_BROKEN)
+            }
+            if (copied <= 0L) {
+                runCatching { tmp.delete() }
+                throw NovelParseException(FAIL_EMPTY_FILE)
+            }
+            if (!tmp.renameTo(localFile)) {
+                runCatching { tmp.delete() }
+                throw NovelParseException(FAIL_WRITE)
+            }
+            val sizeBytes = localFile.length()
+
+            // 2) 扩展名 + 魔数定解析器
+            val head = ByteArray(minOf(sizeBytes, 64L).toInt())
+            runCatching { localFile.inputStream().use { it.read(head) } }
+            val parser = NovelParsers.resolve(name, head)
+                ?: throw NovelParseException(if (NovelParsers.isLegacyDoc(name, head)) FAIL_LEGACY_DOC else FAIL_MISMATCH)
+
+            // 3) 解析：章节正文按章写 cache/<id>/<idx>.txt（TXT 只建偏移表，不建缓存目录）
+            if (parser.format != NovelFormat.TXT && !cacheDir.exists() && !cacheDir.mkdirs()) {
+                throw NovelParseException(FAIL_WRITE)
+            }
+            val sink = object : ChapterSink {
+                override fun write(index: Int, text: String) {
+                    AtomicWrite.write(File(cacheDir, "$index.txt"), text)
+                }
+            }
+            val result = try {
+                parser.parse(localFile, sink)
+            } catch (e: NovelParseException) {
+                throw e
+            } catch (t: Throwable) {
+                throw NovelParseException(FAIL_MISMATCH)
+            }
+            if (result.chapters.isEmpty()) throw NovelParseException("没有找到章节内容")
+            // TXT 没有解析期 sink 写入；其它格式确认缓存确实落了盘
+            if (parser.format != NovelFormat.TXT && !File(cacheDir, "0.txt").exists()) {
+                throw NovelParseException(FAIL_WRITE)
+            }
+
+            // 4) 目录 + 封面
+            if (!NovelStore.saveToc(ctx, id, result.chapters)) throw NovelParseException(FAIL_WRITE)
+            val title = result.meta.title.trim().ifEmpty { titleFromFileName(name) }
+            val author = result.meta.author.trim()
+            var coverOk = false
+            val rawCover = result.coverBytes
+            if (rawCover != null && rawCover.isNotEmpty()) {
+                coverOk = NovelCoverFactory.saveImageBytesTo(rawCover, coverFile)
+            }
+            if (!coverOk) {
+                coverOk = NovelCoverFactory.generateTo(coverFile, id, title, author)
+            }
+            if (!coverOk) throw NovelParseException(FAIL_WRITE)
+
+            // 5) 最后一步写索引
+            val novel = Novel(
+                id = id,
+                title = title,
+                author = author,
+                format = parser.format,
+                localFile = localName,
+                sizeBytes = sizeBytes,
+                chapterCount = result.chapters.size,
+                totalChars = result.meta.totalChars,
+                encoding = result.meta.encoding,
+                addedAt = System.currentTimeMillis(),
+                originUri = originUri,
+                hasCover = coverFile.exists(),
+            )
+            if (!NovelStore.upsert(ctx, novel)) throw NovelParseException(FAIL_WRITE)
+            return novel
+        } catch (t: Throwable) {
+            cleanup()
+            if (t is NovelParseException) throw t
+            throw NovelParseException(FAIL_BROKEN)
+        }
+    }
+}

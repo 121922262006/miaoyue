@@ -1,0 +1,257 @@
+package com.dsh.comic.novel
+
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.RandomAccessFile
+import java.nio.ByteBuffer
+import java.nio.charset.Charset
+import java.nio.charset.CodingErrorAction
+
+/**
+ * TXT 小说解析器（流式，不整本进内存）。
+ *
+ * 流程：读前 64KB 做编码探测（BOM 优先 → 严格 UTF-8 → GB18030 回退）→
+ * 以 64KB 分块扫行、只记录章节边界字节偏移与每章字数（逐行解码时累计）→
+ * 生成 `TextOffset` 章节引用；阅读某章时按偏移 seek 读该段再解码。
+ */
+object TxtNovelParser : NovelParser {
+
+    override val format: NovelFormat = NovelFormat.TXT
+
+    const val ENC_UTF8 = "UTF-8"
+    const val ENC_UTF8_BOM = "UTF-8 BOM"
+    const val ENC_UTF16LE = "UTF-16 LE"
+    const val ENC_UTF16BE = "UTF-16 BE"
+    const val ENC_GB18030 = "GB18030"
+
+    private const val SAMPLE_BYTES = 64 * 1024
+    private const val BLOCK = 64 * 1024
+    const val MAX_CHAPTER_BYTES = 1 shl 20
+
+    override fun probe(ext: String, head: ByteArray): Boolean {
+        if (ext != "txt" && ext != "text") return false
+        // 魔数冲突：真实是 zip / OLE / PDF 的伪装 .txt 拒绝
+        if (head.size >= 4 && head[0] == 'P'.code.toByte() && head[1] == 'K'.code.toByte() &&
+            head[2] == 3.toByte() && head[3] == 4.toByte()
+        ) return false
+        if (head.size >= 8 && head[0] == 0xD0.toByte() && head[1] == 0xCF.toByte() &&
+            head[2] == 0x11.toByte() && head[3] == 0xE0.toByte()
+        ) return false
+        if (head.size >= 5 && String(head, 0, 5, Charsets.US_ASCII) == "%PDF-") return false
+        return true
+    }
+
+    override fun parse(file: File, sink: ChapterSink): NovelParseResult {
+        val len = file.length()
+        if (len <= 0) throw NovelParseException("文件为空或没有可读文本")
+        val head = ByteArray(minOf(len, SAMPLE_BYTES.toLong()).toInt())
+        RandomAccessFile(file, "r").use { raf ->
+            raf.seek(0)
+            raf.readFully(head)
+        }
+        val encoding = detectEncoding(head)
+        val charset = charsetOf(encoding)
+        val bodyStart = bomLen(encoding).toLong()
+        val nlLen = if (isUtf16(encoding)) 2L else 1L
+
+        val chapters = ArrayList<ChapterToc>()
+        var preambleChars = 0
+        var curTitle: String? = null
+        var curChars = 0
+        var curStart = bodyStart
+
+        scanLines(file, len, encoding, charset) { lineStart, lineEnd, text ->
+            if (ChapterTitleRule.isTitle(text)) {
+                if (curTitle == null) {
+                    if (preambleChars > 0) {
+                        chapters.add(
+                            ChapterToc(
+                                index = chapters.size,
+                                title = "前言",
+                                charCount = preambleChars,
+                                ref = ChapterRef.TextOffset(bodyStart, lineStart),
+                            )
+                        )
+                    }
+                } else {
+                    chapters.add(
+                        ChapterToc(
+                            index = chapters.size,
+                            title = curTitle!!,
+                            charCount = curChars,
+                            ref = ChapterRef.TextOffset(curStart, maxOf(curStart, lineStart)),
+                        )
+                    )
+                }
+                curTitle = text.trim()
+                curChars = 0
+                curStart = minOf(lineEnd + nlLen, len)
+            } else {
+                val c = NovelText.countChars(text)
+                if (curTitle == null) preambleChars += c else curChars += c
+            }
+        }
+
+        if (curTitle == null) {
+            if (preambleChars <= 0) throw NovelParseException("文件为空或没有可读文本")
+            chapters.add(
+                ChapterToc(
+                    index = 0,
+                    title = "正文",
+                    charCount = preambleChars,
+                    ref = ChapterRef.TextOffset(bodyStart, len),
+                )
+            )
+        } else {
+            chapters.add(
+                ChapterToc(
+                    index = chapters.size,
+                    title = curTitle!!,
+                    charCount = curChars,
+                    ref = ChapterRef.TextOffset(curStart, len),
+                )
+            )
+        }
+
+        val total = chapters.sumOf { it.charCount }
+        return NovelParseResult(
+            meta = NovelMeta(
+                title = "",
+                author = "",
+                format = NovelFormat.TXT,
+                sizeBytes = len,
+                chapterCount = chapters.size,
+                totalChars = total,
+                encoding = encoding,
+            ),
+            chapters = chapters,
+            coverBytes = null,
+        )
+    }
+
+    /** 按偏移读一章正文（懒加载 seek + 解码）。 */
+    fun readChapter(file: File, encoding: String?, start: Long, end: Long): String {
+        val len = (end - start).coerceAtLeast(0)
+        if (len <= 0) return ""
+        val toRead = minOf(len, MAX_CHAPTER_BYTES.toLong()).toInt()
+        val buf = ByteArray(toRead)
+        RandomAccessFile(file, "r").use { raf ->
+            raf.seek(start)
+            raf.readFully(buf)
+        }
+        val text = NovelText.normalizeText(String(buf, charsetOf(encoding ?: ENC_UTF8)))
+        return if (len > MAX_CHAPTER_BYTES) text + "\n\n（本章内容超过 1 MB，已截断显示）" else text
+    }
+
+    // ------------------------------------------------------------------
+    // 编码探测
+    // ------------------------------------------------------------------
+
+    fun detectEncoding(head: ByteArray): String {
+        if (head.size >= 3 && head[0] == 0xEF.toByte() && head[1] == 0xBB.toByte() && head[2] == 0xBF.toByte()) {
+            return ENC_UTF8_BOM
+        }
+        if (head.size >= 2 && head[0] == 0xFF.toByte() && head[1] == 0xFE.toByte()) return ENC_UTF16LE
+        if (head.size >= 2 && head[0] == 0xFE.toByte() && head[1] == 0xFF.toByte()) return ENC_UTF16BE
+        // 无 BOM：严格 UTF-8 校验；样本是文件开头 64KB，末尾可能截断在多字节字符中间，允许去掉最多 3 个尾字节重试
+        val maxTrim = if (head.size >= SAMPLE_BYTES) 3 else 0
+        for (trim in 0..maxTrim) {
+            if (isValidUtf8(head, head.size - trim)) return ENC_UTF8
+        }
+        return ENC_GB18030
+    }
+
+    fun charsetOf(encoding: String): Charset = when (encoding) {
+        ENC_UTF16LE -> Charsets.UTF_16LE
+        ENC_UTF16BE -> Charsets.UTF_16BE
+        ENC_GB18030 -> Charset.forName("GB18030")
+        else -> Charsets.UTF_8
+    }
+
+    fun bomLen(encoding: String): Int = when (encoding) {
+        ENC_UTF8_BOM -> 3
+        ENC_UTF16LE, ENC_UTF16BE -> 2
+        else -> 0
+    }
+
+    private fun isValidUtf8(buf: ByteArray, len: Int): Boolean {
+        if (len <= 0) return true
+        val dec = Charsets.UTF_8.newDecoder()
+            .onMalformedInput(CodingErrorAction.REPORT)
+            .onUnmappableCharacter(CodingErrorAction.REPORT)
+        return runCatching {
+            dec.decode(ByteBuffer.wrap(buf, 0, len))
+            true
+        }.getOrDefault(false)
+    }
+
+    // ------------------------------------------------------------------
+    // 流式扫行
+    // ------------------------------------------------------------------
+
+    private fun isUtf16(encoding: String) = encoding == ENC_UTF16LE || encoding == ENC_UTF16BE
+
+    /**
+     * 按块扫行：回调 (行起 byte, 行止 byte（不含换行）, 解码后的行文本)。
+     * 只扫原始字节找换行（UTF-8/GB18030 的 0x0A 与 UTF-16 的 0A 00 / 00 0A 都不会误命中）。
+     */
+    private fun scanLines(
+        file: File,
+        len: Long,
+        encoding: String,
+        charset: Charset,
+        onLine: (Long, Long, String) -> Unit,
+    ) {
+        val utf16 = isUtf16(encoding)
+        val nl: ByteArray = when {
+            !utf16 -> byteArrayOf(0x0A)
+            encoding == ENC_UTF16LE -> byteArrayOf(0x0A, 0)
+            else -> byteArrayOf(0, 0x0A)
+        }
+        val startSkip = bomLen(encoding).toLong()
+        val buf = ByteArray(BLOCK)
+        val pending = ByteArrayOutputStream()
+
+        RandomAccessFile(file, "r").use { raf ->
+            var pos = startSkip
+            var lineStart = startSkip
+            while (pos < len) {
+                val want = minOf(BLOCK.toLong(), len - pos).toInt()
+                val n = if (utf16) want and 1.inv() else want
+                if (n <= 0) break
+                raf.seek(pos)
+                raf.readFully(buf, 0, n)
+                var segStart = 0
+                var i = 0
+                while (i < n) {
+                    val nlAt = if (utf16) {
+                        if (i + 1 < n && buf[i] == nl[0] && buf[i + 1] == nl[1]) i else -1
+                    } else if (buf[i] == nl[0]) i else -1
+                    if (nlAt < 0) {
+                        i++
+                        continue
+                    }
+                    val absEnd = pos + nlAt
+                    if (pending.size() == 0) {
+                        val s = (lineStart - pos).toInt().coerceIn(0, nlAt)
+                        onLine(lineStart, absEnd, String(buf, s, nlAt - s, charset))
+                    } else {
+                        pending.write(buf, segStart, (nlAt - segStart).coerceAtLeast(0))
+                        val b = pending.toByteArray()
+                        pending.reset()
+                        onLine(lineStart, absEnd, String(b, charset))
+                    }
+                    lineStart = absEnd + nl.size
+                    segStart = nlAt + nl.size
+                    i = segStart
+                }
+                // 当前行若跨块，把本块里属于它的剩余字节攒起来
+                if (segStart < n) pending.write(buf, segStart, n - segStart)
+                pos += n
+            }
+            if (pending.size() > 0 && lineStart < len) {
+                onLine(lineStart, len, String(pending.toByteArray(), charset))
+            }
+        }
+    }
+}

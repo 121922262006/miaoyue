@@ -1,0 +1,229 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  独立小说书架（N1 / v0.13.461）：与漫画书架完全独立的数据与页面。
+  顶部头图区（标题 + 本数 + 排序/导入）；搜索框；网格 / 空态；批量条；共享 5 项底部导航（小说高亮）。
+-->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/bg_page"
+    android:orientation="vertical">
+
+    <LinearLayout
+        android:id="@+id/novel_header"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@color/bg_header"
+        android:orientation="vertical"
+        android:paddingStart="@dimen/spacing_16"
+        android:paddingTop="@dimen/spacing_12"
+        android:paddingEnd="@dimen/spacing_8"
+        android:paddingBottom="@dimen/spacing_16">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/novel_title"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="小说"
+                android:textColor="@color/text_header"
+                android:textSize="@dimen/text_display"
+                android:textStyle="bold" />
+
+            <ImageButton
+                android:id="@+id/btn_novel_sort"
+                android:layout_width="@dimen/touch_min"
+                android:layout_height="@dimen/touch_min"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="排序"
+                android:src="@drawable/ic_sort"
+                app:tint="@color/on_media" />
+
+            <ImageButton
+                android:id="@+id/btn_novel_import"
+                android:layout_width="@dimen/touch_min"
+                android:layout_height="@dimen/touch_min"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="导入小说"
+                android:src="@drawable/ic_add_folder"
+                app:tint="@color/on_media" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/novel_subtitle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/spacing_4"
+            android:text="0 本"
+            android:textColor="@color/text_on_header_sub"
+            android:textSize="@dimen/text_caption" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="@dimen/spacing_12"
+        android:paddingTop="@dimen/spacing_8"
+        android:paddingEnd="@dimen/spacing_12"
+        android:paddingBottom="@dimen/spacing_4">
+
+        <ImageView
+            android:layout_width="20dp"
+            android:layout_height="20dp"
+            android:contentDescription="@null"
+            android:src="@drawable/ic_search"
+            app:tint="@color/icon_tint" />
+
+        <EditText
+            android:id="@+id/novel_search"
+            android:layout_width="match_parent"
+            android:layout_height="44dp"
+            android:layout_marginStart="@dimen/spacing_8"
+            android:background="@drawable/bg_search_box"
+            android:hint="搜索书名 / 作者"
+            android:imeOptions="actionSearch"
+            android:inputType="text"
+            android:maxLines="1"
+            android:paddingStart="@dimen/spacing_12"
+            android:paddingEnd="@dimen/spacing_12"
+            android:textColor="@color/text_title"
+            android:textColorHint="@color/text_value"
+            android:textSize="@dimen/text_secondary" />
+    </LinearLayout>
+
+    <FrameLayout
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1">
+
+        <androidx.recyclerview.widget.RecyclerView
+            android:id="@+id/novel_grid"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:clipToPadding="false"
+            android:padding="@dimen/spacing_4"
+            android:scrollbars="none" />
+
+        <ScrollView
+            android:id="@+id/novel_empty_scroll"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:fillViewport="true"
+            android:visibility="gone">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center"
+                android:orientation="vertical"
+                android:padding="@dimen/spacing_24">
+
+                <ImageView
+                    android:layout_width="56dp"
+                    android:layout_height="56dp"
+                    android:alpha="0.5"
+                    android:contentDescription="@null"
+                    android:src="@drawable/ic_novel"
+                    app:tint="@color/icon_tint" />
+
+                <TextView
+                    android:id="@+id/novel_empty_title"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="@dimen/spacing_12"
+                    android:text="还没有小说"
+                    android:textColor="@color/text_title"
+                    android:textSize="@dimen/text_body"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/novel_empty_hint"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="@dimen/spacing_8"
+                    android:gravity="center"
+                    android:text="点右上角导入 TXT / EPUB / FB2 / DOCX / MOBI / AZW3"
+                    android:textColor="@color/text_value"
+                    android:textSize="@dimen/text_caption" />
+
+                <TextView
+                    android:id="@+id/btn_novel_empty_import"
+                    android:layout_width="wrap_content"
+                    android:layout_height="44dp"
+                    android:layout_marginTop="@dimen/spacing_16"
+                    android:background="@drawable/bg_pill_accent"
+                    android:gravity="center"
+                    android:paddingStart="@dimen/spacing_20"
+                    android:paddingEnd="@dimen/spacing_20"
+                    android:text="导入小说"
+                    android:textColor="@color/on_accent"
+                    android:textSize="@dimen/text_secondary" />
+            </LinearLayout>
+        </ScrollView>
+    </FrameLayout>
+
+    <!-- 批量选择条（长按卡片进入） -->
+    <LinearLayout
+        android:id="@+id/novel_batch_bar"
+        android:layout_width="match_parent"
+        android:layout_height="48dp"
+        android:background="@color/chrome_bar_bg"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="@dimen/spacing_16"
+        android:paddingEnd="@dimen/spacing_8"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/novel_batch_count"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:textColor="@color/text_header"
+            android:textSize="@dimen/text_secondary" />
+
+        <TextView
+            android:id="@+id/novel_batch_all"
+            android:layout_width="wrap_content"
+            android:layout_height="@dimen/touch_min"
+            android:gravity="center"
+            android:paddingStart="@dimen/spacing_12"
+            android:paddingEnd="@dimen/spacing_12"
+            android:text="全选"
+            android:textColor="@color/chrome_bar_warn"
+            android:textSize="@dimen/text_secondary" />
+
+        <TextView
+            android:id="@+id/novel_batch_delete"
+            android:layout_width="wrap_content"
+            android:layout_height="@dimen/touch_min"
+            android:gravity="center"
+            android:paddingStart="@dimen/spacing_12"
+            android:paddingEnd="@dimen/spacing_12"
+            android:text="删除"
+            android:textColor="@color/chrome_bar_danger"
+            android:textSize="@dimen/text_secondary" />
+
+        <TextView
+            android:id="@+id/novel_batch_cancel"
+            android:layout_width="wrap_content"
+            android:layout_height="@dimen/touch_min"
+            android:gravity="center"
+            android:paddingStart="@dimen/spacing_12"
+            android:paddingEnd="@dimen/spacing_12"
+            android:text="取消"
+            android:textColor="@color/chrome_bar_icon"
+            android:textSize="@dimen/text_secondary" />
+    </LinearLayout>
+
+    <include layout="@layout/view_bottom_nav" />
+</LinearLayout>

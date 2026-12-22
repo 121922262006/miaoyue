@@ -1,0 +1,726 @@
+package com.dsh.comic
+
+import android.content.Intent
+import android.content.res.Configuration
+import android.graphics.Typeface
+import android.os.Bundle
+import android.util.LruCache
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.KeyEvent
+import android.view.View
+import android.view.ViewGroup
+import android.widget.ImageButton
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.SeekBar
+import android.widget.TextView
+import androidx.appcompat.app.AlertDialog
+import androidx.appcompat.app.AppCompatActivity
+import androidx.lifecycle.lifecycleScope
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
+import com.dsh.comic.novel.ChapterToc
+import com.dsh.comic.novel.Novel
+import com.dsh.comic.novel.NovelStore.NovelBookmark
+import com.dsh.comic.novel.NovelPaging
+import com.dsh.comic.novel.NovelReaderPrefs
+import com.dsh.comic.novel.NovelReaderStyle
+import com.dsh.comic.novel.NovelStore
+import com.dsh.comic.novel.NovelText
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlin.math.abs
+
+/**
+ * 小说阅读页（N2 / v0.13.461）：独立于漫画 `ReaderActivity`，不使用 WebView。
+ *
+ * - 上下滚动：RecyclerView，一章一个 item（章节标题 + 正文 TextView）；
+ * - 左右翻页：[NovelPageView] + `StaticLayout` 分页；
+ * - 进度/书签统一存「章节索引 + 章内字符偏移」（`novel_progress_*` / `novel_bookmarks_*`），
+ *   改字号/行距/屏幕方向后按字符偏移重新定位，不存页码；
+ * - 顶/底栏为半透明遮罩，点中间显隐并自动隐藏；音量键可翻页（`novel_reader_volkey` 开关）。
+ */
+class NovelReaderActivity : AppCompatActivity() {
+
+    companion object {
+        const val EXTRA_NOVEL_ID = "novel_id"
+        private const val AUTO_HIDE_MS = 3500L
+        private const val SAVE_DEBOUNCE_MS = 450L
+    }
+
+    private lateinit var root: View
+    private lateinit var scrollRv: RecyclerView
+    private lateinit var pageView: NovelPageView
+    private lateinit var topBar: View
+    private lateinit var bottomBar: View
+    private lateinit var titleTv: TextView
+    private lateinit var progressTv: TextView
+    private lateinit var pageInfoTv: TextView
+    private lateinit var seek: SeekBar
+    private lateinit var bookmarkBtn: ImageButton
+
+    private lateinit var novel: Novel
+    private var toc: List<ChapterToc> = emptyList()
+    private var cumChars: IntArray = IntArray(0)
+    private var totalChars: Int = 0
+    private lateinit var scrollAdapter: ScrollAdapter
+
+    private var curChapter = 0
+    private var curOffset = 0
+    private var pageMode = false
+    private var bookmarks: List<NovelBookmark> = emptyList()
+
+    // 样式（由设置读取，applySettings 刷新）
+    private var fontPx = 48f
+    private var lineMult = 1.3f
+    private var paraGapPx = 0
+    private var marginPx = 0
+    private var marginDpNow = 20
+    private var colors = NovelReaderStyle.Colors(0xFFFAF7F3.toInt(), 0xFF2B2B2B.toInt())
+
+    private var barsVisible = true
+    private var suppressSeek = false
+    private var lastUiPercent = -1
+    private var lastUiChapter = -1
+
+    private val handler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val hideBarsRunnable = Runnable { setBarsVisible(false) }
+    private val saveRunnable = Runnable { saveProgressNow() }
+
+    private val chapterCache = object : LruCache<String, String>(12 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: String): Int = value.length * 2
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_novel_reader)
+
+        val id = intent.getStringExtra(EXTRA_NOVEL_ID).orEmpty()
+        val found = if (id.isNotEmpty()) NovelStore.list(this).firstOrNull { it.id == id } else null
+        if (found == null) {
+            Feedback.err(this, "小说不存在或已删除")
+            finish()
+            return
+        }
+        novel = found
+
+        root = findViewById(R.id.novel_reader_root)
+        scrollRv = findViewById(R.id.novel_scroll)
+        pageView = findViewById(R.id.novel_page_view)
+        topBar = findViewById(R.id.novel_top_bar)
+        bottomBar = findViewById(R.id.novel_bottom_bar)
+        titleTv = findViewById(R.id.novel_top_title)
+        progressTv = findViewById(R.id.novel_progress_text)
+        pageInfoTv = findViewById(R.id.novel_page_info)
+        seek = findViewById(R.id.novel_seek)
+        bookmarkBtn = findViewById(R.id.novel_btn_bookmark)
+
+        titleTv.text = novel.title
+
+        if (!NovelStore.localFile(this, novel).exists()) {
+            AlertDialog.Builder(this)
+                .setTitle("找不到小说文件")
+                .setMessage("应用内的副本不在了（可能被清理），请回到小说书架重新导入。")
+                .setCancelable(false)
+                .setPositiveButton("知道了") { _, _ -> finish() }
+                .show()
+            return
+        }
+        toc = NovelStore.loadToc(this, novel.id)
+        if (toc.isEmpty()) {
+            Feedback.err(this, "目录为空或文件已损坏，请重新导入")
+            finish()
+            return
+        }
+        buildCumChars()
+        bookmarks = NovelStore.bookmarks(this, novel.id)
+
+        val p = NovelStore.progress(this, novel.id)
+        curChapter = (p?.ch ?: 0).coerceIn(0, toc.lastIndex)
+        curOffset = (p?.off ?: 0).coerceAtLeast(0)
+        pageMode = NovelReaderPrefs.pageMode(this) == NovelReaderPrefs.MODE_PAGE
+
+        setupViews()
+        applySettings()
+        setBarsVisible(true)
+    }
+
+    private fun buildCumChars() {
+        cumChars = IntArray(toc.size + 1)
+        var acc = 0
+        for (i in toc.indices) {
+            cumChars[i] = acc
+            acc += toc[i].charCount
+        }
+        cumChars[toc.size] = acc
+        totalChars = acc.coerceAtLeast(1)
+    }
+
+    private fun setupViews() {
+        scrollRv.layoutManager = LinearLayoutManager(this)
+        scrollAdapter = ScrollAdapter()
+        scrollAdapter.setHasStableIds(true)
+        scrollRv.adapter = scrollAdapter
+        scrollRv.addOnScrollListener(object : RecyclerView.OnScrollListener() {
+            override fun onScrolled(rv: RecyclerView, dx: Int, dy: Int) {
+                if (pageMode || dy == 0) return
+                trackScrollPosition()
+                updateProgressUi()
+                if (rv.scrollState == RecyclerView.SCROLL_STATE_DRAGGING) scheduleSave()
+            }
+
+            override fun onScrollStateChanged(rv: RecyclerView, newState: Int) {
+                if (newState == RecyclerView.SCROLL_STATE_IDLE && !pageMode) {
+                    trackScrollPosition()
+                    updateProgressUi()
+                    scheduleSave()
+                }
+            }
+        })
+
+        pageView.onPageChanged = { _, _ ->
+            if (pageMode) {
+                curOffset = pageView.currentOffset()
+                updatePageInfo()
+                updateProgressUi(force = true)
+                scheduleSave()
+            }
+        }
+        pageView.onCenterTap = { toggleBars() }
+        pageView.onBeyondLast = { gotoChapter(curChapter + 1, 0) }
+        pageView.onBeforeFirst = { gotoChapter(curChapter - 1, Int.MAX_VALUE) }
+
+        findViewById<ImageButton>(R.id.novel_btn_back).setOnClickListener { finish() }
+        findViewById<ImageButton>(R.id.novel_btn_toc).setOnClickListener { showToc() }
+        bookmarkBtn.setOnClickListener { showBookmarksDialog() }
+        findViewById<ImageButton>(R.id.novel_btn_settings).setOnClickListener { showSettingsDialog() }
+
+        seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {}
+            override fun onStartTrackingTouch(seekBar: SeekBar?) {
+                handler.removeCallbacks(hideBarsRunnable)
+            }
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {
+                if (!suppressSeek) seekToPercent(seekBar?.progress ?: 0)
+                scheduleHideBars()
+            }
+        })
+    }
+
+    // ------------------------------------------------------------------
+    // 样式 / 版式
+    // ------------------------------------------------------------------
+
+    private fun readStyle() {
+        val dm = resources.displayMetrics
+        val sp = NovelReaderPrefs.fontSp(this)
+        fontPx = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, sp.toFloat(), dm)
+        lineMult = NovelReaderPrefs.lineGapPercent(this) / 100f
+        paraGapPx = (NovelReaderPrefs.paraGapDp(this) * dm.density).toInt()
+        marginDpNow = NovelReaderPrefs.marginDp(this)
+        marginPx = (marginDpNow * dm.density).toInt()
+        val night = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
+        colors = NovelReaderStyle.colors(NovelReaderPrefs.bgMode(this), night)
+    }
+
+    private fun isPageModePref(): Boolean = NovelReaderPrefs.pageMode(this) == NovelReaderPrefs.MODE_PAGE
+
+    /** 按设置刷新样式并从当前章节/字符偏移重新定位（改字号、切翻页方式都走这里）。 */
+    private fun applySettings() {
+        val oldPage = pageMode
+        if (oldPage && pageView.chapterLength() > 0) curOffset = pageView.currentOffset()
+        else if (!oldPage) trackScrollPosition()
+        readStyle()
+        pageMode = isPageModePref()
+
+        root.setBackgroundColor(colors.bg)
+        scrollRv.visibility = if (pageMode) View.GONE else View.VISIBLE
+        pageView.visibility = if (pageMode) View.VISIBLE else View.GONE
+
+        if (pageMode) {
+            pageView.setColors(colors)
+            pageView.post { if (pageMode) loadPageChapter(curChapter, curOffset) }
+        } else {
+            scrollAdapter.notifyDataSetChanged()
+            scrollRv.post { if (!pageMode) scrollToChapterOffset(curChapter, curOffset) }
+        }
+        updatePageInfo()
+        updateProgressUi(force = true)
+    }
+
+    // ------------------------------------------------------------------
+    // 左右翻页模式
+    // ------------------------------------------------------------------
+
+    private fun pageConfig(): NovelPaging.Config = NovelPaging.Config(
+        widthPx = pageView.width,
+        heightPx = pageView.height,
+        paddingPx = marginPx,
+        textSizePx = fontPx,
+        lineSpacingMultiplier = lineMult,
+        paraGapPx = paraGapPx,
+    )
+
+    private fun loadPageChapter(ch: Int, offset: Int) {
+        if (ch !in toc.indices) return
+        if (pageView.width <= 0 || pageView.height <= 0) {
+            pageView.post { if (pageMode) loadPageChapter(ch, offset) }
+            return
+        }
+        curChapter = ch
+        val ok = pageView.loadChapter(chapterText(ch), pageConfig(), offset, colors)
+        if (!ok) return
+        curOffset = pageView.currentOffset()
+        updatePageInfo()
+        updateProgressUi(force = true)
+        scheduleSave()
+    }
+
+    private fun updatePageInfo() {
+        if (pageMode) {
+            pageInfoTv.visibility = View.VISIBLE
+            pageInfoTv.text = "${pageView.currentPage() + 1}/${pageView.pageCount()} 页"
+        } else {
+            pageInfoTv.visibility = View.GONE
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // 上下滚动模式
+    // ------------------------------------------------------------------
+
+    private inner class ScrollVH(val box: LinearLayout, val title: TextView, val body: TextView) :
+        RecyclerView.ViewHolder(box)
+
+    private inner class ScrollAdapter : RecyclerView.Adapter<ScrollVH>() {
+
+        override fun getItemCount(): Int = toc.size
+
+        override fun getItemId(position: Int): Long = position.toLong()
+
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ScrollVH {
+            val ctx = parent.context
+            val box = LinearLayout(ctx).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = RecyclerView.LayoutParams(
+                    RecyclerView.LayoutParams.MATCH_PARENT,
+                    RecyclerView.LayoutParams.WRAP_CONTENT,
+                )
+            }
+            val title = TextView(ctx).apply {
+                setTypeface(Typeface.DEFAULT, Typeface.BOLD)
+                includeFontPadding = false
+            }
+            val body = TextView(ctx).apply {
+                setLineSpacing(0f, lineMult)
+                includeFontPadding = false
+                setTextIsSelectable(false)
+            }
+            box.addView(title)
+            box.addView(body)
+            return ScrollVH(box, title, body)
+        }
+
+        override fun onBindViewHolder(holder: ScrollVH, position: Int) {
+            val d = resources.displayMetrics
+            val m = (marginDpNow * d.density).toInt()
+            holder.box.setPadding(m, (14 * d.density).toInt(), m, (20 * d.density).toInt())
+            holder.title.text = toc.getOrNull(position)?.title.orEmpty()
+            holder.title.setTextSize(TypedValue.COMPLEX_UNIT_PX, fontPx * 0.82f)
+            holder.title.setTextColor(colors.text)
+            holder.title.alpha = 0.72f
+            holder.box.setBackgroundColor(colors.bg)
+            holder.body.setTextSize(TypedValue.COMPLEX_UNIT_PX, fontPx)
+            holder.body.setLineSpacing(0f, lineMult)
+            holder.body.setTextColor(colors.text)
+            holder.body.text = NovelPaging.formatText(chapterText(position), paraGapPx)
+            holder.body.setOnClickListener { toggleBars() }
+            holder.title.setOnClickListener { toggleBars() }
+        }
+    }
+
+    private fun trackScrollPosition() {
+        if (pageMode || toc.isEmpty()) return
+        val lm = scrollRv.layoutManager as? LinearLayoutManager ?: return
+        val pos = lm.findFirstVisibleItemPosition()
+        if (pos == RecyclerView.NO_POSITION || pos !in toc.indices) return
+        val holder = scrollRv.findViewHolderForAdapterPosition(pos) as? ScrollVH ?: return
+        curChapter = pos
+        val layout = holder.body.layout
+        val yInBody = scrollRv.paddingTop - (holder.itemView.top + holder.body.top)
+        curOffset = if (layout != null && yInBody > 0) {
+            val line = layout.getLineForVertical(yInBody.coerceIn(0, (layout.height - 1).coerceAtLeast(0)))
+            layout.getLineStart(line).coerceIn(0, toc[pos].charCount)
+        } else 0
+    }
+
+    private fun scrollToChapterOffset(ch: Int, offset: Int) {
+        if (ch !in toc.indices) return
+        val lm = scrollRv.layoutManager as? LinearLayoutManager ?: return
+        lm.scrollToPositionWithOffset(ch, 0)
+        scrollRv.post {
+            if (pageMode) return@post
+            val holder = scrollRv.findViewHolderForAdapterPosition(ch) as? ScrollVH ?: return@post
+            val layout = holder.body.layout ?: return@post
+            if (offset <= 0) return@post
+            val line = layout.getLineForOffset(offset.coerceIn(0, layout.text?.length ?: 0))
+            val y = layout.getLineTop(line)
+            val delta = holder.itemView.top + holder.body.top + y - scrollRv.paddingTop
+            scrollRv.scrollBy(0, delta)
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // 章节 / 进度
+    // ------------------------------------------------------------------
+
+    private fun chapterText(index: Int): String {
+        val key = "${novel.id}:$index"
+        chapterCache.get(key)?.let { return it }
+        val raw = runCatching { NovelStore.readChapter(this, novel, index) }.getOrDefault("")
+        val shown = if (raw.isBlank()) "（本章没有可读文本）" else raw
+        chapterCache.put(key, shown)
+        return shown
+    }
+
+    private fun gotoChapter(ch: Int, offset: Int) {
+        if (ch !in toc.indices) {
+            if (ch < 0) Feedback.info(this, "已经是第一章了")
+            else Feedback.info(this, "已经是最后一章了")
+            return
+        }
+        if (pageMode) {
+            loadPageChapter(ch, offset.coerceAtLeast(0))
+        } else {
+            curChapter = ch
+            curOffset = offset.coerceAtLeast(0)
+            scrollToChapterOffset(ch, curOffset)
+            updateProgressUi(force = true)
+            scheduleSave()
+        }
+    }
+
+    private fun syncPosition() {
+        if (pageMode) {
+            if (pageView.chapterLength() > 0) curOffset = pageView.currentOffset()
+        } else trackScrollPosition()
+    }
+
+    private fun percentNow(): Int {
+        val base = cumChars.getOrElse(curChapter) { 0 }
+        val len = toc.getOrNull(curChapter)?.charCount ?: 0
+        val done = base + curOffset.coerceIn(0, len)
+        return NovelText.percentOf(done, totalChars)
+    }
+
+    private fun updateProgressUi(force: Boolean = false) {
+        if (toc.isEmpty()) return
+        val percent = percentNow()
+        if (!force && percent == lastUiPercent && curChapter == lastUiChapter) {
+            updateBookmarkIcon()
+            return
+        }
+        lastUiPercent = percent
+        lastUiChapter = curChapter
+        progressTv.text = "${novel.title} · 第 ${curChapter + 1}/${toc.size} 章 · $percent%"
+        suppressSeek = true
+        seek.progress = percent
+        suppressSeek = false
+        updateBookmarkIcon()
+    }
+
+    private fun seekToPercent(p: Int) {
+        if (toc.isEmpty()) return
+        val target = (totalChars.toLong() * p.coerceIn(0, 100) / 100).toInt()
+        var ch = 0
+        var off = 0
+        for (i in toc.indices) {
+            val start = cumChars[i]
+            val end = cumChars[i + 1]
+            if (target < end || i == toc.lastIndex) {
+                ch = i
+                off = (target - start).coerceIn(0, toc[i].charCount)
+                break
+            }
+        }
+        gotoChapter(ch, off)
+    }
+
+    private fun scheduleSave() {
+        handler.removeCallbacks(saveRunnable)
+        handler.postDelayed(saveRunnable, SAVE_DEBOUNCE_MS)
+    }
+
+    private fun saveProgressNow() {
+        handler.removeCallbacks(saveRunnable)
+        if (!::novel.isInitialized || toc.isEmpty()) return
+        syncPosition()
+        NovelStore.saveProgress(this, novel.id, curChapter, curOffset, percentNow())
+        NovelStore.markOpened(this, novel.id)
+    }
+
+    // ------------------------------------------------------------------
+    // 目录 / 书签
+    // ------------------------------------------------------------------
+
+    private fun showToc() {
+        val labels = toc.map { it.title }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("目录 · 当前第 ${curChapter + 1}/${toc.size} 章")
+            .setItems(labels) { _, which ->
+                gotoChapter(which, 0)
+                updateProgressUi(force = true)
+            }
+            .setNegativeButton("关闭", null)
+            .show()
+    }
+
+    private fun findCurrentBookmark(): NovelBookmark? {
+        syncPosition()
+        val ch = curChapter
+        return if (pageMode) {
+            val (start, end) = pageView.currentPageRange()
+            bookmarks.firstOrNull { it.ch == ch && it.off >= start && it.off < end.coerceAtLeast(start + 1) }
+        } else {
+            bookmarks.firstOrNull { it.ch == ch && abs(it.off - curOffset) <= 80 }
+        }
+    }
+
+    private fun updateBookmarkIcon() {
+        val on = findCurrentBookmark() != null
+        bookmarkBtn.setImageResource(if (on) R.drawable.ic_bookmark_on else R.drawable.ic_bookmark)
+    }
+
+    private fun toggleCurrentBookmark() {
+        syncPosition()
+        val th = findCurrentBookmark()
+        if (th != null) {
+            bookmarks = bookmarks.filterNot { it == th }
+            NovelStore.saveBookmarks(this, novel.id, bookmarks)
+            updateBookmarkIcon()
+            Feedback.ok(this, "已移除当前位置书签")
+            return
+        }
+        val text = chapterText(curChapter)
+        val from = curOffset.coerceIn(0, text.length)
+        val excerpt = text.substring(from, (from + 40).coerceAtMost(text.length))
+            .replace('\n', ' ').trim().ifEmpty { toc.getOrNull(curChapter)?.title.orEmpty() }
+        val b = NovelBookmark(
+            ch = curChapter,
+            off = curOffset,
+            chapterTitle = toc.getOrNull(curChapter)?.title.orEmpty(),
+            excerpt = excerpt,
+            createdAt = System.currentTimeMillis(),
+        )
+        bookmarks = (bookmarks + b).sortedWith(compareBy({ it.ch }, { it.off }))
+        NovelStore.saveBookmarks(this, novel.id, bookmarks)
+        updateBookmarkIcon()
+        Feedback.ok(this, "已添加书签")
+    }
+
+    private fun showBookmarksDialog() {
+        val current = findCurrentBookmark()
+        val sorted = bookmarks.sortedWith(compareBy({ it.ch }, { it.off }))
+        val labels = ArrayList<String>()
+        labels.add(if (current != null) "✕ 移除当前位置书签" else "＋ 添加当前位置书签")
+        for (b in sorted) {
+            val time = android.text.format.DateFormat.format("MM-dd HH:mm", b.createdAt)
+            labels.add("${b.chapterTitle} · ${b.excerpt}（$time）")
+        }
+        AlertDialog.Builder(this)
+            .setTitle("书签（${sorted.size}）")
+            .setItems(labels.toTypedArray()) { _, which ->
+                if (which == 0) {
+                    toggleCurrentBookmark()
+                    updateProgressUi(force = true)
+                } else {
+                    val b = sorted[which - 1]
+                    gotoChapter(b.ch, b.off)
+                    updateProgressUi(force = true)
+                }
+            }
+            .setNegativeButton("关闭", null)
+            .show()
+    }
+
+    // ------------------------------------------------------------------
+    // 阅读设置
+    // ------------------------------------------------------------------
+
+    private fun showSettingsDialog() {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dp(8), 0, dp(8))
+        }
+        val scroll = ScrollView(this).apply { addView(box) }
+
+        addSettingRow(box, "字号", "${NovelReaderPrefs.fontSp(this)} sp") {
+            val values = (NovelReaderPrefs.FONT_MIN..NovelReaderPrefs.FONT_MAX step 2).toList()
+            chooseDialog(
+                "字号", values.map { "$it sp" }.toTypedArray(),
+                values.indexOf(NovelReaderPrefs.fontSp(this)).coerceAtLeast(0),
+            ) { idx ->
+                NovelReaderPrefs.setFontSp(this, values[idx])
+                applySettings()
+                showSettingsDialog()
+            }
+        }
+        addSettingRow(box, "行距", "%.1fx".format(NovelReaderPrefs.lineGapPercent(this) / 100f)) {
+            val values = (100..200 step 10).toList()
+            chooseDialog(
+                "行距", values.map { "%.1fx".format(it / 100f) }.toTypedArray(),
+                values.indexOf(NovelReaderPrefs.lineGapPercent(this)).coerceAtLeast(0),
+            ) { idx ->
+                NovelReaderPrefs.setLineGapPercent(this, values[idx])
+                applySettings()
+                showSettingsDialog()
+            }
+        }
+        addSettingRow(box, "段距", "${NovelReaderPrefs.paraGapDp(this)} dp") {
+            val values = listOf(0, 4, 8, 12, 16, 20, 24)
+            chooseDialog(
+                "段距", values.map { "$it dp" }.toTypedArray(),
+                values.indexOf(NovelReaderPrefs.paraGapDp(this)).coerceAtLeast(0),
+            ) { idx ->
+                NovelReaderPrefs.setParaGapDp(this, values[idx])
+                applySettings()
+                showSettingsDialog()
+            }
+        }
+        addSettingRow(box, "页边距", "${NovelReaderPrefs.marginDp(this)} dp") {
+            val values = listOf(12, 16, 20, 24, 28, 32, 40)
+            chooseDialog(
+                "页边距", values.map { "$it dp" }.toTypedArray(),
+                values.indexOf(NovelReaderPrefs.marginDp(this)).coerceAtLeast(0),
+            ) { idx ->
+                NovelReaderPrefs.setMarginDp(this, values[idx])
+                applySettings()
+                showSettingsDialog()
+            }
+        }
+        val bgLabels = arrayOf("跟随日夜", "纸张 1 · 暖白", "纸张 2 · 护眼绿", "夜间")
+        addSettingRow(box, "背景", bgLabels[NovelReaderPrefs.bgMode(this)]) {
+            chooseDialog("背景", bgLabels, NovelReaderPrefs.bgMode(this)) { idx ->
+                NovelReaderPrefs.setBgMode(this, idx)
+                applySettings()
+                showSettingsDialog()
+            }
+        }
+        val modeLabels = arrayOf("上下滚动", "左右翻页")
+        addSettingRow(box, "翻页方式", modeLabels[NovelReaderPrefs.pageMode(this)]) {
+            chooseDialog("翻页方式", modeLabels, NovelReaderPrefs.pageMode(this)) { idx ->
+                NovelReaderPrefs.setPageMode(this, idx)
+                applySettings()
+                showSettingsDialog()
+            }
+        }
+        addSettingRow(box, "音量键翻页", if (NovelReaderPrefs.volKey(this)) "开" else "关") {
+            NovelReaderPrefs.setVolKey(this, !NovelReaderPrefs.volKey(this))
+            showSettingsDialog()
+        }
+
+        AlertDialog.Builder(this)
+            .setTitle("阅读设置")
+            .setView(scroll)
+            .setNegativeButton("关闭", null)
+            .show()
+    }
+
+    private fun chooseDialog(title: String, labels: Array<String>, checked: Int, onPick: (Int) -> Unit) {
+        AlertDialog.Builder(this)
+            .setTitle(title)
+            .setSingleChoiceItems(labels, checked) { d, which ->
+                d.dismiss()
+                onPick(which)
+            }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
+    private fun addSettingRow(parent: LinearLayout, label: String, value: String, onClick: () -> Unit) {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(20), 0, dp(20), 0)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(52),
+            )
+            isClickable = true
+        }
+        row.addView(TextView(this).apply {
+            text = label
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+            setTextColor(UiKit.cTitle(this@NovelReaderActivity))
+        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        row.addView(TextView(this).apply {
+            text = value
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setTextColor(UiKit.cValue(this@NovelReaderActivity))
+        })
+        row.setOnClickListener { onClick() }
+        parent.addView(row)
+        parent.addView(View(this).apply {
+            setBackgroundColor(androidx.core.content.ContextCompat.getColor(this@NovelReaderActivity, R.color.divider))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1)).apply {
+                marginStart = dp(20)
+                marginEnd = dp(20)
+            }
+        })
+    }
+
+    // ------------------------------------------------------------------
+    // 工具栏显隐 / 按键 / 生命周期
+    // ------------------------------------------------------------------
+
+    private fun setBarsVisible(visible: Boolean) {
+        barsVisible = visible
+        topBar.visibility = if (visible) View.VISIBLE else View.GONE
+        bottomBar.visibility = if (visible) View.VISIBLE else View.GONE
+        handler.removeCallbacks(hideBarsRunnable)
+        if (visible) scheduleHideBars()
+    }
+
+    private fun scheduleHideBars() {
+        handler.removeCallbacks(hideBarsRunnable)
+        if (barsVisible) handler.postDelayed(hideBarsRunnable, AUTO_HIDE_MS)
+    }
+
+    private fun toggleBars() {
+        setBarsVisible(!barsVisible)
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN || keyCode == KeyEvent.KEYCODE_VOLUME_UP) {
+            if (::novel.isInitialized && toc.isNotEmpty() && NovelReaderPrefs.volKey(this)) {
+                turnPage(forward = keyCode == KeyEvent.KEYCODE_VOLUME_DOWN)
+                scheduleHideBars()
+                return true
+            }
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+
+    private fun turnPage(forward: Boolean) {
+        if (pageMode) {
+            if (forward) pageView.nextPage() else pageView.prevPage()
+        } else {
+            val dy = (scrollRv.height * 0.8f).toInt().coerceAtLeast(dp(200))
+            scrollRv.smoothScrollBy(0, if (forward) dy else -dy)
+        }
+    }
+
+    override fun onPause() {
+        super.onPause()
+        saveProgressNow()
+    }
+
+    override fun onDestroy() {
+        handler.removeCallbacksAndMessages(null)
+        super.onDestroy()
+    }
+
+    private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+}
