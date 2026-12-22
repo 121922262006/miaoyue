@@ -84,6 +84,18 @@ object LlamaCppNative {
  * 界面不可见或系统吃紧时调用），进程退出由系统回收。
  */
 /**
+ * 加载 [targetId] 之前是否需要先释放当前已加载的模型（纯函数，单测可直接跑）。
+ *
+ * 为什么必须释放：native 的 `load` 是**幂等**的 —— 已经加载着模型时直接返回 true，
+ * **不会换成新模型**（见 `llama_jni.cpp`：`if (g_state.model && g_state.ctx) return JNI_TRUE;`）。
+ * 所以「已加载 A、要加载 B」时如果直接调 load，Kotlin 侧会把 `loadedModelId` 记成 B，
+ * native 实际跑的仍是 A —— 设置页显示 B 已就绪、译文却是 A 产出的（假数据）。
+ * 必须先 free 掉旧句柄再 load（v0.13.465）。
+ */
+internal fun shouldFreeBeforeLoad(ready: Boolean, loadedId: String?, targetId: String): Boolean =
+    (ready || loadedId != null) && loadedId != targetId
+
+/**
  * 推理线程数策略（纯函数，单测可直接跑，不碰 native）：
  * - 小模型（1.5B/1.7B/3B/4B/MiniCPM）：`coerceIn(2, 4)`，与 v0.13.448 完全一致；
  * - 旗舰档大模型（7B/8B）：`coerceIn(2, 6)`，高核数设备多给 2 线程，低核数不超订。
@@ -172,6 +184,14 @@ object LlamaCppTranslator : LlmTranslator {
         if (!LlmModelManager.isDownloaded(ctx, model)) return@withLock false
         if (!LlamaCppNative.lib()) return@withLock false
 
+        // 已加载的是另一个模型（备份恢复改了选中模型等没走 reload 的路径）：
+        // native load 幂等、不会换模型，必须先 free 旧句柄再加载（v0.13.465，见 shouldFreeBeforeLoad）
+        if (shouldFreeBeforeLoad(ready, loadedModelId, model.id)) {
+            freeNative()
+            ready = false
+            loadedModelId = null
+        }
+
         // 线程数：小模型**钳到 4**。主流 SoC 是 4 大核 + 4 小核（A73/A55、A78/A55），
         // 6 线程会把一半压到小核上——真机实测（Mate9SE/Kirin960）过订阅反而更慢。
         // 剩下 2 个核留给 UI/解码（这个 App 一边翻页一边推理）。
@@ -253,11 +273,16 @@ object LlamaCppTranslator : LlmTranslator {
         }
     }
 
-    override fun close() {
+    /** 释放 native 句柄（不碰 ready/loadedModelId，不发通知）；没加载过 native 库时是空操作。 */
+    private fun freeNative() {
         // 只在库真的加载过时才调 free：没加载时调它会抛 UnsatisfiedLinkError
         // （logcat 刷一条 "No implementation found"），runCatching 吞得掉但很难看。
-        val had = ready || loadedModelId != null
         if (LlamaCppNative.isLibLoaded()) runCatching { LlamaCppNative.free() }
+    }
+
+    override fun close() {
+        val had = ready || loadedModelId != null
+        freeNative()
         ready = false
         loadedModelId = null
         // 这里要发通知，但**必须在 finally 之外**——调用方

@@ -106,6 +106,36 @@ object LlmModelManager {
         return GgufCheck.check(f).isOk
     }
 
+    /**
+     * 校验一个候选模型文件是否**完整可用**（v0.13.465）：大小在 [Model.approxBytes] 容差内、
+     * 文件头是 GGUF、填了 [Model.sha256] 时哈希一致。
+     *
+     * 与 [isDownloaded] 的分工：`isDownloaded` 是设置页每行都要问的廉价判定（只看大小 + 头）；
+     * 本函数多算一遍 sha256（GB 级几秒），只用在「下载落盘」「完整 `.part` 直接就位」这种一次性场合。
+     */
+    internal fun verifyModelFile(f: File, m: Model): Boolean {
+        if (!f.isFile) return false
+        val len = f.length()
+        if (len <= 0) return false
+        val slack = maxOf(1L shl 20, m.approxBytes / 10)
+        if (abs(len - m.approxBytes) > slack) return false
+        if (m.sha256.isNotBlank()) {
+            val actual = runCatching { sha256Hex(f) }.getOrNull() ?: return false
+            if (!actual.equals(m.sha256, ignoreCase = true)) return false
+        }
+        return GgufCheck.check(f).isOk
+    }
+
+    /** `.part` → 正式文件：优先同目录 rename（原子），失败退化为 copy + delete。 */
+    private fun promote(part: File, dest: File): Boolean {
+        if (part.renameTo(dest)) return true
+        return runCatching {
+            part.copyTo(dest, overwrite = true)
+            part.delete()
+            true
+        }.getOrDefault(false)
+    }
+
     /** 导入结果。 */
     sealed interface ImportResult {
         data class Ok(val model: Model) : ImportResult
@@ -453,6 +483,15 @@ object LlmModelManager {
         onProgress: (downloaded: Long, total: Long) -> Unit,
     ): DownloadResult = withContext(Dispatchers.IO) {
         val part = File(dest.path + PART_SUFFIX)
+        // ★ 上次已把全部字节写进 .part、但没来得及校验/改名（进程被杀、sha256 途中退出）：
+        // 直接校验后让它就位。否则下面会拿完整 .part 的长度去发 Range，服务器回 416，
+        // 而旧实现不删 .part → 每次「重试」都 416，永远下不完（v0.13.465 修）。
+        if (part.exists() && part.length() > 0 && verifyModelFile(part, m)) {
+            if (promote(part, dest)) {
+                onProgress(m.approxBytes, m.approxBytes)
+                return@withContext DownloadResult.Ok
+            }
+        }
         var conn: HttpURLConnection? = null
         try {
             conn = (URL(url).openConnection() as HttpURLConnection).apply {
@@ -470,9 +509,19 @@ object LlmModelManager {
 
             // 先显式取响应码再决定怎么写文件，避免半截写入后才失败
             val code = conn.responseCode
-            if (code !in 200..299) {
+            if (code == 416) {
+                // Range 越界：.part 比服务端文件还大 / 续传位置对不上。残片已确定无用，
+                // 清掉并如实告知「从头下」；不清的话每次重试都 416，永远卡死（v0.13.465 修）。
+                runCatching { part.delete() }
                 return@withContext DownloadResult.Failed(
-                    "服务器返回 $code（镜像站限流或被拦截时常见，稍后再试）", false
+                    "续传位置无效（HTTP 416），已清除残片，点「重试」会从头下载", false
+                )
+            }
+            if (code !in 200..299) {
+                // keptPartial 按磁盘真实状态报：非 2xx 时 .part 还在，不能骗用户说「会从头下」
+                return@withContext DownloadResult.Failed(
+                    "服务器返回 $code（镜像站限流或被拦截时常见，稍后再试）",
+                    part.exists() && part.length() > 0,
                 )
             }
 
@@ -555,12 +604,8 @@ object LlmModelManager {
             }
 
             // 校验全过才就位。同目录内 rename 是原子的；极个别文件系统 rename 失败时退化为 copy+delete。
-            if (part.renameTo(dest)) return@withContext DownloadResult.Ok
-            runCatching {
-                part.copyTo(dest, overwrite = true)
-                part.delete()
-            }.onFailure { return@withContext DownloadResult.Failed("写入失败（${it.javaClass.simpleName}）", true) }
-            return@withContext DownloadResult.Ok
+            if (promote(part, dest)) return@withContext DownloadResult.Ok
+            return@withContext DownloadResult.Failed("写入失败（改名与复制都失败）", true)
         } catch (t: Throwable) {
             // 取消（例如连接刚建立就被 cancelActiveDownload 掐断）：原样抛出，不报「下载失败」
             currentCoroutineContext().ensureActive()

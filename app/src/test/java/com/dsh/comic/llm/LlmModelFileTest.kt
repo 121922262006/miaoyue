@@ -117,4 +117,32 @@ class LlmModelFileTest {
         part.writeBytes(ByteArray(1024))
         assertTrue("残留 .part 不该让正式文件失效", LlmModelManager.isDownloaded(ctx, probe))
     }
+
+    // ---------- v0.13.465：完整 .part 直接就位（不再发 Range → 不再 416 死循环） ----------
+
+    private fun partOf(m: LlmModelManager.Model) =
+        java.io.File(LlmModelManager.file(ctx, m).path + ".part")
+
+    @Test
+    fun `完整的 part 直接校验就位 不再发请求`() {
+        // 不可达地址：只要走了网络就一定失败 —— 成功说明是本地校验后直接就位
+        val m = probe.copy(url = "http://127.0.0.1:1/never-reached.gguf")
+        partOf(m).parentFile?.mkdirs()
+        partOf(m).writeBytes(ggufHeader())
+        val r = kotlinx.coroutines.runBlocking { LlmModelManager.download(ctx, m) }
+        assertTrue("完整 .part 应直接就位: $r", r is LlmModelManager.DownloadResult.Ok)
+        assertTrue(LlmModelManager.isDownloaded(ctx, m))
+        assertFalse("就位后 .part 应消失", partOf(m).exists())
+    }
+
+    @Test
+    fun `part 哈希不符不直接就位`() {
+        val m = probe.copy(url = "http://127.0.0.1:1/never-reached.gguf", sha256 = "0".repeat(64))
+        partOf(m).parentFile?.mkdirs()
+        partOf(m).writeBytes(ggufHeader())
+        val r = kotlinx.coroutines.runBlocking { LlmModelManager.download(ctx, m) }
+        assertTrue("哈希不符不能就位: $r", r is LlmModelManager.DownloadResult.Failed)
+        assertFalse(LlmModelManager.isDownloaded(ctx, m))
+        assertTrue(".part 应保留（网络失败可续传）", partOf(m).exists())
+    }
 }

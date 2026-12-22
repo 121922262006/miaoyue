@@ -38,6 +38,8 @@ class CloudLlmProbeTest {
     @Test fun classifyMapsCommonHttpErrorsToActionableHints() {
         assertTrue(CloudLlmProbe.classify(401, "").message.contains("API Key"))
         assertTrue(CloudLlmProbe.classify(403, "").message.contains("API Key"))
+        // v0.13.465：402（余额不足/欠费）此前落到「检查端点地址与模型名」误导，单独给提示
+        assertTrue(CloudLlmProbe.classify(402, "").message.contains("余额"))
         assertTrue(CloudLlmProbe.classify(404, "").message.contains("模型名"))
         assertTrue(CloudLlmProbe.classify(429, "").message.contains("限流"))
         assertTrue(CloudLlmProbe.classify(400, "").message.contains("模型名"))

@@ -319,6 +319,9 @@ object TranslateStore {
      *
      * @return true = 这一页确实存在该原文并已落盘
      */
+    // @Synchronized（v0.13.465）：与 savePage 同一把锁。两者都是「读全表 → 改 → 写全表」，
+    // 手动改译文和整章翻译并行时不同步会互相覆盖（改完的那句被后台写回抹掉）。
+    @Synchronized
     fun updateTranslation(
         ctx: Context,
         bookKey: String,
@@ -341,6 +344,8 @@ object TranslateStore {
      * 特意暴露它而不是让调用方自己拼 JSON——manifest 的 schemaVersion 和字段口径
      * 只能有一个来源，否则版本升级时导入路径会静默写 old 格式。
      */
+    // @Synchronized（v0.13.465）：整表回写也是读-改-写，与 savePage 共用同一把锁防丢页
+    @Synchronized
     fun saveAll(ctx: Context, bookKey: String, pages: Map<Int, PageTranslation>) =
         writeManifest(ctx, bookKey, pages)
 

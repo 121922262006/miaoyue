@@ -68,6 +68,7 @@ object CloudLlmProbe {
                 Result(true, "连接成功：模型${if (model.isBlank()) "" else "「$model」"}已响应")
             code == 200 -> Result(false, "端点返回 200，但不是 OpenAI 兼容格式（缺少 choices[0].message.content）")
             code == 401 || code == 403 -> Result(false, "鉴权失败（HTTP $code）：请检查 API Key 是否正确/过期")
+            code == 402 -> Result(false, "账户余额不足或欠费（HTTP 402）：请到服务商控制台充值后再试")
             code == 404 -> Result(false, "端点或模型名不对（HTTP 404）：检查 URL 是否要带 /v1，以及模型名拼写")
             code == 429 -> Result(false, "限流或额度不足（HTTP 429）：稍后再试，或检查账户余额")
             code == 400 -> Result(false, "请求被拒绝（HTTP 400）：多半是模型名不对或端点不支持该参数")
