@@ -275,6 +275,72 @@ class NovelStoreImporterRobolectricTest {
         assertEquals("", NovelStore.readChapter(ctx, novel, 0))
     }
 
+    // ---------------- N3（v0.13.463）：读章失败可见 / 回填兜底 / 大文件 ----------------
+
+    @Test
+    fun readChapterOrNullSeparatesFailureFromEmptyChapter() {
+        val novel = NovelImporter.import(ctx, "空章.txt", "content://docs/null-ch") {
+            ByteArrayInputStream("第一章 甲\n正文甲。\n第二章 乙\n\n".toByteArray())
+        }
+        val ch0 = NovelStore.readChapterOrNull(ctx, novel, 0)
+        assertNotNull(ch0)
+        assertTrue(ch0!!.contains("正文甲"))
+
+        // 索引越界 / 负数：null（读取失败），旧入口仍返回空串
+        assertNull(NovelStore.readChapterOrNull(ctx, novel, -1))
+        assertNull(NovelStore.readChapterOrNull(ctx, novel, 99))
+        assertEquals("", NovelStore.readChapter(ctx, novel, 99))
+
+        // 私有副本丢失：null（可重试的失败），不能当成「空章」骗过阅读页
+        NovelStore.localFile(ctx, novel).delete()
+        assertNull(NovelStore.readChapterOrNull(ctx, novel, 0))
+        assertEquals("", NovelStore.readChapter(ctx, novel, 0))
+    }
+
+    @Test
+    fun readChapterOrNullFailsWhenCacheCannotBeRebuiltThenRecovers() {
+        val novel = NovelImporter.import(ctx, "缓存.epub", "content://docs/epub-cache") {
+            ByteArrayInputStream(minimalEpubBytes())
+        }
+        val cacheDir = File(NovelStore.cacheDir(ctx), novel.id)
+        cacheDir.deleteRecursively()
+        // 用同名普通文件占住缓存目录：mkdirs / 写章节缓存都会失败
+        assertTrue(cacheDir.createNewFile())
+        assertNull("缓存目录不可写时回填失败应返回 null", NovelStore.readChapterOrNull(ctx, novel, 0))
+        assertEquals("", NovelStore.readChapter(ctx, novel, 0))
+
+        // 移走占位文件后重试：回填成功，目标章可读
+        assertTrue(cacheDir.delete())
+        val text = NovelStore.readChapterOrNull(ctx, novel, 0)
+        assertNotNull(text)
+        assertTrue(text!!.contains("第一章正文内容"))
+        assertTrue(cacheDir.exists() && cacheDir.isDirectory)
+    }
+
+    @Test
+    fun largeTxtImportStreamsAndLastChapterReadable() {
+        // ~4MB、300 章：验证流式导入能完成、章节数正确、首尾章都能按偏移读回
+        val sb = StringBuilder()
+        for (i in 1..300) {
+            sb.append("第${i}章 大文件$i\n")
+            repeat(150) { sb.append("这是第${i}章的正文内容，用于验证大文件流式导入与分章是否正确。\n") }
+        }
+        val bytes = sb.toString().toByteArray(Charsets.UTF_8)
+        assertTrue("样本应 > 3MB，实际 ${bytes.size}", bytes.size > 3 * 1024 * 1024)
+        val novel = NovelImporter.import(ctx, "大文件.txt", "content://docs/big-txt") {
+            ByteArrayInputStream(bytes)
+        }
+        assertEquals(300, novel.chapterCount)
+        assertEquals(bytes.size.toLong(), novel.sizeBytes)
+        assertFalse("TXT 不写章节缓存", File(NovelStore.cacheDir(ctx), novel.id).exists())
+        val first = NovelStore.readChapterOrNull(ctx, novel, 0)
+        assertNotNull(first)
+        assertTrue(first!!.contains("这是第1章的正文内容"))
+        val last = NovelStore.readChapterOrNull(ctx, novel, 299)
+        assertNotNull(last)
+        assertTrue(last!!.contains("这是第300章的正文内容"))
+    }
+
     @Test
     fun duplicateAndLegacyDocAndUnsupportedAreRejectedWithFriendlyMessages() {
         val uri = "content://docs/dup"

@@ -201,6 +201,45 @@ class NovelParsersTest {
         assertTrue(text.length <= TxtNovelParser.MAX_CHAPTER_BYTES + 40)
     }
 
+    @Test
+    fun txtHugeSingleLineIsCappedAndFollowingChaptersStillFound() {
+        // 整行没有换行的超大行（网络抓的 TXT 常见毛病）：跨块累积有上限，不 OOM；
+        // 这一行的章节边界仍按真实字节偏移记录，后面的章节照常分出来。
+        val giant = "字".repeat(2_500_000) // ~7.5MB，单行
+        val content = "第一章 巨行\n" + giant + "\n第二章 后续\n这是第二章正文。\n"
+        val f = write("giantline.txt", content.toByteArray(Charsets.UTF_8))
+        val r = TxtNovelParser.parse(f, CaptureSink())
+        assertEquals(2, r.chapters.size)
+        assertEquals("第一章 巨行", r.chapters[0].title)
+        assertEquals("第二章 后续", r.chapters[1].title)
+
+        val ref0 = r.chapters[0].ref as ChapterRef.TextOffset
+        val text0 = TxtNovelParser.readChapter(f, r.meta.encoding, ref0.start, ref0.end)
+        assertTrue(text0.endsWith("（本章内容超过 1 MB，已截断显示）"))
+        // 字数口径与可见内容一致：只算到累积上限附近，不会把 250 万字全计进去
+        assertTrue(
+            "首章字数应被上限限制，实际 ${r.chapters[0].charCount}",
+            r.chapters[0].charCount in 1..TxtNovelParser.MAX_LINE_BYTES,
+        )
+
+        val ref1 = r.chapters[1].ref as ChapterRef.TextOffset
+        val text1 = TxtNovelParser.readChapter(f, r.meta.encoding, ref1.start, ref1.end)
+        assertTrue(text1.contains("这是第二章正文"))
+    }
+
+    @Test
+    fun txtSingleGiantLineWithoutAnyNewlineStillParses() {
+        // 整本一行、没有任何换行：仍能出一个「正文」章，读取时按 1MB 截断
+        val f = write("oneline.txt", "字".repeat(1_500_000).toByteArray(Charsets.UTF_8))
+        val r = TxtNovelParser.parse(f, CaptureSink())
+        assertEquals(1, r.chapters.size)
+        assertEquals("正文", r.chapters[0].title)
+        val ref = r.chapters[0].ref as ChapterRef.TextOffset
+        val text = TxtNovelParser.readChapter(f, r.meta.encoding, ref.start, ref.end)
+        assertTrue(text.endsWith("（本章内容超过 1 MB，已截断显示）"))
+        assertTrue(text.length <= TxtNovelParser.MAX_CHAPTER_BYTES + 40)
+    }
+
     // ================= 字数口径 / 纯工具 =================
 
     @Test

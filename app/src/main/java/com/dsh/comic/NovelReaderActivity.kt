@@ -48,6 +48,21 @@ class NovelReaderActivity : AppCompatActivity() {
         const val EXTRA_NOVEL_ID = "novel_id"
         private const val AUTO_HIDE_MS = 3500L
         private const val SAVE_DEBOUNCE_MS = 450L
+
+        /** 章节正文尚未读回时的占位文案（N3 / v0.13.463 异步加载）。 */
+        internal const val TEXT_LOADING = "正在载入…"
+
+        /** 章节读取失败（IO / 缓存回填失败）的占位文案；点按重试。 */
+        internal const val TEXT_FAILED = "（本章读取失败，点按重试）"
+
+        /** 翻页模式的失败占位（点屏幕中间重试）。 */
+        internal const val TEXT_FAILED_PAGE = "（本章读取失败，点按屏幕中间重试）"
+
+        /** 章节确实没有文本（解析成功但内容为空）。 */
+        internal const val TEXT_EMPTY = "（本章没有可读文本）"
+
+        /** 等布局的最大重试次数（防止视图永远拿不到尺寸时无限 post）。 */
+        private const val LAYOUT_RETRY_MAX = 30
     }
 
     private lateinit var root: View
@@ -92,6 +107,29 @@ class NovelReaderActivity : AppCompatActivity() {
     private val chapterCache = object : LruCache<String, String>(12 * 1024 * 1024) {
         override fun sizeOf(key: String, value: String): Int = value.length * 2
     }
+
+    // ---- 异步章节加载状态（N3 / v0.13.463，全部只在主线程读写）----
+
+    /** 正在加载的章节 → 等待回调（同一章可能被滚动绑定与翻页同时请求）。 */
+    private val chapterWaiters = HashMap<Int, MutableList<(String?) -> Unit>>()
+
+    /** 读取失败过的章节（不写进 LRU；用户点按重试时清除）。 */
+    private val failedChapters = HashSet<Int>()
+
+    /** 滚动模式待恢复的章内偏移：章节还在异步加载时先记下，加载完成后再定位。 */
+    private var pendingScroll: Pair<Int, Int>? = null
+
+    /** 翻页模式装载令牌：每次 loadPageChapter 自增，异步回调只认最新一次（防串章）。 */
+    private var pageLoadToken = 0
+
+    /** 翻页模式正在显示占位文本（加载中 / 失败）：此时不把占位页当成阅读位置保存。 */
+    private var pageLoading = false
+
+    /** 占位装载期间屏蔽 onPageChanged 回调（避免把 offset=0 写进进度）。 */
+    private var suppressPageCb = false
+
+    /** 等 pageView 首次布局的重试计数（防无限 post）。 */
+    private var layoutRetries = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -180,7 +218,9 @@ class NovelReaderActivity : AppCompatActivity() {
             }
         })
 
-        pageView.onPageChanged = { _, _ ->
+        pageView.onPageChanged = pageCb@{ _, _ ->
+            // 占位装载（加载中 / 失败）期间不把占位页的 offset=0 写进进度
+            if (suppressPageCb) return@pageCb
             if (pageMode) {
                 curOffset = pageView.currentOffset()
                 updatePageInfo()
@@ -188,9 +228,22 @@ class NovelReaderActivity : AppCompatActivity() {
                 scheduleSave()
             }
         }
-        pageView.onCenterTap = { toggleBars() }
-        pageView.onBeyondLast = { gotoChapter(curChapter + 1, 0) }
-        pageView.onBeforeFirst = { gotoChapter(curChapter - 1, Int.MAX_VALUE) }
+        pageView.onCenterTap = {
+            // 翻页模式加载失败时，点中间 = 重试本章；否则显隐工具栏
+            if (pageMode && failedChapters.contains(curChapter)) {
+                failedChapters.remove(curChapter)
+                loadPageChapter(curChapter, curOffset)
+            } else {
+                toggleBars()
+            }
+        }
+        // 占位页 / 失败页只有 1 页：边界回调在此时不能让用户「滑过」这一章
+        pageView.onBeyondLast = {
+            if (!pageLoading && !failedChapters.contains(curChapter)) gotoChapter(curChapter + 1, 0)
+        }
+        pageView.onBeforeFirst = {
+            if (!pageLoading && !failedChapters.contains(curChapter)) gotoChapter(curChapter - 1, Int.MAX_VALUE)
+        }
 
         findViewById<ImageButton>(R.id.novel_btn_back).setOnClickListener { finish() }
         findViewById<ImageButton>(R.id.novel_btn_toc).setOnClickListener { showToc() }
@@ -231,7 +284,7 @@ class NovelReaderActivity : AppCompatActivity() {
     /** 按设置刷新样式并从当前章节/字符偏移重新定位（改字号、切翻页方式都走这里）。 */
     private fun applySettings() {
         val oldPage = pageMode
-        if (oldPage && pageView.chapterLength() > 0) curOffset = pageView.currentOffset()
+        if (oldPage && !pageLoading && pageView.chapterLength() > 0) curOffset = pageView.currentOffset()
         else if (!oldPage) trackScrollPosition()
         readStyle()
         pageMode = isPageModePref()
@@ -264,19 +317,62 @@ class NovelReaderActivity : AppCompatActivity() {
         paraGapPx = paraGapPx,
     )
 
+    /**
+     * 装载翻页模式的一章（N3 / v0.13.463 改异步）：
+     * - 缓存命中 → 同步装载（快路径，切页 / 改设置时无感）；
+     * - 未命中 → 先显示占位「正在载入…」，IO 读回后再真正分页（不再在主线程读文件 /
+     *   重解析整本）；用 [pageLoadToken] 丢弃过期回调，防止快速跳章时串章；
+     * - 失败 → 占位「点按屏幕中间重试」，失败不写缓存。
+     */
     private fun loadPageChapter(ch: Int, offset: Int) {
         if (ch !in toc.indices) return
         if (pageView.width <= 0 || pageView.height <= 0) {
-            pageView.post { if (pageMode) loadPageChapter(ch, offset) }
+            // 等首次布局：给重试上限，避免视图永远拿不到尺寸时无限 post
+            if (layoutRetries < LAYOUT_RETRY_MAX) {
+                layoutRetries++
+                pageView.post { if (pageMode) loadPageChapter(ch, offset) }
+            }
             return
         }
+        layoutRetries = 0
         curChapter = ch
-        val ok = pageView.loadChapter(chapterText(ch), pageConfig(), offset, colors)
+        curOffset = offset.coerceAtLeast(0)
+        val token = ++pageLoadToken
+        val cached = chapterCache.get(cacheKey(ch))
+        if (cached != null) {
+            pageLoading = false
+            applyPageChapter(cached, offset)
+            return
+        }
+        if (failedChapters.contains(ch)) {
+            pageLoading = true
+            showPagePlaceholder(TEXT_FAILED_PAGE)
+            return
+        }
+        pageLoading = true
+        showPagePlaceholder(TEXT_LOADING)
+        requestChapter(ch) { text ->
+            if (token != pageLoadToken || !pageMode || curChapter != ch) return@requestChapter
+            pageLoading = false
+            if (text == null) showPagePlaceholder(TEXT_FAILED_PAGE) else applyPageChapter(text, offset)
+        }
+    }
+
+    private fun applyPageChapter(text: String, offset: Int) {
+        val ok = pageView.loadChapter(text, pageConfig(), offset, colors)
         if (!ok) return
         curOffset = pageView.currentOffset()
         updatePageInfo()
         updateProgressUi(force = true)
         scheduleSave()
+    }
+
+    /** 用占位文本装载（加载中 / 失败）：屏蔽回调，不写进度。 */
+    private fun showPagePlaceholder(text: String) {
+        suppressPageCb = true
+        pageView.loadChapter(text, pageConfig(), 0, colors)
+        suppressPageCb = false
+        updatePageInfo()
     }
 
     private fun updatePageInfo() {
@@ -336,9 +432,41 @@ class NovelReaderActivity : AppCompatActivity() {
             holder.body.setTextSize(TypedValue.COMPLEX_UNIT_PX, fontPx)
             holder.body.setLineSpacing(0f, lineMult)
             holder.body.setTextColor(colors.text)
-            holder.body.text = NovelPaging.formatText(chapterText(position), paraGapPx)
-            holder.body.setOnClickListener { toggleBars() }
             holder.title.setOnClickListener { toggleBars() }
+            bindBody(holder, position)
+        }
+
+        /**
+         * 绑定正文（N3 / v0.13.463）：**不在主线程读章**。
+         * 缓存命中直接排版；未命中先占位「正在载入…」并异步读回，完成后
+         * `notifyItemChanged` 重绑；失败显示「点按重试」，点按清掉失败标记再请求。
+         */
+        private fun bindBody(holder: ScrollVH, position: Int) {
+            val cached = chapterCache.get(cacheKey(position))
+            if (cached != null) {
+                holder.body.text = NovelPaging.formatText(cached, paraGapPx)
+                holder.body.setOnClickListener { toggleBars() }
+                return
+            }
+            val failed = failedChapters.contains(position)
+            holder.body.text = if (failed) TEXT_FAILED else TEXT_LOADING
+            holder.body.setOnClickListener {
+                if (failedChapters.contains(position)) {
+                    failedChapters.remove(position)
+                    requestChapter(position) {
+                        scrollAdapter.notifyItemChanged(position)
+                        maybeApplyPendingScroll(position)
+                    }
+                } else {
+                    toggleBars()
+                }
+            }
+            if (!failed) {
+                requestChapter(position) {
+                    scrollAdapter.notifyItemChanged(position)
+                    maybeApplyPendingScroll(position)
+                }
+            }
         }
     }
 
@@ -349,6 +477,11 @@ class NovelReaderActivity : AppCompatActivity() {
         if (pos == RecyclerView.NO_POSITION || pos !in toc.indices) return
         val holder = scrollRv.findViewHolderForAdapterPosition(pos) as? ScrollVH ?: return
         curChapter = pos
+        // 占位文本的 layout 不是正文：此时偏移记 0，等异步加载完成后的滚动回调再算
+        if (chapterCache.get(cacheKey(pos)) == null) {
+            curOffset = 0
+            return
+        }
         val layout = holder.body.layout
         val yInBody = scrollRv.paddingTop - (holder.itemView.top + holder.body.top)
         curOffset = if (layout != null && yInBody > 0) {
@@ -364,12 +497,34 @@ class NovelReaderActivity : AppCompatActivity() {
         scrollRv.post {
             if (pageMode) return@post
             val holder = scrollRv.findViewHolderForAdapterPosition(ch) as? ScrollVH ?: return@post
-            val layout = holder.body.layout ?: return@post
             if (offset <= 0) return@post
-            val line = layout.getLineForOffset(offset.coerceIn(0, layout.text?.length ?: 0))
-            val y = layout.getLineTop(line)
-            val delta = holder.itemView.top + holder.body.top + y - scrollRv.paddingTop
-            scrollRv.scrollBy(0, delta)
+            if (chapterCache.get(cacheKey(ch)) == null) {
+                // 章节还在异步加载：占位文本的 layout 不是正文，记下来等加载完成再定位
+                pendingScroll = ch to offset
+                return@post
+            }
+            applyScrollOffset(holder, offset)
+        }
+    }
+
+    private fun applyScrollOffset(holder: ScrollVH, offset: Int) {
+        val layout = holder.body.layout ?: return
+        val line = layout.getLineForOffset(offset.coerceIn(0, layout.text?.length ?: 0))
+        val y = layout.getLineTop(line)
+        val delta = holder.itemView.top + holder.body.top + y - scrollRv.paddingTop
+        scrollRv.scrollBy(0, delta)
+    }
+
+    /** 章节异步加载完成后，若正是待恢复定位的那一章，把章内偏移补上。 */
+    private fun maybeApplyPendingScroll(position: Int) {
+        val ps = pendingScroll ?: return
+        if (ps.first != position) return
+        pendingScroll = null
+        scrollRv.post {
+            if (pageMode) return@post
+            val holder = scrollRv.findViewHolderForAdapterPosition(position) as? ScrollVH ?: return@post
+            if (chapterCache.get(cacheKey(position)) == null) return@post
+            applyScrollOffset(holder, ps.second)
         }
     }
 
@@ -377,11 +532,63 @@ class NovelReaderActivity : AppCompatActivity() {
     // 章节 / 进度
     // ------------------------------------------------------------------
 
+    private fun cacheKey(index: Int): String = "${novel.id}:$index"
+
+    /**
+     * 同步读章（仅供书签摘录等低频动作）。失败返回 [TEXT_FAILED] 且**不写缓存** ——
+     * 旧实现把失败也当成「（本章没有可读文本）」写进 LRU，之后永远不再重试。
+     */
     private fun chapterText(index: Int): String {
-        val key = "${novel.id}:$index"
+        val key = cacheKey(index)
         chapterCache.get(key)?.let { return it }
-        val raw = runCatching { NovelStore.readChapter(this, novel, index) }.getOrDefault("")
-        val shown = if (raw.isBlank()) "（本章没有可读文本）" else raw
+        val raw = runCatching { NovelStore.readChapterOrNull(this, novel, index) }.getOrNull()
+        if (raw == null) return TEXT_FAILED
+        val shown = if (raw.isBlank()) TEXT_EMPTY else raw
+        chapterCache.put(key, shown)
+        return shown
+    }
+
+    /**
+     * 异步读章（N3 / v0.13.463）：缓存命中同步回调；未命中走 IO 线程读
+     * `NovelStore.readChapterOrNull`，回主线程回调（`null` = 失败）。
+     *
+     * - 同一章被多处同时请求（滚动绑定 + 翻页）只读一次，回调挂在 [chapterWaiters] 上一起通知；
+     * - 失败不写 LRU，记进 [failedChapters]，由 UI 显示「点按重试」；
+     * - 空章缓存成 [TEXT_EMPTY]，下次直接命中。
+     */
+    private fun requestChapter(index: Int, onLoaded: (String?) -> Unit) {
+        if (index !in toc.indices) {
+            onLoaded(null)
+            return
+        }
+        chapterCache.get(cacheKey(index))?.let {
+            onLoaded(it)
+            return
+        }
+        if (failedChapters.contains(index)) {
+            onLoaded(null)
+            return
+        }
+        val waiters = chapterWaiters.getOrPut(index) { ArrayList() }
+        waiters.add(onLoaded)
+        if (waiters.size > 1) return // 已在加载中：挂上等待者即可
+        lifecycleScope.launch {
+            val text = loadChapterText(index)
+            val list = chapterWaiters.remove(index) ?: emptyList()
+            if (text == null) failedChapters.add(index) else failedChapters.remove(index)
+            if (isFinishing || isDestroyed) return@launch
+            for (w in list) w(text)
+        }
+    }
+
+    private suspend fun loadChapterText(index: Int): String? {
+        val key = cacheKey(index)
+        chapterCache.get(key)?.let { return it }
+        val raw = withContext(Dispatchers.IO) {
+            runCatching { NovelStore.readChapterOrNull(this@NovelReaderActivity, novel, index) }.getOrNull()
+        }
+        if (raw == null) return null
+        val shown = if (raw.isBlank()) TEXT_EMPTY else raw
         chapterCache.put(key, shown)
         return shown
     }
@@ -405,7 +612,8 @@ class NovelReaderActivity : AppCompatActivity() {
 
     private fun syncPosition() {
         if (pageMode) {
-            if (pageView.chapterLength() > 0) curOffset = pageView.currentOffset()
+            // 占位页（加载中 / 失败）不是阅读位置，别把它的 offset=0 当当前位置
+            if (!pageLoading && pageView.chapterLength() > 0) curOffset = pageView.currentOffset()
         } else trackScrollPosition()
     }
 

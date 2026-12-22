@@ -34,6 +34,15 @@ object NovelStore {
     /** 目录级缓存：小说列表小且变动少，但章节绑定会反复读目录（按 id 缓存，删除/导入时失效）。 */
     private val tocCache = ConcurrentHashMap<String, List<ChapterToc>>()
 
+    /**
+     * 按书 ID 的缓存回填锁（N3 / v0.13.463）。
+     *
+     * 为什么需要：阅读页改异步读章后，滚动模式一次布局会同时请求多章，缓存缺失时
+     * 多个线程会各自 `repopulateCache` 整本重解析 —— 重复解析整本 EPUB/MOBI（慢、耗内存），
+     * 还会往同一批 `cache/<id>/<idx>.txt` 互相写。加锁 + 等锁后复查，保证一本书只回填一次。
+     */
+    private val cacheLocks = ConcurrentHashMap<String, Any>()
+
     fun dir(ctx: Context): File = File(ctx.filesDir, DIR_NAME)
     fun booksDir(ctx: Context): File = File(dir(ctx), "books")
     fun coversDir(ctx: Context): File = File(dir(ctx), "covers")
@@ -211,36 +220,66 @@ object NovelStore {
      * 读某章正文：
      * - 非 TXT：优先读 `cache/<id>/<idx>.txt`；缓存被清时重解析一次重新落盘再读；
      * - TXT：按 `TextOffset` 直接 seek 读该段（不落缓存，1 MB 截断由解析器处理）。
+     *
+     * 返回空串可能是「本章确实没有文本」也可能是「读取失败」—— 阅读页要区分两者时用
+     * [readChapterOrNull]。本方法保留为兼容入口（`?: ""`）。
      */
-    fun readChapter(ctx: Context, novel: Novel, chapterIndex: Int): String {
-        if (chapterIndex < 0) return ""
+    fun readChapter(ctx: Context, novel: Novel, chapterIndex: Int): String =
+        readChapterOrNull(ctx, novel, chapterIndex) ?: ""
+
+    /**
+     * 读某章正文，区分失败与空章（N3 / v0.13.463）：
+     * - `null` = 读取失败（副本文件缺失 / IO 异常 / 缓存回填失败）→ 阅读页显示「读取失败，可重试」；
+     * - 空串 = 本章确实没有文本 → 阅读页显示「本章没有可读文本」。
+     */
+    fun readChapterOrNull(ctx: Context, novel: Novel, chapterIndex: Int): String? {
+        if (chapterIndex < 0) return null
         if (novel.format == NovelFormat.TXT) {
-            val toc = loadToc(ctx, novel.id).getOrNull(chapterIndex) ?: return ""
-            val ref = toc.ref as? ChapterRef.TextOffset ?: return ""
+            val toc = loadToc(ctx, novel.id).getOrNull(chapterIndex) ?: return null
+            val ref = toc.ref as? ChapterRef.TextOffset ?: return null
+            val file = localFile(ctx, novel)
+            if (!file.exists()) return null
             return runCatching {
-                TxtNovelParser.readChapter(localFile(ctx, novel), novel.encoding, ref.start, ref.end)
-            }.getOrDefault("")
+                TxtNovelParser.readChapter(file, novel.encoding, ref.start, ref.end)
+            }.getOrNull()
         }
         val cache = chapterCacheFile(ctx, novel.id, chapterIndex)
-        if (cache.exists()) return runCatching { cache.readText() }.getOrDefault("")
-        // 缓存被清（清理缓存/重装升级）：重解析一次回填
-        if (repopulateCache(ctx, novel)) {
-            return runCatching { cache.readText() }.getOrDefault("")
-        }
-        return ""
+        if (cache.exists()) return runCatching { cache.readText() }.getOrNull()
+        // 缓存被清（清理缓存/重装升级/恢复备份）：重解析一次回填，再读目标章
+        if (!ensureCache(ctx, novel, chapterIndex)) return null
+        return runCatching { cache.readText() }.getOrNull()
     }
 
-    private fun repopulateCache(ctx: Context, novel: Novel): Boolean {
+    /** 确保 `cache/<id>/<idx>.txt` 存在：按书加锁 + 等锁后复查，避免多线程重复整本回填。 */
+    private fun ensureCache(ctx: Context, novel: Novel, chapterIndex: Int): Boolean {
+        val target = chapterCacheFile(ctx, novel.id, chapterIndex)
+        if (target.exists()) return true
+        val lock = cacheLocks.computeIfAbsent(novel.id) { Any() }
+        synchronized(lock) {
+            if (target.exists()) return true
+            return repopulateCache(ctx, novel, chapterIndex)
+        }
+    }
+
+    /**
+     * 重解析整本并回填章节缓存（调用方已持 [cacheLocks] 锁）。
+     * 返回目标章缓存是否真的落盘 —— 只信 `parse` 不抛异常是不够的：
+     * 写失败（磁盘满 / 缓存目录被同名文件占住）会被 sink 静默吞掉。
+     */
+    private fun repopulateCache(ctx: Context, novel: Novel, chapterIndex: Int): Boolean {
         val file = localFile(ctx, novel)
         if (!file.exists()) return false
         val parser = NovelParsers.byFormat(novel.format) ?: return false
-        val cacheDir = File(cacheDir(ctx), novel.id)
+        val dir = File(cacheDir(ctx), novel.id)
+        if (!dir.exists() && !dir.mkdirs()) return false
         val sink = object : ChapterSink {
             override fun write(index: Int, text: String) {
-                runCatching { AtomicWrite.write(File(cacheDir, "$index.txt"), text) }
+                runCatching { AtomicWrite.write(File(dir, "$index.txt"), text) }
             }
         }
-        return runCatching { parser.parse(file, sink) }.isSuccess
+        val parsed = runCatching { parser.parse(file, sink) }.isSuccess
+        if (!parsed) return false
+        return chapterCacheFile(ctx, novel.id, chapterIndex).exists()
     }
 
     /** 删一本书：私有副本、封面、目录、缓存与全部 `novel_*` 键（不碰漫画目录）。 */
@@ -251,6 +290,7 @@ object NovelStore {
         runCatching { metaFile(ctx2, novel.id).delete() }
         runCatching { File(cacheDir(ctx2), novel.id).deleteRecursively() }
         tocCache.remove(novel.id)
+        cacheLocks.remove(novel.id)
         val sp = ctx2.getSharedPreferences(NOVEL_PREFS, Context.MODE_PRIVATE)
         sp.edit()
             .remove(K_PROGRESS + novel.id)

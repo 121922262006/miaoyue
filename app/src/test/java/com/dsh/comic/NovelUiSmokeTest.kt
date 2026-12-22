@@ -61,6 +61,22 @@ class NovelUiSmokeTest {
         shadowOf(Looper.getMainLooper()).idle()
     }
 
+    /**
+     * 等异步章节加载（N3 / v0.13.463：读章改到 IO 线程）完成。
+     * Robolectric 的 `idle()` 只排空主线程队列，等不到 IO 线程回主线程的续体 —— 所以这里
+     * 反复 idle + 短暂真实等待，直到条件成立或超时。
+     */
+    private fun waitFor(timeoutMs: Long = 5000, cond: () -> Boolean) {
+        val end = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < end) {
+            idle()
+            if (cond()) return
+            Thread.sleep(15)
+        }
+        idle()
+        assertTrue("等待异步加载超时", cond())
+    }
+
     private fun callPrivate(act: Any, name: String, vararg args: Any?) {
         val m = act.javaClass.declaredMethods.firstOrNull {
             it.name == name && it.parameterTypes.size == args.size
@@ -190,6 +206,8 @@ class NovelUiSmokeTest {
         assertEquals(View.VISIBLE, pv.visibility)
         assertTrue("pageView 应获得真实尺寸 ${pv.width}x${pv.height}", pv.width > 0 && pv.height > 0)
         assertEquals(View.GONE, act.findViewById<View>(R.id.novel_scroll).visibility)
+        // N3：翻页模式改异步读章 —— 等首章从 IO 线程读回并完成分页（占位「正在载入…」只有 5 个字符）
+        waitFor { pv.chapterLength() > 100 }
         assertTrue(pv.chapterLength() > 0)
         val pages = pv.pageCount()
         assertTrue("正文应分成多页", pages > 1)
@@ -202,11 +220,115 @@ class NovelUiSmokeTest {
     }
 
     @Test
+    fun readerPageModeShowsRetryPlaceholderAndRetriesOnCenterTap() {
+        val novel = importSample()
+        NovelReaderPrefs.setPageMode(ctx, NovelReaderPrefs.MODE_PAGE)
+        val intent = Intent(ctx, NovelReaderActivity::class.java)
+            .putExtra(NovelReaderActivity.EXTRA_NOVEL_ID, novel.id)
+        val c = Robolectric.buildActivity(NovelReaderActivity::class.java, intent).setup()
+        val act = c.get()
+        val bookFile = NovelStore.localFile(ctx, novel)
+        val backup = bookFile.readBytes()
+        // 打开时可能已经把首章载入缓存（异步读在删文件前就完成了）：删副本 + 清缓存，
+        // 再显式重新装载一次 → 必走读取失败分支
+        assertTrue(bookFile.delete())
+        val cacheField = NovelReaderActivity::class.java.getDeclaredField("chapterCache")
+        cacheField.isAccessible = true
+        (cacheField.get(act) as android.util.LruCache<*, *>).evictAll()
+
+        val root = act.findViewById<View>(R.id.novel_reader_root)
+        root.measure(
+            View.MeasureSpec.makeMeasureSpec(320, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(480, View.MeasureSpec.EXACTLY),
+        )
+        root.layout(0, 0, 320, 480)
+        idle()
+        val pv = act.findViewById<NovelPageView>(R.id.novel_page_view)
+        callPrivate(act, "loadPageChapter", 0, 0)
+        waitFor { pv.chapterLength() == NovelReaderActivity.TEXT_FAILED_PAGE.length }
+
+        // 恢复副本后点中间 = 重试 → 异步读回并分页
+        bookFile.writeBytes(backup)
+        pv.onCenterTap?.invoke()
+        waitFor { pv.chapterLength() > 100 }
+        assertTrue("重试后应分页成功", pv.pageCount() > 1)
+        c.pause().stop().destroy()
+    }
+
+    @Test
     fun readerMissingNovelFinishesGracefully() {
         val intent = Intent(ctx, NovelReaderActivity::class.java)
             .putExtra(NovelReaderActivity.EXTRA_NOVEL_ID, "not-a-real-id")
         val c = Robolectric.buildActivity(NovelReaderActivity::class.java, intent).setup()
         assertTrue(c.get().isFinishing)
         c.destroy()
+    }
+
+    /**
+     * N3（v0.13.463）：滚动模式章节异步加载 + 失败占位「点按重试」。
+     *
+     * 打开后删掉私有副本 → 首章读不到 → 占位失败文案（不能崩、不能当空章）；
+     * 恢复副本后点按正文 → 重试 → 异步读回正文并重绑。
+     */
+    @Test
+    fun readerScrollModeLoadsChapterAsyncAndRecoversFromReadFailure() {
+        val novel = importSample()
+        NovelReaderPrefs.setPageMode(ctx, NovelReaderPrefs.MODE_SCROLL)
+        val intent = Intent(ctx, NovelReaderActivity::class.java)
+            .putExtra(NovelReaderActivity.EXTRA_NOVEL_ID, novel.id)
+        val c = Robolectric.buildActivity(NovelReaderActivity::class.java, intent).setup()
+        val act = c.get()
+        val bookFile = NovelStore.localFile(ctx, novel)
+        val backup = bookFile.readBytes()
+        // 先删副本 + 清掉打开瞬间可能已经载入的章节缓存 → 强制首章重新读盘命中失败分支
+        assertTrue("先删副本制造读取失败", bookFile.delete())
+        val cacheField = NovelReaderActivity::class.java.getDeclaredField("chapterCache")
+        cacheField.isAccessible = true
+        @Suppress("UNCHECKED_CAST")
+        val cache = cacheField.get(act) as android.util.LruCache<String, String>
+        cache.evictAll()
+
+        val root = act.findViewById<View>(R.id.novel_reader_root)
+        fun layout() {
+            root.measure(
+                View.MeasureSpec.makeMeasureSpec(320, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(480, View.MeasureSpec.EXACTLY),
+            )
+            root.layout(0, 0, 320, 480)
+            idle()
+        }
+        val rv = act.findViewById<androidx.recyclerview.widget.RecyclerView>(R.id.novel_scroll)
+        fun bodyOf(pos: Int): android.widget.TextView? {
+            val vh = rv.findViewHolderForAdapterPosition(pos) ?: return null
+            val box = vh.itemView as android.widget.LinearLayout
+            return box.getChildAt(1) as? android.widget.TextView
+        }
+        fun waitBody(expect: (String) -> Boolean, label: String) {
+            val end = System.currentTimeMillis() + 5000
+            var seen = ""
+            while (System.currentTimeMillis() < end) {
+                layout()
+                val tv = bodyOf(0)
+                seen = if (tv == null) {
+                    "无 holder（rv.childCount=${rv.childCount}, items=${rv.adapter?.itemCount}, rv=${rv.width}x${rv.height}）"
+                } else {
+                    "「${tv.text?.take(40)}」"
+                }
+                if (tv != null && expect(tv.text?.toString().orEmpty())) return
+                Thread.sleep(15)
+            }
+            throw AssertionError("$label 超时，最后看到 $seen")
+        }
+
+        // 触发一次完整重绑（清缓存后旧 TextView 还挂着旧文本，必须让 adapter 重绑）
+        rv.adapter?.notifyDataSetChanged()
+        // 1) 读取失败 → 占位失败文案（不是「正在载入…」，也不是空章）
+        waitBody({ it == NovelReaderActivity.TEXT_FAILED }, "读取失败占位")
+
+        // 2) 恢复副本后点按正文 = 重试 → 异步读回正文
+        bookFile.writeBytes(backup)
+        bodyOf(0)!!.performClick()
+        waitBody({ it.contains("第1章的正文内容") }, "重试后正文")
+        c.pause().stop().destroy()
     }
 }

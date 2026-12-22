@@ -133,9 +133,14 @@ object NovelImporter {
             if (parser.format != NovelFormat.TXT && !cacheDir.exists() && !cacheDir.mkdirs()) {
                 throw NovelParseException(FAIL_WRITE)
             }
+            // 章节缓存写入失败要可见（N3 / v0.13.463）：以前 sink 忽略 AtomicWrite 返回值，
+            // 只有第 0 章缺失才会被发现，后面的章写失败会导入出一本「只有前几章能读」的书。
+            var cacheWriteFailed = false
             val sink = object : ChapterSink {
                 override fun write(index: Int, text: String) {
-                    AtomicWrite.write(File(cacheDir, "$index.txt"), text)
+                    val ok = runCatching { AtomicWrite.write(File(cacheDir, "$index.txt"), text) }
+                        .getOrDefault(false)
+                    if (!ok) cacheWriteFailed = true
                 }
             }
             val result = try {
@@ -147,7 +152,7 @@ object NovelImporter {
             }
             if (result.chapters.isEmpty()) throw NovelParseException("没有找到章节内容")
             // TXT 没有解析期 sink 写入；其它格式确认缓存确实落了盘
-            if (parser.format != NovelFormat.TXT && !File(cacheDir, "0.txt").exists()) {
+            if (parser.format != NovelFormat.TXT && (cacheWriteFailed || !File(cacheDir, "0.txt").exists())) {
                 throw NovelParseException(FAIL_WRITE)
             }
 

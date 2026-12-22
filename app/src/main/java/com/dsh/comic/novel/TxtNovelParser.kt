@@ -28,6 +28,19 @@ object TxtNovelParser : NovelParser {
     private const val BLOCK = 64 * 1024
     const val MAX_CHAPTER_BYTES = 1 shl 20
 
+    /**
+     * 单行跨块累积的字节上限（= [MAX_CHAPTER_BYTES]）。
+     *
+     * 为什么要有上限：`scanLines` 对「跨块的一行」用 `pending` 攒字节，直到遇到换行才解码。
+     * 遇到**整本没有换行**的 TXT（网络抓的、导出工具漏了换行的，很常见）时，`pending` 会
+     * 一路攒到文件大小（50MB 级）→ 解码再翻一倍内存 → OOM。而且 `readChapter` 本来就只读
+     * 前 1MB 并提示截断，后面那些字节攒了也永远看不到。
+     *
+     * 超限后：停止往 `pending` 写（该行剩余字节丢弃，直到下一个换行），换行处仍按真实
+     * `lineStart..absEnd` 产出这一行的边界 —— 章节偏移表保持正确，字数口径与可见内容一致。
+     */
+    const val MAX_LINE_BYTES = MAX_CHAPTER_BYTES
+
     override fun probe(ext: String, head: ByteArray): Boolean {
         if (ext != "txt" && ext != "text") return false
         // 魔数冲突：真实是 zip / OLE / PDF 的伪装 .txt 拒绝
@@ -211,6 +224,20 @@ object TxtNovelParser : NovelParser {
         val startSkip = bomLen(encoding).toLong()
         val buf = ByteArray(BLOCK)
         val pending = ByteArrayOutputStream()
+        // 跨块行累积是否已超 MAX_LINE_BYTES（超限后丢弃该行剩余字节，直到换行；见常量注释）
+        var overflow = false
+
+        fun accumulate(from: Int, to: Int) {
+            if (overflow || to <= from) return
+            val remain = MAX_LINE_BYTES - pending.size()
+            if (remain <= 0) {
+                overflow = true
+                return
+            }
+            val take = minOf(remain, to - from)
+            pending.write(buf, from, take)
+            if (to - from > take) overflow = true
+        }
 
         RandomAccessFile(file, "r").use { raf ->
             var pos = startSkip
@@ -232,24 +259,25 @@ object TxtNovelParser : NovelParser {
                         continue
                     }
                     val absEnd = pos + nlAt
-                    if (pending.size() == 0) {
+                    if (pending.size() == 0 && !overflow) {
                         val s = (lineStart - pos).toInt().coerceIn(0, nlAt)
                         onLine(lineStart, absEnd, String(buf, s, nlAt - s, charset))
                     } else {
-                        pending.write(buf, segStart, (nlAt - segStart).coerceAtLeast(0))
+                        accumulate(segStart, nlAt)
                         val b = pending.toByteArray()
                         pending.reset()
+                        overflow = false
                         onLine(lineStart, absEnd, String(b, charset))
                     }
                     lineStart = absEnd + nl.size
                     segStart = nlAt + nl.size
                     i = segStart
                 }
-                // 当前行若跨块，把本块里属于它的剩余字节攒起来
-                if (segStart < n) pending.write(buf, segStart, n - segStart)
+                // 当前行若跨块，把本块里属于它的剩余字节攒起来（超上限即停）
+                if (segStart < n) accumulate(segStart, n)
                 pos += n
             }
-            if (pending.size() > 0 && lineStart < len) {
+            if ((pending.size() > 0 || overflow) && lineStart < len) {
                 onLine(lineStart, len, String(pending.toByteArray(), charset))
             }
         }
