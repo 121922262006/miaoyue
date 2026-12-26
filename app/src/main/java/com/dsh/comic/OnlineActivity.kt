@@ -1732,17 +1732,20 @@ internal object OnlineCover {
     }
 
     suspend fun load(url: String): Bitmap? {
-        cache.get(url)?.let { return it }
-        return try {
-            val bytes = HttpFetcher(HttpFetcher.defaultClient()).getBytes(url)
-            // 解码是纯 CPU：放 Default，别占主线程
-            val bmp = withContext(Dispatchers.Default) { decodeThumb(bytes) } ?: return null
-            cache.put(url, bmp)
-            bmp
-        } catch (_: Throwable) {
-            null
-        }
+        cache.get(url)?.takeIf { !it.isRecycled }?.let { return it }
+        // R24：同一封面的并发请求合并成一次网络+解码（书架/搜索列表快速滚动时同一 URL 会被多路同时要）
+        return coverFlights.run(url) {
+            cache.get(url)?.takeIf { !it.isRecycled } ?: run {
+                val bytes = HttpFetcher(HttpFetcher.defaultClient()).getBytes(url)
+                // 解码是纯 CPU：放 Default，别占主线程
+                val bmp = withContext(Dispatchers.Default) { decodeThumb(bytes) }
+                if (bmp != null && !bmp.isRecycled) cache.put(url, bmp)
+                bmp
+            }
+        }.getOrNull()
     }
+
+    private val coverFlights = SingleFlight<String, Bitmap?>()
 
     /**
      * 内存吃紧时放掉已解码的缩略图（磁盘/网络都不动，下次用到再解）。
@@ -1769,6 +1772,33 @@ internal object OnlineCover {
         )
         val opts = BitmapFactory.Options().apply { inSampleSize = sample }
         return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+    }
+}
+
+/**
+ * R24：同 key 的并发请求合并（single-flight）。
+ * 首个调用者执行 [block]，同 key 后来者 await 同一结果；结束（成功/失败/取消）即从表移除，下次重新执行。
+ */
+internal class SingleFlight<K : Any, V> {
+    private val inFlight = java.util.concurrent.ConcurrentHashMap<K, kotlinx.coroutines.CompletableDeferred<Result<V>>>()
+
+    suspend fun run(key: K, block: suspend () -> V): Result<V> {
+        val mine = kotlinx.coroutines.CompletableDeferred<Result<V>>()
+        val existing = inFlight.putIfAbsent(key, mine)
+        if (existing != null) return existing.await()
+        var result: Result<V>? = null
+        try {
+            val r = try {
+                Result.success(block())
+            } catch (t: Throwable) {
+                Result.failure(t)
+            }
+            result = r
+            return r
+        } finally {
+            mine.complete(result ?: Result.failure(java.util.concurrent.CancellationException("single-flight cancelled")))
+            inFlight.remove(key, mine)
+        }
     }
 }
 
