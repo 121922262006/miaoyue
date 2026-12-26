@@ -100,9 +100,16 @@ class NovelShelfAdapter(
     override fun onBindViewHolder(holder: VH, position: Int) {
         val n = items[position]
         val ctx = holder.itemView.context
-        holder.title.text = n.title.ifBlank { "未命名小说" }
-        val authorPart = n.author.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()
-        holder.sub.text = "${n.chapterCount} 章 · ${NovelText.formatWords(n.totalChars)}$authorPart"
+        holder.title.text = n.title.ifBlank { ctx.getString(R.string.novel_unnamed) }
+        val authorPart = n.author.takeIf { it.isNotBlank() }?.let {
+            ctx.getString(R.string.novel_card_author_suffix, it)
+        }.orEmpty()
+        holder.sub.text = ctx.getString(
+            R.string.novel_card_sub,
+            n.chapterCount,
+            NovelText.formatWords(n.totalChars),
+            authorPart,
+        )
 
         if (coverHeightPx > 0) {
             val lp = holder.cover.layoutParams
@@ -123,7 +130,8 @@ class NovelShelfAdapter(
             holder.badge.visibility = View.GONE
         } else {
             holder.badge.visibility = View.VISIBLE
-            holder.badge.text = if (p >= 100) "已读" else "$p%"
+            holder.badge.text = if (p >= 100) ctx.getString(R.string.novel_read_done)
+                else ctx.getString(R.string.novel_progress_percent, p)
             holder.badge.background = GradientDrawable().apply {
                 cornerRadius = 999f * d.density
                 setColor(0xB3000000.toInt())

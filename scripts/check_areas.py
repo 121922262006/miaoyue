@@ -315,6 +315,8 @@ TEST_FILE_AREA = {
     "NovelUiAccessibilityTest": "library",
     # v0.13.475 R10 小说书架生命周期：冷启动单次加载/返回重载、排序与删除弹窗随销毁关闭
     "NovelShelfLifecycleTest": "library",
+    # v0.13.476 R11 文案资源化：共享底栏/引导弹窗/小说书架·卡片·阅读页占位符文案契约
+    "NovelStringResourcesTest": "library",
     # reader
     "ComicSessionSizeWarmTest": "reader",
     "LoadTokenTest": "reader",

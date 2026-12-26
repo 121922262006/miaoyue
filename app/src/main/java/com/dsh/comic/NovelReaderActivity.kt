@@ -419,7 +419,7 @@ class NovelReaderActivity : AppCompatActivity() {
     private fun updatePageInfo() {
         if (pageMode) {
             pageInfoTv.visibility = View.VISIBLE
-            pageInfoTv.text = "${pageView.currentPage() + 1}/${pageView.pageCount()} 页"
+            pageInfoTv.text = getString(R.string.novel_reader_page_info, pageView.currentPage() + 1, pageView.pageCount())
         } else {
             pageInfoTv.visibility = View.GONE
         }
@@ -712,7 +712,7 @@ class NovelReaderActivity : AppCompatActivity() {
         }
         lastUiPercent = percent
         lastUiChapter = curChapter
-        progressTv.text = "${novel.title} · 第 ${curChapter + 1}/${toc.size} 章 · $percent%"
+        progressTv.text = getString(R.string.novel_reader_progress, novel.title, curChapter + 1, toc.size, percent)
         suppressSeek = true
         seek.progress = percent
         suppressSeek = false

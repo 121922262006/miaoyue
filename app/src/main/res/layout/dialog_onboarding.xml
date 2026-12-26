@@ -15,7 +15,7 @@
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="三步就能看漫画"
+            android:text="@string/onboarding_title"
             android:textColor="@color/text_title"
             android:textSize="17sp"
             android:textStyle="bold" />
@@ -24,7 +24,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
-            android:text="书架与阅读都在本地，不联网也能看"
+            android:text="@string/onboarding_subtitle"
             android:textColor="@color/text_value"
             android:textSize="13sp" />
 
@@ -56,7 +56,7 @@
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="选一个漫画文件夹"
+                    android:text="@string/onboarding_step1_title"
                     android:textColor="@color/text_title"
                     android:textSize="15sp" />
 
@@ -64,7 +64,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="2dp"
-                    android:text="支持 .cbz / .zip / .pdf，或者一堆图片的文件夹"
+                    android:text="@string/onboarding_step1_desc"
                     android:textColor="@color/text_value"
                     android:textSize="12.5sp" />
             </LinearLayout>
@@ -98,7 +98,7 @@
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="长按可以缓存到本地"
+                    android:text="@string/onboarding_step2_title"
                     android:textColor="@color/text_title"
                     android:textSize="15sp" />
 
@@ -106,7 +106,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="2dp"
-                    android:text="副本存进应用私有目录，之后原文件夹在网盘、或授权被回收，也照样能读"
+                    android:text="@string/onboarding_step2_desc"
                     android:textColor="@color/text_value"
                     android:textSize="12.5sp" />
             </LinearLayout>
@@ -140,7 +140,7 @@
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="想看点文章？去「发现」加订阅源"
+                    android:text="@string/onboarding_step3_title"
                     android:textColor="@color/text_title"
                     android:textSize="15sp" />
 
@@ -148,7 +148,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="2dp"
-                    android:text="填任意站点的 RSS/Atom 地址，或一次导入 OPML 清单"
+                    android:text="@string/onboarding_step3_desc"
                     android:textColor="@color/text_value"
                     android:textSize="12.5sp" />
             </LinearLayout>
@@ -159,7 +159,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="10dp"
-            android:text="想翻译日文生肉？"
+            android:text="@string/onboarding_translate_title"
             android:textColor="@color/text_title"
             android:textSize="15sp"
             android:textStyle="bold" />

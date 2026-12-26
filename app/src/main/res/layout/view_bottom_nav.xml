@@ -46,7 +46,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="@dimen/nav_label_gap"
-            android:text="书架"
+            android:text="@string/nav_shelf"
             android:textColor="@color/text_title"
             android:textSize="@dimen/text_caption" />
 
@@ -80,7 +80,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="@dimen/nav_label_gap"
-            android:text="发现"
+            android:text="@string/nav_discover"
             android:textColor="@color/text_title"
             android:textSize="@dimen/text_caption" />
 
@@ -115,7 +115,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="@dimen/nav_label_gap"
-            android:text="缓存"
+            android:text="@string/nav_cache"
             android:textColor="@color/text_title"
             android:textSize="@dimen/text_caption" />
 
@@ -150,7 +150,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="@dimen/nav_label_gap"
-            android:text="设置"
+            android:text="@string/nav_settings"
             android:textColor="@color/text_title"
             android:textSize="@dimen/text_caption" />
 
@@ -188,7 +188,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="@dimen/nav_label_gap"
-            android:text="小说"
+            android:text="@string/nav_novel"
             android:textColor="@color/text_title"
             android:textSize="@dimen/text_caption" />
 

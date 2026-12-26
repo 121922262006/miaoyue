@@ -203,21 +203,21 @@ class NovelShelfActivity : AppCompatActivity() {
 
     private fun showSortDialog() {
         val labels = arrayOf(
-            "按加入时间（新→旧）",
-            "按书名",
-            "按最近阅读",
-            "按阅读进度",
+            getString(R.string.novel_sort_by_added),
+            getString(R.string.novel_sort_by_title),
+            getString(R.string.novel_sort_by_recent),
+            getString(R.string.novel_sort_by_progress),
         )
         val cur = NovelReaderPrefs.shelfSort(this)
         runCatching { sortDialog?.dismiss() }
         val dlg = AlertDialog.Builder(this)
-            .setTitle("小说排序")
+            .setTitle(R.string.novel_shelf_sort_title)
             .setSingleChoiceItems(labels, cur) { d, which ->
                 NovelReaderPrefs.setShelfSort(this, which)
                 d.dismiss()
                 applyFilter()
             }
-            .setNegativeButton("取消", null)
+            .setNegativeButton(R.string.novel_shelf_batch_cancel, null)
             .show()
         sortDialog = dlg
     }
@@ -259,7 +259,7 @@ class NovelShelfActivity : AppCompatActivity() {
         }
         adapter.progressOf = { id -> progressMap[id]?.first ?: 0 }
         adapter.submit(sorted)
-        subtitle.text = "共 ${all.size} 本 · 独立小说书架"
+        subtitle.text = getString(R.string.novel_shelf_subtitle, all.size)
         syncEmpty(filtered.size, q.isNotEmpty())
     }
 
@@ -272,12 +272,12 @@ class NovelShelfActivity : AppCompatActivity() {
         grid.visibility = View.GONE
         emptyScroll.visibility = View.VISIBLE
         if (all.isEmpty()) {
-            emptyTitle.text = "还没有小说"
-            emptyHint.text = "点右上角导入 TXT / EPUB / FB2 / DOCX / MOBI / AZW3"
+            emptyTitle.setText(R.string.novel_shelf_empty_title)
+            emptyHint.setText(R.string.novel_shelf_empty_hint)
             btnEmptyImport.visibility = View.VISIBLE
         } else {
-            emptyTitle.text = if (searching) "没有匹配的小说" else "这里还没有小说"
-            emptyHint.text = "换个关键词试试，或点右上角继续导入"
+            emptyTitle.setText(if (searching) R.string.novel_shelf_empty_search_title else R.string.novel_shelf_empty_filter_title)
+            emptyHint.setText(R.string.novel_shelf_empty_search_hint)
             btnEmptyImport.visibility = if (searching) View.GONE else View.VISIBLE
         }
     }
@@ -288,7 +288,7 @@ class NovelShelfActivity : AppCompatActivity() {
             return
         }
         batchBar.visibility = View.VISIBLE
-        batchCount.text = "已选 ${adapter.selected.size} 本"
+        batchCount.text = getString(R.string.novel_shelf_batch_count, adapter.selected.size)
     }
 
     private fun exitSelection() {
@@ -299,24 +299,25 @@ class NovelShelfActivity : AppCompatActivity() {
     private fun confirmDeleteSelected() {
         val targets = adapter.selectedNovels()
         if (targets.isEmpty()) {
-            Feedback.info(this, "先选要删除的小说")
+            Feedback.info(this, getString(R.string.novel_delete_empty))
             return
         }
         runCatching { deleteDialog?.dismiss() }
+        val count = targets.size
         val dlg = AlertDialog.Builder(this)
-            .setTitle("删除 ${targets.size} 本小说？")
-            .setMessage("会同时删除应用内的副本、封面、目录与阅读进度；不会影响你的原始文件。")
-            .setPositiveButton("删除") { _, _ ->
+            .setTitle(getString(R.string.novel_delete_title, count))
+            .setMessage(R.string.novel_delete_message)
+            .setPositiveButton(R.string.novel_shelf_batch_delete) { _, _ ->
                 lifecycleScope.launch {
                     withContext(Dispatchers.IO) {
                         for (n in targets) NovelStore.remove(this@NovelShelfActivity, n)
                     }
                     exitSelection()
                     reload()
-                    Feedback.ok(this@NovelShelfActivity, "已删除 ${targets.size} 本小说")
+                    Feedback.ok(this@NovelShelfActivity, getString(R.string.novel_deleted, count))
                 }
             }
-            .setNegativeButton("取消", null)
+            .setNegativeButton(R.string.novel_shelf_batch_cancel, null)
             .show()
         deleteDialog = dlg
     }
