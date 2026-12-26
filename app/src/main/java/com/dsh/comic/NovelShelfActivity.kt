@@ -58,6 +58,20 @@ class NovelShelfActivity : AppCompatActivity() {
     /** id → (进度百分比, 最近打开时间) */
     private var progressMap: Map<String, Pair<Int, Long>> = emptyMap()
 
+    /** R10：冷启动时 onCreate 已发起一次加载，首个 onResume 不重复触发。 */
+    private var coldStart = true
+
+    /** R10：reload 请求序号；只采纳最新一次回包，避免旧 IO 晚到覆盖新结果。 */
+    private var reloadSeq = 0
+
+    /** 测试与诊断用：reload() 被调用的次数（冷启动应为 1）。 */
+    internal var reloadCount = 0
+        private set
+
+    /** R10：弹窗统一持有，重建前先关旧窗，Activity 销毁时兜底关闭防 WindowLeaked。 */
+    private var sortDialog: AlertDialog? = null
+    private var deleteDialog: AlertDialog? = null
+
     private val importLauncher = registerForActivityResult(
         ActivityResultContracts.OpenMultipleDocuments()
     ) { uris ->
@@ -93,7 +107,20 @@ class NovelShelfActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        // 冷启动的 onCreate 已经发起过一次加载；首次 onResume 跳过，避免重复读盘与回包乱序。
+        if (coldStart) {
+            coldStart = false
+            return
+        }
         reload()
+    }
+
+    override fun onDestroy() {
+        runCatching { sortDialog?.dismiss() }
+        runCatching { deleteDialog?.dismiss() }
+        sortDialog = null
+        deleteDialog = null
+        super.onDestroy()
     }
 
     /** 头图区避开状态栏（与 P0 书架同一套 inset 消费方式）。 */
@@ -182,7 +209,8 @@ class NovelShelfActivity : AppCompatActivity() {
             "按阅读进度",
         )
         val cur = NovelReaderPrefs.shelfSort(this)
-        AlertDialog.Builder(this)
+        runCatching { sortDialog?.dismiss() }
+        val dlg = AlertDialog.Builder(this)
             .setTitle("小说排序")
             .setSingleChoiceItems(labels, cur) { d, which ->
                 NovelReaderPrefs.setShelfSort(this, which)
@@ -191,10 +219,13 @@ class NovelShelfActivity : AppCompatActivity() {
             }
             .setNegativeButton("取消", null)
             .show()
+        sortDialog = dlg
     }
 
-    /** 重新读索引与进度（IO），回主线程刷新。 */
+    /** 重新读索引与进度（IO），回主线程刷新；只采纳最新一次请求的回包。 */
     private fun reload() {
+        reloadCount++
+        val seq = ++reloadSeq
         lifecycleScope.launch {
             val pair = withContext(Dispatchers.IO) {
                 val list = NovelStore.list(this@NovelShelfActivity)
@@ -206,7 +237,7 @@ class NovelShelfActivity : AppCompatActivity() {
                 }
                 list to map
             }
-            if (isFinishing || isDestroyed) return@launch
+            if (seq != reloadSeq || isFinishing || isDestroyed) return@launch
             all = pair.first
             progressMap = pair.second
             if (all.isEmpty() && adapter.selectionMode) exitSelection()
@@ -271,7 +302,8 @@ class NovelShelfActivity : AppCompatActivity() {
             Feedback.info(this, "先选要删除的小说")
             return
         }
-        AlertDialog.Builder(this)
+        runCatching { deleteDialog?.dismiss() }
+        val dlg = AlertDialog.Builder(this)
             .setTitle("删除 ${targets.size} 本小说？")
             .setMessage("会同时删除应用内的副本、封面、目录与阅读进度；不会影响你的原始文件。")
             .setPositiveButton("删除") { _, _ ->
@@ -286,6 +318,7 @@ class NovelShelfActivity : AppCompatActivity() {
             }
             .setNegativeButton("取消", null)
             .show()
+        deleteDialog = dlg
     }
 
     // ------------------------------------------------------------------

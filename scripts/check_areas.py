@@ -313,6 +313,8 @@ TEST_FILE_AREA = {
     "NovelUiSmokeTest": "library",
     # v0.13.474 R9 UI/无障碍：小说书架/阅读页布局触控尺寸、自动填充、文案资源契约
     "NovelUiAccessibilityTest": "library",
+    # v0.13.475 R10 小说书架生命周期：冷启动单次加载/返回重载、排序与删除弹窗随销毁关闭
+    "NovelShelfLifecycleTest": "library",
     # reader
     "ComicSessionSizeWarmTest": "reader",
     "LoadTokenTest": "reader",
