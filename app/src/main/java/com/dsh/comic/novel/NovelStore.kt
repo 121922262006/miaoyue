@@ -43,6 +43,15 @@ object NovelStore {
      */
     private val cacheLocks = ConcurrentHashMap<String, Any>()
 
+    /**
+     * 索引读-改-写互斥锁（R7 / v0.13.472）。
+     *
+     * 为什么需要：`upsert` / `update` / `remove` / 备份恢复合并都是 `list(ctx) → 改列表 → saveIndex`，
+     * 没有互斥时两个线程交错会后写覆盖先写，中间条目从索引消失（私有副本还在但书架看不到）。
+     * JVM `synchronized` 可重入，`saveIndex` 内层再取同一把锁不会自锁。
+     */
+    private val indexLock = Any()
+
     fun dir(ctx: Context): File = File(ctx.filesDir, DIR_NAME)
     fun booksDir(ctx: Context): File = File(dir(ctx), "books")
     fun coversDir(ctx: Context): File = File(dir(ctx), "covers")
@@ -71,23 +80,35 @@ object NovelStore {
     }
 
     /** 原子写索引（先写 tmp 再替换）。返回是否成功。 */
-    fun saveIndex(ctx: Context, novels: List<Novel>): Boolean =
+    fun saveIndex(ctx: Context, novels: List<Novel>): Boolean = synchronized(indexLock) {
         AtomicWrite.write(indexFile(ctx), encodeIndex(novels))
+    }
 
-    /** 新增或覆盖一条索引（按 id 替换），其它条目保留。 */
-    fun upsert(ctx: Context, novel: Novel): Boolean {
+    /** 新增或覆盖一条索引（按 id 替换），其它条目保留。与其它索引写操作互斥。 */
+    fun upsert(ctx: Context, novel: Novel): Boolean = synchronized(indexLock) {
         val all = list(ctx).filter { it.id != novel.id } + novel
-        return saveIndex(ctx, all)
+        saveIndex(ctx, all)
     }
 
     /** 只改索引里的某条（标题/打开时间等），找不到返回 false。 */
-    fun update(ctx: Context, id: String, transform: (Novel) -> Novel): Boolean {
+    fun update(ctx: Context, id: String, transform: (Novel) -> Novel): Boolean = synchronized(indexLock) {
         val all = list(ctx)
         val idx = all.indexOfFirst { it.id == id }
-        if (idx < 0) return false
+        if (idx < 0) return@synchronized false
         val next = all.toMutableList()
         next[idx] = transform(next[idx])
-        return saveIndex(ctx, next)
+        saveIndex(ctx, next)
+    }
+
+    /**
+     * 合并一批索引条目（备份恢复等）：本机已有条目保留，同 id 以 [incoming] 覆盖，
+     * 整个「读-合并-写」在同一把锁内完成，不会与并发导入/删除互相覆盖。
+     */
+    fun merge(ctx: Context, incoming: List<Novel>): Boolean = synchronized(indexLock) {
+        val merged = LinkedHashMap<String, Novel>()
+        list(ctx).forEach { merged[it.id] = it }
+        incoming.forEach { merged[it.id] = it }
+        saveIndex(ctx, merged.values.toList())
     }
 
     internal fun encodeIndex(novels: List<Novel>): String {
@@ -282,22 +303,63 @@ object NovelStore {
         return chapterCacheFile(ctx, novel.id, chapterIndex).exists()
     }
 
+    /**
+     * 目录丢失 / 损坏时自愈重建（R7 / v0.13.472）：用私有副本重新解析整本，写出 `meta/<id>.toc.json`。
+     *
+     * - 调用方应在 IO 线程调用（整本解析）；与 [repopulateCache] 共用同一把按书锁，避免并发整本解析；
+     * - 目录本来就有（内存或磁盘可读）直接返回，不重复解析；
+     * - 非 TXT 顺带把章节缓存一起回填（同一次解析），避免重建完目录再为读章解析一遍；
+     * - 私有副本缺失 / 解析失败 / 空书返回空列表，**不覆盖**已有文件，由调用方提示重新导入。
+     */
+    fun rebuildToc(ctx: Context, novel: Novel): List<ChapterToc> {
+        val lock = cacheLocks.computeIfAbsent(novel.id) { Any() }
+        synchronized(lock) {
+            val cached = loadToc(ctx, novel.id)
+            if (cached.isNotEmpty()) return cached
+            val file = localFile(ctx, novel)
+            if (!file.exists()) return emptyList()
+            val parser = NovelParsers.byFormat(novel.format) ?: return emptyList()
+            val sink: ChapterSink = if (novel.format == NovelFormat.TXT) {
+                object : ChapterSink {
+                    override fun write(index: Int, text: String) = Unit
+                }
+            } else {
+                val dir = File(cacheDir(ctx), novel.id)
+                if (!dir.exists() && !dir.mkdirs()) return emptyList()
+                object : ChapterSink {
+                    override fun write(index: Int, text: String) {
+                        runCatching { AtomicWrite.write(File(dir, "$index.txt"), text) }
+                    }
+                }
+            }
+            val chapters = runCatching { parser.parse(file, sink).chapters }.getOrNull() ?: return emptyList()
+            if (chapters.isEmpty()) return emptyList()
+            // 写盘失败也让本次阅读继续（内存里已有目录）；下次进入会再尝试重建
+            saveToc(ctx, novel.id, chapters)
+            return chapters
+        }
+    }
+
     /** 删一本书：私有副本、封面、目录、缓存与全部 `novel_*` 键（不碰漫画目录）。 */
     fun remove(ctx: Context, novel: Novel) {
-        val ctx2 = ctx
-        runCatching { localFile(ctx2, novel).delete() }
-        runCatching { coverFile(ctx2, novel.id).delete() }
-        runCatching { metaFile(ctx2, novel.id).delete() }
-        runCatching { File(cacheDir(ctx2), novel.id).deleteRecursively() }
-        tocCache.remove(novel.id)
-        cacheLocks.remove(novel.id)
-        val sp = ctx2.getSharedPreferences(NOVEL_PREFS, Context.MODE_PRIVATE)
-        sp.edit()
-            .remove(K_PROGRESS + novel.id)
-            .remove(K_BOOKMARKS + novel.id)
-            .remove(K_OPENED + novel.id)
-            .apply()
-        saveIndex(ctx2, list(ctx2).filter { it.id != novel.id })
+        synchronized(indexLock) {
+            val ctx2 = ctx
+            runCatching { localFile(ctx2, novel).delete() }
+            runCatching { coverFile(ctx2, novel.id).delete() }
+            runCatching { metaFile(ctx2, novel.id).delete() }
+            runCatching { File(cacheDir(ctx2), novel.id).deleteRecursively() }
+            tocCache.remove(novel.id)
+            cacheLocks.remove(novel.id)
+            // 内存里的封面位图按 id 摘掉：否则同 URI 重导（id 相同）后短窗口内可能错显旧封面
+            NovelCoverLoader.remove(novel.id)
+            val sp = ctx2.getSharedPreferences(NOVEL_PREFS, Context.MODE_PRIVATE)
+            sp.edit()
+                .remove(K_PROGRESS + novel.id)
+                .remove(K_BOOKMARKS + novel.id)
+                .remove(K_OPENED + novel.id)
+                .apply()
+            saveIndex(ctx2, list(ctx2).filter { it.id != novel.id })
+        }
     }
 
     // ------------------------------------------------------------------

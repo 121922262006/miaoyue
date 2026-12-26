@@ -445,4 +445,27 @@ class NovelUiSmokeTest {
         assertEquals("已读字数必须按字数口径折算", expected, done)
         assertTrue("原始偏移含换行/空白，折算后应更小：raw=$end done=$done", done < end)
         c.pause().stop().destroy()
-    }}
+    }
+
+    @Test
+    fun readerRebuildsMissingTocInsteadOfExiting() {
+        val novel = importSample()
+        // 模拟 meta/<id>.toc.json 被删/丢失：以前阅读页直接提示「目录为空或文件已损坏」并退出
+        assertTrue(NovelStore.metaFile(ctx, novel.id).delete())
+        NovelStore.clearMemory()
+        NovelReaderPrefs.setPageMode(ctx, NovelReaderPrefs.MODE_SCROLL)
+        val intent = Intent(ctx, NovelReaderActivity::class.java)
+            .putExtra(NovelReaderActivity.EXTRA_NOVEL_ID, novel.id)
+        val c = Robolectric.buildActivity(NovelReaderActivity::class.java, intent).setup()
+        val act = c.get()
+        idle()
+        val rv = act.findViewById<androidx.recyclerview.widget.RecyclerView>(R.id.novel_scroll)
+        waitFor { rv.adapter != null && NovelStore.metaFile(ctx, novel.id).exists() }
+        assertFalse("目录自愈重建后不应退出阅读页", act.isFinishing)
+        assertEquals(View.VISIBLE, rv.visibility)
+        assertEquals("冒烟小说", act.findViewById<android.widget.TextView>(R.id.novel_top_title).text.toString())
+        assertTrue("重建后的目录应能读取章节", NovelStore.loadToc(ctx, novel.id).isNotEmpty())
+        assertTrue("重建后适配器应挂上章节", (rv.adapter?.itemCount ?: 0) > 0)
+        c.pause().stop().destroy()
+    }
+}

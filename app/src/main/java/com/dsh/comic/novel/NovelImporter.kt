@@ -2,8 +2,12 @@ package com.dsh.comic.novel
 
 import android.content.Context
 import com.dsh.comic.AtomicWrite
+import com.dsh.comic.Hex
+import kotlinx.coroutines.CancellationException
 import java.io.File
 import java.io.InputStream
+import java.io.RandomAccessFile
+import java.security.MessageDigest
 
 /**
  * 小说导入统一入口：校验 → 复制私有副本 → 解析（章节写缓存）→ 目录/封面落盘 → 原子写索引。
@@ -113,6 +117,11 @@ object NovelImporter {
                 runCatching { tmp.delete() }
                 throw e
             } catch (t: Throwable) {
+                // 协程取消不是文件损坏：原样抛出，让调用方按取消语义收尾
+                if (t is CancellationException) {
+                    runCatching { tmp.delete() }
+                    throw t
+                }
                 runCatching { tmp.delete() }
                 throw NovelParseException(FAIL_BROKEN)
             }
@@ -135,6 +144,17 @@ object NovelImporter {
             val parser = NovelParsers.resolve(name, head)
                 ?: throw NovelParseException(if (NovelParsers.isLegacyDoc(name, head)) FAIL_LEGACY_DOC else FAIL_MISMATCH)
 
+            // 2.5) 内容指纹去重（R7 / v0.13.472）：同一物理文件经不同 SAF 入口/复制后 URI 不同，
+            // 只看 URI 会重复入库；大小相同且格式相同时再比「头 32KB + 尾 32KB」指纹，一致即视为已存在。
+            val fp = contentFingerprint(localFile)
+            if (fp != null) {
+                val dup = NovelStore.list(ctx).any {
+                    it.id != id && it.sizeBytes == sizeBytes && it.format == parser.format &&
+                        contentFingerprint(NovelStore.localFile(ctx, it)) == fp
+                }
+                if (dup) throw NovelParseException(FAIL_EXISTS)
+            }
+
             // 3) 解析：章节正文按章写 cache/<id>/<idx>.txt（TXT 只建偏移表，不建缓存目录）
             if (parser.format != NovelFormat.TXT && !cacheDir.exists() && !cacheDir.mkdirs()) {
                 throw NovelParseException(FAIL_WRITE)
@@ -154,6 +174,7 @@ object NovelImporter {
             } catch (e: NovelParseException) {
                 throw e
             } catch (t: Throwable) {
+                if (t is CancellationException) throw t
                 throw NovelParseException(FAIL_MISMATCH)
             }
             if (result.chapters.isEmpty()) throw NovelParseException("没有找到章节内容")
@@ -195,8 +216,46 @@ object NovelImporter {
             return novel
         } catch (t: Throwable) {
             cleanup()
+            // 协程取消：原样抛出（不伪装成「文件已损坏」，也不被上层 runCatching 吞掉）
+            if (t is CancellationException) throw t
             if (t is NovelParseException) throw t
             throw NovelParseException(FAIL_BROKEN)
         }
     }
+
+    /** 内容指纹采样长度：头/尾各 32 KB（TXT 等大文件也只读固定量）。 */
+    private const val FP_SAMPLE_BYTES = 32 * 1024
+
+    /**
+     * 文件内容指纹（R7 / v0.13.472）：`MD5(size + 头 32KB + 尾 32KB)`，用于识别
+     * 「同一文件、不同来源 URI」的重复导入；与大小、格式一起比对，不单独作为去重键。
+     */
+    internal fun contentFingerprint(file: File): String? = runCatching {
+        if (!file.exists()) return@runCatching null
+        val len = file.length()
+        val md = MessageDigest.getInstance("MD5")
+        for (shift in 56 downTo 0 step 8) md.update(((len ushr shift) and 0xFF).toByte())
+        val headLen = minOf(len, FP_SAMPLE_BYTES.toLong()).toInt()
+        if (headLen > 0) {
+            val head = ByteArray(headLen)
+            var off = 0
+            file.inputStream().use { ins ->
+                while (off < headLen) {
+                    val n = ins.read(head, off, headLen - off)
+                    if (n <= 0) break
+                    off += n
+                }
+            }
+            md.update(head, 0, off)
+        }
+        if (len > FP_SAMPLE_BYTES) {
+            val tail = ByteArray(FP_SAMPLE_BYTES)
+            RandomAccessFile(file, "r").use { raf ->
+                raf.seek(len - FP_SAMPLE_BYTES)
+                raf.readFully(tail)
+            }
+            md.update(tail)
+        }
+        Hex.encode(md.digest())
+    }.getOrNull()
 }

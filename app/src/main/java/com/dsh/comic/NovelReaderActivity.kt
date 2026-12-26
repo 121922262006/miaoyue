@@ -181,10 +181,27 @@ class NovelReaderActivity : AppCompatActivity() {
         }
         toc = NovelStore.loadToc(this, novel.id)
         if (toc.isEmpty()) {
-            Feedback.err(this, "目录为空或文件已损坏，请重新导入")
-            finish()
+            // R7（v0.13.472）：目录丢失/损坏不再直接退出 —— 私有副本还在就后台整本重解析自愈重建 TOC，
+            // 重建失败（副本缺失/解析不出章节）才提示重新导入。重解析放 IO，避免大书阻塞主线程。
+            lifecycleScope.launch {
+                val rebuilt = withContext(Dispatchers.IO) {
+                    NovelStore.rebuildToc(this@NovelReaderActivity, novel)
+                }
+                if (rebuilt.isEmpty()) {
+                    Feedback.err(this@NovelReaderActivity, "目录丢失且重建失败，请重新导入")
+                    finish()
+                    return@launch
+                }
+                toc = rebuilt
+                initWithToc()
+            }
             return
         }
+        initWithToc()
+    }
+
+    /** 目录就绪后的阅读页初始化（同步路径与 TOC 自愈重建后的异步路径共用）。 */
+    private fun initWithToc() {
         buildCumChars()
         bookmarks = NovelStore.bookmarks(this, novel.id)
 

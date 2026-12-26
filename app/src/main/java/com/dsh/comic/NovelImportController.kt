@@ -41,8 +41,10 @@ class NovelImportController(
         if (uris.isEmpty()) return
         val loader = Feedback.loading(activity, "正在导入 ${uris.size} 本小说…")
         scope.launch {
-            val existing = withContext(Dispatchers.IO) { NovelStore.list(activity).map { it.id }.toSet() }
-            val names = uris.map { displayNameOf(it) }
+            // R7：显示名查询（contentResolver.query）与索引读取一起放 IO 线程，批量导入不再阻塞主线程
+            val (existing, names) = withContext(Dispatchers.IO) {
+                NovelStore.list(activity).map { it.id }.toMutableSet<String>() to uris.map { displayNameOf(it) }
+            }
             var duplicates = 0
             var ok = 0
             val failed = ArrayList<ImportFailure>()
@@ -56,15 +58,23 @@ class NovelImportController(
                 }
                 idx++
                 loader.setText("($idx/${uris.size})  $name")
-                val result = withContext(Dispatchers.IO) {
-                    runCatching {
-                        NovelImporter.import(activity, name, uri.toString()) {
-                            activity.contentResolver.openInputStream(uri)
+                // R7：协程取消原样抛出（不用 runCatching 吞成失败项），离开页面即停止后续导入
+                val result = try {
+                    Result.success(
+                        withContext(Dispatchers.IO) {
+                            NovelImporter.import(activity, name, uri.toString()) {
+                                activity.contentResolver.openInputStream(uri)
+                            }
                         }
-                    }
+                    )
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (t: Throwable) {
+                    Result.failure(t)
                 }
                 if (result.isSuccess) {
                     ok++
+                    existing += id
                 } else {
                     val t = result.exceptionOrNull()
                     val reason = when {
@@ -72,7 +82,13 @@ class NovelImportController(
                         t?.message?.isNotBlank() == true -> t.message!!
                         else -> "文件不可读或已损坏"
                     }
-                    failed.add(ImportFailure(name, reason))
+                    // 内容指纹命中的重复（同文件不同 URI / 同批重复）按「已存在」计数，不算失败
+                    if (reason == NovelImporter.FAIL_EXISTS) {
+                        duplicates++
+                        existing += id
+                    } else {
+                        failed.add(ImportFailure(name, reason))
+                    }
                 }
             }
             loader.dismiss()

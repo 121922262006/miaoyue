@@ -517,4 +517,180 @@ class NovelStoreImporterRobolectricTest {
         assertEquals(1, novel.chapterCount)
         assertTrue("导入后应进书架", NovelStore.list(ctx).any { it.id == novel.id })
         assertTrue(NovelStore.readChapter(ctx, novel, 0).contains("正文内容"))
-    }}
+    }
+
+    // ---- R7（v0.13.472）：TOC 自愈 / 内容指纹去重 / 取消语义 / 封面缓存失效 / 索引并发 ----
+
+    @Test
+    fun missingOrCorruptTocIsRebuiltFromLocalBook() {
+        val novel = NovelImporter.import(ctx, "自愈.epub", "content://docs/toc-heal") {
+            ByteArrayInputStream(minimalEpubBytes())
+        }
+        val original = NovelStore.loadToc(ctx, novel.id).map { it.title }
+        assertEquals(listOf("第一章 起", "第二章 承"), original)
+
+        // 1) toc.json 被删：重建目录，且同一次解析顺带回填章节缓存
+        assertTrue(NovelStore.metaFile(ctx, novel.id).delete())
+        File(NovelStore.cacheDir(ctx), novel.id).deleteRecursively()
+        NovelStore.clearMemory()
+        assertTrue(NovelStore.loadToc(ctx, novel.id).isEmpty())
+        val rebuilt = NovelStore.rebuildToc(ctx, novel)
+        assertEquals(original, rebuilt.map { it.title })
+        assertTrue("重建后 toc 应重新落盘", NovelStore.metaFile(ctx, novel.id).exists())
+        assertTrue("重建目录时应顺带回填章节缓存", NovelStore.chapterCacheFile(ctx, novel.id, 1).exists())
+        assertTrue(NovelStore.readChapter(ctx, novel, 1).contains("第二章正文内容"))
+
+        // 2) toc.json 内容损坏（不是合法 JSON）：同样重建
+        NovelStore.metaFile(ctx, novel.id).writeText("{broken")
+        NovelStore.clearMemory()
+        assertEquals(original, NovelStore.rebuildToc(ctx, novel).map { it.title })
+
+        // 3) 目录已在时直接返回缓存，不再整本解析（删掉缓存章后不会被重建）
+        val cache0 = NovelStore.chapterCacheFile(ctx, novel.id, 0)
+        cache0.delete()
+        assertTrue(NovelStore.rebuildToc(ctx, novel).isNotEmpty())
+        assertFalse("目录已存在时不应触发整本重解析", cache0.exists())
+
+        // 4) 私有副本缺失：返回空，不崩、不伪造目录
+        NovelStore.metaFile(ctx, novel.id).delete()
+        NovelStore.clearMemory()
+        NovelStore.localFile(ctx, novel).delete()
+        assertTrue(NovelStore.rebuildToc(ctx, novel).isEmpty())
+
+        // 5) TXT 同样可自愈（偏移表重算）
+        val txt = NovelImporter.import(ctx, "自愈.txt", "content://docs/toc-heal-txt") {
+            ByteArrayInputStream("第一章 甲\n正文甲。\n第二章 乙\n正文乙。".toByteArray())
+        }
+        NovelStore.metaFile(ctx, txt.id).delete()
+        NovelStore.clearMemory()
+        val txtToc = NovelStore.rebuildToc(ctx, txt)
+        assertEquals(listOf(0, 1), txtToc.map { it.index })
+        assertTrue(NovelStore.readChapter(ctx, txt, 1).contains("正文乙"))
+    }
+
+    @Test
+    fun sameContentFromDifferentUriIsRejectedAsExisting() {
+        val bytes = "第一章 开始\n正文内容甲。".toByteArray()
+        NovelImporter.import(ctx, "原书.txt", "content://docs/fp-1") { ByteArrayInputStream(bytes) }
+        try {
+            NovelImporter.import(ctx, "副本.txt", "content://downloads/fp-2") { ByteArrayInputStream(bytes.copyOf()) }
+            fail("同内容不同 URI 应判为已存在")
+        } catch (e: NovelParseException) {
+            assertEquals(NovelImporter.FAIL_EXISTS, e.message)
+        }
+        assertEquals(1, NovelStore.list(ctx).size)
+        assertEquals("被拒的副本不应残留正式文件", 1, NovelStore.booksDir(ctx).listFiles()?.size ?: 0)
+
+        // 同样大小、仅末字节不同的另一本书：头尾指纹不同，不能被误杀
+        val other = bytes.copyOf()
+        other[other.lastIndex - 2] = '一'.code.toByte() // 结尾「。」→「一」：字节数相同、内容不同
+        val second = NovelImporter.import(ctx, "另一本.txt", "content://docs/fp-3") { ByteArrayInputStream(other) }
+        assertEquals(2, NovelStore.list(ctx).size)
+        assertEquals(NovelFormat.TXT, second.format)
+
+        // > 32KB 的大文件：头 32KB 相同、尾 32KB 不同 → 指纹不同，允许入库
+        val head = "第一章 开始\n".toByteArray()
+        val bigA = head + ByteArray(40 * 1024) { 'a'.code.toByte() }
+        val bigB = bigA.copyOf().also { it[it.lastIndex] = 'b'.code.toByte() }
+        NovelImporter.import(ctx, "大甲.txt", "content://docs/fp-big-a") { ByteArrayInputStream(bigA) }
+        NovelImporter.import(ctx, "大乙.txt", "content://docs/fp-big-b") { ByteArrayInputStream(bigB) }
+        assertEquals(4, NovelStore.list(ctx).size)
+        try {
+            NovelImporter.import(ctx, "大甲副本.txt", "content://other/fp-big-a2") { ByteArrayInputStream(bigA.copyOf()) }
+            fail("大文件同内容不同 URI 也应判为已存在")
+        } catch (e: NovelParseException) {
+            assertEquals(NovelImporter.FAIL_EXISTS, e.message)
+        }
+        assertEquals(4, NovelStore.list(ctx).size)
+    }
+
+    @Test
+    fun cancellationExceptionPropagatesOutOfImportAndCleansUp() {
+        val openUri = "content://docs/cancel-open"
+        try {
+            NovelImporter.import(ctx, "取消.txt", openUri) {
+                throw kotlinx.coroutines.CancellationException("cancel-open")
+            }
+            fail("取消异常不应被包装成 NovelParseException")
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            assertEquals("cancel-open", e.message)
+        }
+
+        val readUri = "content://docs/cancel-read"
+        try {
+            NovelImporter.import(ctx, "读取消.txt", readUri) {
+                object : java.io.InputStream() {
+                    override fun read(): Int = throw kotlinx.coroutines.CancellationException("cancel-read")
+                    override fun read(b: ByteArray, off: Int, len: Int): Int =
+                        throw kotlinx.coroutines.CancellationException("cancel-read")
+                }
+            }
+            fail("读取阶段的取消异常不应被包装成「文件已损坏」")
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            assertEquals("cancel-read", e.message)
+        }
+
+        assertEquals("取消的导入不应写入索引", 0, NovelStore.list(ctx).size)
+        val leftovers = NovelStore.booksDir(ctx).listFiles()?.map { it.name } ?: emptyList()
+        assertTrue("取消后不应留下副本/临时文件：$leftovers", leftovers.isEmpty())
+    }
+
+    @Test
+    fun removingNovelEvictsCachedCoverForSameId() {
+        val novel = NovelImporter.import(ctx, "封面.txt", "content://docs/cover-evict") {
+            ByteArrayInputStream("第一章 甲\n正文甲。".toByteArray())
+        }
+        assertTrue(novel.hasCover)
+        assertNotNull("导入后应能加载封面", NovelCoverLoader.load(ctx, novel, 120, 160))
+        NovelStore.remove(ctx, novel)
+        assertNull("删除书籍后同 id 的内存封面必须失效", NovelCoverLoader.load(ctx, novel, 120, 160))
+
+        // 另一本书的封面缓存不能受牵连
+        val other = NovelImporter.import(ctx, "留着.txt", "content://docs/cover-keep") {
+            ByteArrayInputStream("第一章 甲\n别的正文。".toByteArray())
+        }
+        assertNotNull(NovelCoverLoader.load(ctx, other, 120, 160))
+        // 别的书封面内存缓存仍在：删掉磁盘文件仍能从 LRU 命中
+        assertTrue(NovelStore.coverFile(ctx, other.id).delete())
+        assertNotNull("其它书的封面缓存不应被清空", NovelCoverLoader.load(ctx, other, 120, 160))
+    }
+
+    @Test
+    fun concurrentIndexWritesDoNotLoseEntries() {
+        val threads = 4
+        val perThread = 8
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(threads)
+        val start = java.util.concurrent.CountDownLatch(1)
+        val futures = (0 until threads).map { t ->
+            pool.submit {
+                start.await()
+                for (i in 0 until perThread) {
+                    assertTrue(NovelStore.upsert(ctx, sampleNovel("t$t-$i", title = "书名$t-$i")))
+                }
+            }
+        }
+        start.countDown()
+        futures.forEach { it.get(30, java.util.concurrent.TimeUnit.SECONDS) }
+        pool.shutdown()
+        assertEquals("并发 upsert 不应丢条目", threads * perThread, NovelStore.list(ctx).size)
+    }
+
+    @Test
+    fun mergeKeepsLocalEntriesAndOverwritesSameId() {
+        assertTrue(NovelStore.upsert(ctx, sampleNovel("local")))
+        assertTrue(NovelStore.upsert(ctx, sampleNovel("same", title = "旧标题")))
+        assertTrue(
+            NovelStore.merge(
+                ctx,
+                listOf(sampleNovel("same", title = "新标题"), sampleNovel("incoming")),
+            )
+        )
+        val byId = NovelStore.list(ctx).associateBy { it.id }
+        assertEquals(3, byId.size)
+        assertEquals("新标题", byId["same"]?.title)
+        assertTrue(byId.containsKey("local") && byId.containsKey("incoming"))
+        // 合并结果按本机已有 + 新增落盘，重新读盘一致
+        NovelStore.clearMemory()
+        assertEquals(3, NovelStore.list(ctx).size)
+    }
+}

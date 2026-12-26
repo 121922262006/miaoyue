@@ -41,6 +41,16 @@ object NovelCoverLoader {
         return s
     }
 
+    /** 按书摘掉内存里的全部尺寸档（删除书籍 / 重导前调用，避免同 id 命中旧位图）。 */
+    fun remove(id: String) {
+        val prefix = "$id@"
+        synchronized(cache) {
+            for (k in cache.snapshot().keys.toList()) {
+                if (k.startsWith(prefix)) cache.remove(k)
+            }
+        }
+    }
+
     fun clearMemory() {
         synchronized(cache) { cache.evictAll() }
     }

@@ -500,10 +500,8 @@ object Backup {
             val (incoming, miss) = parseNovelEntries(arr, NovelStore.booksDir(ctx))
             nNovelMissing = miss
             if (incoming.isNotEmpty()) {
-                val merged = LinkedHashMap<String, Novel>()
-                NovelStore.list(ctx).forEach { merged[it.id] = it }
-                incoming.forEach { merged[it.id] = it }
-                if (NovelStore.saveIndex(ctx, merged.values.toList())) nNovels = incoming.size
+                // R7：读-合并-写放进 NovelStore 索引锁内，避免与并发导入/删除互相覆盖
+                if (NovelStore.merge(ctx, incoming)) nNovels = incoming.size
                 NovelStore.clearMemory()
             }
         }
