@@ -2,6 +2,17 @@
 
 本文件记录喵阅面向用户的变更（从 v0.13.343 起）。面向新用户的下载与上手说明见 [Release 说明模板](.github/RELEASE_NOTES.md)。
 
+## [v0.13.471] - 2026-12-26
+
+### 小说解析与导入稳健性（R6）
+
+- 修复：EPUB2 / FB2 / DOCX 的 XML/XHTML 一律按 UTF-8 解码，声明为 GBK、windows-1251 等编码的旧书书名、作者、目录与正文乱码 —— 新增 `NovelXml.decode`，按 BOM → XML 声明 `encoding` → UTF-8 依次解码，覆盖 container / OPF / NCX / nav / 章节 XHTML 及 FB2、DOCX 正文
+- 修复：无 BOM 的 UTF-16 TXT 被当成 UTF-8/GB18030 解码成乱码 —— 新增隔字节 `0x00` 启发式并校验解码结果（`ENC_UTF16LE_NOBOM` / `ENC_UTF16BE_NOBOM`，不跳过开头字节），BOM 版本行为不变
+- 修复：EPUB spine 中 `linear="no"` 的封面/扉页被当成正文第一章 —— 跳过辅助条目；整本 spine 全标 no 时退回全收避免空书
+- 修复：TXT 连续标题、DOCX 相邻标题会产出空章节（点开空白）—— 无正文的章节不再收录，整本没有可读内容时按空文件报错
+- 修复：ZIP 条目名不看通用标志位 bit 11，未置位的 CP437 文件名解码错乱导致按名查找失败 —— 置位按 UTF-8，未置位先试严格 UTF-8（兼容不置位却写 UTF-8 的打包器），不合法再按 CP437
+- 修复：ZIP 不校验 CRC32，存储/解压后的坏条目会被当正常正文返回 —— 读取后必对中央目录 CRC32，不符抛 `IOException`（EPUB 章节即报文件损坏，不再读入坏文本）
+- 新增 8 项单测（`NovelParsersTest`）；详见 `docs/迭代记录_R6_小说解析稳健性_v0.13.471.md`
 ## [v0.13.470] - 2026-12-26
 
 ### 小说阅读体验维度源码审查（R5）

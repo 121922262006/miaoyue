@@ -280,7 +280,10 @@ class NovelParsersTest {
         extraEntries: List<Pair<String, ByteArray>> = emptyList(),
         cover: ByteArray? = null,
         withNav3: Boolean = false,
+        linearNoCover: Boolean = false,
+        linearNoAll: Boolean = false,
     ): ByteArray {
+        val linear = if (linearNoAll) " linear=\"no\"" else ""
         val opf = buildString {
             append("""<?xml version="1.0" encoding="utf-8"?>""")
             append("""<package xmlns="http://www.idpf.org/2007/opf" version="3.0">""")
@@ -292,10 +295,13 @@ class NovelParsersTest {
             if (withNav3) append("""<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>""")
             append("""<item id="c1" href="text/ch1.xhtml" media-type="application/xhtml+xml"/>""")
             append("""<item id="c2" href="text/ch2.xhtml" media-type="application/xhtml+xml"/>""")
+            if (linearNoCover) append("""<item id="cov" href="text/cover.xhtml" media-type="application/xhtml+xml"/>""")
             if (cover != null) append("""<item id="cover-img" href="images/cover.jpg" media-type="image/jpeg"/>""")
             append("</manifest><spine")
             if (!withNav3) append(" toc=\"ncx\"")
-            append("><itemref idref=\"c1\"/><itemref idref=\"c2\"/></spine></package>")
+            append(">")
+            if (linearNoCover) append("""<itemref idref="cov" linear="no"/>""")
+            append("""<itemref idref="c1"$linear/><itemref idref="c2"$linear/></spine></package>""")
         }
         val container = """<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"""
         val ncx = """<?xml version="1.0"?><ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1"><navMap>
@@ -315,6 +321,12 @@ class NovelParsersTest {
         if (withNav3) entries.add("OEBPS/nav.xhtml" to nav.toByteArray())
         entries.add("OEBPS/text/ch1.xhtml" to ch1.toByteArray())
         entries.add("OEBPS/text/ch2.xhtml" to ch2.toByteArray())
+        if (linearNoCover) {
+            entries.add(
+                "OEBPS/text/cover.xhtml" to
+                    """<html xmlns="http://www.w3.org/1999/xhtml"><body><p>封面页不应进正文</p></body></html>""".toByteArray()
+            )
+        }
         if (cover != null) entries.add("OEBPS/images/cover.jpg" to cover)
         entries.addAll(extraEntries)
         return zipOf(entries, stored = setOf("mimetype"))
@@ -801,5 +813,182 @@ $binary
             fail("损坏章节应抛错，不能静默少一章")
         } catch (e: NovelParseException) {
             assertEquals("EPUB 已加密或文件损坏，暂不支持", e.message)
+        }
+    }
+    // ---- R6（v0.13.471）：XML 声明编码 / 无 BOM UTF-16 / linear=no / 空章 / ZIP 名称与 CRC ----
+
+    @Test
+    fun epubXmlDeclaredEncodingDecodesGbkMetadataAndChapters() {
+        val gbk = Charset.forName("GBK")
+        val container = """<?xml version="1.0" encoding="GBK"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"""
+        val opf = """<?xml version="1.0" encoding="GBK"?><package xmlns="http://www.idpf.org/2007/opf" version="2.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>中文书名</dc:title><dc:creator>作者乙</dc:creator></metadata><manifest><item id="c1" href="text/ch1.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="c1"/></spine></package>"""
+        val ch = """<?xml version="1.0" encoding="GBK"?><html xmlns="http://www.w3.org/1999/xhtml"><body><h1>第一章 开端</h1><p>中文正文内容</p></body></html>"""
+        val f = write(
+            "gbk.epub",
+            zipOf(
+                listOf(
+                    "mimetype" to "application/epub+zip".toByteArray(),
+                    "META-INF/container.xml" to container.toByteArray(gbk),
+                    "OEBPS/content.opf" to opf.toByteArray(gbk),
+                    "OEBPS/text/ch1.xhtml" to ch.toByteArray(gbk),
+                ),
+                stored = setOf("mimetype"),
+            ),
+        )
+        val sink = CaptureSink()
+        val r = EpubNovelParser.parse(f, sink)
+        assertEquals("中文书名", r.meta.title)
+        assertEquals("作者乙", r.meta.author)
+        assertEquals(1, r.chapters.size)
+        assertEquals("第一章 开端", r.chapters[0].title)
+        assertTrue(sink.chapters[0]!!.contains("中文正文内容"))
+    }
+
+    @Test
+    fun fb2Windows1251XmlDeclarationIsDecoded() {
+        val xml = """<?xml version="1.0" encoding="windows-1251"?>
+<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0">
+<description><title-info><book-title>Книга</book-title>
+<author><first-name>Лев</first-name><last-name>Толстой</last-name></author></title-info></description>
+<body><section><title><p>Глава</p></title><p>Текст главы.</p></section></body>
+</FictionBook>"""
+        val cp1251 = Charset.forName("windows-1251")
+        val f = write("ru.fb2", xml.toByteArray(cp1251))
+        val sink = CaptureSink()
+        val r = Fb2NovelParser.parse(f, sink)
+        assertEquals("Книга", r.meta.title)
+        assertEquals("Лев Толстой", r.meta.author)
+        assertEquals(1, r.chapters.size)
+        assertEquals("Глава", r.chapters[0].title)
+        assertTrue(sink.chapters[0]!!.contains("Текст главы"))
+    }
+
+    @Test
+    fun txtNoBomUtf16LeAndBeAreDetectedAndReadable() {
+        val content = "第一章 开始\n这是正文内容。\n第二章 继续\n第二段内容。\n"
+        val cases = listOf(
+            Charsets.UTF_16LE to TxtNovelParser.ENC_UTF16LE_NOBOM,
+            Charsets.UTF_16BE to TxtNovelParser.ENC_UTF16BE_NOBOM,
+        )
+        for ((charset, expectedEncoding) in cases) {
+            val f = write("nobom-${charset.name()}.txt", content.toByteArray(charset))
+            val r = TxtNovelParser.parse(f, CaptureSink())
+            assertEquals(expectedEncoding, r.meta.encoding)
+            assertEquals(2, r.chapters.size)
+            assertEquals("第一章 开始", r.chapters[0].title)
+            val ref0 = r.chapters[0].ref as ChapterRef.TextOffset
+            val text0 = TxtNovelParser.readChapter(f, r.meta.encoding, ref0.start, ref0.end)
+            assertTrue("LE/BE 正文不能乱码：$text0", text0.contains("这是正文内容"))
+            val ref1 = r.chapters[1].ref as ChapterRef.TextOffset
+            val text1 = TxtNovelParser.readChapter(f, r.meta.encoding, ref1.start, ref1.end)
+            assertTrue("第二章正文不能丢：$text1", text1.contains("第二段内容"))
+            assertEquals(0, TxtNovelParser.bomLen(r.meta.encoding!!))
+        }
+    }
+
+    @Test
+    fun epubSkipsLinearNoSpineItems() {
+        val f = write("linear.epub", epubBytes(linearNoCover = true))
+        val r = EpubNovelParser.parse(f, CaptureSink())
+        assertEquals("linear=no 的封面页不应进正文", listOf("第一章 起", "第二章 承"), r.chapters.map { it.title })
+        // 整本 spine 都标 linear=no 的不规范书：退回全收，别变成空书
+        val allNo = write("all-no.epub", epubBytes(linearNoAll = true))
+        val r2 = EpubNovelParser.parse(allNo, CaptureSink())
+        assertEquals(2, r2.chapters.size)
+    }
+
+    @Test
+    fun txtConsecutiveHeadingsDoNotCreateEmptyChapters() {
+        val f = write("empty-heading.txt", "第一章 空标题\n第二章 有内容\n正文内容。\n".toByteArray())
+        val r = TxtNovelParser.parse(f, CaptureSink())
+        assertEquals(1, r.chapters.size)
+        assertEquals("第二章 有内容", r.chapters[0].title)
+        assertEquals(0, r.chapters[0].index)
+        assertTrue(r.chapters[0].charCount > 0)
+        val ref = r.chapters[0].ref as ChapterRef.TextOffset
+        assertTrue(TxtNovelParser.readChapter(f, r.meta.encoding, ref.start, ref.end).contains("正文内容"))
+
+        val onlyHeadings = write("only-headings.txt", "第一章 空\n第二章 也空\n".toByteArray())
+        try {
+            TxtNovelParser.parse(onlyHeadings, CaptureSink())
+            fail("只有空标题应报错")
+        } catch (e: NovelParseException) {
+            assertTrue(e.message!!.contains("可读"))
+        }
+    }
+
+    @Test
+    fun docxAdjacentHeadingsDoNotCreateEmptyChapters() {
+        val xml = """<?xml version="1.0" encoding="UTF-8"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
+<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>第一章 空标题</w:t></w:r></w:p>
+<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>第二章 有内容</w:t></w:r></w:p>
+<w:p><w:r><w:t>正文段落</w:t></w:r></w:p>
+<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>第三章 末尾空标题</w:t></w:r></w:p>
+</w:body></w:document>"""
+        val r = DocxNovelParser.parse(write("adjacent.docx", docxBytes(xml)), CaptureSink())
+        assertEquals(1, r.chapters.size)
+        assertEquals("第二章 有内容", r.chapters[0].title)
+        assertTrue(r.chapters[0].charCount > 0)
+    }
+
+    @Test
+    fun zipEntryNameUsesUtf8FlagElseCp437() {
+        // Java 的 ZipOutputStream 默认对 ASCII 名也置 bit 11；这里把名字 '_' 换成 CP437 的 0x82（é）
+        // 并清掉本地头/中央目录的 UTF-8 标志位，模拟老 ZIP 的 CP437 文件名
+        val zip = zipOf(listOf("caf_.txt" to "x".toByteArray()))
+        val from = "caf_.txt".toByteArray(Charsets.US_ASCII)
+        val to = byteArrayOf('c'.code.toByte(), 'a'.code.toByte(), 'f'.code.toByte(), 0x82.toByte(), '.'.code.toByte(), 't'.code.toByte(), 'x'.code.toByte(), 't'.code.toByte())
+        val patched = zip.copyOf()
+        for (i in 0..patched.size - from.size) {
+            var match = true
+            for (k in from.indices) if (patched[i + k] != from[k]) { match = false; break }
+            if (!match) continue
+            to.copyInto(patched, i)
+            if (i >= 30 && patched[i - 30] == 'P'.code.toByte() && patched[i - 29] == 'K'.code.toByte() &&
+                patched[i - 28] == 3.toByte() && patched[i - 27] == 4.toByte()
+            ) {
+                // 本地头 flags 在 +6（名字在 +30，bit 11 在 flags 高字节 +7）
+                patched[i - 23] = (patched[i - 23].toInt() and 0xF7).toByte()
+            }
+            if (i >= 46 && patched[i - 46] == 'P'.code.toByte() && patched[i - 45] == 'K'.code.toByte() &&
+                patched[i - 44] == 1.toByte() && patched[i - 43] == 2.toByte()
+            ) {
+                // 中央目录 flags 在 +8（名字在 +46，bit 11 在 flags 高字节 +9）
+                patched[i - 37] = (patched[i - 37].toInt() and 0xF7).toByte()
+            }
+        }
+        val f = write("cp437.zip", patched)
+        NovelZip.open(f).use { z ->
+            assertTrue("未置 UTF-8 标志的 CP437 名称应被正确解码：${z.entries.map { it.name }}", z.entries.any { it.name == "café.txt" })
+        }
+    }
+
+    @Test
+    fun zipCrcMismatchIsRejectedOnRead() {
+        val zip = zipOf(listOf("data.txt" to "hello world".toByteArray()), stored = setOf("data.txt"))
+        val good = write("crc-good.zip", zip)
+        NovelZip.open(good).use { z ->
+            val e = z.find("data.txt")!!
+            assertEquals("hello world", String(z.read(e)))
+        }
+        // 翻转存储条目正文里的 1 个 bit：CRC32 校验必须拦下，不能把坏数据当正文返回
+        val needle = "hello world".toByteArray()
+        var at = -1
+        for (i in 0..zip.size - needle.size) {
+            if (needle.indices.all { zip[i + it] == needle[it] }) { at = i; break }
+        }
+        assertTrue("zip 里应能找到存储的正文", at >= 0)
+        val bad = zip.copyOf()
+        bad[at + 3] = (bad[at + 3].toInt() xor 0x01).toByte()
+        val f = write("crc-bad.zip", bad)
+        NovelZip.open(f).use { z ->
+            val e = z.find("data.txt")!!
+            try {
+                z.read(e)
+                fail("CRC32 不匹配应抛 IOException")
+            } catch (ex: java.io.IOException) {
+                assertTrue(ex.message!!.contains("CRC32"))
+            }
         }
     }}

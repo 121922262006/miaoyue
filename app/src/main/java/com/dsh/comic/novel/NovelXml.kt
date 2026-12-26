@@ -4,9 +4,43 @@ import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 import org.jsoup.parser.Parser
+import java.nio.charset.Charset
 
 /** 小说侧 XML / zip 路径小工具（FB2 / EPUB / DOCX 共用）。 */
 internal object NovelXml {
+
+    private val XML_DECL = Regex("""<\?xml\b[^>]*\?>""", RegexOption.IGNORE_CASE)
+    private val ENCODING_ATTR = Regex("""encoding\s*=\s*["']([A-Za-z0-9._\-]+)["']""", RegexOption.IGNORE_CASE)
+
+    /**
+     * 按字节头把 XML/XHTML 解成 String：BOM 优先 → `<?xml ... encoding="..."?>` 声明 → UTF-8。
+     *
+     * 为什么不能一律 `String(bytes, UTF_8)`：EPUB2 / FB2 里 CP1252、GBK、Shift-JIS、windows-1251
+     * 编码的文档很常见，字节先被错误解码会永久变成替换符，后面交给 jsoup 也救不回来。
+     */
+    fun decode(bytes: ByteArray): String {
+        if (bytes.size >= 3 && bytes[0] == 0xEF.toByte() && bytes[1] == 0xBB.toByte() && bytes[2] == 0xBF.toByte()) {
+            return stripBom(String(bytes, 3, bytes.size - 3, Charsets.UTF_8))
+        }
+        if (bytes.size >= 2 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xFE.toByte()) {
+            return String(bytes, 2, bytes.size - 2, Charsets.UTF_16LE)
+        }
+        if (bytes.size >= 2 && bytes[0] == 0xFE.toByte() && bytes[1] == 0xFF.toByte()) {
+            return String(bytes, 2, bytes.size - 2, Charsets.UTF_16BE)
+        }
+        val declared = declaredEncoding(bytes)
+        val charset = if (declared != null) runCatching { Charset.forName(declared) }.getOrNull() else null
+        return stripBom(String(bytes, charset ?: Charsets.UTF_8))
+    }
+
+    private fun declaredEncoding(bytes: ByteArray): String? {
+        // XML 声明只会出现在文档最开头（UTF-8/单字节编码下可直接按 ASCII 兼容方式扫描）
+        val n = minOf(bytes.size, 512)
+        if (n <= 0) return null
+        val head = String(bytes, 0, n, Charsets.ISO_8859_1)
+        val decl = XML_DECL.find(head) ?: return null
+        return ENCODING_ATTR.find(decl.value)?.groupValues?.getOrNull(1)
+    }
 
     fun parse(xml: String): Document = Jsoup.parse(xml, "", Parser.xmlParser())
 

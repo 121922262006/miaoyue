@@ -31,11 +31,11 @@ object EpubNovelParser : NovelParser {
         zip.use { z ->
             if (z.find("META-INF/encryption.xml") != null) throw NovelParseException(FAIL_BROKEN)
             val container = z.read("META-INF/container.xml") ?: throw NovelParseException(FAIL_BROKEN)
-            val cdoc = NovelXml.parse(NovelXml.stripBom(String(container, Charsets.UTF_8)))
+            val cdoc = NovelXml.parse(NovelXml.decode(container))
             val rootfile = NovelXml.firstByLocal(cdoc, "rootfile") ?: throw NovelParseException(FAIL_BROKEN)
             val opfPath = NovelXml.attr(rootfile, "full-path") ?: throw NovelParseException(FAIL_BROKEN)
             val opfBytes = z.read(opfPath) ?: throw NovelParseException(FAIL_BROKEN)
-            val opf = NovelXml.parse(NovelXml.stripBom(String(opfBytes, Charsets.UTF_8)))
+            val opf = NovelXml.parse(NovelXml.decode(opfBytes))
             val opfDir = if (opfPath.contains('/')) opfPath.substringBeforeLast('/') else ""
 
             val title = NovelXml.firstByLocal(opf, "title")?.text()?.trim().orEmpty()
@@ -52,7 +52,10 @@ object EpubNovelParser : NovelParser {
                     properties = NovelXml.attr(el, "properties").orEmpty(),
                 )
             }
-            val spine = NovelXml.allByLocal(opf, "itemref").mapNotNull { NovelXml.attr(it, "idref") }
+            // `linear="no"` 是封面/扉页/装饰页等辅助内容：标准阅读器不进正文。若整本 spine 都标了 no（不规范但存在），退回全收避免空书。
+            val refs = NovelXml.allByLocal(opf, "itemref")
+            val linearRefs = refs.filter { !NovelXml.attr(it, "linear").equals("no", ignoreCase = true) }
+            val spine = (linearRefs.ifEmpty { refs }).mapNotNull { NovelXml.attr(it, "idref") }
             if (spine.isEmpty()) throw NovelParseException(FAIL_EMPTY)
 
             val labels = parseTocLabels(z, items, opfDir)
@@ -69,7 +72,7 @@ object EpubNovelParser : NovelParser {
                 val entry = z.find(item.href) ?: continue
                 val bytes = runCatching { z.read(entry) }.getOrNull()
                     ?: throw NovelParseException(FAIL_BROKEN)
-                val html = String(bytes, Charsets.UTF_8)
+                val html = NovelXml.decode(bytes)
                 val text = NovelText.htmlToText(html)
                 if (text.isEmpty()) continue
                 val fallbackTitle = "第 ${chapters.size + 1} 章"
@@ -117,7 +120,7 @@ object EpubNovelParser : NovelParser {
             val bytes = z.read(nav.href) ?: return@let
             val dir = if (nav.href.contains('/')) nav.href.substringBeforeLast('/') else ""
             runCatching {
-                val doc = org.jsoup.Jsoup.parse(String(bytes, Charsets.UTF_8))
+                val doc = org.jsoup.Jsoup.parse(NovelXml.decode(bytes))
                 for (a in doc.select("nav a[href]")) {
                     val href = a.attr("href"); val label = a.text().trim()
                     if (href.isNotEmpty() && label.isNotEmpty()) {
@@ -131,7 +134,7 @@ object EpubNovelParser : NovelParser {
             val bytes = z.read(ncx.href) ?: return@let
             val dir = if (ncx.href.contains('/')) ncx.href.substringBeforeLast('/') else ""
             runCatching {
-                val doc = NovelXml.parse(String(bytes, Charsets.UTF_8))
+                val doc = NovelXml.parse(NovelXml.decode(bytes))
                 for (np in NovelXml.allByLocal(doc, "navpoint")) {
                     val src = NovelXml.firstByLocal(np, "content")?.let { NovelXml.attr(it, "src") } ?: continue
                     val label = NovelXml.firstByLocal(np, "text")?.text()?.trim().orEmpty()

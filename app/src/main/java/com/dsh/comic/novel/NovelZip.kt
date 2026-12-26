@@ -22,6 +22,7 @@ class NovelZip private constructor(
         val method: Int,
         val compressedSize: Long,
         val size: Long,
+        val crc: Long,
         val localHeaderOffset: Long,
     )
 
@@ -55,11 +56,15 @@ class NovelZip private constructor(
             raf.seek(dataStart)
             raf.readFully(comp)
         }
-        return when (e.method) {
+        val data = when (e.method) {
             0 -> comp
             8 -> inflate(comp, e.size.toInt())
             else -> throw IOException("不支持的压缩方式：${e.method}")
         }
+        // 中央目录带 CRC32：存储条目位损坏、解压结果异常都在这里拦下，避免坏正文被当成正常内容
+        val actualCrc = java.util.zip.CRC32().apply { update(data) }.value
+        if (actualCrc != e.crc) throw IOException("CRC32 校验失败：${e.name}")
+        return data
     }
 
     fun read(name: String): ByteArray? {
@@ -114,6 +119,24 @@ class NovelZip private constructor(
     companion object {
         private const val MAX_ENTRY_BYTES = 64L * 1024 * 1024
 
+        /**
+         * 条目名解码：通用标志位 bit 11 置位 = UTF-8；未置位按老 ZIP 约定是 CP437。
+         * 实测很多打包器写 UTF-8 但不置位，所以未置位时先试严格 UTF-8，不合法再按 CP437 解。
+         */
+        private fun decodeEntryName(buf: ByteArray, off: Int, len: Int, flags: Int): String {
+            if ((flags and 0x800) != 0) return String(buf, off, len, Charsets.UTF_8)
+            val bytes = buf.copyOfRange(off, off + len)
+            val utf8 = Charsets.UTF_8.newDecoder()
+                .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+                .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+            if (runCatching { utf8.decode(java.nio.ByteBuffer.wrap(bytes)) }.isSuccess) {
+                return String(bytes, Charsets.UTF_8)
+            }
+            val cp437 = runCatching { java.nio.charset.Charset.forName("IBM437") }
+                .getOrDefault(Charsets.ISO_8859_1)
+            return String(bytes, cp437)
+        }
+
         private fun le16(b: ByteArray, off: Int): Int =
             (b[off].toInt() and 0xff) or ((b[off + 1].toInt() and 0xff) shl 8)
 
@@ -160,7 +183,9 @@ class NovelZip private constructor(
                 while (p + 46 <= cd.size) {
                     val sig = le32(cd, p)
                     if (sig != 0x02014b50L) break
+                    val flags = le16(cd, p + 8)
                     val method = le16(cd, p + 10)
+                    val crc = le32(cd, p + 16)
                     val csize = le32(cd, p + 20)
                     val usize = le32(cd, p + 24)
                     val nameLen = le16(cd, p + 28)
@@ -168,8 +193,8 @@ class NovelZip private constructor(
                     val commentLen = le16(cd, p + 32)
                     val lho = le32(cd, p + 42)
                     if (p + 46 + nameLen > cd.size) break
-                    val name = String(cd, p + 46, nameLen, Charsets.UTF_8)
-                    if (!name.endsWith("/")) list.add(Entry(name, method, csize, usize, lho))
+                    val name = decodeEntryName(cd, p + 46, nameLen, flags)
+                    if (!name.endsWith("/")) list.add(Entry(name, method, csize, usize, crc, lho))
                     p += 46 + nameLen + extraLen + commentLen
                 }
                 return NovelZip(raf, list)

@@ -52,7 +52,7 @@ object Fb2NovelParser : NovelParser {
             runCatching { file.readBytes() }.getOrElse { throw NovelParseException(FAIL_BROKEN) }
         }
         if (bytes.isEmpty()) throw NovelParseException(FAIL_EMPTY)
-        val xml = NovelXml.stripBom(String(bytes, Charsets.UTF_8))
+        val xml = NovelXml.decode(bytes)
         val doc = NovelXml.parse(xml)
         if (NovelXml.firstByLocal(doc, "FictionBook") == null) throw NovelParseException(FAIL_NOT_FB2)
 

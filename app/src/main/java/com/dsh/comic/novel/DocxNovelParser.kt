@@ -36,7 +36,7 @@ object DocxNovelParser : NovelParser {
         zip.use { z ->
             val xmlBytes = z.read("word/document.xml") ?: throw NovelParseException(FAIL_NO_DOC)
             val doc = try {
-                NovelXml.parse(NovelXml.stripBom(String(xmlBytes, Charsets.UTF_8)))
+                NovelXml.parse(NovelXml.decode(xmlBytes))
             } catch (e: Exception) {
                 throw NovelParseException(FAIL_BROKEN)
             }
@@ -92,8 +92,10 @@ object DocxNovelParser : NovelParser {
         val body = StringBuilder()
         fun flush() {
             val t = title ?: return
-            out.add(t to NovelText.normalizeText(body.toString()))
+            val text = NovelText.normalizeText(body.toString())
             body.setLength(0)
+            // 相邻标题（标题下没有正文）不产出空章节
+            if (text.isNotEmpty()) out.add(t to text)
         }
         for ((text, isHeading) in paras) {
             if (isHeading) {

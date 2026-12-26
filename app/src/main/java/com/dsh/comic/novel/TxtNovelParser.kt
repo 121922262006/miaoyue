@@ -22,6 +22,8 @@ object TxtNovelParser : NovelParser {
     const val ENC_UTF8_BOM = "UTF-8 BOM"
     const val ENC_UTF16LE = "UTF-16 LE"
     const val ENC_UTF16BE = "UTF-16 BE"
+    const val ENC_UTF16LE_NOBOM = "UTF-16 LE (no BOM)"
+    const val ENC_UTF16BE_NOBOM = "UTF-16 BE (no BOM)"
     const val ENC_GB18030 = "GB18030"
 
     private const val SAMPLE_BYTES = 64 * 1024
@@ -71,6 +73,7 @@ object TxtNovelParser : NovelParser {
         var preambleChars = 0
         var curTitle: String? = null
         var curChars = 0
+        var curHasText = false
         var curStart = bodyStart
 
         scanLines(file, len, encoding, charset) { lineStart, lineEnd, text ->
@@ -86,7 +89,8 @@ object TxtNovelParser : NovelParser {
                             )
                         )
                     }
-                } else {
+                } else if (curHasText) {
+                    // 两个标题相邻（或标题后只有空白）不产出空章节，避免目录里出现点开空白的章
                     chapters.add(
                         ChapterToc(
                             index = chapters.size,
@@ -98,9 +102,11 @@ object TxtNovelParser : NovelParser {
                 }
                 curTitle = text.trim()
                 curChars = 0
+                curHasText = false
                 curStart = minOf(lineEnd + nlLen, len)
             } else {
                 val c = NovelText.countChars(text)
+                if (text.isNotBlank()) curHasText = true
                 if (curTitle == null) preambleChars += c else curChars += c
             }
         }
@@ -115,7 +121,7 @@ object TxtNovelParser : NovelParser {
                     ref = ChapterRef.TextOffset(bodyStart, len),
                 )
             )
-        } else {
+        } else if (curHasText) {
             chapters.add(
                 ChapterToc(
                     index = chapters.size,
@@ -125,6 +131,7 @@ object TxtNovelParser : NovelParser {
                 )
             )
         }
+        if (chapters.isEmpty()) throw NovelParseException("文件为空或没有可读文本")
 
         val total = chapters.sumOf { it.charCount }
         return NovelParseResult(
@@ -166,6 +173,8 @@ object TxtNovelParser : NovelParser {
         }
         if (head.size >= 2 && head[0] == 0xFF.toByte() && head[1] == 0xFE.toByte()) return ENC_UTF16LE
         if (head.size >= 2 && head[0] == 0xFE.toByte() && head[1] == 0xFF.toByte()) return ENC_UTF16BE
+        // 无 BOM 的 UTF-16 必须排在严格 UTF-8 之前：UTF-16 里的 0x00 字节本身是合法 UTF-8，先判 UTF-8 会直接认成 UTF-8
+        detectUtf16NoBom(head)?.let { return it }
         // 无 BOM：严格 UTF-8 校验；样本是文件开头 64KB，末尾可能截断在多字节字符中间，允许去掉最多 3 个尾字节重试
         val maxTrim = if (head.size >= SAMPLE_BYTES) 3 else 0
         for (trim in 0..maxTrim) {
@@ -175,8 +184,8 @@ object TxtNovelParser : NovelParser {
     }
 
     fun charsetOf(encoding: String): Charset = when (encoding) {
-        ENC_UTF16LE -> Charsets.UTF_16LE
-        ENC_UTF16BE -> Charsets.UTF_16BE
+        ENC_UTF16LE, ENC_UTF16LE_NOBOM -> Charsets.UTF_16LE
+        ENC_UTF16BE, ENC_UTF16BE_NOBOM -> Charsets.UTF_16BE
         ENC_GB18030 -> Charset.forName("GB18030")
         else -> Charsets.UTF_8
     }
@@ -184,7 +193,47 @@ object TxtNovelParser : NovelParser {
     fun bomLen(encoding: String): Int = when (encoding) {
         ENC_UTF8_BOM -> 3
         ENC_UTF16LE, ENC_UTF16BE -> 2
+        // 无 BOM 版本不能跳过开头 2 字节，否则首章开头会丢字
         else -> 0
+    }
+
+    /**
+     * 无 BOM UTF-16 启发式：UTF-16 文本里 ASCII/换行/空格的高位字节是 0x00，呈隔字节规律；
+     * GBK/UTF-8 正文几乎不出现 0x00。再用解码结果排除控制字符/替换符误判。
+     * 纯 CJK 且完全没有 ASCII/换行的无 BOM UTF-16 无法可靠区分，仍走原回退路径。
+     */
+    private fun detectUtf16NoBom(head: ByteArray): String? {
+        if (head.size < 8) return null
+        val n = minOf(head.size, 4096) and 1.inv()
+        if (n < 8) return null
+        var evenZero = 0
+        var oddZero = 0
+        var i = 0
+        while (i < n) {
+            if (head[i].toInt() == 0) evenZero++
+            if (head[i + 1].toInt() == 0) oddZero++
+            i += 2
+        }
+        val pairs = n / 2
+        val minZero = maxOf(2, pairs / 50)
+        if (oddZero >= minZero && evenZero * 2 <= oddZero && looksLikeUtf16Text(head, n, Charsets.UTF_16LE)) {
+            return ENC_UTF16LE_NOBOM
+        }
+        if (evenZero >= minZero && oddZero * 2 <= evenZero && looksLikeUtf16Text(head, n, Charsets.UTF_16BE)) {
+            return ENC_UTF16BE_NOBOM
+        }
+        return null
+    }
+
+    private fun looksLikeUtf16Text(buf: ByteArray, n: Int, charset: Charset): Boolean {
+        val s = String(buf, 0, n, charset)
+        if (s.isEmpty()) return false
+        for (ch in s) {
+            val c = ch.code
+            if (c == 0 || c == 0xFFFD) return false
+            if (c < 0x20 && c != 0x09 && c != 0x0A && c != 0x0D) return false
+        }
+        return true
     }
 
     private fun isValidUtf8(buf: ByteArray, len: Int): Boolean {
@@ -202,7 +251,8 @@ object TxtNovelParser : NovelParser {
     // 流式扫行
     // ------------------------------------------------------------------
 
-    private fun isUtf16(encoding: String) = encoding == ENC_UTF16LE || encoding == ENC_UTF16BE
+    private fun isUtf16(encoding: String) = encoding == ENC_UTF16LE || encoding == ENC_UTF16BE ||
+        encoding == ENC_UTF16LE_NOBOM || encoding == ENC_UTF16BE_NOBOM
 
     /**
      * 按块扫行：回调 (行起 byte, 行止 byte（不含换行）, 解码后的行文本)。
@@ -218,7 +268,7 @@ object TxtNovelParser : NovelParser {
         val utf16 = isUtf16(encoding)
         val nl: ByteArray = when {
             !utf16 -> byteArrayOf(0x0A)
-            encoding == ENC_UTF16LE -> byteArrayOf(0x0A, 0)
+            encoding == ENC_UTF16LE || encoding == ENC_UTF16LE_NOBOM -> byteArrayOf(0x0A, 0)
             else -> byteArrayOf(0, 0x0A)
         }
         val startSkip = bomLen(encoding).toLong()
