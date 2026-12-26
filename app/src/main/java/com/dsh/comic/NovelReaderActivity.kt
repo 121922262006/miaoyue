@@ -84,6 +84,29 @@ class NovelReaderActivity : AppCompatActivity() {
             return text.substring(from, (from + 40).coerceAtMost(text.length))
                 .replace('\n', ' ').trim().ifEmpty { title }
         }
+
+        /**
+         * 当前位置命中的书签（纯函数，R20 / v0.13.485）。
+         *
+         * 翻页模式：落在当前页字符区间 [pageStart, pageEnd) 内就算命中（空页区间至少 1 字）；
+         * 滚动模式：章内偏移相差 ≤ 80 字算同一位置（一屏内点两次不会叠两条）。
+         * 抽出来单独测，也让 updateBookmarkIcon 不再为了查书签反复 syncPosition（滚动每帧白算两次位置）。
+         */
+        internal fun findBookmark(
+            bookmarks: List<NovelBookmark>,
+            chapter: Int,
+            pageMode: Boolean,
+            pageStart: Int,
+            pageEnd: Int,
+            offset: Int,
+        ): NovelBookmark? {
+            return if (pageMode) {
+                val end = pageEnd.coerceAtLeast(pageStart + 1)
+                bookmarks.firstOrNull { it.ch == chapter && it.off >= pageStart && it.off < end }
+            } else {
+                bookmarks.firstOrNull { it.ch == chapter && kotlin.math.abs(it.off - offset) <= 80 }
+            }
+        }
     }
 
     private lateinit var root: View
@@ -131,6 +154,9 @@ class NovelReaderActivity : AppCompatActivity() {
     private var seekToken = 0
     private var lastUiPercent = -1
     private var lastUiChapter = -1
+
+    /** 上一次书签图标状态（true=当前位置有书签）；滚动时命中态不变就不再 setImageResource。 */
+    private var lastBookmarkIcon: Boolean? = null
 
     private val handler = android.os.Handler(android.os.Looper.getMainLooper())
     private val hideBarsRunnable = Runnable { setBarsVisible(false) }
@@ -797,19 +823,28 @@ class NovelReaderActivity : AppCompatActivity() {
             .show()
     }
 
+    /**
+     * 只查当前位置是否命中书签，**不做位置同步**（R20 / v0.13.485）。
+     * 调用方必须保证 curChapter/curOffset/页面区间已是最新（滚动回调 / 翻页回调已刷新）。
+     */
+    private fun bookmarkAtPosition(): NovelBookmark? {
+        val ch = curChapter
+        val (start, end) = if (pageMode) pageView.currentPageRange() else 0 to 0
+        return findBookmark(bookmarks, ch, pageMode, start, end, curOffset)
+    }
+
     private fun findCurrentBookmark(): NovelBookmark? {
         syncPosition()
-        val ch = curChapter
-        return if (pageMode) {
-            val (start, end) = pageView.currentPageRange()
-            bookmarks.firstOrNull { it.ch == ch && it.off >= start && it.off < end.coerceAtLeast(start + 1) }
-        } else {
-            bookmarks.firstOrNull { it.ch == ch && abs(it.off - curOffset) <= 80 }
-        }
+        return bookmarkAtPosition()
     }
 
     private fun updateBookmarkIcon() {
-        val on = findCurrentBookmark() != null
+        // 滚动时每帧都会走到这里：此前经 findCurrentBookmark 再做一次 syncPosition
+        //（trackScrollPosition 又一次 findViewHolder + layout 计算），等于每帧白算两遍位置；
+        // 且命中态没变时反复 setImageResource。现在只做一次纯查找 + 状态相同直接跳过。
+        val on = bookmarkAtPosition() != null
+        if (lastBookmarkIcon == on) return
+        lastBookmarkIcon = on
         bookmarkBtn.setImageResource(if (on) R.drawable.ic_bookmark_on else R.drawable.ic_bookmark)
     }
 
@@ -822,7 +857,8 @@ class NovelReaderActivity : AppCompatActivity() {
      */
     private fun toggleCurrentBookmark() {
         syncPosition()
-        val th = findCurrentBookmark()
+        // R20：位置刚同步过，直接用无同步版查找（此前 findCurrentBookmark 又 sync 了一次）
+        val th = bookmarkAtPosition()
         if (th != null) {
             bookmarks = bookmarks.filterNot { it == th }
             NovelStore.saveBookmarks(this, novel.id, bookmarks)
