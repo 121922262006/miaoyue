@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- R17 / v0.13.482：漫画书架角标圆角底板（圆角沿用 radius_tag，与原 GradientDrawable 一致）；
+     颜色改由 backgroundTintList 着色，避免每次换色 new GradientDrawable -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="#FFFFFFFF" />
+    <corners android:radius="@dimen/radius_tag" />
+</shape>

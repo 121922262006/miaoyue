@@ -327,6 +327,8 @@ TEST_FILE_AREA = {
     "LibraryLayoutStringsTest": "library",
     # v0.13.481 R16 其余布局（WebDAV 添加页/订阅源/文章页/引导贴士/卡片与页面项）文案资源化契约
     "RemainingLayoutStringsTest": "library",
+    # v0.13.482 R17 漫画书架角标/继续阅读文案资源化与角标底板复用契约
+    "ShelfBadgeCopyTest": "library",
     # reader
     "ComicSessionSizeWarmTest": "reader",
     "LoadTokenTest": "reader",

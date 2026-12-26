@@ -90,7 +90,9 @@ class LibraryAdapter(
             holder.lockBadge.visibility = View.GONE
             holder.newDot.visibility = View.GONE
             holder.badge.visibility = View.VISIBLE
-            holder.badge.text = if (picked) "✓ 已选" else "未选"
+            holder.badge.text = activity.getString(
+                if (picked) R.string.shelf_badge_selected else R.string.shelf_badge_unselected,
+            )
             setBadgeColor(
                 holder.badge,
                 badgeColor(if (picked) R.color.badge_selected else R.color.badge_unselected),
@@ -107,12 +109,13 @@ class LibraryAdapter(
             when {
                 ReadProgress.isFinished(last, total) -> {
                     holder.badge.visibility = View.VISIBLE
-                    holder.badge.text = "已读"
+                    holder.badge.text = activity.getString(R.string.shelf_badge_finished)
                     setBadgeColor(holder.badge, badgeColor(R.color.badge_finished))
                 }
                 last > 0 -> {
                     holder.badge.visibility = View.VISIBLE
-                    holder.badge.text = if (total > 0) "${last + 1}/$total" else "${last + 1}"
+                    holder.badge.text = if (total > 0) activity.getString(R.string.shelf_badge_reading, last + 1, total)
+                    else activity.getString(R.string.shelf_badge_reading_single, last + 1)
                     setBadgeColor(holder.badge, badgeColor(R.color.badge_reading))
                 }
                 else -> holder.badge.visibility = View.GONE
@@ -189,13 +192,12 @@ class LibraryAdapter(
      * 这里缓存 drawable（badge.tag 存颜色），滚动时同一本书不会反复 new GradientDrawable。
      */
     private fun setBadgeColor(tv: TextView, color: Int) {
-        if (tv.tag == color) return
+        // R17 / v0.13.482：复用静态圆角底板 + backgroundTint，不再每次换色都 new GradientDrawable；
+        // 同色（跨视图/跨绑定）直接跳过，滚动时几乎零分配。
+        if (tv.tag == color && tv.background != null) return
         tv.tag = color
-        val r = activity.resources.getDimensionPixelSize(R.dimen.radius_tag).toFloat()
-        tv.background = android.graphics.drawable.GradientDrawable().apply {
-            cornerRadius = r
-            setColor(color)
-        }
+        if (tv.background == null) tv.setBackgroundResource(R.drawable.bg_shelf_badge)
+        tv.backgroundTintList = android.content.res.ColorStateList.valueOf(color)
     }
 
     /**

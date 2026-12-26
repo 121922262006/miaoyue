@@ -2901,7 +2901,7 @@ class LibraryActivity : AppCompatActivity() {
         // 阅读日期降为副行（12sp 弱化色），不再和「进度 xx%」胶囊混排
         val at = Prefs.openedAt(this, c.key)
         findViewById<TextView>(R.id.continue_date).text = if (at > 0)
-            "阅读日期 " + headerDateFmt.format(java.util.Date(at))
+            getString(R.string.shelf_continue_date, headerDateFmt.format(java.util.Date(at)))
         else ""
 
         // 整幅封面铺满
@@ -2924,7 +2924,7 @@ class LibraryActivity : AppCompatActivity() {
 
     private fun continueReading() {
         val c = lastRead()
-        if (c == null) { flash("还没有阅读记录，先打开一本"); return }
+        if (c == null) { flash(getString(R.string.shelf_no_history_hint)); return }
         openReader(c)
     }
 
