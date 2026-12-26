@@ -101,11 +101,14 @@ object CjkWrap {
         if (i <= 0 || i >= para.length) return false
         val prev = para[i - 1]
         val next = para[i]
-        if (prev == ' ' || next == ' ') return true
+        // v0.13.483（R18-4）：禁则优先于空格。
+        // OCR 译文里常见「你好 ， 啊」「「 你好」这类带空白的混排；
+        // 旧顺序先判空格可断，会在行尾留开括号、或让逗号站到行首。
         // 开括号/开引号不许留在行尾
         if (isNoLineEnd(prev)) return false
         // 句末标点/收括号不许出现在行首
         if (isNoLineStart(next)) return false
+        if (prev == ' ' || next == ' ') return true
         // 拉丁词不拆：两侧都是字母数字就不许断
         if (isWordChar(prev) && isWordChar(next)) return false
         return true

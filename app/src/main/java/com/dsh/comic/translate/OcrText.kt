@@ -52,7 +52,9 @@ object OcrText {
      * 一颗，`clean(clean(x))` 就不等于 `clean(x)`，与本文件的幂等约定不符（行首那条
      * 用的就是 `+`）。
      */
-    private val TRAIL_PUNCT = Regex("[、,，]+\\s*$")
+    // v0.13.483（R18-1）：末尾句读之间可能夹着空白（OCR 常见「、 、」），
+    // 只剥最后一颗会让 clean(clean(x)) != clean(x)，违背幂等约定。
+    private val TRAIL_PUNCT = Regex("[、,，](?:\\s*[、,，])*\\s*$")
 
     private val MULTI_SPACE = Regex("[ \\t]{2,}")
 

@@ -35,10 +35,20 @@ object JapaneseText {
     /** 短句（字符太少）时占比不可靠，只要含假名即认。 */
     private const val SHORT_TEXT = 8
 
-    /** 平假名 / 片假名（含长音符 ー U+30FC）。 */
+    /**
+     * 平假名 / 片假名（含长音符 ー U+30FC）。
+     *
+     * v0.13.483（R18-2）：排除间隔号 ・（U+30FB）与片假名重复符号 ゠（U+30A0）。
+     * 中文译名里极常见「艾达伍德・斯塔克」这类写法，旧口径把 ・ 算作假名，
+     * 短句（总字数 < SHORT_TEXT）直接因「含假名」被误判成日文送去再翻一遍。
+     * 与 TranslationQuality.isKana 的口径保持一致。
+     */
     fun kanaCount(s: String): Int {
         var n = 0
-        for (c in s) if (c.code in 0x3040..0x30FF) n++
+        for (c in s) {
+            val code = c.code
+            if (code in 0x3041..0x309F || code in 0x30A1..0x30FA || code == 0x30FC) n++
+        }
         return n
     }
 

@@ -66,8 +66,14 @@ object TranslationQuality {
     /** 行尾 `/no_think` / `/think` 开关残留（可重复）：无损剥掉；句中的数据判坏。 */
     private val TRAILING_THINK_SWITCH = Regex("(?i)(?:\\s*/(?:no_think|think)\\s*)+$")
 
-    /** 译文中残留的 think 开关（行尾已被 repair 剥掉，这里兜底句中/粘在标点后的）。 */
-    private val INNER_THINK_SWITCH = Regex("(?i)/(?:no_think|think)\\b")
+    /**
+     * 译文中残留的 think 开关（行尾已被 repair 剥掉，这里兜底句中/粘在标点后的）。
+     *
+     * v0.13.483（R18-6）：改用「后面不是 ASCII 单词字符」的负向前瞻，不用 `\b`。
+     * Java 的 `\b` 把汉字也当单词字符，`译/no_think文` 这种粘着汉字的残留会被漏放；
+     * 负向前瞻仍不误伤 `/no_thinker` 这类更长的英文词。
+     */
+    private val INNER_THINK_SWITCH = Regex("(?i)/(?:no_think|think)(?![A-Za-z0-9_])")
 
     /** 拉丁字母（A-Z a-z）：整句英文漂移判据用。 */
     private fun Char.isLatinLetter(): Boolean = this in 'A'..'Z' || this in 'a'..'z'
@@ -104,11 +110,19 @@ object TranslationQuality {
      * 只删首尾装饰符和多余空格，不改句子结构、不猜词。修不动的问题一律交给
      * [broken] 判坏，避免「为了修一个数字把整句改歪」。
      */
-    fun repair(zh: String): String = zh.trim()
-        .replace(TRAILING_THINK_SWITCH, "")
-        .replace(EDGE_DECORATION, "")
-        .replace(MULTI_SPACE, " ")
-        .trim()
+    fun repair(zh: String): String {
+        // v0.13.483（R18-3）：先剥边界装饰，再剥行尾 /no_think 开关，再剥一次装饰。
+        // 模型偶尔输出「译文 /no_think >」：开关不在行尾（后面还有 >），旧的
+        // 「先剥开关后剥装饰」只能剥掉 >，留下 /no_think 被判坏行整句送去重翻。
+        // 两轮都是无损操作（只删首尾装饰符与行尾开关），不猜词、不改句内结构。
+        var s = zh.trim()
+        repeat(2) {
+            s = s.replace(EDGE_DECORATION, "")
+                .replace(TRAILING_THINK_SWITCH, "")
+                .trim()
+        }
+        return s.replace(MULTI_SPACE, " ").trim()
+    }
 
     /**
      * 把一段译文（**可能是旧版本写进缓存的**）规范化；不可用返回 null。

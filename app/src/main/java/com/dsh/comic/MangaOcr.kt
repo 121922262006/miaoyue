@@ -1151,7 +1151,10 @@ object PageTranslator {
         val abOff = Prefs.glossaryAbOff(ctx)
         val variant = variantPrefix(ctx, null, emptyList(), abOff)
         // 快速路径同样要过质量闸门，否则会绕过 translateBatch 的校验、交出旧版本落盘的噪声。
-        synchronized(cacheLock) { load(ctx)[cacheKey(variant, key)] }
+        // v0.13.483（R18-5）：先 load（冷启动时含磁盘读取 + JSON 解析）再进锁，
+        // 避免把 IO 包在 cacheLock 里阻塞并发的翻译请求（与 load 的注释口径一致）。
+        val cachedMap = load(ctx)
+        synchronized(cacheLock) { cachedMap[cacheKey(variant, key)] }
             ?.let { TranslationQuality.usable(key, it) }
             ?.let { return it }
         return translateBatch(ctx, listOf(key), null)[key]
@@ -1245,8 +1248,10 @@ object PageTranslator {
         // 按调用顺序逐句判断，天然对 lines 里的重复句去重。
         val hits: LinkedHashMap<String, String>
         val missing: List<String>
+        // v0.13.483（R18-5）：冷启动的 load（读文件 + JSON 解析）放在锁外，
+        // 锁内只做纯内存的命中检查，避免两个并发翻译在首句互相堵磁盘 IO。
+        val cached = load(ctx)
         synchronized(cacheLock) {
-            val cached = load(ctx)
             hits = LinkedHashMap()
             val ms = ArrayList<String>()
             for (line in lines) {
@@ -1351,19 +1356,19 @@ object PageTranslator {
             // 写回必须在锁内（cached 是共享裸 map）；fresh 的 key 是原句，
             // 落缓存时换成带版本前缀的内部 key。锁内只做内存写，
             // 磁盘落盘由 save 在锁外完成。
+            val shared = load(ctx)
             synchronized(cacheLock) {
-                val cached = load(ctx)
-                for ((orig, zh) in fresh) cached[keyOf(orig)] = zh
+                for ((orig, zh) in fresh) shared[keyOf(orig)] = zh
             }
             save(ctx)
         }
         // 最终返回必须先按前缀拼出内部 key 再逐句取值，对外 key 用原句 ——
         // 旧的 filterKeys { it in lines } 是拿原句去比带前缀的 key，
         // 加了前缀后会永远返回空 map。
+        val sharedOut = load(ctx)
         return synchronized(cacheLock) {
-            val cached = load(ctx)
             val out = LinkedHashMap<String, String>()
-            for (line in lines) cached[keyOf(line)]?.let { out[line] = it }
+            for (line in lines) sharedOut[keyOf(line)]?.let { out[line] = it }
             out
         }
     }
@@ -1539,7 +1544,9 @@ object PageTranslator {
             )
             if (res.translation != null) {
                 CloudFailover.onSuccess(ep.id)
-                if (idx > 0) lastCloudError = null   // 备用端点救回来了，别留错误提示
+                // 任意端点成功都清掉旧错误（含首选端点成功的情况）：
+                // 之前只在 idx>0 清，一次备用救回后首选恢复，诊断提示里仍挂着旧错误。
+                lastCloudError = null
                 return@withContext res
             }
             // 鉴权/配置类硬错误（401/403/404）与传输失败分开记：
