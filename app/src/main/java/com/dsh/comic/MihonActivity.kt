@@ -292,8 +292,11 @@ class MihonActivity : AppCompatActivity() {
             val id = ComicCache.remoteId("mihon://${source.id}/${manga.url}/${chapter.url}")
             val dir = File(ComicCache.dir(this@MihonActivity), id)
             val result = withContext(Dispatchers.IO) {
-                dir.deleteRecursively()
-                dir.mkdirs()
+                // R23：先下到临时目录，全部成功后再整体替换旧目录 ——
+                // 旧实现一上来就 deleteRecursively() 旧下载，中途失败/退出会把已下好的章删空。
+                val tmp = File(dir.parentFile, dir.name + ".tmp")
+                tmp.deleteRecursively()
+                tmp.mkdirs()
                 var bytes = 0L
                 var ok = 0
                 for (i in pages.indices) {
@@ -317,7 +320,7 @@ class MihonActivity : AppCompatActivity() {
                             if (!response.isSuccessful) return@use
                             val body = response.body ?: return@use
                             val data = body.bytes()
-                            File(dir, String.format("%05d.jpg", i)).writeBytes(data)
+                            File(tmp, MihonDownload.pageFileName(i)).writeBytes(data)
                             bytes += data.size
                             ok++
                         }
@@ -329,7 +332,10 @@ class MihonActivity : AppCompatActivity() {
                     }
                 }
                 if (ok == 0) {
-                    dir.deleteRecursively()
+                    tmp.deleteRecursively()
+                    null
+                } else if (!MihonDownload.commit(tmp, dir)) {
+                    tmp.deleteRecursively()
                     null
                 } else {
                     ComicCache.registerDir(
@@ -371,4 +377,27 @@ class MihonActivity : AppCompatActivity() {
 
     private fun dp(v: Int): Int =
         TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics).toInt()
+}
+
+/** R23：Mihon 章下载的落盘小工具（纯函数，便于 JVM 单测）。 */
+internal object MihonDownload {
+    /** 页码 —— 固定 Locale.US，避免阿拉伯数字区域生成非 ASCII 文件名。 */
+    fun pageFileName(i: Int): String = String.format(java.util.Locale.US, "%05d.jpg", i)
+
+    /**
+     * 把临时目录换成正式目录：仅当新目录有内容时替换。
+     * 先删旧目录再 rename；rename 失败则退回逐文件拷贝，仍失败返回 false（调用方删临时目录）。
+     */
+    fun commit(tmp: File, target: File): Boolean {
+        if (!tmp.isDirectory || tmp.listFiles().isNullOrEmpty()) return false
+        target.deleteRecursively()
+        if (tmp.renameTo(target)) return true
+        return runCatching {
+            target.mkdirs()
+            tmp.listFiles()?.forEach { f ->
+                if (f.isFile) f.copyTo(File(target, f.name), overwrite = true)
+            }
+            tmp.listFiles().isNullOrEmpty() || target.listFiles()?.isNotEmpty() == true
+        }.getOrDefault(false)
+    }
 }
