@@ -119,13 +119,14 @@ object NovelText {
      * 字符下标，含换行与空白），而目录 [ChapterToc.charCount] 和进度百分比走 [countChars]（去空白）。
      * 两者混用会让进度在章节 80% 就顶到 100%、滚动时偏移被 clamp 掉、拖进度条落点偏前。
      */
-    fun charsBefore(text: String, end: Int): Int {
-        val limit = end.coerceIn(0, text.length)
-        if (limit == 0) return 0
+    fun charsBefore(text: String, end: Int): Int = countRange(text, 0, end.coerceIn(0, text.length))
+
+    /** 统计 `[start, end)` 内的字数（与 [charsBefore] 同一规则，`[图片]` 只有在区间内完整出现才不计）。 */
+    private fun countRange(text: String, start: Int, end: Int): Int {
         var count = 0
-        var i = 0
-        while (i < limit) {
-            if (i + IMAGE_PLACEHOLDER.length <= limit && text.startsWith(IMAGE_PLACEHOLDER, i)) {
+        var i = start
+        while (i < end) {
+            if (i + IMAGE_PLACEHOLDER.length <= end && text.startsWith(IMAGE_PLACEHOLDER, i)) {
                 i += IMAGE_PLACEHOLDER.length
                 continue
             }
@@ -134,6 +135,43 @@ object NovelText {
             i += Character.charCount(cp)
         }
         return count
+    }
+
+    /**
+     * 增量版 [charsBefore]（R21 / v0.13.486）：滚动时每帧只从上次位置继续数，避免每帧从头扫整章。
+     * 换文本（引用比较）、偏移回退、上次落点位于 `[图片]` 或代理对中间时自动退回全量重算，
+     * 任何调用序列的结果都与 [charsBefore] 完全一致（纯内存状态，不持有外部引用）。
+     */
+    class CharsCounter {
+        private var text: String? = null
+        private var offset = 0
+        private var counted = 0
+
+        fun charsBefore(raw: String, end: Int): Int {
+            val limit = end.coerceIn(0, raw.length)
+            if (text !== raw || limit < offset || unsafeBoundary(raw, offset)) {
+                text = raw
+                offset = limit
+                counted = countRange(raw, 0, limit)
+                return counted
+            }
+            if (limit > offset) {
+                counted += countRange(raw, offset, limit)
+                offset = limit
+            }
+            return counted
+        }
+
+        /** 上次停点落在 `[图片]` 或代理对中间时，从该点续扫会重复/漏算，必须全量重算。 */
+        private fun unsafeBoundary(raw: String, pos: Int): Boolean {
+            if (pos <= 0 || pos >= raw.length) return false
+            if (Character.isLowSurrogate(raw[pos]) && Character.isHighSurrogate(raw[pos - 1])) return true
+            val from = (pos - IMAGE_PLACEHOLDER.length + 1).coerceAtLeast(0)
+            for (i in from until pos) {
+                if (raw.startsWith(IMAGE_PLACEHOLDER, i) && i + IMAGE_PLACEHOLDER.length > pos) return true
+            }
+            return false
+        }
     }
 
     /**

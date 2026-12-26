@@ -66,7 +66,8 @@ object ManifestIo {
         while (keys.hasNext()) {
             val k = keys.next()
             val idx = k.toIntOrNull() ?: return null
-            if (idx < 0 || idx >= MAX_PAGES) return null
+            // R21：只接受规范十进制页号（"3"，不接受 "03"/"+3"）：否则同一页可被两个键覆盖，且无法与导出格式互认
+            if (idx < 0 || idx >= MAX_PAGES || k != idx.toString()) return null
             val obj = pagesObj.optJSONObject(k) ?: return null
 
             val bubblesArr = obj.optJSONArray("bubbles") ?: return null

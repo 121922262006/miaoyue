@@ -159,6 +159,8 @@ class NovelReaderActivity : AppCompatActivity() {
     private var lastBookmarkIcon: Boolean? = null
 
     private val handler = android.os.Handler(android.os.Looper.getMainLooper())
+    /** R21：滚动进度字数增量计数器（避免每帧从头扫整章原文）。 */
+    private val doneCharsCounter = NovelText.CharsCounter()
     private val hideBarsRunnable = Runnable { setBarsVisible(false) }
     private val saveRunnable = Runnable { saveProgressNow() }
 
@@ -287,7 +289,7 @@ class NovelReaderActivity : AppCompatActivity() {
                 if (pageMode || dy == 0) return
                 trackScrollPosition()
                 updateProgressUi()
-                if (rv.scrollState == RecyclerView.SCROLL_STATE_DRAGGING) scheduleSave()
+                // R21：拖动中不再每帧重置保存防抖计时器；抬手（IDLE）和翻页回调里已有 scheduleSave
             }
 
             override fun onScrollStateChanged(rv: RecyclerView, newState: Int) {
@@ -736,7 +738,7 @@ class NovelReaderActivity : AppCompatActivity() {
         if (len <= 0) return 0
         val raw = chapterCache.get(cacheKey(curChapter))
         if (raw == null || raw == TEXT_EMPTY) return curOffset.coerceIn(0, len)
-        return NovelText.charsBefore(raw, curOffset).coerceIn(0, len)
+        return doneCharsCounter.charsBefore(raw, curOffset).coerceIn(0, len)
     }
 
     private fun percentNow(): Int {

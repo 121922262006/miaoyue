@@ -135,6 +135,14 @@ class ManifestIoTest {
     }
 
     @Test
+    fun parseRejectsNonCanonicalPageKey() {
+        // "03" / "+3" 与 "3" 指同一页：接受会让同一页被两个键互相覆盖，无法与导出格式互认 → 整份拒绝
+        assertNull(ManifestIo.parse(manifest(3 to pageObj()).replace("\"3\"", "\"03\"")))
+        assertNull(ManifestIo.parse(manifest(3 to pageObj()).replace("\"3\"", "\"+3\"")))
+        assertNotNull("规范页号照常接受", ManifestIo.parse(manifest(3 to pageObj())))
+    }
+
+    @Test
     fun parseRejectsWrongBookKey() {
         val json = manifest(3 to pageObj())
         assertNull("导错书要整份拒绝", ManifestIo.parse(json, expectedKey = "别的书"))

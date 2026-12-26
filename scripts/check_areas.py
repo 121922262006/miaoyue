@@ -331,6 +331,7 @@ TEST_FILE_AREA = {
     "ShelfBadgeCopyTest": "library",
     # v0.13.485 R20 小说阅读页书签命中纯函数契约（滚动 ±80 字 / 翻页半开区间）
     "NovelReaderBookmarkScrollTest": "reader",
+    "NovelTextCharsCounterTest": "reader",
     # v0.13.484 R19 阅读页加载性能契约（动画判定缓存无 IO / 预取不挡回收位图 / 封面扩展名）
     "ReaderPageLoadPolishTest": "reader",
     # v0.13.483 R18 翻译链路边界契约（OCR 幂等/日文判定/译文修复/断行禁则）
