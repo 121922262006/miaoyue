@@ -63,6 +63,13 @@ class NovelReaderActivity : AppCompatActivity() {
 
         /** 等布局的最大重试次数（防止视图永远拿不到尺寸时无限 post）。 */
         private const val LAYOUT_RETRY_MAX = 30
+
+        /**
+         * 段距可选项（dp）。默认值 [NovelReaderPrefs.DEFAULT_PARA_GAP] = 10 必须在列表里：
+         * 旧列表是 0/4/8/12/16/20/24，默认 10 不在其中，打开「段距」弹窗会把第 0 项（0 dp）
+         * 高亮成当前值，用户以为当前是 0 或误点成 0。
+         */
+        internal val PARA_GAP_OPTIONS = listOf(0, 4, 8, 10, 12, 16, 20, 24)
     }
 
     private lateinit var root: View
@@ -97,6 +104,12 @@ class NovelReaderActivity : AppCompatActivity() {
 
     private var barsVisible = true
     private var suppressSeek = false
+
+    /** 当前阅读设置弹窗：每次选完一项会重开以刷新数值，旧窗必须先关，否则层层叠加。 */
+    private var settingsDialog: AlertDialog? = null
+
+    /** 进度条跳转令牌：未缓存章先异步取正文再换算原始下标，只认最新一次拖动。 */
+    private var seekToken = 0
     private var lastUiPercent = -1
     private var lastUiChapter = -1
 
@@ -484,9 +497,12 @@ class NovelReaderActivity : AppCompatActivity() {
         }
         val layout = holder.body.layout
         val yInBody = scrollRv.paddingTop - (holder.itemView.top + holder.body.top)
+        // 偏移是原始文本下标（含换行/空白），上限是正文长度而不是去空白字数 charCount：
+        // 旧代码 clamp 到 charCount 会把章末一大段位置的偏移截短，进度到不了 100%、恢复也偏前
+        val rawLen = (layout?.text?.length ?: 0).coerceAtLeast(toc[pos].charCount)
         curOffset = if (layout != null && yInBody > 0) {
             val line = layout.getLineForVertical(yInBody.coerceIn(0, (layout.height - 1).coerceAtLeast(0)))
-            layout.getLineStart(line).coerceIn(0, toc[pos].charCount)
+            layout.getLineStart(line).coerceIn(0, rawLen)
         } else 0
     }
 
@@ -617,11 +633,22 @@ class NovelReaderActivity : AppCompatActivity() {
         } else trackScrollPosition()
     }
 
+    /**
+     * 当前章已读字数（目录字数口径 = 去空白，见 [NovelText.countChars]）。
+     * curOffset 是原始文本下标（含换行/空白），必须折算后再累加：旧实现直接拿 curOffset 与
+     * charCount 比，换行/空白越多进度越虚高（章节 80% 就顶到 100%）。
+     */
+    private fun doneCharsInChapter(): Int {
+        val len = toc.getOrNull(curChapter)?.charCount ?: 0
+        if (len <= 0) return 0
+        val raw = chapterCache.get(cacheKey(curChapter))
+        if (raw == null || raw == TEXT_EMPTY) return curOffset.coerceIn(0, len)
+        return NovelText.charsBefore(raw, curOffset).coerceIn(0, len)
+    }
+
     private fun percentNow(): Int {
         val base = cumChars.getOrElse(curChapter) { 0 }
-        val len = toc.getOrNull(curChapter)?.charCount ?: 0
-        val done = base + curOffset.coerceIn(0, len)
-        return NovelText.percentOf(done, totalChars)
+        return NovelText.percentOf(base + doneCharsInChapter(), totalChars)
     }
 
     private fun updateProgressUi(force: Boolean = false) {
@@ -654,7 +681,23 @@ class NovelReaderActivity : AppCompatActivity() {
                 break
             }
         }
-        gotoChapter(ch, off)
+        // off 是字数口径（与目录 charCount 一致），gotoChapter 要的是原始文本下标：
+        // 直接传会把落点整体前移（空白/换行越多偏得越多）。缓存命中当场换算；未命中
+        // 先异步取章正文再换算跳转（后一次拖动用 seekToken 作废旧请求）。
+        val token = ++seekToken
+        val cached = chapterCache.get(cacheKey(ch))
+        if (cached != null) {
+            gotoChapter(ch, if (cached == TEXT_EMPTY) off else NovelText.rawOffsetForChars(cached, off))
+            return
+        }
+        if (failedChapters.contains(ch)) {
+            gotoChapter(ch, off)
+            return
+        }
+        requestChapter(ch) { text ->
+            if (token != seekToken || isFinishing || isDestroyed) return@requestChapter
+            gotoChapter(ch, if (text == null || text == TEXT_EMPTY) off else NovelText.rawOffsetForChars(text, off))
+        }
     }
 
     private fun scheduleSave() {
@@ -759,6 +802,9 @@ class NovelReaderActivity : AppCompatActivity() {
     // ------------------------------------------------------------------
 
     private fun showSettingsDialog() {
+        // 选完一项会回调 showSettingsDialog() 重建列表刷新数值；旧弹窗不关就会一层压一层，
+        // 返回时要连关好几层，下层行里的数值还是旧的
+        settingsDialog?.dismiss()
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(0, dp(8), 0, dp(8))
@@ -788,7 +834,7 @@ class NovelReaderActivity : AppCompatActivity() {
             }
         }
         addSettingRow(box, "段距", "${NovelReaderPrefs.paraGapDp(this)} dp") {
-            val values = listOf(0, 4, 8, 12, 16, 20, 24)
+            val values = PARA_GAP_OPTIONS
             chooseDialog(
                 "段距", values.map { "$it dp" }.toTypedArray(),
                 values.indexOf(NovelReaderPrefs.paraGapDp(this)).coerceAtLeast(0),
@@ -830,7 +876,7 @@ class NovelReaderActivity : AppCompatActivity() {
             showSettingsDialog()
         }
 
-        AlertDialog.Builder(this)
+        settingsDialog = AlertDialog.Builder(this)
             .setTitle("阅读设置")
             .setView(scroll)
             .setNegativeButton("关闭", null)
@@ -903,8 +949,11 @@ class NovelReaderActivity : AppCompatActivity() {
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
         if (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN || keyCode == KeyEvent.KEYCODE_VOLUME_UP) {
             if (::novel.isInitialized && toc.isNotEmpty() && NovelReaderPrefs.volKey(this)) {
-                turnPage(forward = keyCode == KeyEvent.KEYCODE_VOLUME_DOWN)
-                scheduleHideBars()
+                // 长按只认第一次按下：系统重复事件不过滤会连翻十几页（与漫画阅读器同口径）
+                if ((event?.repeatCount ?: 0) == 0) {
+                    turnPage(forward = keyCode == KeyEvent.KEYCODE_VOLUME_DOWN)
+                    scheduleHideBars()
+                }
                 return true
             }
         }
@@ -927,6 +976,8 @@ class NovelReaderActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
+        settingsDialog?.dismiss()
+        settingsDialog = null
         super.onDestroy()
     }
 

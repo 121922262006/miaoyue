@@ -468,4 +468,53 @@ class NovelStoreImporterRobolectricTest {
         NovelReaderPrefs.setShelfSort(ctx, 9)
         assertEquals(3, NovelReaderPrefs.shelfSort(ctx))
     }
-}
+
+    // ---- R5（v0.13.470）：MOBI 经导入器走通（头部采样必须覆盖 60..67 的 BOOKMOBI）----
+
+    /** 最小可用 MOBI（未压缩、UTF-8、单章、无封面）。 */
+    private fun minimalMobiBytes(text: String = "第一章 开始\n正文内容。"): ByteArray {
+        fun p16(b: ByteArray, off: Int, v: Int) {
+            b[off] = (v and 0xFF).toByte()
+            b[off + 1] = ((v shr 8) and 0xFF).toByte()
+        }
+        fun p32(b: ByteArray, off: Int, v: Int) {
+            for (k in 0..3) b[off + k] = ((v ushr (8 * k)) and 0xFF).toByte()
+        }
+        val textBytes = text.toByteArray(Charsets.UTF_8)
+        val headerLen = 232
+        val r0 = ByteArray(16 + headerLen)
+        p16(r0, 0, 1) // compression = 1（未压缩）
+        p32(r0, 4, textBytes.size) // textLength
+        p16(r0, 8, 1) // 文本 record 数
+        p16(r0, 12, 0) // encryption = 0
+        "MOBI".toByteArray(Charsets.US_ASCII).copyInto(r0, 16)
+        p32(r0, 20, headerLen)
+        p32(r0, 28, 65001) // UTF-8
+        val palm = ByteArray(78)
+        "BOOKMOBI".toByteArray(Charsets.US_ASCII).copyInto(palm, 60)
+        p16(palm, 76, 2) // numRecords = 2（record0 头 + record1 正文）
+        val headerSize = 78 + 2 * 8
+        val table = ByteArray(2 * 8)
+        p32(table, 0, headerSize)
+        p32(table, 8, headerSize + r0.size)
+        val out = ByteArrayOutputStream()
+        out.write(palm)
+        out.write(table)
+        out.write(r0)
+        out.write(textBytes)
+        return out.toByteArray()
+    }
+
+    @Test
+    fun mobiImportResolvesThroughImporterHeadSample() {
+        // 旧实现只读前 64 字节做魔数采样，而 BOOKMOBI 在 60..67 → 合法 MOBI 全部被拒；
+        // 该用例走完整 NovelImporter 路径（单测里原来直接调 parser，绕过了采样）
+        val novel = NovelImporter.import(ctx, "旧书.mobi", "content://docs/mobi-ok") {
+            ByteArrayInputStream(minimalMobiBytes())
+        }
+        assertEquals(NovelFormat.MOBI, novel.format)
+        assertEquals("旧书", novel.title)
+        assertEquals(1, novel.chapterCount)
+        assertTrue("导入后应进书架", NovelStore.list(ctx).any { it.id == novel.id })
+        assertTrue(NovelStore.readChapter(ctx, novel, 0).contains("正文内容"))
+    }}

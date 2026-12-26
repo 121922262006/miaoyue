@@ -544,14 +544,14 @@ $binary
         cover: ByteArray? = null,
         payload: ByteArray? = null,
     ): ByteArray {
-        val charset: Charset = if (encoding == 65001L) Charsets.UTF_8 else Charset.forName("windows-1252")
+        val charset: Charset = MobiNovelParser.charsetForEncoding(encoding)
         val textBytes = payload ?: text.toByteArray(charset)
         val headerLen = 232
         val exthEntries = ArrayList<Pair<Int, ByteArray>>()
         if (cover != null) exthEntries.add(201 to le32(0L))
         val exthSize = 12 + exthEntries.sumOf { 8 + it.second.size }
         val exthBase = 16 + headerLen
-        val titleBytes = title.toByteArray(Charsets.UTF_8)
+        val titleBytes = title.toByteArray(charset)
         val fullNameOffset = exthBase + exthSize
         val r0 = ByteArray(fullNameOffset + titleBytes.size + 4)
         putLe16(r0, 0, compression)
@@ -710,4 +710,96 @@ $binary
         putLe32(b, 0, v)
         return b
     }
-}
+
+    // ---- R5（v0.13.470）：MOBI 编码 / EPUB 损坏章节 / 原始偏移↔字数口径 ----
+
+    @Test
+    fun charsBeforeMatchesCharCountAndIgnoresWhitespaceAndPlaceholders() {
+        val raw = "第一段。\n\n  第二段[图片]收尾。\n"
+        assertEquals(0, NovelText.charsBefore(raw, 0))
+        assertEquals(NovelText.countChars(raw), NovelText.charsBefore(raw, raw.length))
+        assertEquals(NovelText.countChars(raw), NovelText.charsBefore(raw, raw.length + 50))
+        // 截到「收尾」之前：4（第一段。）+ 3（第二段）＝7；换行/空格/[图片] 都不计
+        val cut = raw.indexOf("收尾")
+        assertEquals(7, NovelText.charsBefore(raw, cut))
+    }
+
+    @Test
+    fun rawOffsetForCharsIsInverseOfCharsBefore() {
+        val raw = "甲乙。\n\n丙丁[图片]戊己😀\n庚"
+        val total = NovelText.countChars(raw)
+        assertEquals(0, NovelText.rawOffsetForChars(raw, 0))
+        assertEquals(0, NovelText.rawOffsetForChars(raw, -3))
+        assertEquals(raw.length, NovelText.rawOffsetForChars(raw, total + 99))
+        var prev = 0
+        for (k in 1..total) {
+            val idx = NovelText.rawOffsetForChars(raw, k)
+            assertTrue("原始下标应单调递增：k=$k idx=$idx prev=$prev", idx >= prev)
+            assertEquals("k=$k 反算字数应回到 k", k, NovelText.charsBefore(raw, idx))
+            prev = idx
+        }
+    }
+
+    @Test
+    fun mobiTextEncodingSelectsCommonCharsets() {
+        assertEquals("UTF-8", MobiNovelParser.charsetForEncoding(65001L).name())
+        assertEquals("windows-1252", MobiNovelParser.charsetForEncoding(1252L).name())
+        assertEquals("GB18030", MobiNovelParser.charsetForEncoding(936L).name())
+        assertEquals("Shift_JIS", MobiNovelParser.charsetForEncoding(932L).name())
+        assertEquals("Big5", MobiNovelParser.charsetForEncoding(950L).name())
+        assertEquals("EUC-KR", MobiNovelParser.charsetForEncoding(949L).name())
+        assertEquals("windows-1251", MobiNovelParser.charsetForEncoding(1251L).name())
+        // 未知编码保持旧兜底，绝不抛异常
+        assertEquals("windows-1252", MobiNovelParser.charsetForEncoding(12345L).name())
+    }
+
+    @Test
+    fun mobiGbkEncodedBookDecodesTitleAndBody() {
+        // 老中文 MOBI 常见 textEncoding=936（GBK）：以前除 65001 外一律按 windows-1252 → 乱码
+        val f = write("gbk.mobi", buildMobi("第一章 起始\n正文内容甲", title = "中文书名", encoding = 936L))
+        val sink = CaptureSink()
+        val r = MobiNovelParser(NovelFormat.MOBI).parse(f, sink)
+        assertEquals("中文书名", r.meta.title)
+        assertEquals(listOf("第一章 起始"), r.chapters.map { it.title })
+        assertEquals("正文内容甲", sink.chapters[0])
+    }
+
+    /** 把 zip 里指定条目的压缩方法改成不支持的 method（本地头 + 中央目录都改），模拟损坏条目。 */
+    private fun corruptEntryMethod(zip: ByteArray, name: String, method: Int): ByteArray {
+        val out = zip.copyOf()
+        val target = name.toByteArray(Charsets.US_ASCII)
+        for (i in 0..out.size - target.size) {
+            var match = true
+            for (k in target.indices) if (out[i + k] != target[k]) { match = false; break }
+            if (!match) continue
+            // 本地头：签名 0..3，压缩方法在 +8，名字在 +30
+            if (i >= 30 && out[i - 30] == 'P'.code.toByte() && out[i - 29] == 'K'.code.toByte() &&
+                out[i - 28] == 3.toByte() && out[i - 27] == 4.toByte()
+            ) {
+                out[i - 22] = (method and 0xFF).toByte()
+                out[i - 21] = ((method shr 8) and 0xFF).toByte()
+            }
+            // 中央目录：签名 0..3，压缩方法在 +10，名字在 +46（48 处长度是文件名长度）
+            if (i >= 46 && out[i - 46] == 'P'.code.toByte() && out[i - 45] == 'K'.code.toByte() &&
+                out[i - 44] == 1.toByte() && out[i - 43] == 2.toByte()
+            ) {
+                out[i - 36] = (method and 0xFF).toByte()
+                out[i - 35] = ((method shr 8) and 0xFF).toByte()
+            }
+        }
+        return out
+    }
+
+    @Test
+    fun epubCorruptChapterEntryFailsInsteadOfSilentlyDroppingChapter() {
+        // 第 2 章条目在 zip 里但压缩方式 12（bzip2）不被 NovelZip 支持：以前 z.read 吞成 null → continue
+        // 静默少一章且导入成功；现在必须按文件损坏失败，不能悄悄丢章
+        val broken = corruptEntryMethod(epubBytes(), "OEBPS/text/ch2.xhtml", 12)
+        val f = write("corrupt-ch2.epub", broken)
+        try {
+            EpubNovelParser.parse(f, CaptureSink())
+            fail("损坏章节应抛错，不能静默少一章")
+        } catch (e: NovelParseException) {
+            assertEquals("EPUB 已加密或文件损坏，暂不支持", e.message)
+        }
+    }}

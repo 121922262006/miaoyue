@@ -63,7 +63,12 @@ object EpubNovelParser : NovelParser {
             val chapters = ArrayList<ChapterToc>()
             for (idref in spine) {
                 val item = items[idref] ?: continue
-                val bytes = z.read(item.href) ?: continue
+                // 条目在 zip 里但解压/读取失败 = 文件损坏；以前 `z.read(href) ?: continue` 会把这一章
+                // 静默跳过 —— 导入仍「成功」（只校验 0.txt），用户读的时候才发现缺章。
+                // 只有「manifest 列了但 zip 里本就没这个文件」（部分书附导读页缺失）才跳过。
+                val entry = z.find(item.href) ?: continue
+                val bytes = runCatching { z.read(entry) }.getOrNull()
+                    ?: throw NovelParseException(FAIL_BROKEN)
                 val html = String(bytes, Charsets.UTF_8)
                 val text = NovelText.htmlToText(html)
                 if (text.isEmpty()) continue

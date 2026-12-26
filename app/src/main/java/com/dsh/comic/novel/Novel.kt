@@ -112,6 +112,53 @@ object NovelText {
         return count
     }
 
+    /**
+     * 原始正文下标 → 字数口径（与 [countChars] 同规则：去空白、`[图片]` 不计）。
+     *
+     * 为什么要换算：阅读页保存/恢复的章内偏移是**原始文本下标**（TextView / StaticLayout 的
+     * 字符下标，含换行与空白），而目录 [ChapterToc.charCount] 和进度百分比走 [countChars]（去空白）。
+     * 两者混用会让进度在章节 80% 就顶到 100%、滚动时偏移被 clamp 掉、拖进度条落点偏前。
+     */
+    fun charsBefore(text: String, end: Int): Int {
+        val limit = end.coerceIn(0, text.length)
+        if (limit == 0) return 0
+        var count = 0
+        var i = 0
+        while (i < limit) {
+            if (i + IMAGE_PLACEHOLDER.length <= limit && text.startsWith(IMAGE_PLACEHOLDER, i)) {
+                i += IMAGE_PLACEHOLDER.length
+                continue
+            }
+            val cp = text.codePointAt(i)
+            if (!Character.isWhitespace(cp) && !Character.isSpaceChar(cp)) count++
+            i += Character.charCount(cp)
+        }
+        return count
+    }
+
+    /**
+     * [charsBefore] 的逆运算：字数口径的章内偏移 → 原始文本下标（进度条跳转用）。
+     * 返回最大的原始下标，使该下标之前恰好数出 targetChars 个字；超界返回 text.length。
+     */
+    fun rawOffsetForChars(text: String, targetChars: Int): Int {
+        if (targetChars <= 0) return 0
+        var count = 0
+        var i = 0
+        val n = text.length
+        while (i < n) {
+            val isImg = text.startsWith(IMAGE_PLACEHOLDER, i)
+            val step = if (isImg) IMAGE_PLACEHOLDER.length else Character.charCount(text.codePointAt(i))
+            val add = if (isImg) 0 else {
+                val cp = text.codePointAt(i)
+                if (!Character.isWhitespace(cp) && !Character.isSpaceChar(cp)) 1 else 0
+            }
+            if (count + add > targetChars) break
+            count += add
+            i += step
+        }
+        return i
+    }
+
     /** 书架/详情展示字数：不足 1 万显示「N 字」，否则「X 万字」（保留一位小数，整数省略 .0）。 */
     fun formatWords(totalChars: Int): String {
         if (totalChars < 10000) return "$totalChars 字"

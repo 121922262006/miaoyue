@@ -16,6 +16,9 @@ object NovelImporter {
     /** 单文件上限 512 MB（txt 大文件常见，但也挡住误选的视频/镜像） */
     const val MAX_FILE_BYTES = 512L * 1024 * 1024
 
+    /** 魔数探测读的头部字节数（覆盖 MOBI 60..67 的 BOOKMOBI，留余量）。 */
+    const val HEAD_SAMPLE_BYTES = 256
+
     const val FAIL_UNSUPPORTED = "不支持的文件类型（支持 TXT / EPUB / FB2 / DOCX / MOBI / AZW3）"
     const val FAIL_LEGACY_DOC = "旧版 .doc 格式不支持，请另存为 .docx 后导入"
     const val FAIL_EMPTY_FILE = "文件为空或没有可读文本"
@@ -124,7 +127,10 @@ object NovelImporter {
             val sizeBytes = localFile.length()
 
             // 2) 扩展名 + 魔数定解析器
-            val head = ByteArray(minOf(sizeBytes, 64L).toInt())
+            // 头部采样要读到 256 字节：MOBI/AZW 的 BOOKMOBI 魔数在偏移 60..67，
+            // 以前只读 64 字节（60..63 只有 "BOOK"），isMobiHead 恒 false → 合法 MOBI/AZW3
+            // 一律落进「文件格式不受支持或文件已损坏」，整个 MOBI 格式不可导入。
+            val head = ByteArray(minOf(sizeBytes, HEAD_SAMPLE_BYTES.toLong()).toInt())
             runCatching { localFile.inputStream().use { it.read(head) } }
             val parser = NovelParsers.resolve(name, head)
                 ?: throw NovelParseException(if (NovelParsers.isLegacyDoc(name, head)) FAIL_LEGACY_DOC else FAIL_MISMATCH)

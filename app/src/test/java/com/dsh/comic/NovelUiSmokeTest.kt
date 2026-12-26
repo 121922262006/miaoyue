@@ -331,4 +331,118 @@ class NovelUiSmokeTest {
         waitBody({ it.contains("第1章的正文内容") }, "重试后正文")
         c.pause().stop().destroy()
     }
-}
+
+    // ---- R5（v0.13.470）：设置弹窗/段距选项/音量键连翻/进度口径 ----
+
+    private fun layoutRoot320x480(act: NovelReaderActivity) {
+        val root = act.findViewById<View>(R.id.novel_reader_root)
+        root.measure(
+            View.MeasureSpec.makeMeasureSpec(320, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(480, View.MeasureSpec.EXACTLY),
+        )
+        root.layout(0, 0, 320, 480)
+        idle()
+    }
+
+    private fun openPageModeActivity(novel: com.dsh.comic.novel.Novel): Pair<org.robolectric.android.controller.ActivityController<NovelReaderActivity>, NovelPageView> {
+        NovelReaderPrefs.setPageMode(ctx, NovelReaderPrefs.MODE_PAGE)
+        val intent = Intent(ctx, NovelReaderActivity::class.java)
+            .putExtra(NovelReaderActivity.EXTRA_NOVEL_ID, novel.id)
+        val c = Robolectric.buildActivity(NovelReaderActivity::class.java, intent).setup()
+        val act = c.get()
+        idle()
+        layoutRoot320x480(act)
+        callPrivate(act, "applySettings")
+        layoutRoot320x480(act)
+        callPrivate(act, "applySettings")
+        val pv = act.findViewById<NovelPageView>(R.id.novel_page_view)
+        waitFor { pv.chapterLength() > 100 }
+        return c to pv
+    }
+    @Test
+    fun settingsDialogIsSingleAndParaGapDefaultIsSelectable() {
+        val novel = importSample()
+        NovelReaderPrefs.setPageMode(ctx, NovelReaderPrefs.MODE_SCROLL)
+        val intent = Intent(ctx, NovelReaderActivity::class.java)
+            .putExtra(NovelReaderActivity.EXTRA_NOVEL_ID, novel.id)
+        val c = Robolectric.buildActivity(NovelReaderActivity::class.java, intent).setup()
+        val act = c.get()
+        idle()
+        assertTrue(
+            "段距默认值必须在选项列表里（否则弹窗高亮成 0 dp）",
+            NovelReaderActivity.PARA_GAP_OPTIONS.contains(NovelReaderPrefs.DEFAULT_PARA_GAP),
+        )
+        // 选中一项后的真实行为：回调里再次 showSettingsDialog() 重建列表
+        callPrivate(act, "showSettingsDialog")
+        val first = ShadowDialog.getLatestDialog()
+        callPrivate(act, "showSettingsDialog")
+        val second = ShadowDialog.getLatestDialog()
+        assertFalse("旧设置弹窗应被关闭", first.isShowing)
+        assertTrue("新设置弹窗应显示", second.isShowing)
+        assertEquals(
+            "设置弹窗不能层叠（只应显示 1 个）",
+            1,
+            ShadowDialog.getShownDialogs().count { it.isShowing },
+        )
+        second.dismiss()
+        idle()
+        c.pause().stop().destroy()
+    }
+
+    @Test
+    fun volumeKeyRepeatEventsDoNotTurnExtraPages() {
+        val novel = importSample()
+        NovelReaderPrefs.setVolKey(ctx, true)
+        val (c, pv) = openPageModeActivity(novel)
+        val act = c.get()
+        assertTrue("样例首章应分多页", pv.pageCount() > 1)
+        assertEquals(0, pv.currentPage())
+        // 长按产生的重复事件（repeat=1）：消费掉但绝不能翻页
+        val repeat = android.view.KeyEvent(
+            0L, 0L, android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_VOLUME_DOWN, 1,
+        )
+        assertTrue(act.onKeyDown(android.view.KeyEvent.KEYCODE_VOLUME_DOWN, repeat))
+        assertEquals("长按重复事件不能翻页", 0, pv.currentPage())
+        // 首次按下（repeat=0）才翻一页
+        val first = android.view.KeyEvent(
+            0L, 0L, android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_VOLUME_DOWN, 0,
+        )
+        assertTrue(act.onKeyDown(android.view.KeyEvent.KEYCODE_VOLUME_DOWN, first))
+        assertEquals("首次按下应前进一页", 1, pv.currentPage())
+        c.pause().stop().destroy()
+    }
+
+    @Test
+    fun pageModeDoneCharsConvertsRawOffsetToCharCountScale() {
+        // 进度百分比走「去空白字数」口径：原始下标（含换行/空白）必须折算，不能直接当字数用
+        val text = buildString {
+            append("第一章 开始\n")
+            repeat(30) { append("第一行 有空格 和标点，第二段 里有空格 的内容。\n") }
+        }
+        val novel = NovelImporter.import(ctx, "进度口径.txt", "content://smoke/progress") {
+            ByteArrayInputStream(text.toByteArray())
+        }
+        val (c, pv) = openPageModeActivity(novel)
+        val act = c.get()
+        assertTrue(pv.pageCount() > 1)
+        val cacheField = NovelReaderActivity::class.java.getDeclaredField("chapterCache")
+        cacheField.isAccessible = true
+        @Suppress("UNCHECKED_CAST")
+        val cache = cacheField.get(act) as android.util.LruCache<String, String>
+        val raw = cache.get("${novel.id}:0")
+        assertNotNull("首章应已进缓存", raw)
+        raw!!
+        // 取章末偏移：章末把换行/空白都数进去了，原始下标一定大于去空白字数
+        val end = raw.length
+        assertTrue("样例章正文应含换行/空白", raw.any { it.isWhitespace() })
+        val offsetField = NovelReaderActivity::class.java.getDeclaredField("curOffset")
+        offsetField.isAccessible = true
+        offsetField.setInt(act, end)
+        val mDone = NovelReaderActivity::class.java.getDeclaredMethod("doneCharsInChapter")
+        mDone.isAccessible = true
+        val done = mDone.invoke(act) as Int
+        val expected = com.dsh.comic.novel.NovelText.charsBefore(raw, end)
+        assertEquals("已读字数必须按字数口径折算", expected, done)
+        assertTrue("原始偏移含换行/空白，折算后应更小：raw=$end done=$done", done < end)
+        c.pause().stop().destroy()
+    }}

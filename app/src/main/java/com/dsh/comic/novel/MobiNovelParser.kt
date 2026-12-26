@@ -65,17 +65,18 @@ class MobiNovelParser(private val fmt: NovelFormat = NovelFormat.MOBI) : NovelPa
 
             val headerLen = le32(r0, 20)
             val textEncoding = le32(r0, 28)
+            // 正文与书名都用 textEncoding 指定的编码（旧书 936 GBK / 932 / 950 / 949 很常见；
+            // 以前除 65001 外一律当 CP1252，CJK 正文直接乱码）
+            val charset: Charset = charsetForEncoding(textEncoding)
             val fullNameOffset = if (r0.size >= 0x58) le32(r0, 0x54) else -1L
             val fullNameLen = if (r0.size >= 0x5C) le32(r0, 0x58) else 0L
             val title = if (fullNameOffset >= 0 && fullNameLen > 0 &&
                 fullNameOffset + fullNameLen <= r0.size
             ) {
-                String(r0, fullNameOffset.toInt(), fullNameLen.toInt(), Charsets.UTF_8).trim()
+                String(r0, fullNameOffset.toInt(), fullNameLen.toInt(), charset).trim()
             } else ""
             val firstImage = if (r0.size >= 0x70) le32(r0, 0x6C).toInt() else -1
             val exthFlags = if (r0.size >= 0x84) le32(r0, 0x80) else 0L
-            val charset: Charset = if (textEncoding == 65001L) Charsets.UTF_8
-            else runCatching { Charset.forName("windows-1252") }.getOrDefault(Charsets.ISO_8859_1)
 
             // EXTH 里取封面记录偏移（type 201）
             var coverOffset = -1
@@ -179,6 +180,33 @@ class MobiNovelParser(private val fmt: NovelFormat = NovelFormat.MOBI) : NovelPa
         const val FAIL_NOT_MOBI = "不是有效的 MOBI/AZW3 电子书"
         const val FAIL_BROKEN = "文件已损坏，或该压缩格式暂不支持"
         const val FAIL_EMPTY = "没有找到章节内容"
+
+        /**
+         * MOBI `textEncoding` 代码 → Java 编码。
+         * 65001 UTF-8；1252 及 1250–1258 Windows-*；936/GB18030、932/Shift_JIS、950/Big5、949/EUC-KR；
+         * 10000 MacRoman。认不出的代码保留旧行为（windows-1252），绝不抛异常。
+         */
+        fun charsetForEncoding(code: Long): Charset {
+            val name = when (code) {
+                65001L -> return Charsets.UTF_8
+                1252L -> "windows-1252"
+                936L -> "GB18030"
+                932L -> "Shift_JIS"
+                950L -> "Big5"
+                949L -> "EUC-KR"
+                1250L -> "windows-1250"
+                1251L -> "windows-1251"
+                1253L -> "windows-1253"
+                1254L -> "windows-1254"
+                1255L -> "windows-1255"
+                1256L -> "windows-1256"
+                1257L -> "windows-1257"
+                1258L -> "windows-1258"
+                10000L -> "MacRoman"
+                else -> "windows-1252"
+            }
+            return runCatching { Charset.forName(name) }.getOrDefault(Charset.forName("windows-1252"))
+        }
 
         /** 文件头 60..68 字节是否为 BOOKMOBI */
         fun isMobiHead(head: ByteArray): Boolean {

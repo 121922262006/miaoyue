@@ -2,6 +2,17 @@
 
 本文件记录喵阅面向用户的变更（从 v0.13.343 起）。面向新用户的下载与上手说明见 [Release 说明模板](.github/RELEASE_NOTES.md)。
 
+## [v0.13.470] - 2026-12-26
+
+### 小说阅读体验维度源码审查（R5）
+
+- 修复：MOBI/AZW3/PRC/AZW 导入被误拒（导入器只采样文件头 64 字节，而 `BOOKMOBI` 魔数位于偏移 60–67、`isMobiHead` 要求 ≥68 字节）—— 文件头采样提升到 256 字节（`NovelImporter.HEAD_SAMPLE_BYTES`）
+- 修复：MOBI 正文/书名编码只认 UTF-8，`textEncoding` 为 936(GBK)/932/950/949/1251 等时乱码 —— 按 `textEncoding` 映射常见编码（新增 `MobiNovelParser.charsetForEncoding`），书名与正文共用
+- 修复：EPUB 某章条目解压失败被静默跳过导致缺章且无提示 —— 条目存在但读取失败改抛「EPUB 已加密或文件损坏，暂不支持」（manifest 有而 zip 里没有的条目仍跳过）
+- 修复：滚动/翻页进度与拖进度条口径混用（原始文本下标 ↔ 去空白字数）导致章末进度到不了 100%、恢复/跳转落点偏前 —— `NovelText.charsBefore` / `rawOffsetForChars` 互逆换算；`trackScrollPosition` 上限改用正文长度；`percentNow` 按已读字数折算；`seekToPercent` 缓存命中当场换算、未命中先异步取章正文再跳（`seekToken` 防旧回调覆盖）
+- 修复：阅读设置每选一项就再叠一层新弹窗（下层显示旧值、返回要连关多层）；段距默认 10dp 不在选项列表里导致高亮错位 —— 重建前先关旧弹窗、销毁时清理；`PARA_GAP_OPTIONS` 补入 10
+- 修复：长按音量键翻页时系统重复事件每来一次翻一页 —— 仅首次按下（`repeatCount == 0`）翻页，重复事件仍消费
+- 新增 9 项单测（`NovelParsersTest` 5 / `NovelStoreImporterRobolectricTest` 1 / `NovelUiSmokeTest` 3）；详见 `docs/迭代记录_R5_小说阅读体验_v0.13.470.md`
 ## [v0.13.469] - 2026-12-26
 
 ### 阅读体验维度源码审查（R2）
