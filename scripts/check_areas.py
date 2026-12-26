@@ -329,6 +329,8 @@ TEST_FILE_AREA = {
     "RemainingLayoutStringsTest": "library",
     # v0.13.482 R17 漫画书架角标/继续阅读文案资源化与角标底板复用契约
     "ShelfBadgeCopyTest": "library",
+    # v0.13.484 R19 阅读页加载性能契约（动画判定缓存无 IO / 预取不挡回收位图 / 封面扩展名）
+    "ReaderPageLoadPolishTest": "reader",
     # v0.13.483 R18 翻译链路边界契约（OCR 幂等/日文判定/译文修复/断行禁则）
     "TranslateChainPolishTest": "translate",
     # reader

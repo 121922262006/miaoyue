@@ -373,7 +373,26 @@ class PageAdapter(
         val iv = holder.iv
         // 动画 WebP：专用显示路径 —— 位图管线（超分/裁边/预览/切段）只认静态位图，
         // 动画页直接解码 AnimatedImageDrawable 交给 ZoomImageView 播放。
-        if (!forceStatic && l.isAnimatedPage(shown)) {
+        //
+        // v0.13.484（R19-1）：动画判定可能读文件头（zip 解压 64KB；RAR 甚至整页读），
+        // 以前在 bind 主线程直接调 isAnimatedPage，首次见到的每一页都会卡一下主线程。
+        // 现在：判定已缓存 → 直接走对应路径；全清已在内存缓存 → 必是静态页，直接走快路径；
+        // 未知页先到 IO 线程探测一次，写回缓存后带着同一个 token 重入 loadInto。
+        val animFlag = l.animatedFlagCached(shown)
+        val cachedFull = l.getIfCached(shown)
+        if (!forceStatic && animFlag == null && cachedFull == null) {
+            holder.decodeJob?.cancel()
+            val token = holder.loadToken.next()
+            holder.decodeJob = activity.lifecycleScope.launch {
+                val isAnim = withContext(Dispatchers.IO) {
+                    runCatching { l.isAnimatedPage(shown) }.getOrDefault(false)
+                }
+                if (iv.tag != position || !holder.loadToken.isCurrent(token)) return@launch
+                loadInto(holder, position, l, shown, chPrefix, chPages, forceStatic, srLevel)
+            }
+            return
+        }
+        if (!forceStatic && animFlag == true) {
             holder.decodeJob?.cancel()
             val token = holder.loadToken.next()
             val job = activity.lifecycleScope.launch {

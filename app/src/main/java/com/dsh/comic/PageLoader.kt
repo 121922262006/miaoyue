@@ -179,7 +179,9 @@ class PageLoader(
 
     fun prefetch(index: Int) {
         if (index < 0 || index >= session.pageCount) return
-        if (cache.get(index) != null) return
+        // v0.13.484（R19-2）：缓存里的位图若已被回收不算命中，照常继续预取；
+        // 旧写法只要 cache.get 非 null 就 return，被回收的条目会永久挡住这一页的预取。
+        if (cache.get(index)?.let { !it.isRecycled } == true) return
         // 缓存已用超过 60% 就不再预取：大图场景（单页 20~60 MB）预取两张就可能把堆顶满，
         // 而预取只是"顺带优化"，绝不该导致 OOM
         if (cache.size() > maxSize() * 6 / 10) return
@@ -188,6 +190,14 @@ class PageLoader(
 
     // 动画 WebP 判定缓存（键 = 页号；headBytes 对 RAR 是整页读，必须缓存）
     private val animFlags = java.util.concurrent.ConcurrentHashMap<Int, Boolean>()
+
+    /**
+     * 只查动画 WebP 判定缓存、**绝不做 IO**（给 onBindViewHolder 主线程用）。
+     *
+     * v0.13.484（R19-1）：null = 还没探测过；调用方必须把 [isAnimatedPage]
+     * 挪到 IO 线程探测后再回来，不能在主线程直接调（zip 读 64KB 头、RAR 甚至整页读）。
+     */
+    fun animatedFlagCached(index: Int): Boolean? = animFlags[index]
 
     /**
      * 该页是否为动画 WebP（先查缓存；未知时读文件头判定）。
@@ -563,9 +573,12 @@ object CoverLoader {
         return null
     }
 
+    /** 封面图扩展名集合（v0.13.484 R19-3：提成常量，避免每次判名都新建 Set）。 */
+    private val COVER_EXTS = setOf("jpg", "jpeg", "png", "webp", "bmp", "gif")
+
     fun isCoverImageName(name: String): Boolean {
         val ext = name.substringAfterLast('.', "").lowercase()
-        return ext in setOf("jpg", "jpeg", "png", "webp", "bmp", "gif")
+        return ext in COVER_EXTS
     }
 
     @Throws(IOException::class)
