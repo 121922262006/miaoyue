@@ -108,6 +108,11 @@ class NovelReaderActivity : AppCompatActivity() {
     /** 当前阅读设置弹窗：每次选完一项会重开以刷新数值，旧窗必须先关，否则层层叠加。 */
     private var settingsDialog: AlertDialog? = null
 
+    /** 目录 / 书签 / 二选一弹窗（R8 / v0.13.473）：统一持有并在 onDestroy 关闭，避免旋转/返回时 WindowLeaked。 */
+    private var tocDialog: AlertDialog? = null
+    private var bookmarksDialog: AlertDialog? = null
+    private var choiceDialog: AlertDialog? = null
+
     /** 进度条跳转令牌：未缓存章先异步取正文再换算原始下标，只认最新一次拖动。 */
     private var seekToken = 0
     private var lastUiPercent = -1
@@ -314,8 +319,10 @@ class NovelReaderActivity : AppCompatActivity() {
     /** 按设置刷新样式并从当前章节/字符偏移重新定位（改字号、切翻页方式都走这里）。 */
     private fun applySettings() {
         val oldPage = pageMode
-        if (oldPage && !pageLoading && pageView.chapterLength() > 0) curOffset = pageView.currentOffset()
-        else if (!oldPage) trackScrollPosition()
+        // R8：失败占位页（TEXT_FAILED_PAGE）不是正文，不能拿它的 offset=0 覆盖阅读位置
+        if (oldPage && !pageLoading && !failedChapters.contains(curChapter) && pageView.chapterLength() > 0) {
+            curOffset = pageView.currentOffset()
+        } else if (!oldPage) trackScrollPosition()
         readStyle()
         pageMode = isPageModePref()
 
@@ -375,12 +382,16 @@ class NovelReaderActivity : AppCompatActivity() {
             return
         }
         if (failedChapters.contains(ch)) {
-            pageLoading = true
+            // 失败占位不是「加载中」：pageLoading 置 false，与异步读取失败后的状态保持一致
+            pageLoading = false
             showPagePlaceholder(TEXT_FAILED_PAGE)
+            updateProgressUi(force = true)
             return
         }
         pageLoading = true
         showPagePlaceholder(TEXT_LOADING)
+        // R8：跳章/点重试后章号与进度条立刻指向目标章，不等异步读完（否则大书读章期间仍显示上一章）
+        updateProgressUi(force = true)
         requestChapter(ch) { text ->
             if (token != pageLoadToken || !pageMode || curChapter != ch) return@requestChapter
             pageLoading = false
@@ -476,6 +487,10 @@ class NovelReaderActivity : AppCompatActivity() {
             if (cached != null) {
                 holder.body.text = NovelPaging.formatText(cached, paraGapPx)
                 holder.body.setOnClickListener { toggleBars() }
+                // R8：正文刚绑上 → 等这一帧布局出 layout 后再补待恢复的章内偏移
+                if (pendingScroll?.first == position) {
+                    holder.body.post { applyPendingScrollIfReady(position) }
+                }
                 return
             }
             val failed = failedChapters.contains(position)
@@ -507,9 +522,10 @@ class NovelReaderActivity : AppCompatActivity() {
         if (pos == RecyclerView.NO_POSITION || pos !in toc.indices) return
         val holder = scrollRv.findViewHolderForAdapterPosition(pos) as? ScrollVH ?: return
         curChapter = pos
-        // 占位文本的 layout 不是正文：此时偏移记 0，等异步加载完成后的滚动回调再算
+        // 占位文本的 layout 不是正文：一般偏移记 0，等异步加载完成后再算；
+        // R8：但若刚通过目录/书签/恢复跳到本章，保留目标偏移，别在加载完成前退出时覆盖成 0
         if (chapterCache.get(cacheKey(pos)) == null) {
-            curOffset = 0
+            curOffset = pendingScroll?.takeIf { it.first == pos }?.second ?: 0
             return
         }
         val layout = holder.body.layout
@@ -527,17 +543,39 @@ class NovelReaderActivity : AppCompatActivity() {
         if (ch !in toc.indices) return
         val lm = scrollRv.layoutManager as? LinearLayoutManager ?: return
         lm.scrollToPositionWithOffset(ch, 0)
-        scrollRv.post {
-            if (pageMode) return@post
-            val holder = scrollRv.findViewHolderForAdapterPosition(ch) as? ScrollVH ?: return@post
-            if (offset <= 0) return@post
-            if (chapterCache.get(cacheKey(ch)) == null) {
-                // 章节还在异步加载：占位文本的 layout 不是正文，记下来等加载完成再定位
-                pendingScroll = ch to offset
-                return@post
-            }
-            applyScrollOffset(holder, offset)
+        if (offset <= 0) {
+            pendingScroll = null
+            return
         }
+        // R8：先记下目标再等布局/加载 —— 之前先判 holder，首次进入（RecyclerView 还没绑出 holder）
+        // 直接 return，恢复的章内偏移/书签落点就丢了；加载完成前 onPause 也会把偏移存成 0
+        pendingScroll = ch to offset
+        scrollRv.post { applyPendingScrollIfReady(ch) }
+    }
+
+    /**
+     * 待恢复的章内偏移就绪时补滚（R8）：
+     * - 章节还没读进缓存 → 保留 [pendingScroll]，等异步加载完成/重绑回调再来；
+     * - holder 还没绑出（或正文 TextView 还没布局/还是占位文本）→ 等正文绑上后的 post 再来；
+     * - 成功补滚后才清掉 [pendingScroll]。
+     */
+    private fun applyPendingScrollIfReady(position: Int) {
+        if (pageMode) return
+        val ps = pendingScroll ?: return
+        if (ps.first != position) return
+        val cached = chapterCache.get(cacheKey(position)) ?: return
+        val holder = scrollRv.findViewHolderForAdapterPosition(position) as? ScrollVH ?: return
+        val text = holder.body.text?.toString()
+        if (text == TEXT_LOADING || text == TEXT_FAILED) return // 还是占位：等正文绑定/加载完成
+        if (text == null || text.length != cached.length) return  // holder 还是旧章内容：等重绑
+        val layout = holder.body.layout
+        if (layout == null) {
+            // 正文刚 setText，layout 要等这一帧测量：借 body.post 下一轮再试（若被重绑会再触发）
+            holder.body.post { applyPendingScrollIfReady(position) }
+            return
+        }
+        applyScrollOffset(holder, ps.second)
+        pendingScroll = null
     }
 
     private fun applyScrollOffset(holder: ScrollVH, offset: Int) {
@@ -548,17 +586,11 @@ class NovelReaderActivity : AppCompatActivity() {
         scrollRv.scrollBy(0, delta)
     }
 
-    /** 章节异步加载完成后，若正是待恢复定位的那一章，把章内偏移补上。 */
+    /** 章节异步加载完成 / 重绑后，若正是待恢复定位的那一章，把章内偏移补上（R8：就绪才清）。 */
     private fun maybeApplyPendingScroll(position: Int) {
         val ps = pendingScroll ?: return
         if (ps.first != position) return
-        pendingScroll = null
-        scrollRv.post {
-            if (pageMode) return@post
-            val holder = scrollRv.findViewHolderForAdapterPosition(position) as? ScrollVH ?: return@post
-            if (chapterCache.get(cacheKey(position)) == null) return@post
-            applyScrollOffset(holder, ps.second)
-        }
+        scrollRv.post { applyPendingScrollIfReady(ps.first) }
     }
 
     // ------------------------------------------------------------------
@@ -646,7 +678,10 @@ class NovelReaderActivity : AppCompatActivity() {
     private fun syncPosition() {
         if (pageMode) {
             // 占位页（加载中 / 失败）不是阅读位置，别把它的 offset=0 当当前位置
-            if (!pageLoading && pageView.chapterLength() > 0) curOffset = pageView.currentOffset()
+            // R8：失败占位已不标 pageLoading，这里必须再按 failedChapters 排除，否则退出/改设置会把偏移冲成 0
+            if (!pageLoading && !failedChapters.contains(curChapter) && pageView.chapterLength() > 0) {
+                curOffset = pageView.currentOffset()
+            }
         } else trackScrollPosition()
     }
 
@@ -736,7 +771,8 @@ class NovelReaderActivity : AppCompatActivity() {
 
     private fun showToc() {
         val labels = toc.map { it.title }.toTypedArray()
-        AlertDialog.Builder(this)
+        tocDialog?.dismiss()
+        tocDialog = AlertDialog.Builder(this)
             .setTitle("目录 · 当前第 ${curChapter + 1}/${toc.size} 章")
             .setItems(labels) { _, which ->
                 gotoChapter(which, 0)
@@ -798,7 +834,8 @@ class NovelReaderActivity : AppCompatActivity() {
             val time = android.text.format.DateFormat.format("MM-dd HH:mm", b.createdAt)
             labels.add("${b.chapterTitle} · ${b.excerpt}（$time）")
         }
-        AlertDialog.Builder(this)
+        bookmarksDialog?.dismiss()
+        bookmarksDialog = AlertDialog.Builder(this)
             .setTitle("书签（${sorted.size}）")
             .setItems(labels.toTypedArray()) { _, which ->
                 if (which == 0) {
@@ -901,7 +938,8 @@ class NovelReaderActivity : AppCompatActivity() {
     }
 
     private fun chooseDialog(title: String, labels: Array<String>, checked: Int, onPick: (Int) -> Unit) {
-        AlertDialog.Builder(this)
+        choiceDialog?.dismiss()
+        choiceDialog = AlertDialog.Builder(this)
             .setTitle(title)
             .setSingleChoiceItems(labels, checked) { d, which ->
                 d.dismiss()
@@ -993,8 +1031,15 @@ class NovelReaderActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
+        // R8：所有阅读页弹窗随页面销毁关闭（旋转/返回时目录、书签等弹窗此前不关会 WindowLeaked）
         settingsDialog?.dismiss()
         settingsDialog = null
+        tocDialog?.dismiss()
+        tocDialog = null
+        bookmarksDialog?.dismiss()
+        bookmarksDialog = null
+        choiceDialog?.dismiss()
+        choiceDialog = null
         super.onDestroy()
     }
 

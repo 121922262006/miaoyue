@@ -11,6 +11,7 @@ import com.dsh.comic.novel.NovelStore
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -84,6 +85,12 @@ class NovelUiSmokeTest {
         m.isAccessible = true
         m.invoke(act, *args)
         idle()
+    }
+
+    private fun fieldOf(act: Any, name: String): Any? {
+        val f = act.javaClass.getDeclaredField(name)
+        f.isAccessible = true
+        return f.get(act)
     }
 
     @Test
@@ -227,15 +234,6 @@ class NovelUiSmokeTest {
             .putExtra(NovelReaderActivity.EXTRA_NOVEL_ID, novel.id)
         val c = Robolectric.buildActivity(NovelReaderActivity::class.java, intent).setup()
         val act = c.get()
-        val bookFile = NovelStore.localFile(ctx, novel)
-        val backup = bookFile.readBytes()
-        // 打开时可能已经把首章载入缓存（异步读在删文件前就完成了）：删副本 + 清缓存，
-        // 再显式重新装载一次 → 必走读取失败分支
-        assertTrue(bookFile.delete())
-        val cacheField = NovelReaderActivity::class.java.getDeclaredField("chapterCache")
-        cacheField.isAccessible = true
-        (cacheField.get(act) as android.util.LruCache<*, *>).evictAll()
-
         val root = act.findViewById<View>(R.id.novel_reader_root)
         root.measure(
             View.MeasureSpec.makeMeasureSpec(320, View.MeasureSpec.EXACTLY),
@@ -244,6 +242,16 @@ class NovelUiSmokeTest {
         root.layout(0, 0, 320, 480)
         idle()
         val pv = act.findViewById<NovelPageView>(R.id.novel_page_view)
+        // 先等打开时的首章加载真正完成（否则清缓存后旧的在途请求回来会直接把正文填上，制造假失败/假成功）
+        waitFor { pv.chapterLength() > 100 }
+        val bookFile = NovelStore.localFile(ctx, novel)
+        val backup = bookFile.readBytes()
+        // 删副本 + 清缓存，再显式重新装载一次 → 必走读取失败分支
+        assertTrue(bookFile.delete())
+        val cacheField = NovelReaderActivity::class.java.getDeclaredField("chapterCache")
+        cacheField.isAccessible = true
+        (cacheField.get(act) as android.util.LruCache<*, *>).evictAll()
+        idle()
         callPrivate(act, "loadPageChapter", 0, 0)
         waitFor { pv.chapterLength() == NovelReaderActivity.TEXT_FAILED_PAGE.length }
 
@@ -467,5 +475,140 @@ class NovelUiSmokeTest {
         assertTrue("重建后的目录应能读取章节", NovelStore.loadToc(ctx, novel.id).isNotEmpty())
         assertTrue("重建后适配器应挂上章节", (rv.adapter?.itemCount ?: 0) > 0)
         c.pause().stop().destroy()
+    }
+
+    // ---- R8（v0.13.473）：翻页失败占位偏移 / 滚动待恢复偏移 / 跳章进度即时刷新 / 弹窗随销毁关闭 ----
+
+    @Test
+    fun pageModeFailurePlaceholderDoesNotClobberTargetOffset() {
+        val novel = importSample()
+        NovelReaderPrefs.setPageMode(ctx, NovelReaderPrefs.MODE_PAGE)
+        val intent = Intent(ctx, NovelReaderActivity::class.java)
+            .putExtra(NovelReaderActivity.EXTRA_NOVEL_ID, novel.id)
+        val c = Robolectric.buildActivity(NovelReaderActivity::class.java, intent).setup()
+        val act = c.get()
+        val pv = act.findViewById<NovelPageView>(R.id.novel_page_view)
+        layoutRoot320x480(act)
+        waitFor { pv.chapterLength() > 100 }
+
+        // 删副本 + 清缓存 → 第 2 章读取必然失败；目标章内偏移 300
+        val bookFile = NovelStore.localFile(ctx, novel)
+        val backup = bookFile.readBytes()
+        assertTrue(bookFile.delete())
+        val cacheField = NovelReaderActivity::class.java.getDeclaredField("chapterCache")
+        cacheField.isAccessible = true
+        (cacheField.get(act) as android.util.LruCache<*, *>).evictAll()
+        layoutRoot320x480(act)
+        idle()
+        callPrivate(act, "loadPageChapter", 1, 300)
+        waitFor { pv.chapterLength() == NovelReaderActivity.TEXT_FAILED_PAGE.length }
+
+        // 失败占位上改设置（applySettings）不能把 curOffset 冲成占位页的 0
+        callPrivate(act, "applySettings")
+        idle()
+        assertEquals("失败占位期间改设置后仍应保留目标偏移", 300, fieldOf(act, "curOffset") as Int)
+
+        // 退出（onPause）保存进度：章号=目标章、偏移=目标偏移，而不是被占位页重置成 0
+        c.pause()
+        val saved = NovelStore.progress(ctx, novel.id)
+        assertNotNull("应保存进度", saved)
+        assertEquals(1, saved!!.ch)
+        assertEquals("失败占位不应把保存的章内偏移冲成 0", 300, saved.off)
+        bookFile.writeBytes(backup)
+        c.stop().destroy()
+    }
+
+    @Test
+    fun pageModeJumpToUncachedChapterUpdatesProgressImmediately() {
+        val novel = importSample()
+        NovelReaderPrefs.setPageMode(ctx, NovelReaderPrefs.MODE_PAGE)
+        val intent = Intent(ctx, NovelReaderActivity::class.java)
+            .putExtra(NovelReaderActivity.EXTRA_NOVEL_ID, novel.id)
+        val c = Robolectric.buildActivity(NovelReaderActivity::class.java, intent).setup()
+        val act = c.get()
+        val pv = act.findViewById<NovelPageView>(R.id.novel_page_view)
+        layoutRoot320x480(act)
+        waitFor { pv.chapterLength() > 100 }
+        val progressTv = act.findViewById<android.widget.TextView>(R.id.novel_progress_text)
+        assertTrue("初始应显示第 1 章：${progressTv.text}", progressTv.text.toString().contains("第 1/12 章"))
+
+        // 清缓存后直接同步调用 loadPageChapter（不 idle）：模拟跳章后异步读章尚未完成
+        val cacheField = NovelReaderActivity::class.java.getDeclaredField("chapterCache")
+        cacheField.isAccessible = true
+        (cacheField.get(act) as android.util.LruCache<*, *>).evictAll()
+        val m = NovelReaderActivity::class.java.getDeclaredMethod(
+            "loadPageChapter", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType,
+        )
+        m.isAccessible = true
+        m.invoke(act, 4, 0)
+        assertTrue(
+            "跳章后章号/进度条应立即指向第 5 章（不等异步读完）：${progressTv.text}",
+            progressTv.text.toString().contains("第 5/12 章"),
+        )
+        idle()
+        c.pause().stop().destroy()
+    }
+
+    @Test
+    fun scrollReaderRestoresSavedIntraChapterOffsetAfterAsyncLoad() {
+        val novel = importSample()
+        val chapterText = NovelStore.readChapter(ctx, novel, 5)
+        val target = chapterText.length * 2 / 5
+        assertTrue("目标偏移应在章内非首行：$target/${chapterText.length}", target > 40)
+        NovelStore.saveProgress(ctx, novel.id, 5, target, 40)
+        NovelReaderPrefs.setPageMode(ctx, NovelReaderPrefs.MODE_SCROLL)
+        val intent = Intent(ctx, NovelReaderActivity::class.java)
+            .putExtra(NovelReaderActivity.EXTRA_NOVEL_ID, novel.id)
+        val c = Robolectric.buildActivity(NovelReaderActivity::class.java, intent).setup()
+        val act = c.get()
+        val root = act.findViewById<View>(R.id.novel_reader_root)
+        fun layoutSmall() {
+            root.measure(
+                View.MeasureSpec.makeMeasureSpec(320, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(240, View.MeasureSpec.EXACTLY),
+            )
+            root.layout(0, 0, 320, 240)
+            idle()
+        }
+        val end = System.currentTimeMillis() + 8000
+        var curCh = -1
+        var curOff = 0
+        var pending: Any? = "?"
+        while (System.currentTimeMillis() < end) {
+            layoutSmall()
+            curCh = fieldOf(act, "curChapter") as Int
+            curOff = fieldOf(act, "curOffset") as Int
+            pending = fieldOf(act, "pendingScroll")
+            if (pending == null && curCh == 5 && curOff > 0) break
+            Thread.sleep(15)
+        }
+        assertNull("待恢复偏移最终应被消费：$pending", pending)
+        assertEquals("应停在第 6 章", 5, curCh)
+        assertTrue("应滚到保存的目标行附近（不是章首 0）：curOff=$curOff target=$target", curOff in (target - 90)..target)
+        c.pause().stop().destroy()
+    }
+
+    @Test
+    fun readerDialogsAreDismissedWhenActivityDestroys() {
+        val novel = importSample()
+        NovelReaderPrefs.setPageMode(ctx, NovelReaderPrefs.MODE_SCROLL)
+        val intent = Intent(ctx, NovelReaderActivity::class.java)
+            .putExtra(NovelReaderActivity.EXTRA_NOVEL_ID, novel.id)
+        val c = Robolectric.buildActivity(NovelReaderActivity::class.java, intent).setup()
+        val act = c.get()
+        layoutRoot320x480(act)
+        callPrivate(act, "showToc")
+        val tocDlg = ShadowDialog.getLatestDialog()
+        assertTrue("目录弹窗应显示", tocDlg.isShowing)
+        callPrivate(act, "showBookmarksDialog")
+        val bmDlg = ShadowDialog.getLatestDialog()
+        assertTrue("书签弹窗应显示", bmDlg.isShowing)
+        callPrivate(act, "showSettingsDialog")
+        val setDlg = ShadowDialog.getLatestDialog()
+        assertTrue("设置弹窗应显示", setDlg.isShowing)
+        c.pause().stop().destroy()
+        assertFalse("目录弹窗应随阅读页销毁关闭（防 WindowLeaked）", tocDlg.isShowing)
+        assertFalse("书签弹窗应随阅读页销毁关闭（防 WindowLeaked）", bmDlg.isShowing)
+        assertFalse("设置弹窗应随阅读页销毁关闭", setDlg.isShowing)
     }
 }
