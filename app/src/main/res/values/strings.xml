@@ -57,4 +57,15 @@
     <string name="onboarding_step3_title">想看点文章？去「发现」加订阅源</string>
     <string name="onboarding_step3_desc">填任意站点的 RSS/Atom 地址，或一次导入 OPML 清单</string>
     <string name="onboarding_translate_title">想翻译日文生肉？</string>
+    <!-- R13 / v0.13.478：漫画阅读器顶栏/底栏与其余页面 44dp 图标按钮的无障碍文案/触控 -->
+    <string name="reader_back">返回</string>
+    <string name="reader_translate_page">翻译本页</string>
+    <string name="reader_settings">设置</string>
+    <string name="reader_toc">目录</string>
+    <string name="reader_auto">自动</string>
+    <string name="reader_bookmark">书签</string>
+    <string name="reader_page_info_default">1 / 1</string>
+    <string name="reader_dir_default">右→左</string>
+    <string name="reader_fit_default">整页</string>
+    <string name="reader_mode_default">翻页</string>
 </resources>

@@ -319,6 +319,8 @@ TEST_FILE_AREA = {
     "NovelStringResourcesTest": "library",
     # v0.13.477 R12 小说封面异步加载：主线程不解码、内存缓存命中/按书移除/onTrimMemory 回收
     "NovelCoverAsyncTest": "library",
+    # v0.13.478 R13 漫画阅读页顶/底栏与其余页面触控目标 48dp、阅读页文案资源契约
+    "ReaderBarA11yTest": "reader",
     # reader
     "ComicSessionSizeWarmTest": "reader",
     "LoadTokenTest": "reader",

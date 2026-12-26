@@ -50,10 +50,10 @@
 
         <ImageButton
             android:id="@+id/btn_back"
-            android:layout_width="44dp"
-            android:layout_height="44dp"
+            android:layout_width="@dimen/touch_min"
+            android:layout_height="@dimen/touch_min"
             android:background="?attr/selectableItemBackgroundBorderless"
-            android:contentDescription="返回"
+            android:contentDescription="@string/reader_back"
             android:src="@android:drawable/ic_menu_close_clear_cancel"
             android:tint="@color/reader_bar_text" />
 
@@ -95,10 +95,10 @@
              长按=翻译整章（与原底栏按钮一致）；OCR 不可用时由 Activity 隐藏。 -->
         <ImageButton
             android:id="@+id/btn_translate"
-            android:layout_width="44dp"
-            android:layout_height="44dp"
+            android:layout_width="@dimen/touch_min"
+            android:layout_height="@dimen/touch_min"
             android:background="?attr/selectableItemBackgroundBorderless"
-            android:contentDescription="翻译本页"
+            android:contentDescription="@string/reader_translate_page"
             android:src="@drawable/ic_translate"
             android:tint="@color/reader_bar_text" />
 
@@ -107,10 +107,10 @@
              title(weight=1) 让位，放得下且是标准位置。 -->
         <ImageButton
             android:id="@+id/btn_settings"
-            android:layout_width="44dp"
-            android:layout_height="44dp"
+            android:layout_width="@dimen/touch_min"
+            android:layout_height="@dimen/touch_min"
             android:background="?attr/selectableItemBackgroundBorderless"
-            android:contentDescription="设置"
+            android:contentDescription="@string/reader_settings"
             android:src="@drawable/ic_settings"
             android:tint="@color/reader_bar_text" />
     </LinearLayout>
@@ -168,7 +168,7 @@
                 android:layout_marginStart="@dimen/spacing_12"
                 android:gravity="end"
                 android:minWidth="52dp"
-                android:text="1 / 1"
+                android:text="@string/reader_page_info_default"
                 android:textColor="@color/reader_slider_text"
                 android:textSize="@dimen/text_caption" />
         </LinearLayout>
@@ -183,7 +183,7 @@
             <TextView
                 android:id="@+id/btn_dir"
                 android:layout_width="0dp"
-                android:layout_height="32dp"
+                android:layout_height="@dimen/touch_min"
                 android:layout_marginEnd="@dimen/spacing_8"
                 android:layout_weight="1"
                 android:background="@drawable/bg_reader_chip"
@@ -195,13 +195,13 @@
                 android:focusable="true"
                 android:gravity="center"
                 android:maxLines="1"
-                android:text="右→左"
+                android:text="@string/reader_dir_default"
                 android:textColor="@color/reader_chip_text"
                 android:textSize="@dimen/text_micro" />
             <TextView
                 android:id="@+id/btn_fit"
                 android:layout_width="0dp"
-                android:layout_height="32dp"
+                android:layout_height="@dimen/touch_min"
                 android:layout_marginEnd="@dimen/spacing_8"
                 android:layout_weight="1"
                 android:background="@drawable/bg_reader_chip"
@@ -213,13 +213,13 @@
                 android:focusable="true"
                 android:gravity="center"
                 android:maxLines="1"
-                android:text="整页"
+                android:text="@string/reader_fit_default"
                 android:textColor="@color/reader_chip_text"
                 android:textSize="@dimen/text_micro" />
             <TextView
                 android:id="@+id/btn_mode"
                 android:layout_width="0dp"
-                android:layout_height="32dp"
+                android:layout_height="@dimen/touch_min"
                 android:layout_marginEnd="@dimen/spacing_8"
                 android:layout_weight="1"
                 android:background="@drawable/bg_reader_chip"
@@ -231,7 +231,7 @@
                 android:focusable="true"
                 android:gravity="center"
                 android:maxLines="1"
-                android:text="翻页"
+                android:text="@string/reader_mode_default"
                 android:textColor="@color/reader_chip_text"
                 android:textSize="@dimen/text_micro" />
             <LinearLayout
@@ -249,7 +249,7 @@
                     android:id="@+id/ic_chapters"
                     android:layout_width="@dimen/icon_size"
                     android:layout_height="@dimen/icon_size"
-                    android:contentDescription="目录"
+                    android:contentDescription="@string/reader_toc"
                     android:src="@drawable/ic_list"
                     android:tint="@color/reader_icon" />
 
@@ -258,7 +258,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="1dp"
-                    android:text="目录"
+                    android:text="@string/reader_toc"
                     android:textColor="@color/reader_icon"
                     android:textSize="@dimen/text_micro" />
             </LinearLayout>
@@ -276,7 +276,7 @@
                     android:id="@+id/ic_auto"
                     android:layout_width="@dimen/icon_size"
                     android:layout_height="@dimen/icon_size"
-                    android:contentDescription="自动"
+                    android:contentDescription="@string/reader_auto"
                     android:src="@drawable/ic_play"
                     android:tint="@color/reader_icon" />
 
@@ -285,7 +285,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="1dp"
-                    android:text="自动"
+                    android:text="@string/reader_auto"
                     android:textColor="@color/reader_icon"
                     android:textSize="@dimen/text_micro" />
             </LinearLayout>
@@ -303,7 +303,7 @@
                     android:id="@+id/ic_bookmark"
                     android:layout_width="@dimen/icon_size"
                     android:layout_height="@dimen/icon_size"
-                    android:contentDescription="书签"
+                    android:contentDescription="@string/reader_bookmark"
                     android:src="@drawable/ic_bookmark"
                     android:tint="@color/reader_icon" />
 
@@ -312,7 +312,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="1dp"
-                    android:text="书签"
+                    android:text="@string/reader_bookmark"
                     android:textColor="@color/reader_icon"
                     android:textSize="@dimen/text_micro" />
             </LinearLayout>
