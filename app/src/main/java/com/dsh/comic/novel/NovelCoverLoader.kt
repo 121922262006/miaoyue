@@ -17,17 +17,35 @@ object NovelCoverLoader {
         override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
     }
 
+    private fun keyOf(id: String, reqW: Int, reqH: Int): String = "${id}@${reqW}x${reqH}"
+
+    /** R12：只查内存缓存、不解码；供列表同步命中走快路径，避免已缓存还排队跑后台线程。 */
+    fun cached(id: String, reqW: Int, reqH: Int): Bitmap? {
+        val key = keyOf(id, reqW, reqH)
+        val bmp = synchronized(cache) { cache.get(key) } ?: return null
+        if (bmp.isRecycled) {
+            synchronized(cache) { cache.remove(key) }
+            return null
+        }
+        return bmp
+    }
+
     fun load(ctx: Context, novel: Novel, reqW: Int, reqH: Int): Bitmap? {
         if (!novel.hasCover) return null
-        val key = "${novel.id}@${reqW}x${reqH}"
-        cache.get(key)?.let { if (!it.isRecycled) return it }
+        cached(novel.id, reqW, reqH)?.let { return it }
+        val key = keyOf(novel.id, reqW, reqH)
         val f = NovelStore.coverFile(ctx, novel.id)
         if (!f.exists()) return null
         val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(f.absolutePath, opts)
         if (opts.outWidth <= 0 || opts.outHeight <= 0) return null
         val sample = sampleSize(opts.outWidth, opts.outHeight, maxOf(reqW, reqH))
-        val decode = BitmapFactory.Options().apply { inSampleSize = sample }
+        // R12：封面是不透明 PNG，RGB_565 可将 16 MB 内存池实际可容纳的封面数翻倍，渲染肉眼看不出差别。
+        val decode = BitmapFactory.Options().apply {
+            inSampleSize = sample
+            inPreferredConfig = Bitmap.Config.RGB_565
+            inDither = false
+        }
         val bmp = runCatching { BitmapFactory.decodeFile(f.absolutePath, decode) }.getOrNull() ?: return null
         synchronized(cache) { cache.put(key, bmp) }
         return bmp

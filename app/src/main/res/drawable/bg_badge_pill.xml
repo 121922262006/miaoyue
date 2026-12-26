@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- R12 / v0.13.477：小说卡片进度/已读角标底色（原在 onBindViewHolder 里每次 new GradientDrawable） -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="#B3000000" />
+    <corners android:radius="999dp" />
+</shape>

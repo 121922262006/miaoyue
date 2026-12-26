@@ -317,6 +317,8 @@ TEST_FILE_AREA = {
     "NovelShelfLifecycleTest": "library",
     # v0.13.476 R11 文案资源化：共享底栏/引导弹窗/小说书架·卡片·阅读页占位符文案契约
     "NovelStringResourcesTest": "library",
+    # v0.13.477 R12 小说封面异步加载：主线程不解码、内存缓存命中/按书移除/onTrimMemory 回收
+    "NovelCoverAsyncTest": "library",
     # reader
     "ComicSessionSizeWarmTest": "reader",
     "LoadTokenTest": "reader",

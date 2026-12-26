@@ -2,6 +2,15 @@
 
 本文件记录喵阅面向用户的变更（从 v0.13.343 起）。面向新用户的下载与上手说明见 [Release 说明模板](.github/RELEASE_NOTES.md)。
 
+## [v0.13.477] - 2026-12-26
+
+### 小说封面异步解码与内存回收（R12）
+
+- 优化：小说书架每张带封面的卡片此前在 `onBindViewHolder` 主线程做两次 `decodeFile`（读尺寸 + 完整 PNG 解码），滚动/首屏易掉帧 —— 改为单线程后台队列解码 + 主线程回贴，内存缓存命中走同步快路径，并用 bind token 防止列表复用串图
+- 修复：`App.onTrimMemory`（UI 隐藏/内存吃紧）只清了漫画封面与在线封面，漏了小说封面 16 MB 内存 LRU —— 补上 `NovelCoverLoader.clearMemory()`（只清内存不动磁盘）
+- 优化：`NovelCoverLoader` 新增只查内存的 `cached()`（校验回收状态并移除坏项）；封面解码改用 RGB_565（不透明 PNG 内存减半）
+- 优化：小说卡片进度/已读角标圆角底色改为静态 `bg_badge_pill.xml`，不再每次 bind 都 new `GradientDrawable`
+- 新增 2 项 Robolectric 封面异步/内存回收单测（`NovelCoverAsyncTest`）；详见 `docs/迭代记录_R12_小说封面异步解码_v0.13.477.md`
 ## [v0.13.476] - 2026-12-26
 
 ### 共享底栏 / 引导弹窗 / 小说页面动态文案资源化（R11）

@@ -154,6 +154,8 @@ class App : Application(), androidx.work.Configuration.Provider {
             runCatching { CoverLoader.clear(null) }
             // 在线封面缩略图也是十几 MB 的位图（16 MB 上限），同样要让出去。
             runCatching { OnlineCover.clear() }
+            // R12：小说封面内存 LRU（16 MB 上限）之前漏了，同样要在 UI_HIDDEN/低内存时释放。
+            runCatching { com.dsh.comic.novel.NovelCoverLoader.clearMemory() }
             // 本地翻译模型（~1GB）。`releaseIfIdle` 在"正在推理"或
             // "正在加载"时直接返回 false —— 绝不会把 native 句柄从推理中途抽掉。
             runCatching {

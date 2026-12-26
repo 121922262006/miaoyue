@@ -88,6 +88,16 @@ class NovelShelfAdapter(
         val title: TextView = view.findViewById(R.id.title)
         val sub: TextView = view.findViewById(R.id.sub)
         val check: ImageView = view.findViewById(R.id.check_badge)
+        var coverBindToken: Int = 0
+    }
+
+    private companion object {
+        /** R12：书架封面解码单线程队列（低优先级），避免在 onBindViewHolder 主线程做 disk IO + PNG 解码。 */
+        val coverExecutor: java.util.concurrent.ExecutorService =
+            java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+                Thread(r, "novel-cover").apply { isDaemon = true }
+            }
+        val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
     }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
@@ -119,11 +129,27 @@ class NovelShelfAdapter(
             }
         }
         holder.cover.setImageDrawable(null)
+        // R12：封面解码（两次 decodeFile + PNG 解码）移出主线程；同步命中内存缓存的仍直接贴图。
+        holder.coverBindToken++
+        val token = holder.coverBindToken
         val d = ctx.resources.displayMetrics
-        val reqW = (120 * d.density).roundToInt().coerceAtLeast(1)
-        val reqH = (160 * d.density).roundToInt().coerceAtLeast(1)
-        val bmp = NovelCoverLoader.load(ctx, n, reqW, reqH)
-        if (bmp != null) holder.cover.setImageBitmap(bmp)
+        if (n.hasCover) {
+            val reqW = (120 * d.density).roundToInt().coerceAtLeast(1)
+            val reqH = (160 * d.density).roundToInt().coerceAtLeast(1)
+            val hit = NovelCoverLoader.cached(n.id, reqW, reqH)
+            if (hit != null) {
+                holder.cover.setImageBitmap(hit)
+            } else {
+                val appCtx = ctx.applicationContext
+                coverExecutor.execute {
+                    val bmp = NovelCoverLoader.load(appCtx, n, reqW, reqH)
+                    if (bmp != null) mainHandler.post {
+                        // 列表复用/快速滚动：回主线程时 holder 已绑定给别的书就丢弃旧结果
+                        if (holder.coverBindToken == token) holder.cover.setImageBitmap(bmp)
+                    }
+                }
+            }
+        }
 
         val p = progressOf(n.id).coerceIn(0, 100)
         if (p <= 0) {
@@ -132,10 +158,7 @@ class NovelShelfAdapter(
             holder.badge.visibility = View.VISIBLE
             holder.badge.text = if (p >= 100) ctx.getString(R.string.novel_read_done)
                 else ctx.getString(R.string.novel_progress_percent, p)
-            holder.badge.background = GradientDrawable().apply {
-                cornerRadius = 999f * d.density
-                setColor(0xB3000000.toInt())
-            }
+            // R12：圆角底色由 item_novel.xml 的 @drawable/bg_badge_pill 提供，bind 里不再 new/重设 drawable
         }
 
         val sel = selectionMode && n.id in selected
