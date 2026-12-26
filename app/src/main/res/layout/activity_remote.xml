@@ -16,7 +16,7 @@
             android:layout_height="48dp"
             android:layout_gravity="start|center_vertical"
             android:background="?attr/selectableItemBackgroundBorderless"
-            android:contentDescription="返回"
+            android:contentDescription="@string/remote_back"
             android:src="@android:drawable/ic_menu_revert"
             android:tint="@color/on_media" />
 
@@ -39,7 +39,7 @@
                 android:layout_height="wrap_content"
                 android:ellipsize="end"
                 android:maxLines="1"
-                android:text="网络来源"
+                android:text="@string/remote_title"
                 android:textColor="@color/on_media"
                 android:textSize="16sp" />
 
@@ -61,7 +61,7 @@
             android:layout_gravity="end|center_vertical"
             android:layout_marginEnd="6dp"
             android:background="?attr/selectableItemBackgroundBorderless"
-            android:contentDescription="添加服务器"
+            android:contentDescription="@string/remote_add_server"
             android:src="@drawable/ic_add_folder"
             android:tint="@color/on_media" />
 
@@ -72,7 +72,7 @@
             android:layout_gravity="end|center_vertical"
             android:layout_marginEnd="54dp"
             android:background="?attr/selectableItemBackgroundBorderless"
-            android:contentDescription="刷新"
+            android:contentDescription="@string/remote_refresh"
             android:src="@drawable/ic_scan"
             android:tint="@color/on_media" />
 
@@ -83,7 +83,7 @@
             android:layout_gravity="end|center_vertical"
             android:layout_marginEnd="98dp"
             android:background="?attr/selectableItemBackgroundBorderless"
-            android:contentDescription="上一级"
+            android:contentDescription="@string/remote_up"
             android:src="@android:drawable/ic_media_previous"
             android:tint="@color/on_media"
             android:visibility="gone" />
@@ -160,7 +160,7 @@
             android:paddingTop="4dp"
             android:paddingEnd="2dp"
             android:paddingBottom="4dp"
-            android:text="名称"
+            android:text="@string/remote_col_name"
             android:textColor="@color/text_value"
             android:textSize="12sp"
             android:visibility="gone" />

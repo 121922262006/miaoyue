@@ -323,6 +323,8 @@ TEST_FILE_AREA = {
     "ReaderBarA11yTest": "reader",
     # v0.13.479 R14 小说阅读页文案资源化/设置行读屏合并/书签摘录异步化契约
     "NovelReaderCopyTest": "library",
+    # v0.13.480 R15 书架筛选/多选条、收到文件页、网络来源页布局文案资源化契约
+    "LibraryLayoutStringsTest": "library",
     # reader
     "ComicSessionSizeWarmTest": "reader",
     "LoadTokenTest": "reader",

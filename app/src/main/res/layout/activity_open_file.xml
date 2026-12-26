@@ -27,7 +27,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="14dp"
             android:gravity="center"
-            android:text="收到一个漫画文件"
+            android:text="@string/open_file_received"
             android:textColor="@color/text_title"
             android:textSize="17sp"
             android:textStyle="bold" />
@@ -39,7 +39,7 @@
             android:layout_marginTop="8dp"
             android:gravity="center"
             android:lineSpacingExtra="3dp"
-            android:text="正在处理…"
+            android:text="@string/open_file_processing"
             android:textColor="@color/text_value"
             android:textSize="13.5sp" />
 
@@ -63,7 +63,7 @@
                 style="@style/Widget.Comic.Button.Text"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="取消" />
+                android:text="@string/open_file_cancel" />
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/btn_ok"
@@ -71,7 +71,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="8dp"
-                android:text="收进书架" />
+                android:text="@string/open_file_add_to_shelf" />
         </LinearLayout>
     </LinearLayout>
 </FrameLayout>

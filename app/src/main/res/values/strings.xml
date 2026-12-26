@@ -104,4 +104,33 @@
     <string name="novel_reader_bg_night">夜间</string>
     <string name="novel_reader_mode_scroll">上下滚动</string>
     <string name="novel_reader_mode_page">左右翻页</string>
+    <!-- R15 / v0.13.480：书架筛选/多选条、收到文件页、网络来源页剩余硬编码文案资源化（R13-5 后续） -->
+    <string name="library_filter_all">全部</string>
+    <string name="library_filter_recent">最近</string>
+    <string name="library_filter_unread">未读</string>
+    <string name="library_filter_private">私密</string>
+    <string name="library_search">搜索</string>
+    <string name="library_sort">排序</string>
+    <string name="library_sources">书源</string>
+    <string name="library_search_save_hint">长按：保存/管理搜索</string>
+    <string name="library_search_hint">搜索书名 / 标签（\"精确\"\u0020\u0020-排除）</string>
+    <string name="library_clear">清空</string>
+    <string name="library_batch_selected_zero">已选 0</string>
+    <string name="library_batch_select_all">全选</string>
+    <string name="library_batch_enable">启用</string>
+    <string name="library_batch_disable">禁用</string>
+    <string name="library_batch_lock">锁定</string>
+    <string name="library_batch_delete">删除</string>
+    <string name="library_batch_scrape">刮削</string>
+    <string name="library_batch_cancel">取消多选</string>
+    <string name="open_file_received">收到一个漫画文件</string>
+    <string name="open_file_processing">正在处理…</string>
+    <string name="open_file_cancel">取消</string>
+    <string name="open_file_add_to_shelf">收进书架</string>
+    <string name="remote_back">返回</string>
+    <string name="remote_title">网络来源</string>
+    <string name="remote_add_server">添加服务器</string>
+    <string name="remote_refresh">刷新</string>
+    <string name="remote_up">上一级</string>
+    <string name="remote_col_name">名称</string>
 </resources>

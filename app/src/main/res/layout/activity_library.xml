@@ -211,7 +211,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:paddingHorizontal="8dp"
-                android:text="全部"
+                android:text="@string/library_filter_all"
                 android:textColor="@color/text_title"
                 android:textSize="16sp" />
 
@@ -235,7 +235,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:paddingHorizontal="8dp"
-                android:text="最近"
+                android:text="@string/library_filter_recent"
                 android:textColor="@color/text_value"
                 android:textSize="16sp" />
 
@@ -260,7 +260,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:paddingHorizontal="8dp"
-                android:text="未读"
+                android:text="@string/library_filter_unread"
                 android:textColor="@color/text_value"
                 android:textSize="16sp" />
 
@@ -285,7 +285,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:paddingHorizontal="8dp"
-                android:text="私密"
+                android:text="@string/library_filter_private"
                 android:textColor="@color/text_value"
                 android:textSize="16sp" />
 
@@ -308,7 +308,7 @@
             android:layout_width="42dp"
             android:layout_height="42dp"
             android:background="?attr/selectableItemBackgroundBorderless"
-            android:contentDescription="搜索"
+            android:contentDescription="@string/library_search"
             android:src="@drawable/ic_search" android:tint="@color/icon_tint"
             />
 
@@ -317,7 +317,7 @@
             android:layout_width="42dp"
             android:layout_height="42dp"
             android:background="?attr/selectableItemBackgroundBorderless"
-            android:contentDescription="排序"
+            android:contentDescription="@string/library_sort"
             android:src="@drawable/ic_sort" android:tint="@color/icon_tint"
             />
 
@@ -334,7 +334,7 @@
             android:layout_width="42dp"
             android:layout_height="42dp"
             android:background="?attr/selectableItemBackgroundBorderless"
-            android:contentDescription="书源"
+            android:contentDescription="@string/library_sources"
             android:src="@drawable/ic_discover" android:tint="@color/icon_tint"
             />
     </LinearLayout>
@@ -368,7 +368,7 @@
                 android:id="@+id/shelf_search_icon"
                 android:layout_width="18dp"
                 android:layout_height="18dp"
-                android:contentDescription="长按：保存/管理搜索"
+                android:contentDescription="@string/library_search_save_hint"
                 android:src="@drawable/ic_search"
                 android:tint="@color/icon_tint" />
 
@@ -378,7 +378,7 @@
                 android:layout_height="match_parent"
                 android:layout_weight="1"
                 android:background="@null"
-                android:hint="搜索书名 / 标签（&quot;精确&quot;  -排除）"
+                android:hint="@string/library_search_hint"
                 android:imeOptions="actionSearch"
                 android:inputType="text"
                 android:maxLines="1"
@@ -393,7 +393,7 @@
                 android:layout_width="40dp"
                 android:layout_height="40dp"
                 android:background="?attr/selectableItemBackgroundBorderless"
-                android:contentDescription="清空"
+                android:contentDescription="@string/library_clear"
                 android:padding="8dp"
                 android:src="@drawable/ic_close"
                 android:tint="@color/icon_tint"
@@ -555,7 +555,7 @@
             android:layout_weight="1"
             android:ellipsize="end"
             android:maxLines="1"
-            android:text="已选 0"
+            android:text="@string/library_batch_selected_zero"
             android:textColor="@color/on_media"
             android:textSize="14sp" />
 
@@ -567,7 +567,7 @@
             android:minWidth="0dp"
             android:paddingStart="6dp"
             android:paddingEnd="6dp"
-            android:text="全选"
+            android:text="@string/library_batch_select_all"
             android:textColor="@color/on_media" />
 
         <com.google.android.material.button.MaterialButton
@@ -578,7 +578,7 @@
             android:minWidth="0dp"
             android:paddingStart="6dp"
             android:paddingEnd="6dp"
-            android:text="启用"
+            android:text="@string/library_batch_enable"
             android:textColor="@color/on_media" />
 
         <com.google.android.material.button.MaterialButton
@@ -589,7 +589,7 @@
             android:minWidth="0dp"
             android:paddingStart="6dp"
             android:paddingEnd="6dp"
-            android:text="禁用"
+            android:text="@string/library_batch_disable"
             android:textColor="@color/on_media" />
 
         <com.google.android.material.button.MaterialButton
@@ -600,7 +600,7 @@
             android:minWidth="0dp"
             android:paddingStart="6dp"
             android:paddingEnd="6dp"
-            android:text="锁定"
+            android:text="@string/library_batch_lock"
             android:textColor="@color/on_media" />
 
         <com.google.android.material.button.MaterialButton
@@ -611,7 +611,7 @@
             android:minWidth="0dp"
             android:paddingStart="6dp"
             android:paddingEnd="6dp"
-            android:text="删除"
+            android:text="@string/library_batch_delete"
             android:textColor="@color/chrome_bar_danger" />
 
         <com.google.android.material.button.MaterialButton
@@ -622,7 +622,7 @@
             android:minWidth="0dp"
             android:paddingStart="6dp"
             android:paddingEnd="6dp"
-            android:text="刮削"
+            android:text="@string/library_batch_scrape"
             android:textColor="@color/chrome_bar_warn" />
 
         <!--
@@ -639,7 +639,7 @@
             android:layout_width="40dp"
             android:layout_height="40dp"
             android:background="?attr/selectableItemBackgroundBorderless"
-            android:contentDescription="取消多选"
+            android:contentDescription="@string/library_batch_cancel"
             android:scaleType="centerInside"
             android:src="@drawable/ic_close"
             app:tint="@color/chrome_bar_icon" />
