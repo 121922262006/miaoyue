@@ -2,6 +2,15 @@
 
 本文件记录喵阅面向用户的变更（从 v0.13.343 起）。面向新用户的下载与上手说明见 [Release 说明模板](.github/RELEASE_NOTES.md)。
 
+## [v0.13.474] - 2026-12-26
+
+### 小说书架 / 阅读页无障碍与文案资源（R9）
+
+- 修复：小说书架搜索框未声明关闭系统自动填充（自动填充浮层会遮挡输入），且高度 44dp 低于 48dp 触控下限；布局写了 `imeOptions=actionSearch` 但未接监听，按键盘搜索键既不刷新也不收键盘 —— 关闭 autofill、补齐 48dp 高度，接入搜索键（刷新过滤 + 隐藏输入法 + 清焦点）
+- 修复：小说阅读页底栏「阅读设置」按钮 44×44dp、书架空态「导入小说」按钮高 44dp，均低于无障碍 48dp 触控下限 —— 统一改为 `touch_min`（48dp）
+- 修复：小说卡片角标字号写死 10sp，低于设计 token 最小字号 11sp（lint SmallSp）—— 改为 `@dimen/text_micro`（11sp）
+- 调整：小说书架/小说卡片/小说阅读页布局 16 处硬编码中文文案与 `contentDescription` 统一迁入 `strings.xml`（15 条 `novel_*` 资源）；共享底部导航根布局加 `baselineAligned="false"`（lint DisableBaselineAlignment）
+- 新增 5 项 Robolectric UI 契约单测（`NovelUiAccessibilityTest`）；详见 `docs/迭代记录_R9_小说书架与阅读页无障碍_v0.13.474.md`
 ## [v0.13.473] - 2026-12-26
 
 ### 小说阅读页收尾（R8）

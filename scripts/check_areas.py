@@ -311,6 +311,8 @@ TEST_FILE_AREA = {
     "ShelfCardStyleTest": "library",
     # v0.13.461 小说模式：书架/阅读页界面冒烟（Activity 在 library / reader 两个区域）
     "NovelUiSmokeTest": "library",
+    # v0.13.474 R9 UI/无障碍：小说书架/阅读页布局触控尺寸、自动填充、文案资源契约
+    "NovelUiAccessibilityTest": "library",
     # reader
     "ComicSessionSizeWarmTest": "reader",
     "LoadTokenTest": "reader",

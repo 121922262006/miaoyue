@@ -45,7 +45,7 @@
             android:layout_width="@dimen/touch_min"
             android:layout_height="@dimen/touch_min"
             android:background="?attr/selectableItemBackgroundBorderless"
-            android:contentDescription="返回"
+            android:contentDescription="@string/novel_reader_back"
             android:src="@android:drawable/ic_menu_revert"
             app:tint="@color/reader_bar_text" />
 
@@ -64,7 +64,7 @@
             android:layout_width="@dimen/touch_min"
             android:layout_height="@dimen/touch_min"
             android:background="?attr/selectableItemBackgroundBorderless"
-            android:contentDescription="目录"
+            android:contentDescription="@string/novel_reader_toc"
             android:src="@drawable/ic_list"
             app:tint="@color/reader_bar_text" />
 
@@ -73,7 +73,7 @@
             android:layout_width="@dimen/touch_min"
             android:layout_height="@dimen/touch_min"
             android:background="?attr/selectableItemBackgroundBorderless"
-            android:contentDescription="书签"
+            android:contentDescription="@string/novel_reader_bookmark"
             android:src="@drawable/ic_bookmark"
             app:tint="@color/reader_bar_text" />
     </LinearLayout>
@@ -116,10 +116,10 @@
 
             <ImageButton
                 android:id="@+id/novel_btn_settings"
-                android:layout_width="44dp"
-                android:layout_height="44dp"
+                android:layout_width="@dimen/touch_min"
+                android:layout_height="@dimen/touch_min"
                 android:background="?attr/selectableItemBackgroundBorderless"
-                android:contentDescription="阅读设置"
+                android:contentDescription="@string/novel_reader_settings"
                 android:src="@drawable/ic_settings"
                 app:tint="@color/reader_bar_text" />
         </LinearLayout>

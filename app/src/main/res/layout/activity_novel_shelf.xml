@@ -32,7 +32,7 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:text="小说"
+                android:text="@string/novel_shelf_title"
                 android:textColor="@color/text_header"
                 android:textSize="@dimen/text_display"
                 android:textStyle="bold" />
@@ -42,7 +42,7 @@
                 android:layout_width="@dimen/touch_min"
                 android:layout_height="@dimen/touch_min"
                 android:background="?attr/selectableItemBackgroundBorderless"
-                android:contentDescription="排序"
+                android:contentDescription="@string/novel_shelf_sort"
                 android:src="@drawable/ic_sort"
                 app:tint="@color/on_media" />
 
@@ -51,7 +51,7 @@
                 android:layout_width="@dimen/touch_min"
                 android:layout_height="@dimen/touch_min"
                 android:background="?attr/selectableItemBackgroundBorderless"
-                android:contentDescription="导入小说"
+                android:contentDescription="@string/novel_shelf_import"
                 android:src="@drawable/ic_add_folder"
                 app:tint="@color/on_media" />
         </LinearLayout>
@@ -61,7 +61,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="@dimen/spacing_4"
-            android:text="0 本"
+            android:text="@string/novel_shelf_count_zero"
             android:textColor="@color/text_on_header_sub"
             android:textSize="@dimen/text_caption" />
     </LinearLayout>
@@ -86,11 +86,12 @@
         <EditText
             android:id="@+id/novel_search"
             android:layout_width="match_parent"
-            android:layout_height="44dp"
+            android:layout_height="@dimen/touch_min"
             android:layout_marginStart="@dimen/spacing_8"
             android:background="@drawable/bg_search_box"
-            android:hint="搜索书名 / 作者"
+            android:hint="@string/novel_shelf_search_hint"
             android:imeOptions="actionSearch"
+            android:importantForAutofill="no"
             android:inputType="text"
             android:maxLines="1"
             android:paddingStart="@dimen/spacing_12"
@@ -140,7 +141,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="@dimen/spacing_12"
-                    android:text="还没有小说"
+                    android:text="@string/novel_shelf_empty_title"
                     android:textColor="@color/text_title"
                     android:textSize="@dimen/text_body"
                     android:textStyle="bold" />
@@ -151,20 +152,20 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="@dimen/spacing_8"
                     android:gravity="center"
-                    android:text="点右上角导入 TXT / EPUB / FB2 / DOCX / MOBI / AZW3"
+                    android:text="@string/novel_shelf_empty_hint"
                     android:textColor="@color/text_value"
                     android:textSize="@dimen/text_caption" />
 
                 <TextView
                     android:id="@+id/btn_novel_empty_import"
                     android:layout_width="wrap_content"
-                    android:layout_height="44dp"
+                    android:layout_height="@dimen/touch_min"
                     android:layout_marginTop="@dimen/spacing_16"
                     android:background="@drawable/bg_pill_accent"
                     android:gravity="center"
                     android:paddingStart="@dimen/spacing_20"
                     android:paddingEnd="@dimen/spacing_20"
-                    android:text="导入小说"
+                    android:text="@string/novel_shelf_import"
                     android:textColor="@color/on_accent"
                     android:textSize="@dimen/text_secondary" />
             </LinearLayout>
@@ -198,7 +199,7 @@
             android:gravity="center"
             android:paddingStart="@dimen/spacing_12"
             android:paddingEnd="@dimen/spacing_12"
-            android:text="全选"
+            android:text="@string/novel_shelf_batch_all"
             android:textColor="@color/chrome_bar_warn"
             android:textSize="@dimen/text_secondary" />
 
@@ -209,7 +210,7 @@
             android:gravity="center"
             android:paddingStart="@dimen/spacing_12"
             android:paddingEnd="@dimen/spacing_12"
-            android:text="删除"
+            android:text="@string/novel_shelf_batch_delete"
             android:textColor="@color/chrome_bar_danger"
             android:textSize="@dimen/text_secondary" />
 
@@ -220,7 +221,7 @@
             android:gravity="center"
             android:paddingStart="@dimen/spacing_12"
             android:paddingEnd="@dimen/spacing_12"
-            android:text="取消"
+            android:text="@string/novel_shelf_batch_cancel"
             android:textColor="@color/chrome_bar_icon"
             android:textSize="@dimen/text_secondary" />
     </LinearLayout>

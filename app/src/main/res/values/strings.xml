@@ -5,4 +5,20 @@
     <string name="empty_hint">还没有漫画\n点下面的按钮选一个文件夹（里面放 .cbz / .zip / .cbr / .pdf 或图片文件夹）</string>
     <string name="rescan">重新扫描</string>
     <string name="continue_reading">继续阅读</string>
+    <!-- 小说书架 / 小说阅读页（R9 / v0.13.474）：布局与无障碍文案统一走资源，避免硬编码 -->
+    <string name="novel_shelf_title">小说</string>
+    <string name="novel_shelf_sort">排序</string>
+    <string name="novel_shelf_import">导入小说</string>
+    <string name="novel_shelf_count_zero">0 本</string>
+    <string name="novel_shelf_search_hint">搜索书名 / 作者</string>
+    <string name="novel_shelf_empty_title">还没有小说</string>
+    <string name="novel_shelf_empty_hint">点右上角导入 TXT / EPUB / FB2 / DOCX / MOBI / AZW3</string>
+    <string name="novel_shelf_batch_all">全选</string>
+    <string name="novel_shelf_batch_delete">删除</string>
+    <string name="novel_shelf_batch_cancel">取消</string>
+    <string name="novel_selected">已选中</string>
+    <string name="novel_reader_back">返回</string>
+    <string name="novel_reader_toc">目录</string>
+    <string name="novel_reader_bookmark">书签</string>
+    <string name="novel_reader_settings">阅读设置</string>
 </resources>

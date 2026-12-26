@@ -39,7 +39,7 @@
                 android:paddingHorizontal="6dp"
                 android:paddingVertical="2dp"
                 android:textColor="@color/text_header"
-                android:textSize="10sp"
+                android:textSize="@dimen/text_micro"
                 android:visibility="gone" />
 
             <ImageView
@@ -49,7 +49,7 @@
                 android:layout_gravity="start|top"
                 android:layout_margin="6dp"
                 android:background="@drawable/bg_lock_circle"
-                android:contentDescription="已选中"
+                android:contentDescription="@string/novel_selected"
                 android:padding="3dp"
                 android:src="@drawable/ic_ok"
                 app:tint="@android:color/white"
