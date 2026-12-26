@@ -321,6 +321,8 @@ TEST_FILE_AREA = {
     "NovelCoverAsyncTest": "library",
     # v0.13.478 R13 漫画阅读页顶/底栏与其余页面触控目标 48dp、阅读页文案资源契约
     "ReaderBarA11yTest": "reader",
+    # v0.13.479 R14 小说阅读页文案资源化/设置行读屏合并/书签摘录异步化契约
+    "NovelReaderCopyTest": "library",
     # reader
     "ComicSessionSizeWarmTest": "reader",
     "LoadTokenTest": "reader",

@@ -70,6 +70,20 @@ class NovelReaderActivity : AppCompatActivity() {
          * 高亮成当前值，用户以为当前是 0 或误点成 0。
          */
         internal val PARA_GAP_OPTIONS = listOf(0, 4, 8, 10, 12, 16, 20, 24)
+
+        /**
+         * 书签摘录（R14 / v0.13.479）：从章正文里截当前位置起 40 字，换行压成空格。
+         * 占位文本（加载中/失败/空章）或 null 不能当摘录，退回章节标题 —— 旧实现会把
+         * 「（正在载入…）」写进书签，还会在主线程同步读整章。
+         */
+        internal fun bookmarkExcerpt(text: String?, off: Int, title: String): String {
+            if (text.isNullOrEmpty() || text == TEXT_LOADING || text == TEXT_FAILED ||
+                text == TEXT_FAILED_PAGE || text == TEXT_EMPTY
+            ) return title
+            val from = off.coerceIn(0, text.length)
+            return text.substring(from, (from + 40).coerceAtMost(text.length))
+                .replace('\n', ' ').trim().ifEmpty { title }
+        }
     }
 
     private lateinit var root: View
@@ -137,6 +151,12 @@ class NovelReaderActivity : AppCompatActivity() {
     /** 滚动模式待恢复的章内偏移：章节还在异步加载时先记下，加载完成后再定位。 */
     private var pendingScroll: Pair<Int, Int>? = null
 
+    /** R14：等正文 layout 的重试计数（防视图被回收后无限 post）。 */
+    private var pendingScrollRetries = 0
+
+    /** R14：正在异步补摘录的待加书签（章, 偏移），防连点在同一点重复加两个。 */
+    private var pendingBookmark: Pair<Int, Int>? = null
+
     /** 翻页模式装载令牌：每次 loadPageChapter 自增，异步回调只认最新一次（防串章）。 */
     private var pageLoadToken = 0
 
@@ -156,7 +176,7 @@ class NovelReaderActivity : AppCompatActivity() {
         val id = intent.getStringExtra(EXTRA_NOVEL_ID).orEmpty()
         val found = if (id.isNotEmpty()) NovelStore.list(this).firstOrNull { it.id == id } else null
         if (found == null) {
-            Feedback.err(this, "小说不存在或已删除")
+            Feedback.err(this, getString(R.string.novel_reader_not_found))
             finish()
             return
         }
@@ -177,10 +197,10 @@ class NovelReaderActivity : AppCompatActivity() {
 
         if (!NovelStore.localFile(this, novel).exists()) {
             AlertDialog.Builder(this)
-                .setTitle("找不到小说文件")
-                .setMessage("应用内的副本不在了（可能被清理），请回到小说书架重新导入。")
+                .setTitle(R.string.novel_reader_file_missing_title)
+                .setMessage(R.string.novel_reader_file_missing_msg)
                 .setCancelable(false)
-                .setPositiveButton("知道了") { _, _ -> finish() }
+                .setPositiveButton(R.string.novel_reader_got_it) { _, _ -> finish() }
                 .show()
             return
         }
@@ -193,7 +213,7 @@ class NovelReaderActivity : AppCompatActivity() {
                     NovelStore.rebuildToc(this@NovelReaderActivity, novel)
                 }
                 if (rebuilt.isEmpty()) {
-                    Feedback.err(this@NovelReaderActivity, "目录丢失且重建失败，请重新导入")
+                    Feedback.err(this@NovelReaderActivity, getString(R.string.novel_reader_toc_rebuild_failed))
                     finish()
                     return@launch
                 }
@@ -332,10 +352,11 @@ class NovelReaderActivity : AppCompatActivity() {
 
         if (pageMode) {
             pageView.setColors(colors)
-            pageView.post { if (pageMode) loadPageChapter(curChapter, curOffset) }
+            // R14：页面销毁后挂起的 post 不再触碰视图 / 启动协程
+            pageView.post { if (!isFinishing && !isDestroyed && pageMode) loadPageChapter(curChapter, curOffset) }
         } else {
             scrollAdapter.notifyDataSetChanged()
-            scrollRv.post { if (!pageMode) scrollToChapterOffset(curChapter, curOffset) }
+            scrollRv.post { if (!isFinishing && !isDestroyed && !pageMode) scrollToChapterOffset(curChapter, curOffset) }
         }
         updatePageInfo()
         updateProgressUi(force = true)
@@ -367,7 +388,7 @@ class NovelReaderActivity : AppCompatActivity() {
             // 等首次布局：给重试上限，避免视图永远拿不到尺寸时无限 post
             if (layoutRetries < LAYOUT_RETRY_MAX) {
                 layoutRetries++
-                pageView.post { if (pageMode) loadPageChapter(ch, offset) }
+                pageView.post { if (!isFinishing && !isDestroyed && pageMode) loadPageChapter(ch, offset) }
             }
             return
         }
@@ -489,6 +510,7 @@ class NovelReaderActivity : AppCompatActivity() {
                 holder.body.setOnClickListener { toggleBars() }
                 // R8：正文刚绑上 → 等这一帧布局出 layout 后再补待恢复的章内偏移
                 if (pendingScroll?.first == position) {
+                    pendingScrollRetries = 0
                     holder.body.post { applyPendingScrollIfReady(position) }
                 }
                 return
@@ -550,6 +572,7 @@ class NovelReaderActivity : AppCompatActivity() {
         // R8：先记下目标再等布局/加载 —— 之前先判 holder，首次进入（RecyclerView 还没绑出 holder）
         // 直接 return，恢复的章内偏移/书签落点就丢了；加载完成前 onPause 也会把偏移存成 0
         pendingScroll = ch to offset
+        pendingScrollRetries = 0
         scrollRv.post { applyPendingScrollIfReady(ch) }
     }
 
@@ -560,6 +583,7 @@ class NovelReaderActivity : AppCompatActivity() {
      * - 成功补滚后才清掉 [pendingScroll]。
      */
     private fun applyPendingScrollIfReady(position: Int) {
+        if (isFinishing || isDestroyed) return
         if (pageMode) return
         val ps = pendingScroll ?: return
         if (ps.first != position) return
@@ -571,11 +595,16 @@ class NovelReaderActivity : AppCompatActivity() {
         val layout = holder.body.layout
         if (layout == null) {
             // 正文刚 setText，layout 要等这一帧测量：借 body.post 下一轮再试（若被重绑会再触发）
-            holder.body.post { applyPendingScrollIfReady(position) }
+            // R14：加上重试上限，视图被回收/始终测不出 layout 时不再无限 post 占用主线程
+            if (pendingScrollRetries < LAYOUT_RETRY_MAX) {
+                pendingScrollRetries++
+                holder.body.post { applyPendingScrollIfReady(position) }
+            }
             return
         }
         applyScrollOffset(holder, ps.second)
         pendingScroll = null
+        pendingScrollRetries = 0
     }
 
     private fun applyScrollOffset(holder: ScrollVH, offset: Int) {
@@ -598,20 +627,6 @@ class NovelReaderActivity : AppCompatActivity() {
     // ------------------------------------------------------------------
 
     private fun cacheKey(index: Int): String = "${novel.id}:$index"
-
-    /**
-     * 同步读章（仅供书签摘录等低频动作）。失败返回 [TEXT_FAILED] 且**不写缓存** ——
-     * 旧实现把失败也当成「（本章没有可读文本）」写进 LRU，之后永远不再重试。
-     */
-    private fun chapterText(index: Int): String {
-        val key = cacheKey(index)
-        chapterCache.get(key)?.let { return it }
-        val raw = runCatching { NovelStore.readChapterOrNull(this, novel, index) }.getOrNull()
-        if (raw == null) return TEXT_FAILED
-        val shown = if (raw.isBlank()) TEXT_EMPTY else raw
-        chapterCache.put(key, shown)
-        return shown
-    }
 
     /**
      * 异步读章（N3 / v0.13.463）：缓存命中同步回调；未命中走 IO 线程读
@@ -660,8 +675,8 @@ class NovelReaderActivity : AppCompatActivity() {
 
     private fun gotoChapter(ch: Int, offset: Int) {
         if (ch !in toc.indices) {
-            if (ch < 0) Feedback.info(this, "已经是第一章了")
-            else Feedback.info(this, "已经是最后一章了")
+            if (ch < 0) Feedback.info(this, getString(R.string.novel_reader_first_chapter))
+            else Feedback.info(this, getString(R.string.novel_reader_last_chapter))
             return
         }
         if (pageMode) {
@@ -773,12 +788,12 @@ class NovelReaderActivity : AppCompatActivity() {
         val labels = toc.map { it.title }.toTypedArray()
         tocDialog?.dismiss()
         tocDialog = AlertDialog.Builder(this)
-            .setTitle("目录 · 当前第 ${curChapter + 1}/${toc.size} 章")
+            .setTitle(getString(R.string.novel_reader_toc_title, curChapter + 1, toc.size))
             .setItems(labels) { _, which ->
                 gotoChapter(which, 0)
                 updateProgressUi(force = true)
             }
-            .setNegativeButton("关闭", null)
+            .setNegativeButton(R.string.novel_reader_close, null)
             .show()
     }
 
@@ -798,6 +813,13 @@ class NovelReaderActivity : AppCompatActivity() {
         bookmarkBtn.setImageResource(if (on) R.drawable.ic_bookmark_on else R.drawable.ic_bookmark)
     }
 
+    /**
+     * 切换当前位置书签（R14 / v0.13.479）：
+     * - 移除：同步完成；
+     * - 添加：正文已在 LRU → 同步截摘录；未命中/仍是占位页 → 走 [requestChapter] 异步读回再落书签，
+     *   不再在主线程同步读整章，也不会把「正在载入…」写进摘录；读失败用章节标题兜底，操作不丢。
+     *   [pendingBookmark] 防止连点在同一位置重复添加。
+     */
     private fun toggleCurrentBookmark() {
         syncPosition()
         val th = findCurrentBookmark()
@@ -805,38 +827,55 @@ class NovelReaderActivity : AppCompatActivity() {
             bookmarks = bookmarks.filterNot { it == th }
             NovelStore.saveBookmarks(this, novel.id, bookmarks)
             updateBookmarkIcon()
-            Feedback.ok(this, "已移除当前位置书签")
+            Feedback.ok(this, getString(R.string.novel_reader_bookmark_removed))
             return
         }
-        val text = chapterText(curChapter)
-        val from = curOffset.coerceIn(0, text.length)
-        val excerpt = text.substring(from, (from + 40).coerceAtMost(text.length))
-            .replace('\n', ' ').trim().ifEmpty { toc.getOrNull(curChapter)?.title.orEmpty() }
+        val ch = curChapter
+        val off = curOffset.coerceAtLeast(0)
+        val target = ch to off
+        if (pendingBookmark == target) return
+        val title = toc.getOrNull(ch)?.title.orEmpty()
+        val cached = chapterCache.get(cacheKey(ch))
+        if (cached != null) {
+            addBookmark(ch, off, title, bookmarkExcerpt(cached, off, title))
+            return
+        }
+        pendingBookmark = target
+        requestChapter(ch) { text ->
+            if (pendingBookmark != target) return@requestChapter
+            pendingBookmark = null
+            if (isFinishing || isDestroyed) return@requestChapter
+            if (bookmarks.any { it.ch == ch && abs(it.off - off) <= 80 }) return@requestChapter
+            addBookmark(ch, off, title, bookmarkExcerpt(text, off, title))
+        }
+    }
+
+    private fun addBookmark(ch: Int, off: Int, title: String, excerpt: String) {
         val b = NovelBookmark(
-            ch = curChapter,
-            off = curOffset,
-            chapterTitle = toc.getOrNull(curChapter)?.title.orEmpty(),
+            ch = ch,
+            off = off,
+            chapterTitle = title,
             excerpt = excerpt,
             createdAt = System.currentTimeMillis(),
         )
         bookmarks = (bookmarks + b).sortedWith(compareBy({ it.ch }, { it.off }))
         NovelStore.saveBookmarks(this, novel.id, bookmarks)
         updateBookmarkIcon()
-        Feedback.ok(this, "已添加书签")
+        Feedback.ok(this, getString(R.string.novel_reader_bookmark_added))
     }
 
     private fun showBookmarksDialog() {
         val current = findCurrentBookmark()
         val sorted = bookmarks.sortedWith(compareBy({ it.ch }, { it.off }))
         val labels = ArrayList<String>()
-        labels.add(if (current != null) "✕ 移除当前位置书签" else "＋ 添加当前位置书签")
+        labels.add(getString(if (current != null) R.string.novel_reader_bookmark_remove_action else R.string.novel_reader_bookmark_add_action))
         for (b in sorted) {
-            val time = android.text.format.DateFormat.format("MM-dd HH:mm", b.createdAt)
-            labels.add("${b.chapterTitle} · ${b.excerpt}（$time）")
+            val time = android.text.format.DateFormat.format("MM-dd HH:mm", b.createdAt).toString()
+            labels.add(getString(R.string.novel_reader_bookmark_item, b.chapterTitle, b.excerpt, time))
         }
         bookmarksDialog?.dismiss()
         bookmarksDialog = AlertDialog.Builder(this)
-            .setTitle("书签（${sorted.size}）")
+            .setTitle(getString(R.string.novel_reader_bookmark_dialog_title, sorted.size))
             .setItems(labels.toTypedArray()) { _, which ->
                 if (which == 0) {
                     toggleCurrentBookmark()
@@ -847,7 +886,7 @@ class NovelReaderActivity : AppCompatActivity() {
                     updateProgressUi(force = true)
                 }
             }
-            .setNegativeButton("关闭", null)
+            .setNegativeButton(R.string.novel_reader_close, null)
             .show()
     }
 
@@ -865,10 +904,14 @@ class NovelReaderActivity : AppCompatActivity() {
         }
         val scroll = ScrollView(this).apply { addView(box) }
 
-        addSettingRow(box, "字号", "${NovelReaderPrefs.fontSp(this)} sp") {
+        addSettingRow(
+            box, getString(R.string.novel_reader_setting_font),
+            getString(R.string.novel_reader_unit_sp, NovelReaderPrefs.fontSp(this)),
+        ) {
             val values = (NovelReaderPrefs.FONT_MIN..NovelReaderPrefs.FONT_MAX step 2).toList()
             chooseDialog(
-                "字号", values.map { "$it sp" }.toTypedArray(),
+                getString(R.string.novel_reader_setting_font),
+                values.map { getString(R.string.novel_reader_unit_sp, it) }.toTypedArray(),
                 values.indexOf(NovelReaderPrefs.fontSp(this)).coerceAtLeast(0),
             ) { idx ->
                 NovelReaderPrefs.setFontSp(this, values[idx])
@@ -876,10 +919,14 @@ class NovelReaderActivity : AppCompatActivity() {
                 showSettingsDialog()
             }
         }
-        addSettingRow(box, "行距", "%.1fx".format(NovelReaderPrefs.lineGapPercent(this) / 100f)) {
+        addSettingRow(
+            box, getString(R.string.novel_reader_setting_line_gap),
+            getString(R.string.novel_reader_line_gap_value, NovelReaderPrefs.lineGapPercent(this) / 100f),
+        ) {
             val values = (100..200 step 10).toList()
             chooseDialog(
-                "行距", values.map { "%.1fx".format(it / 100f) }.toTypedArray(),
+                getString(R.string.novel_reader_setting_line_gap),
+                values.map { getString(R.string.novel_reader_line_gap_value, it / 100f) }.toTypedArray(),
                 values.indexOf(NovelReaderPrefs.lineGapPercent(this)).coerceAtLeast(0),
             ) { idx ->
                 NovelReaderPrefs.setLineGapPercent(this, values[idx])
@@ -887,10 +934,14 @@ class NovelReaderActivity : AppCompatActivity() {
                 showSettingsDialog()
             }
         }
-        addSettingRow(box, "段距", "${NovelReaderPrefs.paraGapDp(this)} dp") {
+        addSettingRow(
+            box, getString(R.string.novel_reader_setting_para_gap),
+            getString(R.string.novel_reader_unit_dp, NovelReaderPrefs.paraGapDp(this)),
+        ) {
             val values = PARA_GAP_OPTIONS
             chooseDialog(
-                "段距", values.map { "$it dp" }.toTypedArray(),
+                getString(R.string.novel_reader_setting_para_gap),
+                values.map { getString(R.string.novel_reader_unit_dp, it) }.toTypedArray(),
                 values.indexOf(NovelReaderPrefs.paraGapDp(this)).coerceAtLeast(0),
             ) { idx ->
                 NovelReaderPrefs.setParaGapDp(this, values[idx])
@@ -898,10 +949,14 @@ class NovelReaderActivity : AppCompatActivity() {
                 showSettingsDialog()
             }
         }
-        addSettingRow(box, "页边距", "${NovelReaderPrefs.marginDp(this)} dp") {
+        addSettingRow(
+            box, getString(R.string.novel_reader_setting_margin),
+            getString(R.string.novel_reader_unit_dp, NovelReaderPrefs.marginDp(this)),
+        ) {
             val values = listOf(12, 16, 20, 24, 28, 32, 40)
             chooseDialog(
-                "页边距", values.map { "$it dp" }.toTypedArray(),
+                getString(R.string.novel_reader_setting_margin),
+                values.map { getString(R.string.novel_reader_unit_dp, it) }.toTypedArray(),
                 values.indexOf(NovelReaderPrefs.marginDp(this)).coerceAtLeast(0),
             ) { idx ->
                 NovelReaderPrefs.setMarginDp(this, values[idx])
@@ -909,31 +964,45 @@ class NovelReaderActivity : AppCompatActivity() {
                 showSettingsDialog()
             }
         }
-        val bgLabels = arrayOf("跟随日夜", "纸张 1 · 暖白", "纸张 2 · 护眼绿", "夜间")
-        addSettingRow(box, "背景", bgLabels[NovelReaderPrefs.bgMode(this)]) {
-            chooseDialog("背景", bgLabels, NovelReaderPrefs.bgMode(this)) { idx ->
+        val bgLabels = arrayOf(
+            getString(R.string.novel_reader_bg_follow), getString(R.string.novel_reader_bg_paper1),
+            getString(R.string.novel_reader_bg_paper2), getString(R.string.novel_reader_bg_night),
+        )
+        addSettingRow(
+            box, getString(R.string.novel_reader_setting_bg),
+            bgLabels[NovelReaderPrefs.bgMode(this)],
+        ) {
+            chooseDialog(getString(R.string.novel_reader_setting_bg), bgLabels, NovelReaderPrefs.bgMode(this)) { idx ->
                 NovelReaderPrefs.setBgMode(this, idx)
                 applySettings()
                 showSettingsDialog()
             }
         }
-        val modeLabels = arrayOf("上下滚动", "左右翻页")
-        addSettingRow(box, "翻页方式", modeLabels[NovelReaderPrefs.pageMode(this)]) {
-            chooseDialog("翻页方式", modeLabels, NovelReaderPrefs.pageMode(this)) { idx ->
+        val modeLabels = arrayOf(
+            getString(R.string.novel_reader_mode_scroll), getString(R.string.novel_reader_mode_page),
+        )
+        addSettingRow(
+            box, getString(R.string.novel_reader_setting_page_mode),
+            modeLabels[NovelReaderPrefs.pageMode(this)],
+        ) {
+            chooseDialog(getString(R.string.novel_reader_setting_page_mode), modeLabels, NovelReaderPrefs.pageMode(this)) { idx ->
                 NovelReaderPrefs.setPageMode(this, idx)
                 applySettings()
                 showSettingsDialog()
             }
         }
-        addSettingRow(box, "音量键翻页", if (NovelReaderPrefs.volKey(this)) "开" else "关") {
+        addSettingRow(
+            box, getString(R.string.novel_reader_setting_vol_key),
+            getString(if (NovelReaderPrefs.volKey(this)) R.string.novel_reader_setting_on else R.string.novel_reader_setting_off),
+        ) {
             NovelReaderPrefs.setVolKey(this, !NovelReaderPrefs.volKey(this))
             showSettingsDialog()
         }
 
         settingsDialog = AlertDialog.Builder(this)
-            .setTitle("阅读设置")
+            .setTitle(R.string.novel_reader_settings)
             .setView(scroll)
-            .setNegativeButton("关闭", null)
+            .setNegativeButton(R.string.novel_reader_close, null)
             .show()
     }
 
@@ -945,7 +1014,7 @@ class NovelReaderActivity : AppCompatActivity() {
                 d.dismiss()
                 onPick(which)
             }
-            .setNegativeButton("取消", null)
+            .setNegativeButton(R.string.novel_reader_cancel, null)
             .show()
     }
 
@@ -970,6 +1039,8 @@ class NovelReaderActivity : AppCompatActivity() {
             setTextColor(UiKit.cValue(this@NovelReaderActivity))
         })
         row.setOnClickListener { onClick() }
+        // R14：整行合并成一个读屏焦点，一次读出「项名，当前值」，而不是拆成两段控件
+        row.contentDescription = getString(R.string.novel_reader_setting_a11y, label, value)
         parent.addView(row)
         parent.addView(View(this).apply {
             setBackgroundColor(androidx.core.content.ContextCompat.getColor(this@NovelReaderActivity, R.color.divider))
