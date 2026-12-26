@@ -114,4 +114,31 @@ class ChapterNavTest {
         assertEquals("123456789012…", ChapterNav.ellipsis("1234567890123"))
         assertEquals("去空格", ChapterNav.ellipsis("  去空格  "))
     }
-}
+
+    // ---- 视口章口径（跨章滚动后窗口基准必须跟视口走）----
+
+    @Test
+    fun viewportIndex_followsViewportChapterWhenInWindow() {
+        // 入口章 0，用户已滚到第 3 章（下标 2），第 3 章在窗口内 → 基准必须是 2
+        assertEquals(2, ChapterNav.viewportIndex(currentChapter = 2, entryIndex = 0, chapterInWindow = true))
+        // 翻页模式 / 单章书（窗口未建）→ 仍用入口章
+        assertEquals(0, ChapterNav.viewportIndex(currentChapter = 2, entryIndex = 0, chapterInWindow = false))
+        // 视口章未知（-1）→ 退回入口章
+        assertEquals(1, ChapterNav.viewportIndex(currentChapter = -1, entryIndex = 1, chapterInWindow = true))
+    }
+
+    @Test
+    fun viewportIndex_crossChapterNextTargetsNextChapter() {
+        val idx = ChapterNav.viewportIndex(currentChapter = 1, entryIndex = 0, chapterInWindow = true)
+        val nav = ChapterNav.nav(chapters, idx)
+        assertEquals("视口在第 2 章时「下一章」应是第 3 章", "https://x/3", nav.next?.url)
+        // 对照：旧口径（入口章 0）算出来的下一章还是第 2 章 —— 点「下一章」原地打转
+        assertEquals("https://x/2", ChapterNav.nav(chapters, 0).next?.url)
+    }
+
+    @Test
+    fun pageTotal_prefersViewportChapterAndFallsBack() {
+        assertEquals(6, ChapterNav.pageTotal(currentChapterPages = 6, entryPages = 12))
+        assertEquals("视口章页数拿不到时退回入口章页数", 12, ChapterNav.pageTotal(0, 12))
+        assertEquals(0, ChapterNav.pageTotal(0, 0))
+    }}

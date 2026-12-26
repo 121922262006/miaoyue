@@ -37,6 +37,26 @@ object ChapterNav {
         )
     }
 
+    /**
+     * 跳章/预取/过渡卡的操作基准下标（跨章滚动后 [currentChapter] 才是视口所在章）。
+     *
+     * 窗口模式下章节预取会把下一章追加进滑动空间，用户滚到第 2 章后入口章 [entryIndex]
+     * 已经不在视口里 —— 继续拿它算「下一章」就会从第 1 章再跳一次，跳回第 2 章。
+     * 只有视口章有效且确实在窗口内时才跟视口走，其余（翻页模式 / 单章 / 通道未建好）
+     * 一律退回入口章，行为与旧实现一致。
+     */
+    fun viewportIndex(currentChapter: Int, entryIndex: Int, chapterInWindow: Boolean): Int =
+        if (chapterInWindow && currentChapter >= 0) currentChapter else entryIndex
+
+    /**
+     * 视口所在章的页数（页码分母 / 本章末页判定用）。
+     *
+     * 窗口模式下各章页数不同，入口章的 [entryPages] 不能拿来当别章的总页数；
+     * 视口章页数拿不到（为 0）时退回入口章页数，绝不返回 0。
+     */
+    fun pageTotal(currentChapterPages: Int, entryPages: Int): Int =
+        if (currentChapterPages > 0) currentChapterPages else entryPages
+
     /** 目录 → Intent 里的紧凑 JSON。 */
     fun toJson(list: List<Ch>): String {
         val arr = org.json.JSONArray()

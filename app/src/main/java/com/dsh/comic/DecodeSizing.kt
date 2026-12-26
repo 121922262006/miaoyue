@@ -69,6 +69,18 @@ object DecodeSizing {
      */
     fun prefetchSpan(lowRam: Boolean): Int = if (lowRam) 1 else 2
 
+    /**
+     * 解码目标宽：屏幕宽 × 分辨率档位倍率（给缩放留余量），下限 720。
+     * 分辨率档位是运行时可改的（阅读设置里切换），目标尺寸必须跟着重算，
+     * 不能在 PageLoader 构造时算一次就冻结。
+     */
+    fun targetWidth(screenWidth: Int, scale: Int): Int =
+        (screenWidth * scale.coerceAtLeast(1)).coerceAtLeast(720)
+
+    /** 解码目标高：屏幕高 × 档位倍率，下限 1280（同 [targetWidth]）。 */
+    fun targetHeight(screenHeight: Int, scale: Int): Int =
+        (screenHeight * scale.coerceAtLeast(1)).coerceAtLeast(1280)
+
     /** 按采样率解出来会占多少字节 */
     fun decodedBytes(w: Int, h: Int, sample: Int, bpp: Int = BYTES_ARGB): Long {
         val s = sample.coerceAtLeast(1)

@@ -18,9 +18,9 @@ import java.io.IOException
  */
 class PageLoader(
     private val session: ComicSession,
-    screenWidth: Int,
-    screenHeight: Int,
-    /** 分辨率档位倍率：1=省流量 2=默认 3=高清 */
+    private val screenWidth: Int,
+    private val screenHeight: Int,
+    /** 分辨率档位倍率：1=省流量 2=默认 3=高清 100=原图（运行时可改，见 [setResolutionScale]） */
     scale: Int = 2,
     /** 初始的自动裁边状态（运行时可改，见 [setCropBorders]）。 */
     cropBorders: Boolean = false,
@@ -41,11 +41,37 @@ class PageLoader(
         if (enabled == cropBorders) return
         cropBorders = enabled
         cache.evictAll()
+        // 预览池里是没有裁边的旧缩略图，不清的话关/开裁边后滚动途中还会先闪旧图
+        previewCache.evictAll()
     }
 
+    /**
+     * 运行时切换分辨率档位。
+     *
+     * 目标尺寸原先在构造时算死（`targetW/targetH` 是 val），阅读设置里改「分辨率」后
+     * `applyReaderSettings` 没有任何分支处理它 —— 已经缓存的页还是旧档的模糊图，
+     * 新解出来的页也继续按旧预算采样，必须退出重开本书才生效。
+     * 现在换档重算目标尺寸，并把正式缓存与预览缓存一起清掉（和 [setCropBorders] 同理：
+     * 不清就是「拨了档位画面不变」）。
+     */
+    fun setResolutionScale(newScale: Int) {
+        val s = newScale.coerceAtLeast(1)
+        if (s == scaleFactor) return
+        scaleFactor = s
+        targetW = DecodeSizing.targetWidth(screenWidth, s)
+        targetH = DecodeSizing.targetHeight(screenHeight, s)
+        cache.evictAll()
+        previewCache.evictAll()
+    }
+
+    /** 当前分辨率档位倍率（单测/诊断用）。 */
+    val resolutionScale: Int get() = scaleFactor
+
+    private var scaleFactor: Int = scale
+
     /** 解码目标宽：屏幕宽 × 档位倍率（给缩放留余量），最终受原图尺寸限制 */
-    private val targetW = (screenWidth * scale).coerceAtLeast(720)
-    private val targetH = (screenHeight * scale).coerceAtLeast(1280)
+    private var targetW = DecodeSizing.targetWidth(screenWidth, scale)
+    private var targetH = DecodeSizing.targetHeight(screenHeight, scale)
 
     /**
      * 单页解码内存上限（见 [DecodeSizing.budget]）。
@@ -101,6 +127,9 @@ class PageLoader(
 
     @Throws(IOException::class)
     fun get(index: Int): Bitmap? {
+        // 越界下标绝不能落到 session 上：越界异常会被 adapter 的 runCatching 吞成空白页，
+        // 且不触发点按重试。与 getForOcr / preview / prefetch 同一口径。
+        if (index < 0 || index >= session.pageCount) return null
         cache.get(index)?.let { if (!it.isRecycled) return it }
         val bmp = decode(index) ?: return null
         cache.put(index, bmp)
@@ -185,6 +214,7 @@ class PageLoader(
      */
     fun decodeAnimated(index: Int): android.graphics.drawable.AnimatedImageDrawable? {
         if (android.os.Build.VERSION.SDK_INT < 31) return null
+        if (index < 0 || index >= session.pageCount) return null
         if (!isAnimatedPage(index)) return null
         return runCatching {
             val bytes = session.imageBytes(index)
@@ -220,6 +250,7 @@ class PageLoader(
      * [index] 用于把落盘图的真实尺寸登记进缓存（同 [decode]，连续滚动的占位高度靠它）。
      */
     fun decodeStored(index: Int, file: File): Bitmap? {
+        if (index < 0 || index >= session.pageCount) return null
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(file.path, bounds)
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
@@ -232,7 +263,11 @@ class PageLoader(
         return BitmapFactory.decodeFile(file.path, opts)
     }
 
-    fun evictAll() = cache.evictAll()
+    fun evictAll() {
+        cache.evictAll()
+        // 预览池与正式池分开存，只清一个会在 onTrimMemory/翻章回收后留下预览位图
+        previewCache.evictAll()
+    }
 
     /**
      * @param tw 解码目标宽（覆盖屏幕预算；OCR 路径传高清目标）

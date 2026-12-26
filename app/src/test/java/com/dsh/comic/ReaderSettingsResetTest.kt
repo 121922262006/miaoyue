@@ -135,4 +135,24 @@ class ReaderSettingsResetTest {
         assertFalse("状态栏恢复默认（关）", Prefs.showStatusBar(ctx))
         assertTrue("指示栏恢复默认（开）", Prefs.showIndicator(ctx))
     }
-}
+
+    /**
+     * 「页间贴合」「适宽不裁」也走书级覆盖层（setBoolSetting 落 bk_*）：漏在删除清单外的话，
+     * 重置时覆盖开关被删了看不出来，但用户重新打开本书覆盖就会读回旧值。
+     */
+    @Test
+    fun resetClearsBookLayerSeamlessAndFitNoCrop() {
+        Prefs.setReaderScope("bookB")
+        Prefs.setBookOverride(ctx, true)
+        Prefs.setSeamlessScroll(ctx, false)
+        Prefs.setFitWidthNoCrop(ctx, false)
+        assertEquals(false, Prefs.seamlessScroll(ctx))
+        assertEquals(false, Prefs.fitWidthNoCrop(ctx))
+
+        Prefs.resetReadingSettings(ctx)
+        // 重新打开本书覆盖：若 bk_*_seamless / bk_*_fitnocrop 漏删，这里会读回旧值 false
+        Prefs.setBookOverride(ctx, true)
+        assertTrue("页间贴合恢复默认（开）", Prefs.seamlessScroll(ctx))
+        assertTrue("适宽不裁恢复默认（开）", Prefs.fitWidthNoCrop(ctx))
+        Prefs.setReaderScope(null)
+    }}

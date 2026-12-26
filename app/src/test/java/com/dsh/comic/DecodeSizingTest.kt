@@ -155,4 +155,28 @@ class DecodeSizingTest {
         assertFalse("没在滚动就直接解全清", DecodeSizing.shouldPreview(scrolling = false, alreadyFull = false))
         assertFalse(DecodeSizing.shouldPreview(scrolling = false, alreadyFull = true))
     }
-}
+
+    // ---- 分辨率档位 → 解码目标尺寸（运行时换档要能重算，不能构造时冻结）----
+
+    @Test
+    fun targetSize_followsResolutionScale() {
+        assertEquals(2160, DecodeSizing.targetWidth(1080, 2))   // 默认 2×
+        assertEquals(1080, DecodeSizing.targetWidth(1080, 1))   // 省流量 1×
+        assertEquals(3240, DecodeSizing.targetWidth(1080, 3))   // 高清 3×
+        assertEquals(108000, DecodeSizing.targetWidth(1080, 100)) // 原图：屏幕预算放开，靠单页内存上限兜底
+    }
+
+    @Test
+    fun targetSize_hasMinimumFloor() {
+        // 小屏也保证最低预算（与旧实现 720×1280 下限一致）
+        assertEquals(720, DecodeSizing.targetWidth(480, 1))
+        assertEquals(1280, DecodeSizing.targetHeight(640, 1))
+        assertEquals(1440, DecodeSizing.targetHeight(720, 2))
+    }
+
+    @Test
+    fun targetSize_invalidScaleFallsBackToFloor() {
+        // 非法倍率（0/负）按 1× 处理，绝不产生 0 宽目标
+        assertEquals(720, DecodeSizing.targetWidth(480, 0))
+        assertEquals(1280, DecodeSizing.targetHeight(640, -3))
+    }}

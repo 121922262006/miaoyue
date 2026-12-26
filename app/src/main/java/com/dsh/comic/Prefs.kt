@@ -1378,7 +1378,7 @@ object Prefs {
         // 书级覆盖层：名字集合 = setBookOverride 播种的那批 + 覆盖开关（见其注释）
         readerScope()?.let { key ->
             listOf(
-                "fit", "rtl", "cont", "dual", "dirmode", "slice", "crop", "superres",
+                "fit", "rtl", "cont", "seamless", "fitnocrop", "dual", "dirmode", "slice", "crop", "superres",
                 "gpumingain", "wide", "autozoomwide", "zoomstartedge", "tapzone",
                 "dim", "bright", "eink", "gray", "res", "dualcover", "dualswap", OVERRIDE_ENABLED,
             ).forEach { e.remove("bk_${key}_$it") }

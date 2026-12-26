@@ -686,6 +686,10 @@ class ReaderActivity : AppCompatActivity() {
                 Prefs.cropBorders(this@ReaderActivity),
                 lowRam = UiKit.isLowRam(this@ReaderActivity),
             )
+            // onCreate 的首轮 applyReaderSettings 跑在 setReaderScope 之前（读的是全局值）：
+            // 开了「本书单独设置」的书重开时连续滚动/方向/适配等不生效。作用域切到本书后
+            // 再应用一次（此时 loader 已就绪，分辨率/裁边也按本书的值对齐）。
+            applyReaderSettings()
             adapter.pageCount = pageCount
             syncWindow()
             seek.max = (pageCount - 1).coerceAtLeast(0)
@@ -882,6 +886,20 @@ class ReaderActivity : AppCompatActivity() {
         return session
     }
 
+    /** 视口所在章页数（拿不到时退回入口章页数）。页码分母 / 章末判定 / 预取都用它。 */
+    private fun viewportPages(): Int = ChapterNav.pageTotal(chapterPagesOf(), pageCount)
+
+    /**
+     * 跳章 / 预取 / 过渡卡的操作基准目录下标。
+     *
+     * 窗口模式下跨章滚动后视口已经不在入口章 [chIndex]；继续拿 chIndex 算「下一章」
+     * 会从入口章再跳一次 —— 用户在第 2 章末点「下一章」，结果回到第 2 章开头。
+     */
+    private fun navIdxNow(): Int {
+        val w = pageWindow
+        return ChapterNav.viewportIndex(currentChapter, chIndex, w != null && w.contains(currentChapter))
+    }
+
     /**
      * **这本书**的键（进度双写的书级那一层）。
      *
@@ -912,11 +930,11 @@ class ReaderActivity : AppCompatActivity() {
      */
     private fun maybePrefetch() {
         if (pageWindow == null) return
-        val nav = ChapterNav.nav(chList, chIndex)
+        val nav = ChapterNav.nav(chList, navIdxNow())
         val busy = prefetchJob?.isActive == true || SystemClock.uptimeMillis() < prefetchCooldownUntil
         val d = ChapterPrefetch.decide(
             pageIndex = current,
-            pageCount = pageCount,
+            pageCount = viewportPages(),
             hasNext = nav.next != null,
             hasPrev = nav.prev != null,
             busy = busy,
@@ -938,7 +956,7 @@ class ReaderActivity : AppCompatActivity() {
         if (prefetchJob?.isActive == true) return
         if (SystemClock.uptimeMillis() < prefetchCooldownUntil) return
 
-        val nav = ChapterNav.nav(chList, chIndex)
+        val nav = ChapterNav.nav(chList, navIdxNow())
         val target = if (forward) nav.next else nav.prev
         val targetIdx = if (forward) nav.index + 1 else nav.index - 1
         if (target == null || targetIdx < 0) return
@@ -1348,6 +1366,8 @@ class ReaderActivity : AppCompatActivity() {
         val pageLabel = "${current + 1} / $displayTotal"
         if (pageLabel != lastPageLabel) {
             lastPageLabel = pageLabel
+            // 进度条上限跟着视口章页数走：跨章后还留着入口章的 max，进度条位置/拖动都会错
+            seek.max = (displayTotal - 1).coerceAtLeast(0)
             seek.progress = current
             pageInfo.text = pageLabel
             pageOverlay.text = pageLabel
@@ -2397,7 +2417,7 @@ class ReaderActivity : AppCompatActivity() {
         // 页数比，current 永远够不到 pageCount-1，最后一章读完反而没有提示。
         // nav 也要跟着换成视口所在章，否则卡上写的"第 1/2 章"和用户所在章节不符。
         val pages = if (pageWindow != null) chapterPagesOf() else pageCount
-        val navIdx = if (pageWindow != null && currentChapter >= 0) currentChapter else chIndex
+        val navIdx = navIdxNow()
         val atEnd = pages > 0 && current >= pages - 1
         if (!atEnd) chapterCardDismissed = false
         if (!atEnd || chapterCardDismissed) {
@@ -2422,7 +2442,7 @@ class ReaderActivity : AppCompatActivity() {
      * 切到上一章/下一章（章末过渡卡 / 音量键跳章用）。
      */
     private fun goChapter(forward: Boolean) {
-        val nav = ChapterNav.nav(chList, chIndex)
+        val nav = ChapterNav.nav(chList, navIdxNow())
         if (forward && nav.next == null) {
             Feedback.info(this, "已经是最后一章了", 70); return
         }
@@ -2984,7 +3004,7 @@ class ReaderActivity : AppCompatActivity() {
         // 两种模式各自维护「当前位置」，切模式时必须**双向**回写。
         // 原来只写了连续那一侧，于是「连续滚到第 50 页 → 切翻页」会显示第 1 页，
         // 而页码标签仍是 51 —— 再滑一下 onPageSelected(1) 就把 current 拉回 1，进度被覆盖。
-        if (continuous) vscroll.scrollToPosition(current)
+        if (continuous) vscroll.scrollToPosition(slotOfPage(current))
         else pager.setCurrentItem(current, false)
     }
 
@@ -3009,7 +3029,7 @@ class ReaderActivity : AppCompatActivity() {
         }
         vscroll.layoutManager = lm
         adapter.notifyDataSetChanged()
-        if (continuous) vscroll.scrollToPosition(current)
+        if (continuous) vscroll.scrollToPosition(slotOfPage(current))
     }
 
     /**
@@ -3044,10 +3064,11 @@ class ReaderActivity : AppCompatActivity() {
         // 裁边：改开关后要清掉已解码页缓存并重绘，否则「拨了开关画面不变」（实测踩到）
         loader?.let { l ->
             val want = Prefs.cropBorders(this)
-            if (want != l.cropBorders) {
-                l.setCropBorders(want)
-                adapter.notifyDataSetChanged()
-            }
+            if (want != l.cropBorders) l.setCropBorders(want)
+            // 分辨率档位：解码预算原先在 PageLoader 构造时冻结，设置里换档后这里没有任何分支，
+            // 已缓存页与后续解码都还是旧档（「拨了分辨率没变化」）。换档重算目标尺寸并清空
+            // 两级缓存；末尾统一 notifyDataSetChanged() 会触发重绑。
+            l.setResolutionScale(Prefs.resolutionScale(this))
         }
         applyDim()
 
@@ -3686,7 +3707,6 @@ class ReaderActivity : AppCompatActivity() {
         val s = chapterSessionOf() ?: return
         val idx = current.coerceIn(0, (s.pageCount - 1).coerceAtLeast(0))
         val title = intent.getStringExtra(EXTRA_TITLE) ?: ""
-        val name = PageSave.fileName(title, idx + 1, s.pageCount)
         val loader = Feedback.loading(this, "正在保存…")
         lifecycleScope.launch {
             val where = withContext(Dispatchers.IO) {
@@ -3702,7 +3722,12 @@ class ReaderActivity : AppCompatActivity() {
                     } else {
                         s.imageBytes(idx)
                     }
-                    bytes?.let { PageSave.save(this@ReaderActivity, it, name, PageSave.mimeOf("jpg")) }
+                    val raw = bytes ?: return@runCatching null
+                    // 扩展名/MIME 按真实字节判：原始页可能是 PNG / WebP / GIF，固定写 .jpg 会让
+                    // 相册按 JPEG 解码失败；PDF 渲染出来的是 JPEG，保持 jpg。
+                    val ext = if (s.isPdf) "jpg" else PageSave.sniffExt(raw)
+                    val name = PageSave.fileName(title, idx + 1, s.pageCount, ext)
+                    PageSave.save(this@ReaderActivity, raw, name, PageSave.mimeOf(ext))
                 }.getOrNull()
             }
             loader.dismiss()
@@ -3796,12 +3821,12 @@ class ReaderActivity : AppCompatActivity() {
             if (event?.repeatCount ?: 0 == 0) {
                 // 章内翻页；到本章头/尾且用户开了「到章末跳章」时，顺势跳到上/下一章
                 // （判定在 [VolumeKeyAction]，纯逻辑有单测）
-                val nav = ChapterNav.nav(chList, chIndex)
+                val nav = ChapterNav.nav(chList, navIdxNow())
                 when (
                     VolumeKeyAction.resolve(
                         volumeUp = keyCode == KeyEvent.KEYCODE_VOLUME_UP,
                         atFirstPage = current <= 0,
-                        atLastPage = current >= pageCount - 1,
+                        atLastPage = current >= viewportPages() - 1,
                         hasPrevChapter = nav.prev != null,
                         hasNextChapter = nav.next != null,
                         chapterJump = Prefs.volKeyChapter(this),
@@ -3827,7 +3852,8 @@ class ReaderActivity : AppCompatActivity() {
     }
 
     private fun nextPage() {
-        if (current < pageCount - 1) goTo(current + 1) else edgeHint(first = false)
+        // 窗口模式下各章页数不同：用入口章 pageCount 判章末会越界或误判（跨章后翻不动/翻过头）
+        if (current < viewportPages() - 1) goTo(current + 1) else edgeHint(first = false)
     }
 
     private fun prevPage() {
@@ -3843,7 +3869,7 @@ class ReaderActivity : AppCompatActivity() {
     private fun advanceSlice(forward: Boolean): Boolean {
         val iv: ZoomImageView? = if (continuous) {
             (vscroll.layoutManager as? LinearLayoutManager)
-                ?.findViewByPosition(current)
+                ?.findViewByPosition(slotOfPage(current))
                 ?.findViewById(R.id.page)
         } else {
             // ViewPager2 会同时留着相邻页（offscreenPageLimit=1），

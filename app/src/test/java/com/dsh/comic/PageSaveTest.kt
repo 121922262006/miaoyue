@@ -95,4 +95,36 @@ class PageSaveTest {
         assertEquals("image/webp", PageSave.mimeOf("webp"))
         assertEquals("image/jpeg", PageSave.mimeOf("unknown"))
     }
-}
+
+    // ---- 真实格式嗅探（保存的是原始页字节，不能一律标 .jpg）----
+
+    @Test
+    fun sniffExt_matchesRealImageFormat() {
+        val jpg = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte())
+        val png = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00)
+        val webp = "RIFF".toByteArray() + byteArrayOf(0, 0, 0, 0) + "WEBP".toByteArray()
+        val gif = "GIF89a".toByteArray()
+        assertEquals("jpg", PageSave.sniffExt(jpg))
+        assertEquals("png", PageSave.sniffExt(png))
+        assertEquals("webp", PageSave.sniffExt(webp))
+        assertEquals("gif", PageSave.sniffExt(gif))
+    }
+
+    @Test
+    fun sniffExt_unknownOrShortBytesFallBackToJpg() {
+        // 旧行为兜底：认不出的字节流仍按 jpg 落盘，绝不抛异常
+        assertEquals("jpg", PageSave.sniffExt(ByteArray(0)))
+        assertEquals("jpg", PageSave.sniffExt(byteArrayOf(1, 2, 3)))
+        // 只有 RIFF 头没有 WEBP 标记（如 WAV）不算 webp
+        val wav = "RIFF".toByteArray() + byteArrayOf(0, 0, 0, 0) + "WAVE".toByteArray()
+        assertEquals("jpg", PageSave.sniffExt(wav))
+    }
+
+    @Test
+    fun sniffExt_extendsFileNameAndMime() {
+        val png = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
+        val ext = PageSave.sniffExt(png)
+        assertEquals("漫画_1.png", PageSave.fileName("漫画", 1, 1, ext))
+        assertEquals("image/png", PageSave.mimeOf(ext))
+        assertEquals("image/gif", PageSave.mimeOf("gif"))
+    }}
