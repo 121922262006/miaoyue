@@ -161,8 +161,16 @@ object BubbleRenderer {
         // 原来那样写，只要相邻气泡的底块压过来，先画好的译文就被后画的底盖住 ——
         // 真机截图里就是「白框互相覆盖，已翻译的文字被遮挡」。
         // 拆成两个循环之后，任何一块底都不可能盖住任何一句译文。
-        for (p in plans) drawBackdrop(canvas, p)
-        for (p in plans) drawTextOnly(canvas, p)
+        // R22：整页复用同一套 Paint / 字体 / 临时矩形 —— 旧写法每个气泡都 new Paint 和 Typeface.create，
+        // 一页 20+ 气泡就是几十次分配与字体查找。两条循环都是同步的，复用无并发。
+        val backdropPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
+            textAlign = Paint.Align.LEFT
+        }
+        val bgRect = RectF()
+        for (p in plans) drawBackdrop(canvas, p, backdropPaint, bgRect)
+        for (p in plans) drawTextOnly(canvas, p, textPaint)
         return out
     }
 
@@ -590,10 +598,10 @@ object BubbleRenderer {
      * 网点、背景全盖掉（用户原话：「白框覆盖原对话框，导致漫画细节被遮挡」）。
      * 改成"文字块 + 一圈小内边距"之后，白底永远只比文字大一点点。
      */
-    private fun drawBackdrop(canvas: Canvas, p: Plan) {
+    private fun drawBackdrop(canvas: Canvas, p: Plan, bp: Paint, bg: RectF) {
         val block = blockFor(p) ?: return
         val pad = max(2f, p.size * 0.22f)
-        val bg = RectF(
+        bg.set(
             block.left - pad,
             block.top - pad,
             block.right + pad,
@@ -601,19 +609,15 @@ object BubbleRenderer {
         )
         // 圆角跟着尺寸走：小字小圆角、大字大圆角，别让直角太扎眼
         val radius = min(bg.width(), bg.height()) * 0.22f
-        val bp = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = p.fill }
+        bp.color = p.fill
         canvas.drawRoundRect(bg, radius, radius, bp)
     }
 
     /** 只画字（底已经在 [drawBackdrop] 里铺完了）。 */
-    private fun drawTextOnly(canvas: Canvas, p: Plan) {
+    private fun drawTextOnly(canvas: Canvas, p: Plan, paint: Paint) {
         if (p.size <= 0f) return
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
-            color = inkColor(p.fill)
-            textAlign = Paint.Align.LEFT
-            textSize = p.size
-        }
+        paint.color = inkColor(p.fill)
+        paint.textSize = p.size
         if (p.useVertical) {
             drawVertical(canvas, paint, p.text, p.drawRect)
         } else {

@@ -131,10 +131,16 @@ object GlossaryStore {
         edited: List<GlossaryEntry>,
     ): Boolean {
         val defaults = DefaultGlossary.load(ctx).byJa
-        val out = ArrayList<GlossaryEntry>(edited.size)
+        // R22：同一 ja 出现多行时以最后一行为准（与 effective() 的 associateBy 口径一致）；
+        // 旧写法同时把重复行交给 save() 的 distinctBy，后者留第一条 → 落盘结果与界面/生效表相反。
+        val dedup = LinkedHashMap<String, GlossaryEntry>()
         for (e in edited) {
             val ja = e.ja.trim()
             if (ja.isEmpty()) continue
+            dedup[ja] = e
+        }
+        val out = ArrayList<GlossaryEntry>(dedup.size)
+        for ((ja, e) in dedup) {
             val zh = e.zh.trim()
             val d = defaults[ja]
             // 与内置完全一致 → 不落盘（保持"内置表永远最新"）
@@ -232,15 +238,20 @@ object GlossaryStore {
     fun collectEditable(
         pairs: List<Pair<String, String>>,
         builtinJa: Set<String>,
-    ): List<GlossaryEntry> = pairs.mapNotNull { (rawJa, rawZh) ->
-        val ja = rawJa.trim()
-        val zh = rawZh.trim()
-        when {
-            ja.isEmpty() -> null
-            zh.isNotEmpty() -> GlossaryEntry(ja = ja, zh = zh)
-            ja in builtinJa -> GlossaryEntry(ja = ja, zh = "", note = "停用内置术语")
-            else -> null
+    ): List<GlossaryEntry> {
+        // R22：重复日文以最后一行为准（去重后顺序按首次出现位置），避免带重复项进编辑器/落盘
+        val out = LinkedHashMap<String, GlossaryEntry>()
+        for ((rawJa, rawZh) in pairs) {
+            val ja = rawJa.trim()
+            val zh = rawZh.trim()
+            when {
+                ja.isEmpty() -> Unit
+                zh.isNotEmpty() -> out[ja] = GlossaryEntry(ja = ja, zh = zh)
+                ja in builtinJa -> out[ja] = GlossaryEntry(ja = ja, zh = "", note = "停用内置术语")
+                else -> Unit
+            }
         }
+        return out.values.toList()
     }
 
     fun load(ctx: android.content.Context, bookKey: String): List<GlossaryEntry> {

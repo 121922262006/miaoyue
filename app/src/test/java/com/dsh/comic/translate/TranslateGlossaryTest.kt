@@ -372,4 +372,32 @@ class TranslateGlossaryTest {
         assertEquals(listOf(builtin), loaded.map { it.ja })
         assertEquals("", loaded[0].zh)
     }
+
+    /** R22：同一日文在编辑区出现多行时，以最后一行为准，且不落重复条目（与 effective 口径一致）。 */
+    @Test
+    fun `编辑区重复日文后行覆盖前行`() {
+        val got = GlossaryStore.collectEditable(
+            listOf("ギルド" to "公会", "カイ" to "凯", "ギルド" to "行会"),
+            setOf("ギルド"),
+        )
+        assertEquals(listOf("ギルド", "カイ"), got.map { it.ja })
+        assertEquals("行会", got.first { it.ja == "ギルド" }.zh)
+    }
+
+    /** R22：saveOverrides 遇到重复 ja 以最后一行为准（旧实现交给 save 的 distinctBy 会留第一条）。 */
+    @Test
+    fun `保存重复自定义术语后行生效`() {
+        val key = "glossary-dup-" + System.nanoTime()
+        val ok = GlossaryStore.saveOverrides(
+            ctx(), key,
+            listOf(
+                GlossaryEntry(ja = "カイ", zh = "旧译"),
+                GlossaryEntry(ja = "カイ", zh = "新译"),
+            ),
+        )
+        assertTrue(ok)
+        val loaded = GlossaryStore.load(ctx(), key)
+        assertEquals(listOf("カイ"), loaded.map { it.ja })
+        assertEquals("新译", loaded[0].zh)
+    }
 }
