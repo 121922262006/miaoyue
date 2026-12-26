@@ -179,7 +179,7 @@
             android:background="@drawable/bg_tip"
             android:lineSpacingExtra="3dp"
             android:padding="12dp"
-            android:text="小贴士：书架页顶部那张大黑图就是「继续阅读」，点一下直接回到上次看到的地方。"
+            android:text="@string/onboarding_tip"
             android:textColor="@color/text_value"
             android:textSize="12.5sp" />
     </LinearLayout>

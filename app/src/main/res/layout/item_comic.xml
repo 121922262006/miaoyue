@@ -59,7 +59,7 @@
                 android:layout_gravity="start|top"
                 android:layout_margin="6dp"
                 android:background="@drawable/bg_lock_circle"
-                android:contentDescription="私密"
+                android:contentDescription="@string/comic_private"
                 android:padding="4dp"
                 android:src="@drawable/ic_lock"
                 android:tint="@android:color/white"

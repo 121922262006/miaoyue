@@ -325,6 +325,8 @@ TEST_FILE_AREA = {
     "NovelReaderCopyTest": "library",
     # v0.13.480 R15 书架筛选/多选条、收到文件页、网络来源页布局文案资源化契约
     "LibraryLayoutStringsTest": "library",
+    # v0.13.481 R16 其余布局（WebDAV 添加页/订阅源/文章页/引导贴士/卡片与页面项）文案资源化契约
+    "RemainingLayoutStringsTest": "library",
     # reader
     "ComicSessionSizeWarmTest": "reader",
     "LoadTokenTest": "reader",

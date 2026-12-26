@@ -16,7 +16,7 @@
             android:layout_height="48dp"
             android:layout_gravity="start|center_vertical"
             android:background="?attr/selectableItemBackgroundBorderless"
-            android:contentDescription="返回"
+            android:contentDescription="@string/article_back"
             android:src="@android:drawable/ic_menu_revert"
             android:tint="@color/on_media" />
 
@@ -39,7 +39,7 @@
             android:layout_gravity="end|center_vertical"
             android:layout_marginEnd="6dp"
             android:background="?attr/selectableItemBackgroundBorderless"
-            android:contentDescription="在浏览器打开"
+            android:contentDescription="@string/article_open_browser"
             android:src="@drawable/ic_open_in_browser"
             android:tint="@color/on_media" />
     </FrameLayout>

@@ -133,4 +133,34 @@
     <string name="remote_refresh">刷新</string>
     <string name="remote_up">上一级</string>
     <string name="remote_col_name">名称</string>
+    <!-- R16 / v0.13.481：WebDAV 添加页、订阅源、文章页、引导贴士与漫画卡片/页面项剩余硬编码文案资源化 -->
+    <string name="remote_add_close">关闭</string>
+    <string name="remote_add_title">添加来源</string>
+    <string name="remote_add_seg_http">HTTP 目录</string>
+    <string name="remote_add_label_name">名称</string>
+    <string name="remote_add_optional">选填</string>
+    <string name="remote_add_hint_name">例如：家里的群晖</string>
+    <string name="remote_add_label_url">地址</string>
+    <string name="remote_add_required">必填</string>
+    <string name="remote_add_label_user">用户名</string>
+    <string name="remote_add_user_note">公开目录可留空</string>
+    <string name="remote_add_label_pass">密码</string>
+    <string name="remote_add_hint_pass">坚果云要填应用密码</string>
+    <string name="remote_add_show_pass">显示密码</string>
+    <string name="remote_add_url_note">地址末尾不用写 /dav，喵阅会自己补。填错了也不要紧，下面可以重新测试。</string>
+    <string name="remote_add_success">连接成功</string>
+    <string name="remote_add_retest">重新测试</string>
+    <string name="remote_add_err_title">连不上时先看这三条</string>
+    <string name="remote_add_err_tips">① 地址要带 https://，群晖 WebDAV 默认端口 5006（HTTP 是 5005）\n② Alist 的 WebDAV 挂在 /dav 下面，填根地址也行\n③ 坚果云要用「应用密码」，不是登录密码</string>
+    <string name="remote_add_save_browse">保存并浏览</string>
+    <string name="remote_add_local_only">只存在这台设备上，不会上传任何东西</string>
+    <string name="feed_back">返回</string>
+    <string name="feed_refresh">刷新</string>
+    <string name="feed_more">更多操作</string>
+    <string name="feed_search_hint">搜索标题或摘要…</string>
+    <string name="article_back">返回</string>
+    <string name="article_open_browser">在浏览器打开</string>
+    <string name="onboarding_tip">小贴士：书架页顶部那张大黑图就是「继续阅读」，点一下直接回到上次看到的地方。</string>
+    <string name="comic_private">私密</string>
+    <string name="page_load_failed_retry">这一页加载失败\n点按重试</string>
 </resources>
