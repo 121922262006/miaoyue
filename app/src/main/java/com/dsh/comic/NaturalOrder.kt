@@ -28,6 +28,14 @@ object NaturalOrder : Comparator<String> {
                 j++
             }
         }
-        return a.length - b.length
+        // R33：旧实现直接 `a.length - b.length` 收尾。数字段相等但一侧已结束、另一侧还有非数字
+        // 后缀时（如 "a01" vs "a1x" 长度相同）会返回 0，等价关系不具传递性，可能触发
+        // TimSort "Comparison method violates its general contract"；改成先看哪边还有剩余字符，
+        // 两边同时结束才用长度差（保留 "a01" > "a1" 的既有排序语义）。
+        return when {
+            i < a.length -> 1
+            j < b.length -> -1
+            else -> a.length - b.length
+        }
     }
 }

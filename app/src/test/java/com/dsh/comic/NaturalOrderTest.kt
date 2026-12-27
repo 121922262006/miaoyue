@@ -71,4 +71,17 @@ class NaturalOrderTest {
         assertEquals(3, names.sortedWith(NaturalOrder).size)
         assertEquals(setOf("a1", "a01", "A1"), names.sortedWith(NaturalOrder).toSet())
     }
+
+    /** R33：数字段相等后一侧还有后缀时，旧实现可能返回 0，破坏传递性并让 TimSort 抛异常。 */
+    @Test
+    fun leadingZeroTieWithSuffixKeepsComparatorContract() {
+        assertTrue(cmp("a01", "a1x") < 0)
+        assertTrue(cmp("a1x", "a01") > 0)
+        val names = listOf("a1x", "a01", "a1y", "a1", "a001", "a1x")
+        val sorted = names.sortedWith(NaturalOrder)
+        assertEquals(names.size, sorted.size)
+        assertEquals(names.toSet(), sorted.toSet())
+        // 传递性样例：a01 < a1x < a1y
+        assertTrue(cmp("a01", "a1x") < 0 && cmp("a1x", "a1y") < 0 && cmp("a01", "a1y") < 0)
+    }
 }
