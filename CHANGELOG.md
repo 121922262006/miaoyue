@@ -2,6 +2,14 @@
 
 本文件记录喵阅面向用户的变更（从 v0.13.343 起）。面向新用户的下载与上手说明见 [Release 说明模板](.github/RELEASE_NOTES.md)。
 
+## [v0.14.4] - 2026-12-27
+
+### 书源导入收尾（R40）
+
+- 补齐 legado/ppcat 平铺源别名映射（`ruleExploreUrl`、`ruleSearchBookUrl`、`ruleFindBookUrl`、`ruleBookCoverUrl`、`ruleBookIntroduce`、`ruleBookLastChapterName`）与 `bookSourceComment`/`bookSourceIcon` 回落
+- 在线漫画顶栏常驻「导入」入口；导入弹窗记住最近 5 条成功导入的远程地址，可点击重试；文本超过 20 MB 拒绝导入
+- `SourceImportPlannerTest` 增至 8 项；详见 `docs/迭代记录_R40_书源导入收尾_v0.14.4.md`
+
 ## [v0.14.3] - 2026-12-27
 
 ### 统一书源导入与兼容识别（R39）

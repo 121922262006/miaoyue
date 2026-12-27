@@ -170,9 +170,9 @@ class ComicSource(
                 "id" to (j["ruleId"] ?: j["bookSourceUrl"] ?: j["sourceUrl"] ?: ""),
                 "name" to (j["sourceName"] ?: j["bookSourceName"] ?: j["name"] ?: ""),
                 "group" to (j["sourceGroup"] ?: j["bookSourceGroup"] ?: ""),
-                "icon" to (j["sourceIcon"] ?: ""),
+                "icon" to (j["sourceIcon"] ?: j["bookSourceIcon"] ?: ""),
                 "url" to (j["sourceUrl"] ?: j["bookSourceUrl"] ?: ""),
-                "comment" to (j["sourceComment"] ?: ""),
+                "comment" to (j["sourceComment"] ?: j["bookSourceComment"] ?: ""),
                 "enabled" to (j["enabled"] ?: true),
                 "weight" to (j["weight"] ?: 0),
             )

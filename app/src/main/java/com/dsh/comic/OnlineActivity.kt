@@ -415,6 +415,7 @@ class OnlineActivity : AppCompatActivity() {
         bar.addView(titleView)
         subsBtn = textButton("订阅") { subsDialog() }
         bar.addView(subsBtn)
+        bar.addView(textButton("导入") { importDialog() })
         healthBtn = textButton("体检") { healthCheck() }
         bar.addView(healthBtn)
         manageBtn = textButton("管理") { showSources() }
@@ -563,6 +564,29 @@ class OnlineActivity : AppCompatActivity() {
             setPadding(0, dp(4), 0, dp(4))
             setOnClickListener { formatHelpDialog() }
         }
+        val recent = SourceStore.recentImports(this)
+        if (recent.isNotEmpty()) {
+            box.addView(TextView(this).apply {
+                text = "最近导入（点击重试）"
+                textSize = 12f
+                setTextColor(UiKit.cValue(this@OnlineActivity))
+                setPadding(0, dp(10), 0, dp(2))
+            })
+            recent.forEach { url ->
+                box.addView(TextView(this).apply {
+                    text = url
+                    textSize = 12f
+                    setTextColor(UiKit.cTitle(this@OnlineActivity))
+                    maxLines = 1
+                    ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
+                    setPadding(0, dp(6), 0, dp(2))
+                    setOnClickListener {
+                        filePickDialog?.dismiss()
+                        acceptImport(url)
+                    }
+                })
+            }
+        }
         box.addView(et); box.addView(pick); box.addView(help)
         filePickDialog = AlertDialog.Builder(this)
             .setTitle("导入书源")
@@ -599,6 +623,10 @@ class OnlineActivity : AppCompatActivity() {
         val raw = text.trim().removePrefix("\uFEFF").trim()
         if (raw.isEmpty()) {
             Feedback.warn(this, "先粘贴书源 JSON、网址或仓库地址", 20)
+            return
+        }
+        if (raw.length > 20 * 1024 * 1024) {
+            Feedback.err(this, "内容太大了（超过 20 MB），请确认这是书源/仓库索引而不是别的文件", 28)
             return
         }
         if (SourceImportPlanner.looksLikeUrl(raw)) {
@@ -694,6 +722,7 @@ class OnlineActivity : AppCompatActivity() {
             val report = withContext(Dispatchers.IO) {
                 SourceStore.addWithReport(this@OnlineActivity, plan.items.map { it.source })
             }
+            if (sourceUrl != null) withContext(Dispatchers.IO) { SourceStore.rememberImport(this@OnlineActivity, sourceUrl) }
             loader.dismiss()
             showSources()
             val summary = "新增 ${report.added} · 更新 ${report.updated} · 跳过 ${report.skipped} · 不支持 ${plan.rejected.size}"

@@ -297,6 +297,24 @@ object SourceStore {
         return out
     }
 
+    /** R40：记住最近成功导入的远程地址（最多 5 条，仅本机 SharedPreferences，不进备份）。 */
+    private const val RECENT_PREFS = "source_import_recent"
+    private const val RECENT_KEY = "urls"
+    private const val RECENT_MAX = 5
+
+    fun recentImports(ctx: Context): List<String> {
+        val raw = ctx.getSharedPreferences(RECENT_PREFS, Context.MODE_PRIVATE).getString(RECENT_KEY, "") ?: ""
+        return raw.split('\n').map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(RECENT_MAX)
+    }
+
+    fun rememberImport(ctx: Context, url: String) {
+        val u = url.trim()
+        if (u.isEmpty()) return
+        val next = (listOf(u) + recentImports(ctx)).distinct().take(RECENT_MAX)
+        ctx.getSharedPreferences(RECENT_PREFS, Context.MODE_PRIVATE).edit()
+            .putString(RECENT_KEY, next.joinToString("\n")).apply()
+    }
+
     private fun Map<*, *>.toStrMap(): Map<String, Any?> =
         entries.associate { (k, v) -> k.toString() to v }
 }

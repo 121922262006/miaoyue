@@ -55,6 +55,27 @@ class SourceImportPlannerTest {
     }
 
     @Test
+    fun legadoAliasFieldsMapToRuleSetAndDisappearFromUnsupported() {
+        val text = """{"bookSourceName":"别名源","bookSourceUrl":"https://c.example","bookSourceComment":"说明",
+            "bookSourceIcon":"https://c/icon.png","ruleSearchUrl":"/s?q={{key}}","ruleSearchList":"li",
+            "ruleExploreUrl":"/explore","ruleSearchBookUrl":"a@href","ruleFindBookUrl":"a@href",
+            "ruleBookCoverUrl":"img@src","ruleBookIntroduce":"p@text","ruleBookLastChapterName":"span",
+            "ruleChapterList":"ul","ruleBookContent":"img@src"}"""
+        val p = SourceImportPlanner.analyzeText(text)
+        assertEquals(SourceImportPlanner.Kind.LEGADO_FLAT, p.kind)
+        val s = p.items.single().source
+        assertEquals("说明", s.comment)
+        assertEquals("https://c/icon.png", s.icon)
+        assertTrue(s.rules.exploreUrl.isNotEmpty())
+        assertTrue(s.rules.searchBookUrl.isNotEmpty())
+        assertTrue(s.rules.findBookUrl.isNotEmpty())
+        assertTrue(s.rules.bookCoverUrl.isNotEmpty())
+        assertTrue(s.rules.bookIntroduce.isNotEmpty())
+        assertTrue(s.rules.bookLastChapter.isNotEmpty())
+        assertTrue(p.items.single().unsupportedFields.isEmpty())
+    }
+
+    @Test
     fun mihonIndexObjectAndArrayAreRecognizedNotImportedAsSources() {
         val obj = """{"extensionList":{"extensions":[{"name":"X","packageName":"p.x","resources":{"apkUrl":"https://e/x.apk"},"sources":[]}]}}"""
         val po = SourceImportPlanner.analyzeText(obj)
@@ -92,6 +113,19 @@ class SourceImportPlannerTest {
         assertTrue(SourceImportPlanner.looksLikeUrl("https://x.example/a.json"))
         assertFalse(SourceImportPlanner.looksLikeUrl("""{"a":1}"""))
         assertEquals(2, SourceImportPlanner.fetchCandidates("https://raw.githubusercontent.com/u/r/main/index.json").size)
+    }
+
+    @Test
+    fun recentImportsRememberNewestDedupAndCapAtFive() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        ctx.getSharedPreferences("source_import_recent", Context.MODE_PRIVATE).edit().clear().commit()
+        for (i in 1..6) SourceStore.rememberImport(ctx, "https://e.example/$i.json")
+        val list = SourceStore.recentImports(ctx)
+        assertEquals(5, list.size)
+        assertEquals("https://e.example/6.json", list.first())
+        SourceStore.rememberImport(ctx, "https://e.example/3.json")
+        assertEquals("https://e.example/3.json", SourceStore.recentImports(ctx).first())
+        assertEquals(5, SourceStore.recentImports(ctx).size)
     }
 
     @Test
