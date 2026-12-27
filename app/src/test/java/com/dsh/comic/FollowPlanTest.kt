@@ -59,6 +59,14 @@ class FollowPlanTest {
         assertEquals(listOf("很久没查"), batch.map { it.title })
     }
 
+    /** R34：lastCheckAt 在未来（时钟回拨）时不能被间隔判断永久跳过，应视为到期可检查。 */
+    @Test
+    fun futureLastCheckAtIsNotStarved() {
+        val items = listOf(item("未来时间", 99_999), item("很久没查", 1_000))
+        val batch = FollowPlan.select(items, now = 10_000, minIntervalMs = 5_000)
+        assertEquals(listOf("很久没查", "未来时间"), batch.map { it.title })
+    }
+
     @Test
     fun zeroCapYieldsNothing() {
         assertTrue(FollowPlan.select(listOf(item("a", 0)), 10_000, maxPerRun = 0).isEmpty())

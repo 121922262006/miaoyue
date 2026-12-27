@@ -32,7 +32,12 @@ object FollowPlan {
     ): List<Follow.Item> {
         if (maxPerRun <= 0) return emptyList()
         return items
-            .filter { minIntervalMs <= 0 || now - it.lastCheckAt >= minIntervalMs }
+            .filter {
+                // R34：与 SourceRepoCheck 同口径——lastCheckAt 在未来（时钟回拨/导入脏数据）时
+                // now - lastCheckAt 为负，旧实现会一直跳过该条，追更被静默饿死；视为已过间隔。
+                minIntervalMs <= 0 || it.lastCheckAt <= 0L || it.lastCheckAt > now ||
+                    now - it.lastCheckAt >= minIntervalMs
+            }
             .sortedBy { it.lastCheckAt }
             .take(maxPerRun)
     }
