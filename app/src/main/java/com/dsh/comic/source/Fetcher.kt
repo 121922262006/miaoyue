@@ -80,8 +80,9 @@ class HttpFetcher(
         headers?.let { h.putAll(it) }
         if (policy != null) return exchange("GET", url, h, null)
         val res = execute(url, "GET", h, null)
-        if (res.first >= 400) throw FetchException("HTTP ${res.first} for $url")
-        return res.second
+        if (res.code >= 400) throw riskOrHttp(res, url)
+        riskCheckBody(res, url)
+        return res.bytes
     }
 
     override suspend fun send(request: SourceRequest, headers: Map<String, String>?): ByteArray {
@@ -94,8 +95,9 @@ class HttpFetcher(
             return exchange(method, request.url, h, if (request.isPost) request.body else null)
         }
         val res = execute(request.url, method, h, if (request.isPost) request.body else null)
-        if (res.first >= 400) throw FetchException("HTTP ${res.first} for ${request.url}")
-        return res.second
+        if (res.code >= 400) throw riskOrHttp(res, request.url)
+        riskCheckBody(res, request.url)
+        return res.bytes
     }
 
     /** 关闭自动跟随，逐跳解析 Location 并套用黑名单。 */
@@ -116,9 +118,9 @@ class HttpFetcher(
             if (!seen.add(stamp)) throw FetchException("Redirect loop for $url")
 
             val res = execute(currentUrl, currentMethod, headers, currentBody, noFollow = true)
-            val code = res.first
+            val code = res.code
             if (code in 300..399) {
-                val location = res.third?.trim()
+                val location = res.location?.trim()
                 if (location.isNullOrEmpty()) throw FetchException("HTTP $code for $currentUrl")
                 val next = resolveUrl(currentUrl, location)
                 if (code == 303 || (currentMethod == "POST" && (code == 301 || code == 302))) {
@@ -128,8 +130,9 @@ class HttpFetcher(
                 currentUrl = next
                 continue
             }
-            if (code >= 400) throw FetchException("HTTP $code for $currentUrl")
-            return res.second
+            if (code >= 400) throw riskOrHttp(res, currentUrl)
+            riskCheckBody(res, currentUrl)
+            return res.bytes
         }
         throw FetchException("Too many redirects for $url")
     }
@@ -147,7 +150,7 @@ class HttpFetcher(
         headers: Map<String, String>,
         body: String?,
         noFollow: Boolean = false,
-    ): Triple<Int, ByteArray, String?> {
+    ): Raw {
         val isIdempotent = method != "POST"
         var attempt = 0
         while (true) {
@@ -155,7 +158,7 @@ class HttpFetcher(
             val effectiveUrl = CleartextPolicy.upgradePublicHttp(url)
             try {
                 val res = executeOnce(effectiveUrl, method, headers, body, noFollow)
-                if (res.first >= 400 && RetryPolicy.shouldRetry(isIdempotent, attempt, RetryPolicy.Failure.HTTP, res.first)) {
+                if (res.code >= 400 && RetryPolicy.shouldRetry(isIdempotent, attempt, RetryPolicy.Failure.HTTP, res.code)) {
                     delay(RetryPolicy.backoffMs(attempt))
                     continue
                 }
@@ -182,7 +185,7 @@ class HttpFetcher(
         headers: Map<String, String>,
         body: String?,
         noFollow: Boolean,
-    ): Triple<Int, ByteArray, String?> = withContext(Dispatchers.IO) {
+    ): Raw = withContext(Dispatchers.IO) {
         val builder = Request.Builder().url(effectiveUrl)
         headers.forEach { (k, v) -> builder.header(k, v) }
         val requestBody = if (method == "POST") {
@@ -200,9 +203,33 @@ class HttpFetcher(
             } else {
                 resp.body?.bytes() ?: ByteArray(0)
             }
-            Triple(resp.code, bytes, resp.header("Location"))
+            Raw(resp.code, bytes, resp.header("Location"), resp.header("Retry-After"))
         }
     }
+
+    /** 单次请求结果（含风控判定所需的 Retry-After 头）。R47 / A-07。 */
+    private class Raw(val code: Int, val bytes: ByteArray, val location: String?, val retryAfter: String?)
+
+    /**
+     * R47 / A-07：4xx/5xx 统一出口 —— 429 / 业务码 210 命中风控时把 `RISK_WAIT:` / `RISK_BLOCK:`
+     * 信号写进异常消息开头，其余保持原 `HTTP <code> for <url>` 文案不变（上层兼容解析）。
+     */
+    private fun riskOrHttp(res: Raw, url: String): FetchException {
+        val hit = RiskControl.classify(res.code, res.retryAfter, smallBodyText(res.bytes), System.currentTimeMillis())
+        val sig = RiskControl.signal(hit)
+        return FetchException(if (sig != null) "$sig HTTP ${res.code} for $url" else "HTTP ${res.code} for $url")
+    }
+
+    /** 2xx 但短 JSON 正文是业务风控码 210 → 按风控抛异常；其余正常返回正文。 */
+    private fun riskCheckBody(res: Raw, url: String) {
+        val body = smallBodyText(res.bytes) ?: return
+        if (!RiskControl.isBusinessRiskCode(body)) return
+        val hit = RiskControl.classify(res.code, res.retryAfter, body, System.currentTimeMillis())
+        if (hit != RiskControl.Hit.None) throw riskOrHttp(res, url)
+    }
+
+    private fun smallBodyText(bytes: ByteArray): String? =
+        if (bytes.isEmpty() || bytes.size > 2048) null else runCatching { String(bytes, Charsets.UTF_8) }.getOrNull()
 
     /**
      * 分片读取图片正文：每片交给 [DownloadBandwidth] 记额度（0 = 不限速时无等待），

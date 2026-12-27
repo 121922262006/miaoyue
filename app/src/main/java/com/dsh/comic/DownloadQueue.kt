@@ -10,6 +10,7 @@ import com.dsh.comic.source.DownloadNet
 import com.dsh.comic.source.DownloadTuning
 import com.dsh.comic.source.ProxyConfig
 import com.dsh.comic.source.RetryPolicy
+import com.dsh.comic.source.RiskControl
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -468,6 +469,15 @@ object DownloadQueue {
     @Synchronized
     fun retry(id: String) {
         val t = tasks[id] ?: return
+        // R47 / A-07：手动重试立即解除该源的风控冷却；同源被冷却停排的任务一并放行
+        RiskControl.clear(t.source.id)
+        if (t.state == State.QUEUED || t.state == State.RUNNING) {
+            t.nextRetryAt = 0L
+            t.note = "排队中…"
+            pump()
+            persist()
+            return
+        }
         if (t.state == State.FAILED || t.state == State.CANCELED) {
             t.state = State.QUEUED
             t.error = ""
@@ -551,6 +561,14 @@ object DownloadQueue {
                 if (t.nextRetryAt < nextWakeAt) nextWakeAt = t.nextRetryAt
                 continue
             }
+            // R47 / A-07：该源处于风控冷却时不再发请求，等冷却到期由定时器重新 pump
+            val riskUntil = RiskControl.blockedUntil(t.source.id)
+            if (riskUntil > now) {
+                t.nextRetryAt = maxOf(t.nextRetryAt, riskUntil)
+                t.note = "触发网站风控，冷却中…"
+                if (t.nextRetryAt < nextWakeAt) nextWakeAt = t.nextRetryAt
+                continue
+            }
             launchTask(ctx, sc, t)
         }
         if (dirty) persist()
@@ -615,7 +633,37 @@ object DownloadQueue {
                 var stale = false
                 synchronized(DownloadQueue) { stale = tasks[t.id] !== t }
                 if (!stale) {
-                    if (shouldAutoRetry(ex, t.autoRetries)) {
+                    val risk = RiskControl.decodeSignal(ex.message)
+                    val nowRisk = System.currentTimeMillis()
+                    if (risk is RiskControl.Hit.ShortWait) {
+                        // 短等待重试：不进 1h 冷却、也不占自动重试次数
+                        synchronized(DownloadQueue) {
+                            if (tasks[t.id] === t) {
+                                t.state = State.QUEUED
+                                t.nextRetryAt = nowRisk + risk.waitMs
+                                t.note = "触发网站风控，短等待重试…"
+                            }
+                        }
+                    } else if (risk is RiskControl.Hit.Block) {
+                        // 冷却：该源在途任务全部停排，写 nextRetryAt=until 等定时器到期恢复
+                        val until = RiskControl.block(t.source.id, risk.waitMs, nowRisk)
+                        synchronized(DownloadQueue) {
+                            for (o in tasks.values) {
+                                if (o.source.id != t.source.id || o === t) continue
+                                if (o.state == State.QUEUED || o.state == State.RUNNING) {
+                                    jobs.remove(o.id)?.cancel()
+                                    o.state = State.QUEUED
+                                    o.nextRetryAt = maxOf(o.nextRetryAt, until)
+                                    o.note = "触发网站风控，已暂停下载"
+                                }
+                            }
+                            if (tasks[t.id] === t) {
+                                t.state = State.QUEUED
+                                t.nextRetryAt = until
+                                t.note = "触发网站风控，已暂停下载"
+                            }
+                        }
+                    } else if (shouldAutoRetry(ex, t.autoRetries)) {
                         // 瞬时失败：记次数并写下次重试时间（退避），到点由定时协程重新 pump
                         t.autoRetries++
                         t.state = State.QUEUED
