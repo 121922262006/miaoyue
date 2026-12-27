@@ -38,6 +38,9 @@ object SourceRepoCheck {
         if (subs.isEmpty()) return false
         if (force) return true
         if (lastCheckAt <= 0) return true
+        // R31：时钟回拨（now 早于上次记录）时差值为负，旧实现会一直返回 false，
+        // 直到系统时间追上来为止；视为旧记录失效、允许检查，避免源订阅更新检查被长期卡死。
+        if (now < lastCheckAt) return true
         return now - lastCheckAt >= MIN_INTERVAL_MS
     }
 

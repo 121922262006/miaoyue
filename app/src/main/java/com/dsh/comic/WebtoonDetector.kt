@@ -29,6 +29,8 @@ object WebtoonDetector {
      * @param maxPages 只看前多少页（默认 5）
      */
     fun isLongStrip(sizes: List<ImageSize.Size?>, maxPages: Int = 5): Boolean {
+        // R31：take(负数) 会抛 IllegalArgumentException；非法抽样上限按“不下结论”处理
+        if (maxPages <= 0) return false
         val ratios = sizes.take(maxPages)
             .filterNotNull()
             .filter { it.width > 0 && it.height > 0 }
@@ -44,7 +46,7 @@ object WebtoonDetector {
      * 单独抽出来是为了让"抽样到哪几页"这件事也能被断言。
      */
     fun sampleIndexes(pageCount: Int, maxPages: Int = 5): List<Int> {
-        if (pageCount <= 0) return emptyList()
+        if (pageCount <= 0 || maxPages <= 0) return emptyList()
         if (pageCount <= maxPages) return (0 until pageCount).toList()
         // 前 maxPages 页：封面/前言通常也在其中，且这是"打开就要下结论"的最快路径
         return (0 until maxPages).toList()

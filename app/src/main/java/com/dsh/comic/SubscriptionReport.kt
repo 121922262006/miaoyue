@@ -8,6 +8,8 @@ package com.dsh.comic
  */
 internal object SubscriptionReport {
 
+    private val WS = Regex("\\s+")
+
     /** 失败行前缀（与 `fetchSubCore` 的 catch 口径一致）。 */
     const val FAIL_PREFIX = "✗"
 
@@ -32,7 +34,7 @@ internal object SubscriptionReport {
      * 清理原因文案：去首尾空白，内部 `\r?\n` 与连续空白折叠为单个空格；全空白返回空串。
      */
     private fun cleanDetail(raw: String): String =
-        raw.trim().replace(Regex("\\s+"), " ")
+        raw.trim().replace(WS, " ")
 
     /**
      * 分组输出：失败段置顶（逐个列源名 + 原因），成功段在后（逐条列原样结果）。

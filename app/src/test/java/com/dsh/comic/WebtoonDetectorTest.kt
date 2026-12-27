@@ -89,4 +89,14 @@ class WebtoonDetectorTest {
         assertEquals(emptyList<Int>(), WebtoonDetector.sampleIndexes(0))
         assertEquals(listOf(0, 1, 2, 3, 4), WebtoonDetector.sampleIndexes(100))
     }
+
+    /** R31：非法抽样上限（0/负数）不能抛异常，按“不下结论/不抽样”处理。 */
+    @Test
+    fun nonPositiveMaxPagesIsSafe() {
+        val strips = List(3) { stripPage() }
+        assertFalse(WebtoonDetector.isLongStrip(strips, 0))
+        assertFalse(WebtoonDetector.isLongStrip(strips, -1))
+        assertEquals(emptyList<Int>(), WebtoonDetector.sampleIndexes(3, 0))
+        assertEquals(emptyList<Int>(), WebtoonDetector.sampleIndexes(3, -2))
+    }
 }

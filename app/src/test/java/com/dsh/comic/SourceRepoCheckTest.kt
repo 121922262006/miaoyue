@@ -78,4 +78,11 @@ class SourceRepoCheckTest {
         assertTrue(v.hasUpdate)
         assertFalse(v.auto)
     }
+
+    /** R31：时钟回拨后旧实现差值恒负、检查会被卡到时钟追上；应视为旧记录失效允许检查。 */
+    @Test
+    fun clockRollbackDoesNotBlockChecks() {
+        val subs = mapOf("repo" to 1L)
+        assertTrue(SourceRepoCheck.shouldRun(subs, lastCheckAt = 10_000L, now = 5_000L))
+    }
 }
