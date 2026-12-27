@@ -1,5 +1,7 @@
 package com.dsh.comic
 
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -51,5 +53,19 @@ class MangaOcrCloudOcrGateTest {
     @Test
     fun `已经干净的日文原样返回`() {
         assertEquals("おはよう", MangaOcr.normalizeCloudText("おはよう"))
+    }
+
+    @Test
+    fun `云端OCR默认关闭即使配置了地址也不返回端点`() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        Prefs.setCloudOcrUrl(ctx, "http://192.168.1.2:8770/ocr")
+        Prefs.setCloudOcrUrlLan(ctx, "")
+        Prefs.setCloudOcrUrlWan(ctx, "")
+        Prefs.setCloudOcrManualOn(ctx, false)
+        assertTrue("总开关关闭时不能上传", Prefs.cloudOcrEndpoints(ctx).isEmpty())
+        Prefs.setCloudOcrManualOn(ctx, true)
+        assertEquals(listOf("http://192.168.1.2:8770/ocr"), Prefs.cloudOcrEndpoints(ctx))
+        Prefs.setCloudOcrManualOn(ctx, false)
+        Prefs.setCloudOcrUrl(ctx, "")
     }
 }

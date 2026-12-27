@@ -1088,6 +1088,17 @@ object Pages {
         // 也就是「只想改一下 OCR 端口」也得凭空造一条 LLM 配置、还把当前配置切走。
         // OCR 地址本来就是**全局单值**（CloudProfile 只有 name/url/key/model，没有 ocr 字段），
         // 挂在配置对话框里纯属历史遗留，这里给它自己的入口，并把对话框里那个字段删掉。
+        val (ocrOnRow, _) = UiKit.rowSwitchSub(
+            a, R.drawable.ic_translate, "允许使用云端 OCR 服务",
+            if (Prefs.cloudOcrManualOn(a)) "已开启：识别时会把整页图片上传到配置的地址"
+            else "已关闭（默认）：只用本机 ML Kit，配了地址也不自动上传",
+            Prefs.cloudOcrManualOn(a),
+        ) { on ->
+            Prefs.setCloudOcrManualOn(a, on)
+            a.flash(if (on) "已允许云端 OCR；请确认地址可达" else "已关闭云端 OCR，只用本机识别")
+            buildSettings(a, box)
+        }
+        box.addView(ocrOnRow)
         val ocrUrlNow = Prefs.cloudOcrUrl(a)
         box.addView(UiKit.rowChevron(a, R.drawable.ic_translate, "云端识别服务（OCR）",
             when {

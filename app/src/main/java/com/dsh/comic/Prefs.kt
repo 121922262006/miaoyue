@@ -728,8 +728,20 @@ object Prefs {
     fun setCloudOcrFallbackLocal(c: Context, v: Boolean) =
         sp(c).edit().putBoolean(K_CLOUD_OCR_FALLBACK, v).apply()
 
+    /**
+     * 云端 OCR **手动总开关**（默认关，与旧个人线 cloudOcrManualOn 对齐）。
+     * 配了地址不等于自动上传：必须显式打开，未开时一律走本机 ML Kit。
+     */
+    fun cloudOcrManualOn(c: Context): Boolean =
+        sp(c).getBoolean(K_CLOUD_OCR_MANUAL_ON, false)
+
+    fun setCloudOcrManualOn(c: Context, v: Boolean) =
+        sp(c).edit().putBoolean(K_CLOUD_OCR_MANUAL_ON, v).apply()
+
     /** 按优先级返回可试的 OCR 端点（LAN → WAN；两个新字段都空时用旧的单值）。 */
     fun cloudOcrEndpoints(c: Context): List<String> {
+        // 总开关默认关：没手动打开前不上传整页（隐私/流量保护）。
+        if (!cloudOcrManualOn(c)) return emptyList()
         val out = ArrayList<String>(2)
         val lan = cloudOcrUrlLan(c)
         val wan = cloudOcrUrlWan(c)
@@ -1169,6 +1181,7 @@ object Prefs {
     private const val K_CLOUD_OCR_LAN = "cloud_ocr_lan"
     private const val K_CLOUD_OCR_WAN = "cloud_ocr_wan"
     private const val K_CLOUD_OCR_FALLBACK = "cloud_ocr_fallback_local"
+    private const val K_CLOUD_OCR_MANUAL_ON = "cloud_ocr_manual_on"
     /** 多套云端配置（JSON 数组）+ 当前选中下标。 */
     private const val K_CLOUD_PROFILES = "cloud_profiles"
     private const val K_CLOUD_PROFILE_INDEX = "cloud_profile_index"
