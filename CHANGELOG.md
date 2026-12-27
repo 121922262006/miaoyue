@@ -2,6 +2,14 @@
 
 本文件记录喵阅面向用户的变更（从 v0.13.343 起）。面向新用户的下载与上手说明见 [Release 说明模板](.github/RELEASE_NOTES.md)。
 
+## [v0.14.3] - 2026-12-27
+
+### 统一书源导入与兼容识别（R39）
+
+- 新增 `SourceImportPlanner`：自动识别喵阅快照/源数组、legado/ppcat 平铺书源、明文源列表、GitHub/Gitee 仓库/直链 URL 与 Mihon 仓库索引；失败给原因与示例；未映射字段/缺核心规则标「仅部分支持」
+- `OnlineActivity` 合并为一个「导入书源」弹窗（粘贴/网址/文件/格式说明），导入结果一行 `新增/更新/跳过/不支持`；`SourceStore.addWithReport` 三态统计且内容未变不写盘
+- 新增 `SourceImportPlannerTest` 6 项；公开门禁 2689 项全绿
+
 ## [v0.14.2] - 2026-12-27
 
 ### 云端 OCR 手动总开关（R37）

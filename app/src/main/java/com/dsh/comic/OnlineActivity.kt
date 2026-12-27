@@ -28,6 +28,7 @@ import com.dsh.comic.source.ComicSource
 import com.dsh.comic.source.HttpFetcher
 import com.dsh.comic.source.Json
 import com.dsh.comic.source.RepoClient
+import com.dsh.comic.source.SourceImportPlanner
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.joinAll
@@ -535,101 +536,194 @@ class OnlineActivity : AppCompatActivity() {
     }
 
     private fun importDialog() {
-        AlertDialog.Builder(this)
-            .setTitle("导入书源")
-            .setItems(arrayOf("粘贴书源 JSON", "从文件导入（.json / .txt）", "从网址导入")) { _, which ->
-                when (which) {
-                    0 -> pasteDialog()
-                    1 -> importFile.launch(arrayOf("application/json", "text/plain", "*/*"))
-                    else -> urlDialog()
-                }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), 0)
+        }
+        val et = EditText(this).apply {
+            setHint("粘贴书源 JSON、网址或 GitHub/Gitee 仓库地址")
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            minLines = 5
+            gravity = Gravity.TOP
+        }
+        val pick = TextView(this).apply {
+            text = "从文件选（.json / .txt）"
+            textSize = 14f
+            setTextColor(UiKit.cTitle(this@OnlineActivity))
+            setPadding(0, dp(14), 0, dp(8))
+            setOnClickListener {
+                filePickDialog?.dismiss()
+                importFile.launch(arrayOf("application/json", "text/plain", "*/*"))
             }
-            .setNeutralButton("格式说明") { _, _ -> formatHelpDialog() }
+        }
+        val help = TextView(this).apply {
+            text = "不知道格式？看支持的格式与示例"
+            textSize = 12f
+            setTextColor(UiKit.cValue(this@OnlineActivity))
+            setPadding(0, dp(4), 0, dp(4))
+            setOnClickListener { formatHelpDialog() }
+        }
+        box.addView(et); box.addView(pick); box.addView(help)
+        filePickDialog = AlertDialog.Builder(this)
+            .setTitle("导入书源")
+            .setView(box)
+            .setPositiveButton("导入") { _, _ -> acceptImport(et.text.toString()) }
             .setNegativeButton("取消", null)
             .show()
     }
+
+    private var filePickDialog: AlertDialog? = null
 
     /** 导入格式说明：把「支持什么 / 不支持什么」写在用户看得到的地方。 */
     private fun formatHelpDialog() {
         AlertDialog.Builder(this)
             .setTitle("书源格式")
             .setMessage(
-                "支持：\n" +
-                    "· 单个源、源数组，或 {\"sources\":[…]}\n" +
-                    "· 规则字段平铺（ruleSearchUrl…）或嵌套在 rules 下\n" +
-                    "· CSS / JSONPath / JS 规则，兼容 legado 系书源 JSON\n\n" +
+                "自动识别这些输入：\n" +
+                    "· 喵阅书源 JSON：单源、源数组或 {\"sources\":[…]}\n" +
+                    "· legado / 皮皮喵平铺书源（ruleSearchUrl、bookSourceName 等）\n" +
+                    "· 明文 store.json / 社区源列表 JSON\n" +
+                    "· 网址：json 直链、GitHub/Gitee 仓库地址\n\n" +
                     "不支持：\n" +
-                    "· Mihon / Tachiyomi 的 APK 扩展——那是编译后的代码，不是 JSON，\n" +
-                    "  不能直接导入运行\n\n" +
+                    "· Mihon / Tachiyomi 的 APK 扩展——那是代码不是 JSON，不能当书源导入\n" +
+                    "· 复杂登录/验证码/JS 脚本、加密的 store.json\n" +
+                    "· 未映射的字段会标「仅部分支持」，不会静默丢弃\n\n" +
                     "喵阅不预置、不分发任何书源；导入的只是你自己的文件。"
             )
             .setPositiveButton("知道了", null)
             .show()
     }
 
-    private fun pasteDialog() {
-        val et = EditText(this).apply {
-            hint = "支持单个源、源数组，或 {\"sources\":[…]} 快照"
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            minLines = 6
-            gravity = Gravity.TOP
+    /** R39：统一入口——先按文本/网址自动分流，识别失败给原因与示例。 */
+    private fun acceptImport(text: String) {
+        val raw = text.trim().removePrefix("\uFEFF").trim()
+        if (raw.isEmpty()) {
+            Feedback.warn(this, "先粘贴书源 JSON、网址或仓库地址", 20)
+            return
         }
-        AlertDialog.Builder(this)
-            .setTitle("粘贴书源 JSON")
-            .setView(et)
-            .setPositiveButton("导入") { _, _ -> acceptImport(et.text.toString()) }
-            .setNegativeButton("取消", null)
-            .show()
+        if (SourceImportPlanner.looksLikeUrl(raw)) {
+            val decision = SourceImportPlanner.classifyUrl(raw)
+            if (decision.kind == SourceImportPlanner.UrlKind.INVALID) {
+                Feedback.err(this, decision.error ?: "地址无效", 28)
+                return
+            }
+            acceptUrlImport(decision)
+            return
+        }
+        acceptTextImport(raw, sourceUrl = null)
     }
 
-    private fun urlDialog() {
-        val et = EditText(this).apply { hint = "https://…/sources.json" }
-        AlertDialog.Builder(this)
-            .setTitle("从网址导入")
-            .setView(et)
-            .setPositiveButton("导入") { _, _ ->
-                val url = et.text.toString().trim()
-                if (url.isEmpty()) return@setPositiveButton
-                // 公网 http 会被 network_security_config 拦掉，
-                // 提前说清楚"换成 https"，别让用户对着"下载失败"发懵。
-                CleartextPolicy.hint(url)?.let {
-                    Feedback.warn(this@OnlineActivity, it, 30)
-                    return@setPositiveButton
-                }
-                val loader = Feedback.loading(this, "正在下载书源…")
-                lifecycleScope.launch {
-                    val text = try {
-                        withContext(Dispatchers.IO) {
-                            HttpFetcher(HttpFetcher.defaultClient()).getString(url)
-                        }
-                    } catch (e: Exception) {
-                        loader.dismiss()
-                        Feedback.err(this@OnlineActivity, "下载失败：${e.message}", 20)
-                        return@launch
+    private fun acceptUrlImport(decision: SourceImportPlanner.UrlDecision) {
+        val loader = Feedback.loading(this, "正在识别并下载…")
+        lifecycleScope.launch {
+            val outcome = runCatching {
+                withContext(Dispatchers.IO) {
+                    if (decision.kind == SourceImportPlanner.UrlKind.REPO_ADDRESS) {
+                        val fetcher = HttpFetcher(HttpFetcher.defaultClient())
+                        val bundle = RepoClient(fetcher).subscribe(decision.url)
+                        SourceImportPlanner.fromParsed(bundle.sources, SourceImportPlanner.Kind.SOURCE_LIST)
+                    } else {
+                        val text = fetchImportText(decision.url)
+                        SourceImportPlanner.analyzeText(text)
                     }
-                    loader.dismiss()
-                    acceptImport(text)
                 }
             }
-            .setNegativeButton("取消", null)
-            .show()
+            loader.dismiss()
+            outcome.onSuccess { plan ->
+                if (plan.isMihonRepo) {
+                    onMihonRepoUrl(decision.url, plan)
+                } else {
+                    finishImportPlan(plan, sourceUrl = decision.url)
+                }
+            }.onFailure { e ->
+                Feedback.err(this@OnlineActivity, "导入失败：${e.message ?: e.javaClass.simpleName}", 30)
+            }
+        }
     }
 
-    private fun acceptImport(text: String) {
-        // 483 条源的 JSON 有 5 MB，解析必须离开主线程，否则直接 ANR
-        val loader = Feedback.loading(this, "正在解析书源…")
+    private suspend fun fetchImportText(url: String): String {
+        var last: Throwable? = null
+        for (cand in SourceImportPlanner.fetchCandidates(url)) {
+            try {
+                return HttpFetcher(HttpFetcher.defaultClient()).getString(cand)
+            } catch (t: Throwable) {
+                last = t
+            }
+        }
+        throw last ?: IllegalStateException("下载失败")
+    }
+
+    /** 公开版不内置扩展仓库：Mihon 索引只提示正确入口。 */
+    private fun onMihonRepoUrl(url: String, plan: SourceImportPlanner.Plan) {
+        Feedback.err(
+            this,
+            "这是 Mihon 扩展仓库索引（里面是 APK 扩展，不是书源）。请到「Mihon 扩展」页面手动导入扩展 APK。",
+            30,
+        )
+    }
+
+    private fun acceptTextImport(raw: String, sourceUrl: String?) {
+        val loader = Feedback.loading(this, "正在识别书源…")
         lifecycleScope.launch {
-            val incoming = withContext(Dispatchers.IO) { SourceStore.parseImport(text) }
-            if (incoming.isEmpty()) {
+            val plan = withContext(Dispatchers.IO) { SourceImportPlanner.analyzeText(raw) }
+            if (plan.isMihonRepo) {
                 loader.dismiss()
-                Feedback.err(this@OnlineActivity, "没解析出可用的书源（至少要有 searchUrl/searchList 之类的规则）", 20)
+                onMihonRepoUrl(sourceUrl ?: "", plan)
                 return@launch
             }
-            val added = withContext(Dispatchers.IO) { SourceStore.add(this@OnlineActivity, incoming) }
+            finishImportPlan(plan, sourceUrl)
+        }
+    }
+
+    private fun finishImportPlan(plan: SourceImportPlanner.Plan, sourceUrl: String?) {
+        val loader = Feedback.loading(this, "正在写入书源…")
+        lifecycleScope.launch {
+            if (plan.items.isEmpty()) {
+                loader.dismiss()
+                val msg = buildString {
+                    append(plan.error ?: "没解析出可用的书源")
+                    if (plan.rejected.isNotEmpty()) {
+                        append("\n\n不兼容：\n")
+                        append(plan.rejected.take(5).joinToString("\n"))
+                        if (plan.rejected.size > 5) append("\n…等 ${plan.rejected.size} 个")
+                    }
+                }
+                Feedback.err(this@OnlineActivity, msg, 32)
+                return@launch
+            }
+            val report = withContext(Dispatchers.IO) {
+                SourceStore.addWithReport(this@OnlineActivity, plan.items.map { it.source })
+            }
             loader.dismiss()
             showSources()
-            Feedback.ok(this@OnlineActivity, "导入成功：新增 $added 个，本次 ${
-                incoming.size} 个，共 ${SourceStore.list(this@OnlineActivity).size} 个", 24)
+            val summary = "新增 ${report.added} · 更新 ${report.updated} · 跳过 ${report.skipped} · 不支持 ${plan.rejected.size}"
+            val partial = plan.partialItems
+            if (partial.isEmpty() && plan.rejected.isEmpty()) {
+                Feedback.ok(this@OnlineActivity, "导入完成：$summary", 26)
+            } else {
+                val details = buildString {
+                    append(summary)
+                    if (partial.isNotEmpty()) {
+                        append("\n\n仅部分支持 ${partial.size} 个：")
+                        partial.take(6).forEach { p ->
+                            val fields = (p.unsupportedFields + p.missingCore).distinct()
+                            append("\n· ${p.source.name.ifBlank { p.source.id }}")
+                            if (fields.isNotEmpty()) append("：未映射/缺少 ${fields.joinToString("、")}")
+                        }
+                        if (partial.size > 6) append("\n…等 ${partial.size} 个")
+                    }
+                    if (plan.rejected.isNotEmpty()) {
+                        append("\n\n不支持 ${plan.rejected.size} 个：")
+                        append("\n" + plan.rejected.take(6).joinToString("\n"))
+                        if (plan.rejected.size > 6) append("\n…等 ${plan.rejected.size} 个")
+                    }
+                }
+                AlertDialog.Builder(this@OnlineActivity)
+                    .setTitle("导入结果")
+                    .setMessage(details)
+                    .setPositiveButton("知道了", null)
+                    .show()
+            }
         }
     }
 

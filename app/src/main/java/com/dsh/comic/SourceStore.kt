@@ -56,25 +56,48 @@ object SourceStore {
         cache = list
     }
 
+    /** 导入结果统计（R39：新增 / 更新 / 跳过 三态，供统一导入结果一行展示）。 */
+    data class AddReport(val added: Int, val updated: Int, val skipped: Int)
+
     /** 新增（按 id 去重：重复导入 = 覆盖更新，不会堆重复源）。 */
     @Synchronized
-    fun add(ctx: Context, incoming: List<ComicSource>): Int {
-        if (incoming.isEmpty()) return 0
+    fun add(ctx: Context, incoming: List<ComicSource>): Int = addWithReport(ctx, incoming).added
+
+    /**
+     * 带统计的导入：同 id 且规则/名称/请求头都没变 → 跳过（不写盘）；有变化 → 合并更新（保留用户开关/锁定/体检状态）。
+     */
+    @Synchronized
+    fun addWithReport(ctx: Context, incoming: List<ComicSource>): AddReport {
+        if (incoming.isEmpty()) return AddReport(0, 0, 0)
         val cur = list(ctx).toMutableList()
         var added = 0
+        var updated = 0
+        var skipped = 0
         for (s in incoming) {
-            if (s.id.isEmpty()) continue
+            if (s.id.isEmpty()) { skipped++; continue }
             val idx = cur.indexOfFirst { it.id == s.id }
             if (idx >= 0) {
-                cur[idx] = mergeExisting(cur[idx], s)
+                val old = cur[idx]
+                if (sameRuleContent(old, s)) {
+                    skipped++
+                } else {
+                    cur[idx] = mergeExisting(old, s)
+                    updated++
+                }
             } else {
                 cur.add(s)
                 added++
             }
         }
-        save(ctx, cur)
-        return added
+        if (added > 0 || updated > 0) save(ctx, cur)
+        return AddReport(added, updated, skipped)
     }
+
+    /** 只比较会影响抓取行为的字段（不比较健康/锁定等本地状态）。 */
+    internal fun sameRuleContent(a: ComicSource, b: ComicSource): Boolean =
+        a.id == b.id && a.name == b.name && a.group == b.group && a.icon == b.icon &&
+            a.url == b.url && a.comment == b.comment && a.headers == b.headers &&
+            a.rules.toJson() == b.rules.toJson()
 
     /**
      * 覆盖已存在源时保留用户设置与体检状态；`incoming` 作为规则/名称载体被就地并入后返回。
