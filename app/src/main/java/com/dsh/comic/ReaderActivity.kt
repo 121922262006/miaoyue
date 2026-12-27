@@ -500,7 +500,11 @@ class ReaderActivity : AppCompatActivity() {
             override fun onPageScrollStateChanged(state: Int) {
                 // F2：横向翻页同样有"拖动/惯性"过程，一并作为"正在滚动"
                 fastScrolling = state != ViewPager2.SCROLL_STATE_IDLE
-                if (state == ViewPager2.SCROLL_STATE_IDLE) lastScrollStopAt = SystemClock.uptimeMillis()
+                if (state == ViewPager2.SCROLL_STATE_IDLE) {
+                    lastScrollStopAt = SystemClock.uptimeMillis()
+                    // R51 / C-02：翻页停稳后重判一次章末完成（惯性中不算读完）
+                    updateChapterCard()
+                }
             }
         })
         vscroll.addOnScrollListener(object : RecyclerView.OnScrollListener() {
@@ -535,6 +539,8 @@ class ReaderActivity : AppCompatActivity() {
                 // 记录"滚动刚落停"的时刻：尾巴上的轻触常被当成单击而误弹工具栏（venera#680）
                 if (newState == RecyclerView.SCROLL_STATE_IDLE) {
                     lastScrollStopAt = SystemClock.uptimeMillis()
+                    // R51 / C-02：滚动停稳后重判一次章末完成（条漫末图滚到底才弹「已读完」）
+                    updateChapterCard()
                 }
             }
         })
@@ -2414,6 +2420,22 @@ class ReaderActivity : AppCompatActivity() {
         btnNextCh = next
     }
 
+    /**
+     * R51 / C-02：连续模式下当前章末页（槽位）的 item 底边是否已进入视口。
+     * 找不到对应视图（还没滚到 / 已滑出）一律视为不可见。
+     */
+    private fun isLastPageBottomVisible(pages: Int): Boolean {
+        if (!continuous || pages <= 0) return true
+        val w = pageWindow
+        val lastSlot = if (w != null && currentChapter >= 0 && w.contains(currentChapter)) {
+            w.slotOf(currentChapter, pages - 1)
+        } else {
+            pages - 1
+        }
+        val v = vscroll.layoutManager?.findViewByPosition(lastSlot) ?: return false
+        return ChapterCompletionPolicy.lastBottomVisible(v.bottom, vscroll.height)
+    }
+
     /** 只在"读到末尾页"时出现；离开末尾页就把手动收起状态复位。 */
     private fun updateChapterCard() {
         val card = chapterCard ?: return
@@ -2422,7 +2444,14 @@ class ReaderActivity : AppCompatActivity() {
         // nav 也要跟着换成视口所在章，否则卡上写的"第 1/2 章"和用户所在章节不符。
         val pages = if (pageWindow != null) chapterPagesOf() else pageCount
         val navIdx = navIdxNow()
-        val atEnd = pages > 0 && current >= pages - 1
+        // R51 / C-02：停稳 +（连续模式）末图底部已进入视口才算读完；拖动 / 惯性中不弹卡、不写完成
+        val atEnd = ChapterCompletionPolicy.completed(
+            page = current,
+            pageCount = pages,
+            settled = !fastScrolling,
+            lastBottomVisible = if (continuous) isLastPageBottomVisible(pages) else true,
+            continuous = continuous,
+        )
         if (!atEnd) chapterCardDismissed = false
         if (!atEnd || chapterCardDismissed) {
             card.visibility = View.GONE
