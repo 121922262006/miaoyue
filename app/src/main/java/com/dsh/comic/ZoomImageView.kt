@@ -227,6 +227,8 @@ class ZoomImageView @JvmOverloads constructor(
         set(value) {
             if (field == value) return
             field = value
+            // R50 / C-04：档位刚改 → 150ms 去抖，别在设置页连环切换时把增强执行器刷满
+            enhanceReadyAtMs = android.os.SystemClock.uptimeMillis() + SuperResBudget.SETTLE_MS
             suppressedStatus = null   // 档位变了，缓存的状态对象失效
             invalidateEnhanced()
             // A1：改档的瞬间就把"这一页现在能不能超分"讲清楚 ——
@@ -240,6 +242,15 @@ class ZoomImageView @JvmOverloads constructor(
      * 宿主从 Prefs 读（1.0~1.5 可调，默认 1.2）；其余档忽略。
      */
     var gpuMinGain: Float = SuperRes.GPU_MIN_GAIN_DEFAULT
+        set(value) {
+            if (field == value) return
+            field = value
+            // R50 / C-04：触发倍率也是设置项，同样走去抖
+            enhanceReadyAtMs = android.os.SystemClock.uptimeMillis() + SuperResBudget.SETTLE_MS
+            suppressedStatus = null
+            invalidateEnhanced()
+            invalidate()
+        }
 
     /**
      * A1：增强状态回调（UI 线程）。宿主（ReaderActivity）用它把
@@ -322,6 +333,12 @@ class ZoomImageView @JvmOverloads constructor(
      * 会导致每次重绘都重复提交。详见 [SuperResGate] 的注释与单测。
      */
     private val enhanceGate = SuperResGate()
+
+    /**
+     * R50 / C-04：档位 / 触发倍率刚改过时，延后到这个时刻（uptimeMillis）再提交后台增强（[SuperResBudget.SETTLE_MS] 去抖）。
+     * 初始 0 → 首次打开页面立即增强，不额外等。
+     */
+    private var enhanceReadyAtMs = 0L
 
     /**
      * 当前显示倍率（屏幕像素 / 位图像素），矩阵每次变化后同步更新。
@@ -453,6 +470,15 @@ class ZoomImageView @JvmOverloads constructor(
         // B1：先查缓存 —— 这一页（同档位、同倍率桶）算过的增强图直接复用，省掉一次重算。
         // 放在 canSubmit 之前：命中就不该再提交后台任务。
         if (!resultStillFits && tryAdoptFromCache()) return
+
+        // R50 / C-04：设置刚改 → 去抖窗口内先不提交，到点再重绘触发一次（不丢、只延后）
+        val settleLeft = SuperResBudget.settleRemainingMs(
+            android.os.SystemClock.uptimeMillis(), enhanceReadyAtMs
+        )
+        if (settleLeft > 0L) {
+            postInvalidateDelayed(settleLeft)
+            return
+        }
 
         if (!enhanceGate.canSubmit(superResLevel, curScale, resultStillFits, gpuMinGain)) return
 

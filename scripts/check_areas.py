@@ -247,6 +247,7 @@ ROOT_FILE_AREA = {
     "SuperRes": "enhance",
     "SuperResBackend": "enhance",
     "SuperResCache": "enhance",
+    "SuperResBudget": "enhance",
     "SuperResFilter": "enhance",
     "SuperResRenderer": "enhance",
 
@@ -279,6 +280,7 @@ TEST_FILE_AREA = {
     # enhance
     "Anime4kUlTest": "enhance",
     "ChromaFilterTest": "enhance",
+    "SuperResBudgetTest": "enhance",
     "ColorizeChromaGateTest": "enhance",
     "ColorizeComposeTest": "enhance",
     "ColorizeGeometryTest": "enhance",

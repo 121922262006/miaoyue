@@ -37,8 +37,7 @@ object SuperResCache {
      * 已经在用，这里再取 1/8 的话，小内存机（192 MB 堆）三项合计会到 ~36%。
      * 增强图是**可重算的**（命中省事，不命中只是慢一点），所以这里取更保守的 1/12。
      */
-    private fun budgetBytes(): Int =
-        (Runtime.getRuntime().maxMemory() / 12).coerceIn(6L * 1024 * 1024, 24L * 1024 * 1024).toInt()
+    private fun budgetBytes(): Int = SuperResBudget.cacheBudgetBytes(Runtime.getRuntime().maxMemory())
 
     private val cache = object : LruCache<String, SuperResRenderer.Enhanced>(budgetBytes()) {
         override fun sizeOf(key: String, value: SuperResRenderer.Enhanced): Int =
@@ -59,7 +58,21 @@ object SuperResCache {
     /** 放入缓存。已回收的位图不入（应当由调用方丢弃）。 */
     fun put(contentKey: String, level: Int, gain: Float, result: SuperResRenderer.Enhanced) {
         if (result.bitmap.isRecycled) return
+        // R50 / C-04：单张结果超过整块 LRU 预算就不入（进来会把别的热页全挤掉还占不住预算）
+        if (result.bitmap.byteCount > cache.maxSize()) return
         cache.put(SuperRes.cacheKey(contentKey, level, gain), result)
+    }
+
+    /**
+     * R50 / C-04：只保留 [keepPrefixes] 命中的条目（当前屏与相邻槽位的 `ns#页号|` 前缀），
+     * 其余（翻远的历史页、上一本书的旧命名空间）一次性逐出。
+     * @return 逐出的条目数（诊断用）
+     */
+    fun retainPrefixes(keepPrefixes: Collection<String>): Int {
+        val snapshot = cache.snapshot()
+        val evict = SuperResBudget.keysToEvict(snapshot.keys, keepPrefixes)
+        for (k in evict) cache.remove(k)
+        return evict.size
     }
 
     /** 已占用字节（测试/诊断用）。 */

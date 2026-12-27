@@ -4060,6 +4060,22 @@ class ReaderActivity : AppCompatActivity() {
         outState.putString(KEY_SCENE, scene.encode())
     }
 
+    override fun onStop() {
+        super.onStop()
+        // R50 / C-04：退后台释放增强缓存里的远端结果 —— 只留当前屏与相邻槽位（回前台大概率马上要用的那几页）
+        val lm = vscroll.layoutManager as? LinearLayoutManager
+        val first = lm?.findFirstVisibleItemPosition() ?: -1
+        val last = lm?.findLastVisibleItemPosition() ?: -1
+        val slots = if (first >= 0 && last >= first) {
+            (first..last).flatMap { listOf(it - 1, it, it + 1) }.toSet()
+        } else {
+            setOf(current - 1, current, current + 1)
+        }
+        val prefixes = slots.mapNotNull { runCatching { adapter.superResPrefixForPosition(it) }.getOrNull() }
+        val evicted = runCatching { SuperResCache.retainPrefixes(prefixes) }.getOrDefault(0)
+        android.util.Log.i("SuperRes", "退后台裁剪增强缓存: 保留前缀=${prefixes.size} 逐出=$evicted")
+    }
+
     override fun onPause() {
         super.onPause()
         // 离开前台先把本段阅读时长结算掉（不足 10 秒的碎段不再丢）
@@ -4111,6 +4127,8 @@ class ReaderActivity : AppCompatActivity() {
             // 边界 5：跨章之后同时活着好几个 loader，只放当前章那个等于没放
             // （最占内存的往往是刚预取进来的邻章）。磁盘/压缩包不受影响，重新解码即可。
             chapterLoaders.values.forEach { runCatching { it.evictAll() } }
+            // R50 / C-04：内存告急时增强结果（可重算）整表让路
+            SuperResCache.clear()
         }
     }
 
@@ -4138,6 +4156,8 @@ class ReaderActivity : AppCompatActivity() {
         pageWindow = null
         prefetchJob?.cancel()
         prefetchJob = null
+        // R50 / C-04：离开阅读器释放全部增强结果缓存（全局单例，不跟 Activity 一起回收）
+        SuperResCache.clear()
     }
 }
 

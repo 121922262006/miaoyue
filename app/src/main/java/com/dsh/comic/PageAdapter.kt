@@ -130,6 +130,23 @@ class PageAdapter(
 
     fun sliceIndexOf(position: Int): Int = slicePos[position] ?: 0
 
+    /**
+     * R50 / C-04：某个槽位在超分缓存里的键前缀（`"$ns#$chPrefix$shown|"`）。
+     * 退后台时宿主拿当前屏与相邻槽位的前缀去 [SuperResCache.retainPrefixes] 只留热缓存；
+     * 分隔条 / 越界 / 窗口未就绪返回 null（不参与保留）。
+     */
+    fun superResPrefixForPosition(position: Int): String? {
+        if (position < 0) return null
+        if (usingWindow()) {
+            val w = window() ?: return null
+            val loc = w.locate(position) ?: return null
+            if (loc.pageIndex == ChapterWindow.HEADER) return null
+            return "$superResNamespace#${w.keyOf(loc.chIndex) ?: loc.chIndex}#${loc.pageIndex}|"
+        }
+        if (position >= pageCount) return null
+        return "$superResNamespace#${shownPage(position)}|"
+    }
+
     fun setSliceIndexOf(position: Int, index: Int) {
         if (index <= 0) slicePos.remove(position) else slicePos[position] = index
     }

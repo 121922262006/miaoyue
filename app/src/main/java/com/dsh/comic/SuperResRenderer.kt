@@ -115,6 +115,20 @@ object SuperResRenderer {
             SuperRes.cropForVisible(sw, sh, visible.width(), visible.height())
         ) visible else null
 
+        // R50 / C-04：增强前先预估输出位图字节；超过缓存/内存预算直接保原图（低内存机不硬扛大页）
+        val workW = crop?.width() ?: sw
+        val workH = crop?.height() ?: sh
+        val estBytes = SuperResBudget.estimateOutputBytes(workW, workH, gain, level, cap)
+        val heapMax = Runtime.getRuntime().maxMemory()
+        if (!SuperResBudget.fitsBudget(estBytes, heapMax)) {
+            android.util.Log.i(
+                "SuperRes",
+                "跳过增强：预估输出 ${estBytes / 1024} KB 超过预算 ${SuperResBudget.budgetBytes(heapMax) / 1024} KB" +
+                    "（${workW}x$workH level=$level gain=$gain）"
+            )
+            return untouched(src)
+        }
+
         // GPU 档：先试 AI 超分，失败就落到 CPU 的增强档（而不是直接放弃）
         if (SuperRes.isGpuLevel(level)) {
             val gpu = runCatching { enhanceGpu(ctx, src, gain, cap, crop) }.getOrNull()
