@@ -54,6 +54,34 @@ object Backup {
      * 备份 schema 是否可被当前版本读取（纯函数）：旧备份缺省 0 → 可读；高于 [SCHEMA] → 拒绝。
      */
     internal fun schemaCompatible(schemaVersion: Int): Boolean = schemaVersion in 0..SCHEMA
+
+    /** R46 / A-09：备份导出分类（弹窗勾选；凭据永不随备份）。 */
+    enum class Category(val label: String) {
+        READING("阅读偏好"), PROGRESS("阅读进度"), BOOKMARKS("书签与摘录"),
+        STATS("阅读统计"), SOURCES("书源与订阅"), SHELF("书架元数据"),
+    }
+
+    /**
+     * 导出范围（默认全选）。纯数据 + 纯函数：
+     * - `acceptsPref(key)` 对凭据键永远返回 false；
+     * - `categoryOfPref(key)` 按键前缀归入进度 / 书签 / 统计 / 书源订阅，其余归阅读偏好。
+     */
+    data class ExportScope(val categories: Set<Category> = Category.values().toSet()) {
+        fun includes(c: Category): Boolean = c in categories
+        fun acceptsPref(key: String): Boolean =
+            !shouldSkipSecretPref(key) && includes(categoryOfPref(key))
+    }
+
+    /** 偏好键归类（纯函数，便于单测钉前缀口径）。 */
+    internal fun categoryOfPref(key: String): Category = when {
+        key.startsWith("last_page_") || key.startsWith("last_pos_") || key.startsWith("opened_at_") ||
+            key.startsWith("novel_progress_") || key.startsWith("novel_opened_at_") -> Category.PROGRESS
+        key.startsWith("page_bookmarks_") || key.startsWith("novel_bookmarks_") -> Category.BOOKMARKS
+        key.startsWith("stat_sec_") || key.startsWith("stat_pages_") -> Category.STATS
+        key == "rss_sources_v1" || key == "remote_sources_v1" || key == "source_repo_subs_v1" ||
+            key == "remote_sort" || key == "source_health_keyword" -> Category.SOURCES
+        else -> Category.READING
+    }
     private const val PREFS = "comic_reader"
 
     /**
@@ -171,22 +199,24 @@ object Backup {
         return out.toString("UTF-8")
     }
 
-    /** 生成备份 JSON。 */
-    fun exportJson(ctx: Context): String {
+    /** 生成备份 JSON；[scope] 为导出分类范围（默认全选；凭据类键无论范围如何都不导出）。 */
+    fun exportJson(ctx: Context, scope: ExportScope = ExportScope()): String {
         val sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val prefs = JSONObject()
         for ((k, v) in sp.all) {
             // A-09：PIN salt/hash 与全部凭据类键（WebDAV / 彩云 / 云端 LLM / 代理密码）不随备份导出，
             // 避免备份文件泄露口令或给 4 位 PIN 提供离线穷举机会；换机后由用户重新填写。
-            if (shouldSkipSecretPref(k)) continue
+            // R46：再按勾选分类过滤（进度 / 书签 / 统计 / 书源订阅 / 阅读偏好）。
+            if (!scope.acceptsPref(k)) continue
             runCatching { prefs.put(k, encodeValue(v)) }
         }
 
         val sources = JSONArray()
-        SourceStore.list(ctx).forEach { sources.put(JSONObject(it.toJson() as Map<*, *>)) }
-
         val subs = JSONObject()
-        SourceSubs.all(ctx).forEach { (repo, ver) -> subs.put(repo, ver) }
+        if (scope.includes(Category.SOURCES)) {
+            SourceStore.list(ctx).forEach { sources.put(JSONObject(it.toJson() as Map<*, *>)) }
+            SourceSubs.all(ctx).forEach { (repo, ver) -> subs.put(repo, ver) }
+        }
 
         val index = JSONArray()
         ComicCache.list(ctx).forEach { e ->
@@ -227,30 +257,34 @@ object Backup {
             put("exportedAt", System.currentTimeMillis())
             put("sources", sources)
             put("subs", subs)
-            put("comicIndex", index)
-            if (novels.length() > 0) {
-                put("novels", novels)
-                put("novelSchema", NOVEL_SCHEMA)
+            // R46：未勾选「书架元数据」时整段省略（恢复端遇缺省字段跳过，不会清空本机书架）；
+            // 旧版本读取新备份时缺省字段同样跳过，向后兼容。
+            if (scope.includes(Category.SHELF)) {
+                put("comicIndex", index)
+                if (novels.length() > 0) {
+                    put("novels", novels)
+                    put("novelSchema", NOVEL_SCHEMA)
+                }
+                // 合集/标签/显示标题/私密标记存在独立 files/shelf_meta.json，也必须进备份。
+                put("shelfMeta", ShelfMetaCodec.encode(ShelfMeta.all(ctx)))
+                //手动声明的（可能为空的）合集与收藏位同样进备份 ——
+                // 都是用户在书架上花时间组织出来的东西，换机丢了要骂人。
+                put("shelfCollections", org.json.JSONArray(ShelfMeta.declaredCollections(ctx)))
+                val ghosts = JSONObject()
+                for ((k, ghost) in ShelfGhosts.all(ctx)) {
+                    ghosts.put(
+                        k,
+                        JSONObject().apply {
+                            put("id", ghost.id); put("title", ghost.title); put("kind", ghost.kind)
+                            put("pageCount", ghost.pageCount); put("bytes", ghost.bytes)
+                            put("addedAt", ghost.addedAt); put("originUri", ghost.originUri)
+                        }
+                    )
+                }
+                put("shelfGhosts", ghosts)
+                // 排队待下载章节：随备份一起带走，恢复时与本机现有待办合并去重，不覆盖在途任务。
+                put("downloadQueue", dq)
             }
-            // 合集/标签/显示标题/私密标记存在独立 files/shelf_meta.json，也必须进备份。
-            put("shelfMeta", ShelfMetaCodec.encode(ShelfMeta.all(ctx)))
-            //手动声明的（可能为空的）合集与收藏位同样进备份 ——
-            // 都是用户在书架上花时间组织出来的东西，换机丢了要骂人。
-            put("shelfCollections", org.json.JSONArray(ShelfMeta.declaredCollections(ctx)))
-            val ghosts = JSONObject()
-            for ((k, ghost) in ShelfGhosts.all(ctx)) {
-                ghosts.put(
-                    k,
-                    JSONObject().apply {
-                        put("id", ghost.id); put("title", ghost.title); put("kind", ghost.kind)
-                        put("pageCount", ghost.pageCount); put("bytes", ghost.bytes)
-                        put("addedAt", ghost.addedAt); put("originUri", ghost.originUri)
-                    }
-                )
-            }
-            put("shelfGhosts", ghosts)
-            // 排队待下载章节：随备份一起带走，恢复时与本机现有待办合并去重，不覆盖在途任务。
-            put("downloadQueue", dq)
             put("prefs", prefs)
         }.toString()
     }

@@ -204,4 +204,15 @@
     <!-- R44 / A-02：下载队列前台保活服务通知 -->
     <string name="download_channel_name">下载任务</string>
     <string name="download_notification_title">喵阅 · 下载任务</string>
+    <!-- R46 / A-09：备份分类勾选 -->
+    <string name="backup_scope_title">选择备份内容</string>
+    <string name="backup_scope_hint">凭据（WebDAV、彩云、云端 LLM 密钥、代理密码、私密书架 PIN）不会写入备份，换机后请重新填写</string>
+    <string name="backup_scope_pick">选择保存位置</string>
+    <string name="backup_scope_empty">至少勾选一项要备份的内容</string>
+    <string name="backup_cat_reading">阅读偏好（设置 / 外观 / 翻译等）</string>
+    <string name="backup_cat_progress">阅读进度（漫画 + 小说）</string>
+    <string name="backup_cat_bookmarks">书签与摘录</string>
+    <string name="backup_cat_stats">阅读统计</string>
+    <string name="backup_cat_sources">书源与订阅</string>
+    <string name="backup_cat_shelf">书架元数据（合集 / 标签 / 离线索引 / 小说索引 / 下载待办）</string>
 </resources>

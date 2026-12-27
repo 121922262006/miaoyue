@@ -290,11 +290,15 @@ class LibraryActivity : AppCompatActivity() {
 
     // ---- 整库备份 / 恢复（SAF 存/取一个 JSON） ----
 
+    /** R46 / A-09：上一次在导出弹窗里勾选的备份范围（默认全选）。 */
+    @Volatile private var pendingExportScope: Backup.ExportScope = Backup.ExportScope()
+
     private val createBackup = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri == null) return@registerForActivityResult
         val loader = Feedback.loading(this, "正在导出…")
+        val scope = pendingExportScope
         lifecycleScope.launch {
-            val text = withContext(Dispatchers.IO) { runCatching { Backup.exportJson(this@LibraryActivity) }.getOrNull() }
+            val text = withContext(Dispatchers.IO) { runCatching { Backup.exportJson(this@LibraryActivity, scope) }.getOrNull() }
             if (text == null) {
                 loader.dismiss(); Feedback.err(this@LibraryActivity, "导出失败", 20); return@launch
             }
@@ -414,10 +418,37 @@ class LibraryActivity : AppCompatActivity() {
         }
     }
 
-    /** 设置页入口：导出备份。 */
+    /** 设置页入口：导出备份（先勾选备份内容分类；凭据永不写入备份）。 */
     fun backupTo() {
-        val day = java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.US).format(java.util.Date())
-        createBackup.launch("miaoyue-backup-$day.json")
+        val cats = Backup.Category.values()
+        val labels = cats.map { getString(catLabelRes(it)) }.toTypedArray()
+        val checked = BooleanArray(cats.size) { true }
+        android.app.AlertDialog.Builder(this)
+            .setTitle(R.string.backup_scope_title)
+            .setMultiChoiceItems(labels, checked) { _, which, isChecked -> checked[which] = isChecked }
+            .setMessage(R.string.backup_scope_hint)
+            .setPositiveButton(R.string.backup_scope_pick) { _, _ ->
+                val picked = cats.filterIndexed { i, _ -> checked[i] }.toSet()
+                if (picked.isEmpty()) {
+                    Feedback.info(this, getString(R.string.backup_scope_empty), 20)
+                    return@setPositiveButton
+                }
+                pendingExportScope = Backup.ExportScope(picked)
+                val day = java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.US).format(java.util.Date())
+                createBackup.launch("miaoyue-backup-$day.json")
+            }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
+    /** 备份分类 → 文案资源。 */
+    private fun catLabelRes(c: Backup.Category): Int = when (c) {
+        Backup.Category.READING -> R.string.backup_cat_reading
+        Backup.Category.PROGRESS -> R.string.backup_cat_progress
+        Backup.Category.BOOKMARKS -> R.string.backup_cat_bookmarks
+        Backup.Category.STATS -> R.string.backup_cat_stats
+        Backup.Category.SOURCES -> R.string.backup_cat_sources
+        Backup.Category.SHELF -> R.string.backup_cat_shelf
     }
 
     /** 设置页入口：从备份恢复。 */

@@ -294,6 +294,7 @@ TEST_FILE_AREA = {
     "BackupRestoreSummaryTest": "library",
     "BackupSnapshotKeysTest": "library",
     "BackupSecretsSchemaTest": "library",
+    "BackupExportScopeTest": "library",
     "BackupSourceRestoreTest": "library",
     "BackupValuesTest": "library",
     "ComicCacheRobolectricTest": "library",
