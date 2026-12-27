@@ -334,6 +334,8 @@ TEST_FILE_AREA = {
     # v0.13.485 R20 小说阅读页书签命中纯函数契约（滚动 ±80 字 / 翻页半开区间）
     "NovelReaderBookmarkScrollTest": "reader",
     "NovelTextCharsCounterTest": "reader",
+    # v0.14.12 R48 页级书签携带页内偏移比例（C-03）
+    "PageBookmarkEntryTest": "reader",
     "MihonDownloadTest": "mihon",
     # R39：统一书源导入识别/兼容分析
     "SourceImportPlannerTest": "source",

@@ -1465,7 +1465,8 @@ class ReaderActivity : AppCompatActivity() {
         // 按视口所在章取键（边界 2）：跨章后用 session 的章 key，
         // 会把第 2 章的书签加到第 1 章上去（PageBookmarks 的键就是章 key，天然分章）
         val key = chapterKeyOf() ?: return
-        val nowBookmarked = PageBookmarks.toggle(this, key, current)
+        // R48 / C-03：加书签时记录当前页内偏移比例（条漫某屏中间加书签，点回仍落该屏）
+        val nowBookmarked = PageBookmarks.toggleAt(this, key, current, currentPageFraction())
         // 页号没变 → updateBookmarkLabel 会被"同页直接返回"挡掉，这里直接刷状态
         applyBookmarkState(nowBookmarked)
         Feedback.ok(
@@ -3239,7 +3240,9 @@ class ReaderActivity : AppCompatActivity() {
             val bookmarks = PageBookmarks.list(this@ReaderActivity, key)
             val items = ArrayList<Pair<String, () -> Unit>>()
             items += (if (isBookmarked) "取消本页书签" else "加入页级书签") to {
-                val nowBookmarked = PageBookmarks.toggle(this@ReaderActivity, key, current)
+                val nowBookmarked = PageBookmarks.toggleAt(
+                    this@ReaderActivity, key, current, currentPageFraction()
+                )
                 // 这里原来**没有**刷新工具栏按钮 —— 从长按菜单加书签后，
                 // 顶栏图标要等翻页才变（看着像"没加上"）。补上。
                 applyBookmarkState(nowBookmarked)
@@ -3617,21 +3620,43 @@ class ReaderActivity : AppCompatActivity() {
             .show()
     }
 
-    /** 当前书的页级书签列表：点条目跳转，清空操作有二次确认。 */
+    /**
+     * R48 / C-03：当前页的页内偏移比例（条漫有效；短页 / 翻页模式恒为 0）。
+     * 口径与 [savePageOffset] 一致：首可见项顶边相对列表顶部的位移 ÷ 该页高度。
+     */
+    private fun currentPageFraction(): Float {
+        if (!continuous || !::vscroll.isInitialized) return 0f
+        val lm = vscroll.layoutManager as? LinearLayoutManager ?: return 0f
+        val pos = lm.findFirstVisibleItemPosition()
+        if (pos < 0) return 0f
+        val v = lm.findViewByPosition(pos) ?: return 0f
+        val h = v.height
+        if (!PageProgress.isMeaningful(h, resources.displayMetrics.heightPixels)) return 0f
+        return PageProgress.ratioFor(v.top - vscroll.paddingTop, h)
+    }
+
+    /** 当前书的页级书签列表：点条目跳转（携带页内比例），清空操作有二次确认。 */
     private fun showPageBookmarks(comicKey: String, total: Int) {
-        val pages = PageBookmarks.list(this, comicKey).filter { it in 0 until total }
-        if (pages.isEmpty()) {
+        val entries = PageBookmarks.entries(this, comicKey).filter { it.page in 0 until total }
+        if (entries.isEmpty()) {
             Feedback.info(this, "这本书还没有书签：长按页面即可添加", 26)
             return
         }
-        val labels = pages.map { "第 ${it + 1} 页" }.toTypedArray()
+        val labels = entries.map { e ->
+            val pct = kotlin.math.round(e.fraction * 100).toInt()
+            if (pct > 0) "第 ${e.page + 1} 页 · 约 $pct%" else "第 ${e.page + 1} 页"
+        }.toTypedArray()
         androidx.appcompat.app.AlertDialog.Builder(this)
-            .setTitle("页级书签 · ${pages.size} 个")
-            .setItems(labels) { _, which -> gotoPage(pages[which]) }
+            .setTitle("页级书签 · ${entries.size} 个")
+            .setItems(labels) { _, which ->
+                val e = entries[which]
+                // goTo 的 ratio 直接驱动 scrollToPositionWithOffset；条漫回到页内该屏位置
+                goTo(e.page, e.fraction)
+            }
             .setNeutralButton("清空书签") { _, _ ->
                 androidx.appcompat.app.AlertDialog.Builder(this)
                     .setTitle("清空本书书签？")
-                    .setMessage("将删除 ${pages.size} 个页级书签；阅读进度和漫画文件不受影响。")
+                    .setMessage("将删除 ${entries.size} 个页级书签；阅读进度和漫画文件不受影响。")
                     .setPositiveButton("清空") { _, _ ->
                         PageBookmarks.clear(this, comicKey)
                         Feedback.ok(this, "本书书签已清空", 26)
