@@ -10,6 +10,8 @@
     <!-- 整章翻译：前台服务保活（Android 14 需显式声明 dataSync 类型权限） -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <!-- R44 / A-02：下载队列前台保活期间持 PARTIAL_WAKE_LOCK，防锁屏后 CPU 休眠挂起下载 -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"
         android:maxSdkVersion="32" />
     <!--
@@ -103,6 +105,11 @@
 
         <service
             android:name=".TranslateKeepAliveService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
+        <service
+            android:name=".source.DownloadKeepAliveService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 

@@ -201,4 +201,7 @@
     <string name="proxy_hint_user">用户名（可选）</string>
     <string name="proxy_hint_pass">密码（可选，加密存储）</string>
     <string name="limit_none">不限</string>
+    <!-- R44 / A-02：下载队列前台保活服务通知 -->
+    <string name="download_channel_name">下载任务</string>
+    <string name="download_notification_title">喵阅 · 下载任务</string>
 </resources>

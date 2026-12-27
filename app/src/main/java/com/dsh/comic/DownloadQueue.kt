@@ -5,6 +5,7 @@ import android.net.ConnectivityManager
 import com.dsh.comic.source.Chapter
 import com.dsh.comic.source.ComicSource
 import com.dsh.comic.source.DownloadBandwidth
+import com.dsh.comic.source.DownloadKeepAliveService
 import com.dsh.comic.source.DownloadNet
 import com.dsh.comic.source.DownloadTuning
 import com.dsh.comic.source.ProxyConfig
@@ -15,6 +16,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -111,6 +113,28 @@ object DownloadQueue {
      * A-03 网络分流判据（纯函数）：仅 Wi-Fi 开关打开且当前不在 Wi-Fi 时拒绝启动。
      */
     internal fun networkAllows(wifiOnly: Boolean, onWifi: Boolean): Boolean = !wifiOnly || onWifi
+
+    /**
+     * A-02 通知摘要（纯函数）：正在下载 / 排队 / 暂停 / 等待 Wi-Fi 条数拼成一行通知文案。
+     * 全部为 0 时返回准备态占位。
+     */
+    internal fun summaryText(running: Int, queued: Int, paused: Int, waiting: Int): String {
+        val parts = ArrayList<String>()
+        if (running > 0) parts.add("正在下载 $running 项")
+        if (queued > 0) parts.add("排队 $queued")
+        if (paused > 0) parts.add("暂停 $paused")
+        if (waiting > 0) parts.add("等待 Wi-Fi $waiting")
+        return if (parts.isEmpty()) "正在准备下载…" else parts.joinToString(" · ")
+    }
+
+    /** 当前队列的通知摘要（供前台服务进度通知使用）。 */
+    private fun notificationSummary(): String {
+        val c = counts()
+        return summaryText(
+            c[State.RUNNING.ordinal], c[State.QUEUED.ordinal],
+            c[State.PAUSED.ordinal], c[State.WAITING_FOR_WIFI.ordinal],
+        )
+    }
 
     /** A-06 退避时间戳（纯函数）：第 n 次自动重试失败后的下次重试时刻。 */
     internal fun nextRetryAt(now: Long, autoRetries: Int): Long =
@@ -551,11 +575,21 @@ object DownloadQueue {
         t.note = "排队中…"
         t.nextRetryAt = 0L
         jobs[t.id] = sc.launch(Dispatchers.IO) {
+            // A-02：任务开始前抬前台保活服务（引用计数），等它 startForeground 就绪（最多 10s）再联网；
+            // 服务启动失败 / 通知权限未授 / 超时一律降级为进程内继续，不把系统限制算成下载失败。
+            val gate = runCatching { DownloadKeepAliveService.begin(ctx, notificationSummary()) }.getOrNull()
             try {
+                if (gate != null) {
+                    withTimeoutOrNull(DownloadKeepAliveService.GATE_TIMEOUT_MS) { gate.await() }
+                }
                 limiter.withKey(t.source.id) {
                     t.note = "正在解析…"
+                    runCatching { DownloadKeepAliveService.update(ctx, notificationSummary()) }
                     SourceEngine.fetchChapter(ctx, t.source, t.bookTitle, t.chapter) { msg ->
-                        if (t.state == State.RUNNING) t.note = msg
+                        if (t.state == State.RUNNING) {
+                            t.note = msg
+                            runCatching { DownloadKeepAliveService.update(ctx, notificationSummary()) }
+                        }
                     }
                 }
                 // 任务身份保护：只有仍是同一条任务对象且仍处于 RUNNING 时才写完成态
@@ -616,6 +650,8 @@ object DownloadQueue {
                 synchronized(DownloadQueue) { persist() }
                 // 一个任务结束后接着排下一个（同源会自然被 limiter 串起来）
                 synchronized(DownloadQueue) { pump() }
+                // A-02：引用计数归 0（队列里再无在跑任务）才真正停前台服务并释放唤醒锁
+                runCatching { DownloadKeepAliveService.stop(ctx) }
             }
         }
     }
