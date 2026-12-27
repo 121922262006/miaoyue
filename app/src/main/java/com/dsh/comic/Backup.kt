@@ -27,8 +27,33 @@ import java.io.File
 object Backup {
 
     const val VERSION = 1
+    /** 备份文件结构 schema 版本（顶层字段 `schemaVersion`；旧备份缺省按 0 读取）。R45 / A-09。 */
+    const val SCHEMA = 1
     /** 备份里 `novels` 数组的 schema 版本（顶层可选字段 `novels` + `novelSchema`）。 */
     const val NOVEL_SCHEMA = 1
+
+    /**
+     * R45 / A-09：**不随备份导出、也不随恢复写回**的凭据类偏好键。
+     *
+     * 涵盖：私密书架 PIN salt/hash（防离线穷举）、WebDAV 同步地址/账号/口令、彩云 token、
+     * 云端 LLM 多套配置（JSON 内含各端点 API key）与索引、遗留 cloud_llm_key、HTTP 代理密码。
+     * 这些值在 SharedPreferences 里多为 SecretStore 密文，但密文本身仍不应进用户可读的备份文件；
+     * 换机后由用户重新填写即可。旧备份里可能带着明文/密文凭据，恢复时同样跳过，不覆盖本机凭据。
+     */
+    internal val SECRET_PREFS_KEYS: Set<String> = setOf(
+        "private_shelf_pin_salt", "private_shelf_pin_hash",
+        "sync_webdav_url", "sync_webdav_user", "sync_webdav_pass",
+        "caiyun_token", "cloud_profiles", "cloud_profile_index", "cloud_llm_key",
+        "proxy_pass",
+    )
+
+    /** 该偏好键是否属于凭据类（导出跳过 / 恢复跳过）。纯函数，便于单测钉清单。 */
+    internal fun shouldSkipSecretPref(key: String): Boolean = key in SECRET_PREFS_KEYS
+
+    /**
+     * 备份 schema 是否可被当前版本读取（纯函数）：旧备份缺省 0 → 可读；高于 [SCHEMA] → 拒绝。
+     */
+    internal fun schemaCompatible(schemaVersion: Int): Boolean = schemaVersion in 0..SCHEMA
     private const val PREFS = "comic_reader"
 
     /**
@@ -151,9 +176,9 @@ object Backup {
         val sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val prefs = JSONObject()
         for ((k, v) in sp.all) {
-            // 私密库 PIN 的 salt/hash 不随备份导出：hash 虽不可逆，但放进别人可读的文件后
-            // 仍能给 4 位 PIN 提供离线穷举机会。恢复到另一台设备后用户重新设置 PIN 即可。
-            if (k == "private_shelf_pin_salt" || k == "private_shelf_pin_hash") continue
+            // A-09：PIN salt/hash 与全部凭据类键（WebDAV / 彩云 / 云端 LLM / 代理密码）不随备份导出，
+            // 避免备份文件泄露口令或给 4 位 PIN 提供离线穷举机会；换机后由用户重新填写。
+            if (shouldSkipSecretPref(k)) continue
             runCatching { prefs.put(k, encodeValue(v)) }
         }
 
@@ -198,6 +223,7 @@ object Backup {
 
         return JSONObject().apply {
             put("version", VERSION)
+            put("schemaVersion", SCHEMA)
             put("exportedAt", System.currentTimeMillis())
             put("sources", sources)
             put("subs", subs)
@@ -243,6 +269,8 @@ object Backup {
         val novels: Int = 0,
         /** 备份里记录、但本机找不到正文文件而未恢复的小说条目数 */
         val novelMissing: Int = 0,
+        /** 备份文件顶层 schemaVersion（旧备份缺省 0）。R45 / A-09。 */
+        val schemaVersion: Int = 0,
     )
 
     /**
@@ -387,6 +415,10 @@ object Backup {
         if (version <= 0 || version > VERSION) {
             throw IllegalArgumentException("备份版本不兼容（v$version）")
         }
+        val schema = root.optInt("schemaVersion", 0)
+        if (!schemaCompatible(schema)) {
+            throw IllegalArgumentException("备份格式过新（schema $schema）")
+        }
 
         // 1) 书源
         var nSources = 0
@@ -526,6 +558,8 @@ object Backup {
             val sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             val edit = sp.edit()
             o.keys().forEach { k ->
+                // A-09：凭据类键不随恢复写回（旧备份即便带着也不覆盖本机凭据）
+                if (shouldSkipSecretPref(k)) return@forEach
                 when (val v = decodeValue(o.opt(k))) {
                     is String -> edit.putString(k, v)
                     is Boolean -> edit.putBoolean(k, v)
@@ -549,13 +583,38 @@ object Backup {
             edit.commit()
         }
 
+        // R45 / A-09：恢复完显式重载进程内单例/缓存（逐项容错，互不影响）
+        val reloaded = reloadAfterRestore(ctx)
+
         return Result(
             nSources, nSubs, nIndex, nPrefs,
             missing = nMissing + nNovelMissing,
             downloadQueue = nDq,
             novels = nNovels,
             novelMissing = nNovelMissing,
+            schemaVersion = schema,
+        ).let { it.copy(note = if (reloaded > 0) "已重载 $reloaded 项内存缓存" else it.note) }
+    }
+
+    /**
+     * R45 / A-09：恢复后显式重载进程内单例 / 缓存，逐项独立容错（某一项失败不影响其余）。
+     *
+     * 覆盖：书架元数据（合集/标签/私密标记，按文件时间戳重读）、书架幽灵条目、小说书架内存缓存、
+     * 代理配置（恢复可能改回代理偏好）、下载队列调度（网络/调度重评）。
+     *
+     * @return 成功重载的条目数
+     */
+    fun reloadAfterRestore(ctx: Context): Int {
+        val steps: List<() -> Unit> = listOf(
+            { ShelfMeta.all(ctx, revalidate = true) },
+            { ShelfGhosts.all(ctx, revalidate = true) },
+            { NovelStore.clearMemory() },
+            { com.dsh.comic.source.ProxyConfig.refresh(ctx) },
+            { DownloadQueue.onNetworkChanged() },
         )
+        var ok = 0
+        for (s in steps) if (runCatching(s).isSuccess) ok++
+        return ok
     }
 
     /**
