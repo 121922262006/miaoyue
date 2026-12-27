@@ -183,4 +183,22 @@
     <string name="dq_wifi_only_on">仅 Wi-Fi 下载：开</string>
     <string name="dq_wifi_only_off">仅 Wi-Fi 下载：关</string>
     <string name="dq_wifi_only_hint">仅 Wi-Fi 下载已开启，连接 Wi-Fi 后自动继续</string>
+    <!-- R43 / A-04 + B-01：下载并发/限速、HTTP 代理 -->
+    <string name="dq_concurrency">下载并发：%1$d</string>
+    <string name="dq_concurrency_title">下载并发（跨源并行数）</string>
+    <string name="dq_limit">下载限速：%1$s</string>
+    <string name="dq_limit_title">下载总限速（MiB/s）</string>
+    <string name="dq_limit_hint">输入 MiB/s，留空或 0 表示不限速</string>
+    <string name="dq_limit_invalid">限速值无效，已保留原设置</string>
+    <string name="dq_proxy">网络代理：%1$s</string>
+    <string name="dq_proxy_title">网络代理（HTTP）</string>
+    <string name="dq_proxy_invalid">代理地址无效，已保留原设置</string>
+    <string name="proxy_direct">直连</string>
+    <string name="proxy_tip">填写 HTTP 代理 host:port（留空=直连）；不支持 SOCKS5 / PAC</string>
+    <string name="proxy_unsupported">当前仅支持 HTTP 代理，其他类型未实现（已按直连处理）</string>
+    <string name="proxy_hint_host">代理地址 host:port（留空=直连）</string>
+    <string name="proxy_hint_bypass">绕过列表（逗号分隔，如 *.local,10.0.0.1）</string>
+    <string name="proxy_hint_user">用户名（可选）</string>
+    <string name="proxy_hint_pass">密码（可选，加密存储）</string>
+    <string name="limit_none">不限</string>
 </resources>

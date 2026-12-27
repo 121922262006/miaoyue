@@ -3,6 +3,7 @@ package com.dsh.comic.source
 import com.dsh.comic.CleartextPolicy
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -64,6 +65,8 @@ class HttpFetcher(
     private val defaultHeaders: Map<String, String>? = null,
     var policy: NetworkPolicy? = null,
     private val maxRedirects: Int = 5,
+    /** 用途：IMAGE 档在读取正文时按 [DownloadBandwidth] 限速（A-04）。 */
+    private val purpose: RetryPolicy.Purpose = RetryPolicy.Purpose.API,
 ) : Fetcher {
 
     override suspend fun getString(url: String, headers: Map<String, String>?, charset: String?): String {
@@ -192,8 +195,33 @@ class HttpFetcher(
         // 若这里仍用 client，exchange 永远看不到 3xx，逐跳策略（域名黑名单）形同虚设。
         val call = (if (noFollow) noFollowClient else client).newCall(builder.build())
         call.execute().use { resp ->
-            Triple(resp.code, resp.body?.bytes() ?: ByteArray(0), resp.header("Location"))
+            val bytes = if (purpose == RetryPolicy.Purpose.IMAGE) {
+                readBodyThrottled(resp)
+            } else {
+                resp.body?.bytes() ?: ByteArray(0)
+            }
+            Triple(resp.code, bytes, resp.header("Location"))
         }
+    }
+
+    /**
+     * 分片读取图片正文：每片交给 [DownloadBandwidth] 记额度（0 = 不限速时无等待），
+     * 协作取消点放在每片之前，暂停/取消能尽快停下。
+     */
+    private suspend fun readBodyThrottled(resp: okhttp3.Response): ByteArray {
+        val body = resp.body ?: return ByteArray(0)
+        val out = java.io.ByteArrayOutputStream()
+        val buf = ByteArray(16 * 1024)
+        body.byteStream().use { input ->
+            while (true) {
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                val n = input.read(buf)
+                if (n < 0) break
+                out.write(buf, 0, n)
+                DownloadBandwidth.consume(n)
+            }
+        }
+        return out.toByteArray()
     }
 
     /** 关闭自动跟随的客户端副本（策略逐跳校验用）。 */
@@ -230,12 +258,20 @@ class HttpFetcher(
         /** 按用途（B-02）分档超时的客户端缓存：都从 sharedClient 派生，共享连接池。 */
         private val purposeClients = ConcurrentHashMap<RetryPolicy.Purpose, OkHttpClient>()
 
-        private fun buildFor(t: RetryPolicy.Timeouts): OkHttpClient =
-            sharedClient.newBuilder()
+        private fun buildFor(t: RetryPolicy.Timeouts): OkHttpClient {
+            val b = sharedClient.newBuilder()
                 .connectTimeout(t.connectMs, TimeUnit.MILLISECONDS)
                 .readTimeout(t.readMs, TimeUnit.MILLISECONDS)
                 .callTimeout(t.callMs, TimeUnit.MILLISECONDS)
-                .build()
+            // B-01：代理设置（直连时不动）；派生实例仍共享 sharedClient 的连接池
+            ProxyConfig.applyTo(b)
+            return b.build()
+        }
+
+        /** 代理 / 限速设置变更后清空客户端缓存，下次取用时按新配置重建（共享连接池不丢）。 */
+        fun rebuildClients() {
+            purposeClients.clear()
+        }
 
         /**
          * 默认客户端。不传 [purpose] 时沿用旧口径（API 档 10s/20s/30s，原为统一的 15s/20s/30s）。

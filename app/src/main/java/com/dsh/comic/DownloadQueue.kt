@@ -4,7 +4,10 @@ import android.content.Context
 import android.net.ConnectivityManager
 import com.dsh.comic.source.Chapter
 import com.dsh.comic.source.ComicSource
+import com.dsh.comic.source.DownloadBandwidth
 import com.dsh.comic.source.DownloadNet
+import com.dsh.comic.source.DownloadTuning
+import com.dsh.comic.source.ProxyConfig
 import com.dsh.comic.source.RetryPolicy
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -64,7 +67,6 @@ object DownloadQueue {
     }
 
     /** 跨源并行上限（同源永远串行） */
-    private const val MAX_PARALLEL_SOURCES = 2
 
     /** 自动重试上限：瞬时失败最多后台重排一次，再失败转 FAILED 等手动重试 */
     private const val MAX_AUTO_RETRIES = 1
@@ -116,7 +118,8 @@ object DownloadQueue {
 
     private val tasks = LinkedHashMap<String, Task>()
     private val jobs = HashMap<String, Job>()
-    private val limiter = KeyedLimiter(MAX_PARALLEL_SOURCES)
+    private val limiter = KeyedLimiter(DownloadTuning.DEFAULT_CONCURRENCY)
+    private var lastConcurrency = -1
     private var appCtx: Context? = null
     private var scope: CoroutineScope? = null
     private var retryTimer: Job? = null
@@ -163,6 +166,8 @@ object DownloadQueue {
     fun attach(ctx: Context) {
         appCtx = ctx.applicationContext
         if (scope == null) scope = appScope
+        // B-01：进程入口刷新一次代理配置并重建抓取客户端
+        runCatching { ProxyConfig.refresh(appCtx!!) }
         registerNetworkCallback()
         restoreAsync()
     }
@@ -492,6 +497,13 @@ object DownloadQueue {
     private fun pump() {
         val ctx = appCtx ?: return
         val sc = scope ?: return
+        // A-04：并发度 / 限速设置对后续排队的任务立即生效
+        val conc = Prefs.downloadConcurrency(ctx)
+        if (conc != lastConcurrency) {
+            limiter.setMaxParallel(conc)
+            lastConcurrency = conc
+        }
+        DownloadBandwidth.configure(Prefs.downloadLimitKib(ctx))
         val allowed = networkAllows(Prefs.downloadWifiOnly(ctx), DownloadNet.isWifi(ctx))
         val now = System.currentTimeMillis()
         var nextWakeAt = Long.MAX_VALUE

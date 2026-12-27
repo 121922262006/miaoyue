@@ -27,8 +27,17 @@ class KeyedLimiter(maxParallel: Int = 3) {
         var users = 0
     }
 
-    private val global = Semaphore(maxParallel.coerceAtLeast(1))
+    @Volatile
+    private var global = Semaphore(maxParallel.coerceAtLeast(1))
     private val keys = ConcurrentHashMap<String, Entry>()
+
+    /**
+     * 调整全局并行许可数（A-04）：新启动的任务按新上限排队；
+     * 已经在旧许可里运行的任务照常结束，不会被打断。<=0 按 1 处理。
+     */
+    fun setMaxParallel(n: Int) {
+        synchronized(this) { global = Semaphore(n.coerceAtLeast(1)) }
+    }
 
     /** 在 [key] 的串行区内执行 [block]（不同 key 之间仍受 [maxParallel] 限制）。 */
     suspend fun <T> withKey(key: String, block: suspend () -> T): T {
@@ -36,7 +45,8 @@ class KeyedLimiter(maxParallel: Int = 3) {
             (old ?: Entry()).also { it.users++ }
         }!!
         try {
-            return entry.mutex.withLock { global.withPermit { block() } }
+            val sem = synchronized(this) { global }
+            return entry.mutex.withLock { sem.withPermit { block() } }
         } finally {
             keys.computeIfPresent(key) { _, cur ->
                 if (cur === entry) {

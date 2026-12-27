@@ -1030,6 +1030,33 @@ object Prefs {
      */
     fun downloadWifiOnly(c: Context): Boolean = sp(c).getBoolean(K_DOWNLOAD_WIFI, false)
     fun setDownloadWifiOnly(c: Context, v: Boolean) { sp(c).edit().putBoolean(K_DOWNLOAD_WIFI, v).apply() }
+    /** 下载跨源并发数（A-04）：1–10，默认 3；同源始终串行。 */
+    fun downloadConcurrency(c: Context): Int = sp(c).getInt(K_DOWNLOAD_CONC, 3).coerceIn(1, 10)
+    fun setDownloadConcurrency(c: Context, v: Int) { sp(c).edit().putInt(K_DOWNLOAD_CONC, v.coerceIn(1, 10)).apply() }
+
+    /** 下载总带宽限速（A-04）：KiB/s，0 = 不限；上限 102400 KiB/s（100 MiB/s）。 */
+    fun downloadLimitKib(c: Context): Int = sp(c).getInt(K_DOWNLOAD_LIMIT, 0).coerceIn(0, 102400)
+    fun setDownloadLimitKib(c: Context, v: Int) { sp(c).edit().putInt(K_DOWNLOAD_LIMIT, v.coerceIn(0, 102400)).apply() }
+
+    // ---- 网络代理（B-01）：直连 / HTTP 代理 + 绕过列表；凭据加密存储 ----
+
+    /** 代理模式：`direct` / `http`（socks5/pac 未实现，读取时按不支持处理）。 */
+    fun proxyMode(c: Context): String = sp(c).getString(K_PROXY_MODE, "direct") ?: "direct"
+    fun setProxyMode(c: Context, v: String) { sp(c).edit().putString(K_PROXY_MODE, v.trim().lowercase()).apply() }
+    fun proxyHost(c: Context): String = sp(c).getString(K_PROXY_HOST, "") ?: ""
+    fun setProxyHost(c: Context, v: String) { sp(c).edit().putString(K_PROXY_HOST, v.trim()).apply() }
+    fun proxyPort(c: Context): Int = sp(c).getInt(K_PROXY_PORT, 0)
+    fun setProxyPort(c: Context, v: Int) { sp(c).edit().putInt(K_PROXY_PORT, v.coerceIn(0, 65535)).apply() }
+    fun proxyBypass(c: Context): String = sp(c).getString(K_PROXY_BYPASS, "") ?: ""
+    fun setProxyBypass(c: Context, v: String) { sp(c).edit().putString(K_PROXY_BYPASS, v.trim()).apply() }
+    fun proxyUser(c: Context): String = sp(c).getString(K_PROXY_USER, "") ?: ""
+    fun setProxyUser(c: Context, v: String) { sp(c).edit().putString(K_PROXY_USER, v.trim()).apply() }
+    fun proxyPass(c: Context): String =
+        runCatching { SecretStore.decrypt(sp(c).getString(K_PROXY_PASS, "")) ?: "" }.getOrDefault("")
+    fun setProxyPass(c: Context, v: String) {
+        val enc = if (v.isEmpty()) "" else runCatching { SecretStore.encrypt(v) }.getOrDefault("")
+        sp(c).edit().putString(K_PROXY_PASS, enc).apply()
+    }
 
     // ---- 在线书更新检查（自动登记已入库的在线书；与追更各有各的开关/间隔） ----
 
@@ -1233,6 +1260,14 @@ object Prefs {
     private const val K_FOLLOW_INTERVAL = "follow_interval_hours"
     private const val K_FOLLOW_WIFI = "follow_wifi_only"
     private const val K_DOWNLOAD_WIFI = "download_wifi_only"
+    private const val K_DOWNLOAD_CONC = "download_concurrency"
+    private const val K_DOWNLOAD_LIMIT = "download_limit_kib"
+    private const val K_PROXY_MODE = "proxy_mode"
+    private const val K_PROXY_HOST = "proxy_host"
+    private const val K_PROXY_PORT = "proxy_port"
+    private const val K_PROXY_BYPASS = "proxy_bypass"
+    private const val K_PROXY_USER = "proxy_user"
+    private const val K_PROXY_PASS = "proxy_pass"
     private const val K_ONLINE_UPDATE = "online_update_enabled"
     private const val K_ONLINE_INTERVAL = "online_update_interval_hours"
     private const val K_ONLINE_SUMMARY = "online_update_summary"

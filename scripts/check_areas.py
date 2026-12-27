@@ -340,6 +340,8 @@ TEST_FILE_AREA = {
     "RetryPolicyTest": "source",
     # R42 / A-01 / A-03 / A-06：下载队列暂停继续、仅 Wi-Fi、重试计划持久化
     "DownloadQueueFlowTest": "source",
+    # R43 / A-04 / B-01：下载并发限速、代理配置
+    "DownloadTuningProxyTest": "source",
     "SingleFlightTest": "source",
     # v0.13.484 R19 阅读页加载性能契约（动画判定缓存无 IO / 预取不挡回收位图 / 封面扩展名）
     "ReaderPageLoadPolishTest": "reader",

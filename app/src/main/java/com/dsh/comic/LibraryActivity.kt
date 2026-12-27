@@ -2587,12 +2587,24 @@ class LibraryActivity : AppCompatActivity() {
             .show()
     }
 
-    /** 下载队列的「更多」子菜单：批量取消 / 仅 Wi-Fi 下载开关（A-01 / A-03）。 */
+    /** 下载队列的「更多」子菜单：批量取消 / 仅 Wi-Fi / 并发 / 限速 / 代理（A-01 / A-03 / A-04 / B-01）。 */
     private fun showDownloadQueueMore() {
         val wifiOnly = Prefs.downloadWifiOnly(this)
+        val conc = Prefs.downloadConcurrency(this)
+        val limitKib = Prefs.downloadLimitKib(this)
+        val limitLabel = if (limitKib <= 0) getString(R.string.limit_none)
+        else com.dsh.comic.source.DownloadTuning.formatMibPerSec(limitKib) + " MiB/s"
+        val proxyLabel = if (Prefs.proxyMode(this) == "http" && Prefs.proxyHost(this).isNotEmpty()) {
+            "${Prefs.proxyHost(this)}:${Prefs.proxyPort(this)}"
+        } else {
+            getString(R.string.proxy_direct)
+        }
         val items = arrayOf(
             getString(R.string.dq_cancel_all),
             getString(if (wifiOnly) R.string.dq_wifi_only_on else R.string.dq_wifi_only_off),
+            getString(R.string.dq_concurrency, conc),
+            getString(R.string.dq_limit, limitLabel),
+            getString(R.string.dq_proxy, proxyLabel),
         )
         android.app.AlertDialog.Builder(this)
             .setTitle(R.string.dq_more)
@@ -2607,9 +2619,118 @@ class LibraryActivity : AppCompatActivity() {
                         DownloadQueue.onNetworkChanged()
                         showDownloadQueue()
                     }
+                    2 -> showDownloadConcurrencyDialog()
+                    3 -> showDownloadLimitDialog()
+                    4 -> showProxyDialog()
                 }
             }
             .setNegativeButton("关闭", null)
+            .show()
+    }
+
+    /** 下载并发度选择（1–10，跨源并行上限；同源仍串行）。 */
+    private fun showDownloadConcurrencyDialog() {
+        val cur = Prefs.downloadConcurrency(this)
+        val labels = Array(10) { (it + 1).toString() }
+        android.app.AlertDialog.Builder(this)
+            .setTitle(R.string.dq_concurrency_title)
+            .setSingleChoiceItems(labels, cur - 1) { d, which ->
+                Prefs.setDownloadConcurrency(this, which + 1)
+                DownloadQueue.onNetworkChanged()
+                d.dismiss()
+                showDownloadQueue()
+            }
+            .setNegativeButton("关闭", null)
+            .show()
+    }
+
+    /** 总带宽限速输入（MiB/s，空 / 0 = 不限；非法输入保留旧值）。 */
+    private fun showDownloadLimitDialog() {
+        val cur = Prefs.downloadLimitKib(this)
+        val et = android.widget.EditText(this).apply {
+            setText(if (cur <= 0) "" else com.dsh.comic.source.DownloadTuning.formatMibPerSec(cur))
+            hint = getString(R.string.dq_limit_hint)
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
+            setPadding(48, 24, 48, 24)
+        }
+        android.app.AlertDialog.Builder(this)
+            .setTitle(R.string.dq_limit_title)
+            .setMessage(R.string.dq_limit_hint)
+            .setView(et)
+            .setPositiveButton("保存") { _, _ ->
+                val kib = com.dsh.comic.source.DownloadTuning.parseLimitKib(et.text?.toString().orEmpty())
+                if (kib == null) {
+                    Feedback.info(this, getString(R.string.dq_limit_invalid), 20)
+                } else {
+                    Prefs.setDownloadLimitKib(this, kib)
+                    DownloadQueue.onNetworkChanged()
+                }
+                showDownloadQueue()
+            }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
+    /** HTTP 代理设置：地址 host:port、绕过列表、可选用户名/密码（密码加密存储）。 */
+    private fun showProxyDialog() {
+        val density = resources.displayMetrics.density
+        fun dp(v: Int) = (v * density + 0.5f).toInt()
+        val hostEt = android.widget.EditText(this).apply {
+            setText(if (Prefs.proxyMode(this@LibraryActivity) == "http" && Prefs.proxyHost(this@LibraryActivity).isNotEmpty())
+                "${Prefs.proxyHost(this@LibraryActivity)}:${Prefs.proxyPort(this@LibraryActivity)}" else "")
+            hint = getString(R.string.proxy_hint_host)
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI
+        }
+        val bypassEt = android.widget.EditText(this).apply {
+            setText(Prefs.proxyBypass(this@LibraryActivity))
+            hint = getString(R.string.proxy_hint_bypass)
+        }
+        val userEt = android.widget.EditText(this).apply {
+            setText(Prefs.proxyUser(this@LibraryActivity))
+            hint = getString(R.string.proxy_hint_user)
+        }
+        val passEt = android.widget.EditText(this).apply {
+            setText(Prefs.proxyPass(this@LibraryActivity))
+            hint = getString(R.string.proxy_hint_pass)
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        val box = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), 0)
+            addView(hostEt)
+            addView(bypassEt)
+            addView(userEt)
+            addView(passEt)
+        }
+        val intro = if (com.dsh.comic.source.ProxyConfig.unsupportedHint) getString(R.string.proxy_unsupported) else getString(R.string.proxy_tip)
+        android.app.AlertDialog.Builder(this)
+            .setTitle(R.string.dq_proxy_title)
+            .setMessage(intro)
+            .setView(android.widget.ScrollView(this).apply { addView(box) })
+            .setPositiveButton("保存") { _, _ ->
+                val raw = hostEt.text?.toString().orEmpty().trim()
+                if (raw.isEmpty()) {
+                    Prefs.setProxyMode(this, "direct")
+                    Prefs.setProxyHost(this, "")
+                    Prefs.setProxyPort(this, 0)
+                } else {
+                    val hp = com.dsh.comic.source.ProxyConfig.parseHostPort(raw)
+                    if (hp == null) {
+                        Feedback.info(this, getString(R.string.dq_proxy_invalid), 20)
+                        return@setPositiveButton
+                    }
+                    Prefs.setProxyMode(this, "http")
+                    Prefs.setProxyHost(this, hp.first)
+                    Prefs.setProxyPort(this, hp.second)
+                }
+                Prefs.setProxyBypass(this, bypassEt.text?.toString().orEmpty())
+                Prefs.setProxyUser(this, userEt.text?.toString().orEmpty())
+                Prefs.setProxyPass(this, passEt.text?.toString().orEmpty())
+                com.dsh.comic.source.ProxyConfig.refresh(this)
+                DownloadQueue.onNetworkChanged()
+                showDownloadQueue()
+            }
+            .setNegativeButton("取消", null)
             .show()
     }
     /**

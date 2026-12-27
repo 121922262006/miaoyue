@@ -86,7 +86,7 @@ object SourceEngine {
 
         val id = ComicCache.remoteId(origin)
         val dir = File(ComicCache.dir(ctx), id).apply { mkdirs() }
-        val http = HttpFetcher(HttpFetcher.defaultClient(RetryPolicy.Purpose.IMAGE))
+        val http = HttpFetcher(HttpFetcher.defaultClient(RetryPolicy.Purpose.IMAGE), purpose = RetryPolicy.Purpose.IMAGE)
         val old = DownloadReceipts.load(ctx, id)
         val kept = LinkedHashMap<String, DownloadReceipts.Page>()
         var bytes = 0L
@@ -269,7 +269,7 @@ object SourceEngine {
         // ③b 真实取回第一张图（防盗链/Cookie/Referer 问题只有这一步能发现）
         return try {
             val headers = ImageHeaders.merge(rt.headers, rt.imageRequestHeaders, chapters.first().url)
-            val bytes = HttpFetcher(HttpFetcher.defaultClient(RetryPolicy.Purpose.IMAGE)).getBytes(imgs.first(), headers)
+            val bytes = HttpFetcher(HttpFetcher.defaultClient(RetryPolicy.Purpose.IMAGE), purpose = RetryPolicy.Purpose.IMAGE).getBytes(imgs.first(), headers)
             if (bytes.isEmpty()) Probe(2, 3, "第一张图是空文件") else Probe(3, 3, "搜索/目录/取图均正常")
         } catch (e: Exception) {
             Probe(2, 3, "首图下载失败：${e.message?.take(60) ?: e.javaClass.simpleName}")
