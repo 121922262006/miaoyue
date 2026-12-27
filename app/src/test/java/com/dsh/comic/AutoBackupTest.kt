@@ -96,4 +96,46 @@ class AutoBackupTest {
         // 时钟回拨（备份时间戳在未来）不许出现负数
         assertEquals("刚刚", AutoBackup.describeLast(now + 5 * min, now))
     }
+
+    /** R26：非规范/越界日期文件名一律不认，避免宽松解析误删用户文件或误认自家备份。 */
+    @Test
+    fun tsOfName_rejectsNonCanonicalOrOutOfRange() {
+        assertNull(AutoBackup.tsOfName("miaoyue-auto-20261399-000000.json"))
+        assertNull(AutoBackup.tsOfName("miaoyue-auto-20260101-250000.json"))
+        assertNull(AutoBackup.tsOfName("miaoyue-auto-2026-01-01-00-00-00.json"))
+        assertNull(AutoBackup.tsOfName("miaoyue-auto-20260101-000000x.json"))
+        val ts = 1_700_000_000_000L
+        assertEquals(ts, AutoBackup.tsOfName(AutoBackup.fileName(ts)))
+    }
+
+    /** R26：keep=0 清理全部自动备份时，也不能把目录里的非自动备份文件带进去。 */
+    @Test
+    fun selectPrune_keepZero_neverTouchesForeignFiles() {
+        val auto = listOf(AutoBackup.fileName(1000L), AutoBackup.fileName(2000L))
+        val files = auto.map { it to 0L } + ("notes.txt" to 0L) + ("miaoyue-backup-20260101.json" to 0L)
+        assertEquals(auto.sorted(), AutoBackup.selectPrune(files, keep = 0).sorted())
+    }
+
+    /** R26：共享 SimpleDateFormat 改为每次新建后，多线程同时格式/解析不再互相污染。 */
+    @Test
+    fun fileNameAndTsOfName_threadSafe() {
+        val base = 1_700_000_000_000L
+        val errors = java.util.concurrent.atomic.AtomicInteger(0)
+        val threads = (0 until 6).map { t ->
+            Thread {
+                try {
+                    repeat(150) { i ->
+                        val ts = base + (t * 1000L + i) * 1000L
+                        val name = AutoBackup.fileName(ts)
+                        if (AutoBackup.tsOfName(name) != ts) errors.incrementAndGet()
+                    }
+                } catch (_: Throwable) {
+                    errors.incrementAndGet()
+                }
+            }
+        }
+        threads.forEach { it.start() }
+        threads.forEach { it.join() }
+        assertEquals("并发格式化/解析不得出错", 0, errors.get())
+    }
 }

@@ -27,10 +27,13 @@ object AutoBackup {
     /** 默认保留份数（约一周的日更）。 */
     const val KEEP = 7
 
-    private val FMT = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US)
+    // R26：SimpleDateFormat 非线程安全，旧实现共享一个 FMT 在多线程格式化/解析时会互相污染；
+// 改为每次新建，同时关闭宽松解析并按「解析结果再格式化必须等于原文」校验（拒绝 20261399 这类越界日期）。
+    private fun newFormat(): SimpleDateFormat =
+        SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).apply { isLenient = false }
 
     /** 这一时刻该用的文件名。毫秒级时间戳保证连写两次也不会重名。 */
-    fun fileName(ts: Long): String = PREFIX + FMT.format(Date(ts)) + SUFFIX
+    fun fileName(ts: Long): String = PREFIX + newFormat().format(Date(ts)) + SUFFIX
 
     /**
      * 从文件名解析时间戳；不是本 App 的自动备份文件返回 null。
@@ -40,7 +43,14 @@ object AutoBackup {
     fun tsOfName(name: String): Long? {
         if (!name.startsWith(PREFIX) || !name.endsWith(SUFFIX)) return null
         val body = name.substring(PREFIX.length, name.length - SUFFIX.length)
-        return runCatching { FMT.parse(body)?.time }.getOrNull()
+        // 规范格式固定 15 字符 yyyyMMdd-HHmmss；不合规的文件名不当自动备份处理（宁可不删）
+        if (body.length != 15 || body[8] != '-') return null
+        val fmt = newFormat()
+        val pos = java.text.ParsePosition(0)
+        val date = runCatching { fmt.parse(body, pos) }.getOrNull() ?: return null
+        if (pos.index != body.length) return null
+        if (fmt.format(date) != body) return null
+        return date.time
     }
 
     /**
@@ -50,9 +60,11 @@ object AutoBackup {
      * @return 要删除的文件名；解析不出时间的旧文件**不删**（保守，宁可攒着）
      */
     fun selectPrune(files: List<Pair<String, Long>>, keep: Int = KEEP): List<String> {
-        if (keep <= 0) return files.map { it.first }
-        return files.filter { tsOfName(it.first) != null }
-            .sortedByDescending { tsOfName(it.first) }
+        // R26：keep<=0 也只返回可被识别为自动备份的文件；旧写法把用户放在目录里的其它文件也一并返回，
+    // 与「保留策略只动自己的文件」约定矛盾。每个文件名只解析一次。
+        val mine = files.mapNotNull { (name, _) -> tsOfName(name)?.let { name to it } }
+        if (keep <= 0) return mine.map { it.first }
+        return mine.sortedByDescending { it.second }
             .drop(keep)
             .map { it.first }
     }
