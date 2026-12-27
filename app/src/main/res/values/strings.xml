@@ -171,4 +171,16 @@
     <string name="shelf_badge_unselected">未选</string>
     <string name="shelf_continue_date">阅读日期 %1$s</string>
     <string name="shelf_no_history_hint">还没有阅读记录，先打开一本</string>
+    <!-- R42 / A-01 + A-03：下载队列暂停/继续、批量操作、仅 Wi-Fi 下载 -->
+    <string name="dq_pause">暂停</string>
+    <string name="dq_resume">继续</string>
+    <string name="dq_pause_all">全部暂停</string>
+    <string name="dq_resume_all">全部继续</string>
+    <string name="dq_more">更多</string>
+    <string name="dq_cancel_all">全部取消</string>
+    <string name="dq_check_now">立即检查</string>
+    <string name="dq_paused_tip">已暂停，点「继续」恢复下载</string>
+    <string name="dq_wifi_only_on">仅 Wi-Fi 下载：开</string>
+    <string name="dq_wifi_only_off">仅 Wi-Fi 下载：关</string>
+    <string name="dq_wifi_only_hint">仅 Wi-Fi 下载已开启，连接 Wi-Fi 后自动继续</string>
 </resources>

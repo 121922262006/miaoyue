@@ -12,6 +12,7 @@ import com.dsh.comic.source.Paged
 import com.dsh.comic.source.RetryPolicy
 import com.dsh.comic.source.SourceRuntime
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -91,6 +92,8 @@ object SourceEngine {
         var bytes = 0L
         try {
             imgs.forEachIndexed { i, url ->
+                // 取消 / 暂停后不再继续写页（A-06：避免旧协程迟到继续落盘）
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
                 val name = pageName(i)
                 val dst = File(dir, name)
                 val prev = old.pages.firstOrNull { it.name == name }

@@ -1024,6 +1024,13 @@ object Prefs {
     fun followWifiOnly(c: Context): Boolean = sp(c).getBoolean(K_FOLLOW_WIFI, false)
     fun setFollowWifiOnly(c: Context, v: Boolean) { sp(c).edit().putBoolean(K_FOLLOW_WIFI, v).apply() }
 
+    /**
+     * 仅 Wi-Fi 下载（A-03，R42）：打开后下载队列在蜂窝 / 无网时把任务转入「等待 Wi-Fi」，
+     * 不发请求；切回 Wi-Fi 自动续跑。默认关闭（与旧行为一致）。
+     */
+    fun downloadWifiOnly(c: Context): Boolean = sp(c).getBoolean(K_DOWNLOAD_WIFI, false)
+    fun setDownloadWifiOnly(c: Context, v: Boolean) { sp(c).edit().putBoolean(K_DOWNLOAD_WIFI, v).apply() }
+
     // ---- 在线书更新检查（自动登记已入库的在线书；与追更各有各的开关/间隔） ----
 
     /** 是否开启「在线书更新检查」。默认**开**：自动登记的书本来就少，替用户盯着更省心。 */
@@ -1225,6 +1232,7 @@ object Prefs {
     private const val K_SYNC_LAST = "sync_last_at"
     private const val K_FOLLOW_INTERVAL = "follow_interval_hours"
     private const val K_FOLLOW_WIFI = "follow_wifi_only"
+    private const val K_DOWNLOAD_WIFI = "download_wifi_only"
     private const val K_ONLINE_UPDATE = "online_update_enabled"
     private const val K_ONLINE_INTERVAL = "online_update_interval_hours"
     private const val K_ONLINE_SUMMARY = "online_update_summary"

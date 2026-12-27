@@ -105,7 +105,7 @@ object Backup {
         "reader_dual_cover_alone", "reader_dual_swap", "reader_eink_gray", "reader_wide_split",
         "reader_auto_zoom_wide", "reader_zoom_start_edge", "auto_scroll_level",
         "reader_menu_autohide", "reader_orientation", "auto_webtoon", "sync_auto",
-        "follow_interval_hours", "follow_wifi_only", "online_update_enabled",
+        "follow_interval_hours", "follow_wifi_only", "download_wifi_only", "online_update_enabled",
         "online_update_interval_hours", "online_smart_update", "repo_auto_check",
         "update_auto_check", "stat_sec_total", "stat_pages_total", "reader_show_statusbar",
         "reader_show_indicator", "rss_sources_v1", "shelf_saved_searches_v1",
@@ -276,6 +276,8 @@ object Backup {
                     put("chapterUrl", r.chapterUrl)
                     put("chapterTitle", r.chapterTitle)
                     put("state", r.state.name)
+                    if (r.retries > 0) put("retries", r.retries)
+                    if (r.nextRetryAt > 0L) put("nextRetryAt", r.nextRetryAt)
                 }
             )
         }
@@ -302,6 +304,8 @@ object Backup {
                     chapterUrl = url,
                     chapterTitle = m.optString("chapterTitle"),
                     state = state,
+                    retries = m.optInt("retries", 0),
+                    nextRetryAt = m.optLong("nextRetryAt", 0L),
                 )
             )
         }

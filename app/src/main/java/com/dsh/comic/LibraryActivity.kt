@@ -2522,10 +2522,14 @@ class LibraryActivity : AppCompatActivity() {
                 DownloadQueue.State.FAILED -> "✗"
                 DownloadQueue.State.RUNNING -> "↓"
                 DownloadQueue.State.CANCELED -> "—"
+                DownloadQueue.State.PAUSED -> "⏸"
+                DownloadQueue.State.WAITING_FOR_WIFI -> "⏳"
                 else -> "…"
             }
             "$mark ${DownloadQueue.failureBookTitle(t.bookTitle)} · ${DownloadQueue.failureChapterTitle(t.title)}\n     ${DownloadQueue.describe(t)}"
         }.toTypedArray()
+        val hasActive = tasks.any { it.state == DownloadQueue.State.QUEUED || it.state == DownloadQueue.State.RUNNING }
+        val hasPaused = tasks.any { it.state == DownloadQueue.State.PAUSED }
 
         android.app.AlertDialog.Builder(this)
             .setTitle("下载队列")
@@ -2544,7 +2548,26 @@ class LibraryActivity : AppCompatActivity() {
                         android.app.AlertDialog.Builder(this)
                             .setTitle(DownloadQueue.failureChapterTitle(t.title))
                             .setMessage(DownloadQueue.describe(t))
-                            .setPositiveButton("取消这个") { _, _ -> DownloadQueue.cancel(t.id); showDownloadQueue() }
+                            .setPositiveButton(getString(R.string.dq_pause)) { _, _ -> DownloadQueue.pause(t.id); showDownloadQueue() }
+                            .setNeutralButton("取消这个") { _, _ -> DownloadQueue.cancel(t.id); showDownloadQueue() }
+                            .setNegativeButton("返回", null).show()
+
+                    DownloadQueue.State.PAUSED ->
+                        android.app.AlertDialog.Builder(this)
+                            .setTitle(DownloadQueue.failureChapterTitle(t.title))
+                            .setMessage(getString(R.string.dq_paused_tip))
+                            .setPositiveButton(getString(R.string.dq_resume)) { _, _ -> DownloadQueue.resume(t.id); showDownloadQueue() }
+                            .setNeutralButton("取消这个") { _, _ -> DownloadQueue.cancel(t.id); showDownloadQueue() }
+                            .setNegativeButton("返回", null).show()
+
+                    DownloadQueue.State.WAITING_FOR_WIFI ->
+                        android.app.AlertDialog.Builder(this)
+                            .setTitle(DownloadQueue.failureChapterTitle(t.title))
+                            .setMessage(getString(R.string.dq_wifi_only_hint))
+                            .setPositiveButton(getString(R.string.dq_check_now)) { _, _ ->
+                                DownloadQueue.onNetworkChanged(); showDownloadQueue()
+                            }
+                            .setNeutralButton("取消这个") { _, _ -> DownloadQueue.cancel(t.id); showDownloadQueue() }
                             .setNegativeButton("返回", null).show()
 
                     else -> Feedback.info(this, "${DownloadQueue.failureChapterTitle(t.title)}：${DownloadQueue.describe(t)}", 20)
@@ -2553,8 +2576,38 @@ class LibraryActivity : AppCompatActivity() {
             .setPositiveButton("清理已完成") { _, _ ->
                 DownloadQueue.clearFinished(); showDownloadQueue()
             }
-            .setNeutralButton("全部取消") { _, _ ->
-                DownloadQueue.cancelAll(); showDownloadQueue()
+            .setNeutralButton(
+                if (hasActive || hasPaused) getString(if (hasActive) R.string.dq_pause_all else R.string.dq_resume_all) else "关闭",
+                { _, _ ->
+                    if (hasActive) DownloadQueue.pauseAll() else DownloadQueue.resumeAll()
+                    showDownloadQueue()
+                },
+            )
+            .setNegativeButton(getString(R.string.dq_more)) { _, _ -> showDownloadQueueMore() }
+            .show()
+    }
+
+    /** 下载队列的「更多」子菜单：批量取消 / 仅 Wi-Fi 下载开关（A-01 / A-03）。 */
+    private fun showDownloadQueueMore() {
+        val wifiOnly = Prefs.downloadWifiOnly(this)
+        val items = arrayOf(
+            getString(R.string.dq_cancel_all),
+            getString(if (wifiOnly) R.string.dq_wifi_only_on else R.string.dq_wifi_only_off),
+        )
+        android.app.AlertDialog.Builder(this)
+            .setTitle(R.string.dq_more)
+            .setItems(items) { _, which ->
+                when (which) {
+                    0 -> {
+                        DownloadQueue.cancelAll()
+                        showDownloadQueue()
+                    }
+                    1 -> {
+                        Prefs.setDownloadWifiOnly(this, !wifiOnly)
+                        DownloadQueue.onNetworkChanged()
+                        showDownloadQueue()
+                    }
+                }
             }
             .setNegativeButton("关闭", null)
             .show()

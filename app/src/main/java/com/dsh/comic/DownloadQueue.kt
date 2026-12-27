@@ -1,13 +1,16 @@
 package com.dsh.comic
 
 import android.content.Context
+import android.net.ConnectivityManager
 import com.dsh.comic.source.Chapter
 import com.dsh.comic.source.ComicSource
-import com.dsh.comic.source.FetchException
+import com.dsh.comic.source.DownloadNet
+import com.dsh.comic.source.RetryPolicy
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -16,14 +19,21 @@ import java.util.concurrent.atomic.AtomicInteger
  *
  * 与「在详情页点下载」的区别：那是**一本书一次**的临时任务，退出页面就没了；
  * 这里是**跨书排队**的队列——可以连着给几本书排上，然后去干别的，
- * 队列在后台按「同源串行、跨源并行」的规矩慢慢跑，随时能取消/重试。
+ * 队列在后台按「同源串行、跨源并行」的规矩慢慢跑，随时能取消/暂停/重试。
  *
  * 防封策略复用 [KeyedLimiter]：目标站几乎都按 IP 限速，
  * **同一源同时只跑一个任务**。
+ *
+ * R42 扩展：
+ * - A-01：状态新增 [State.PAUSED]（手动暂停，重启后仍保持）与 [State.WAITING_FOR_WIFI]（等待 Wi-Fi），
+ *   提供 [pause] / [resume] / [pauseAll] / [resumeAll]；
+ * - A-03：仅 Wi-Fi 下载开关（[Prefs.downloadWifiOnly]）在队列启动前判定，蜂窝下不发请求；
+ * - A-06：自动重试次数与下次重试时间戳随任务落盘（[DownloadQueuePersist.Record]），
+ *   未到时间不调度；任务身份按对象比对，取消 / 重入队后的迟到结果不会污染新任务。
  */
 object DownloadQueue {
 
-    enum class State { QUEUED, RUNNING, DONE, FAILED, CANCELED }
+    enum class State { QUEUED, RUNNING, PAUSED, WAITING_FOR_WIFI, DONE, FAILED, CANCELED }
 
     data class Task(
         val id: String,
@@ -34,8 +44,10 @@ object DownloadQueue {
         @Volatile var state: State = State.QUEUED,
         @Volatile var note: String = "",
         @Volatile var error: String = "",
-        /** 已后台自动重试次数（瞬时失败才计入；手动 [retry] 清零）。任务只在内存里，不持久化。 */
+        /** 已后台自动重试次数（瞬时失败才计入；手动 [retry] 清零）；随任务落盘（A-06）。 */
         @Volatile var autoRetries: Int = 0,
+        /** 下次允许自动重试的时间戳（毫秒，0 = 立即）；随任务落盘（A-06）。 */
+        @Volatile var nextRetryAt: Long = 0L,
         /**
          * 这一章的**未来书架 key**。
          *
@@ -47,6 +59,8 @@ object DownloadQueue {
         val comicKey: String = "",
     ) {
         val title: String get() = chapter.title
+        /** 是否处于在途（排队 / 下载中 / 暂停 / 等待 Wi-Fi）。 */
+        val isPending: Boolean get() = DownloadQueuePersist.isPending(state)
     }
 
     /** 跨源并行上限（同源永远串行） */
@@ -91,11 +105,22 @@ object DownloadQueue {
         return code != null && (code == 429 || code in 500..599)
     }
 
+    /**
+     * A-03 网络分流判据（纯函数）：仅 Wi-Fi 开关打开且当前不在 Wi-Fi 时拒绝启动。
+     */
+    internal fun networkAllows(wifiOnly: Boolean, onWifi: Boolean): Boolean = !wifiOnly || onWifi
+
+    /** A-06 退避时间戳（纯函数）：第 n 次自动重试失败后的下次重试时刻。 */
+    internal fun nextRetryAt(now: Long, autoRetries: Int): Long =
+        now + RetryPolicy.backoffMs(autoRetries.coerceAtLeast(1))
+
     private val tasks = LinkedHashMap<String, Task>()
     private val jobs = HashMap<String, Job>()
     private val limiter = KeyedLimiter(MAX_PARALLEL_SOURCES)
     private var appCtx: Context? = null
     private var scope: CoroutineScope? = null
+    private var retryTimer: Job? = null
+    private var netCallback: Any? = null
     private val seq = AtomicInteger(0)
 
     /**
@@ -138,7 +163,28 @@ object DownloadQueue {
     fun attach(ctx: Context) {
         appCtx = ctx.applicationContext
         if (scope == null) scope = appScope
+        registerNetworkCallback()
         restoreAsync()
+    }
+
+    /** 网络变化监听（A-03）：切回 Wi-Fi / 断网恢复时把「等待 Wi-Fi」任务放回排队。 */
+    private fun registerNetworkCallback() {
+        if (netCallback != null) return
+        val ctx = appCtx ?: return
+        runCatching {
+            val cm = ctx.getSystemService(ConnectivityManager::class.java) ?: return
+            val cb = object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: android.net.Network) = onNetworkChanged()
+                override fun onLost(network: android.net.Network) = onNetworkChanged()
+            }
+            cm.registerDefaultNetworkCallback(cb)
+            netCallback = cb
+        }
+    }
+
+    /** 网络状态变化（或设置页改了仅 Wi-Fi 开关）后重新评估等待项；线程安全。 */
+    fun onNetworkChanged() {
+        synchronized(this) { pump() }
     }
 
     /** 正在恢复盘上待办的标记：防多次 attach 并发触发双恢复。 */
@@ -157,7 +203,8 @@ object DownloadQueue {
      * 只动终态、不清在途，不递增代次。
      *
      * 原 QUEUED 保持 QUEUED，原 RUNNING（中断在途）重置为 QUEUED 重新排队；
-     * 书源已被删的记录直接跳过；损坏 JSON 由 [DownloadQueuePersist.load] 兜底为空。
+     * 原 PAUSED 保持 PAUSED（重启后仍暂停，A-01）；原 WAITING_FOR_WIFI 回到 QUEUED 由网络判定重评；
+     * 自动重试次数与下次重试时间戳一并恢复（A-06）；书源已被删的记录直接跳过；损坏 JSON 兜底为空。
      */
     private fun restoreAsync() {
         val ctx = appCtx ?: return
@@ -192,6 +239,8 @@ object DownloadQueue {
                             chapter = chapter,
                             comicKey = comicKey,
                             state = DownloadQueuePersist.restoreState(r.state),
+                            autoRetries = r.retries,
+                            nextRetryAt = r.nextRetryAt,
                         )
                     }
                     pump()
@@ -202,7 +251,7 @@ object DownloadQueue {
         }
     }
 
-    /** 把当前在途任务（QUEUED / RUNNING）刷新落盘；终态不写。 */
+    /** 把当前在途任务（QUEUED / RUNNING / PAUSED / WAITING_FOR_WIFI）刷新落盘；终态不写。 */
     @Synchronized
     private fun persist() {
         val ctx = appCtx ?: return
@@ -214,6 +263,8 @@ object DownloadQueue {
                 chapterUrl = t.chapter.url,
                 chapterTitle = t.chapter.title,
                 state = t.state,
+                retries = t.autoRetries,
+                nextRetryAt = t.nextRetryAt,
             )
         }
         DownloadQueuePersist.save(ctx, records)
@@ -230,12 +281,17 @@ object DownloadQueue {
 
     @Synchronized
     fun counts(): IntArray {
-        val c = IntArray(5)
+        val c = IntArray(State.values().size)
         for (t in tasks.values) c[t.state.ordinal]++
         return c
     }
 
+    /** 活跃在途数（排队 + 下载中）；暂停 / 等待 Wi-Fi 不算活跃。 */
     fun pendingCount(): Int = counts().let { it[State.QUEUED.ordinal] + it[State.RUNNING.ordinal] }
+
+    @Synchronized
+    fun pausedCount(): Int =
+        tasks.values.count { it.state == State.PAUSED || it.state == State.WAITING_FOR_WIFI }
 
     /** 入队若干章；已在队列里的（同源同章节）不会重复排。 */
     @Synchronized
@@ -258,7 +314,7 @@ object DownloadQueue {
     @Synchronized
     fun cancel(id: String) {
         val t = tasks[id] ?: return
-        if (t.state == State.RUNNING || t.state == State.QUEUED) {
+        if (t.isPending) {
             jobs.remove(id)?.cancel()
             t.state = State.CANCELED
             t.note = "已取消"
@@ -271,7 +327,7 @@ object DownloadQueue {
     fun cancelAll() {
         var n = 0
         for (t in tasks.values) {
-            if (t.state == State.QUEUED || t.state == State.RUNNING) {
+            if (t.isPending) {
                 jobs.remove(t.id)?.cancel()
                 t.state = State.CANCELED
                 t.note = "已取消"
@@ -295,7 +351,7 @@ object DownloadQueue {
         var n = 0
         for (t in tasks.values) {
             if (t.source.id != sourceId) continue
-            if (t.state == State.QUEUED || t.state == State.RUNNING) {
+            if (t.isPending) {
                 jobs.remove(t.id)?.cancel()
                 t.state = State.CANCELED
                 t.note = "已取消"
@@ -307,15 +363,76 @@ object DownloadQueue {
         return n
     }
 
-    /** 某个源还有多少任务在排队/下载（详情页「停止」按钮的可用性判据）。 */
+    /** 某个源还有多少任务在队列里（排队 / 下载 / 暂停 / 等待 Wi-Fi）。 */
     @Synchronized
     fun pendingCountOfSource(sourceId: String): Int {
         var n = 0
         for (t in tasks.values) {
-            if (t.source.id == sourceId &&
-                (t.state == State.QUEUED || t.state == State.RUNNING)
-            ) n++
+            if (t.source.id == sourceId && t.isPending) n++
         }
+        return n
+    }
+
+    // - ----- ----- ----- A-01：暂停 / 继续 / 批量操作 ----- ----- -----
+
+    /**
+     * 手动暂停一条在途任务（QUEUED / RUNNING）：取消当前协程，状态转 [State.PAUSED] 并落盘。
+     * 已通过完整性校验落盘的页不会回滚（下一次继续下载会按回执复用）。
+     *
+     * @return 是否真的暂停了一条
+     */
+    @Synchronized
+    fun pause(id: String): Boolean {
+        val t = tasks[id] ?: return false
+        if (t.state != State.QUEUED && t.state != State.RUNNING) return false
+        t.state = State.PAUSED
+        t.note = "已暂停"
+        jobs.remove(id)?.cancel()
+        persist()
+        return true
+    }
+
+    /** 继续一条手动暂停的任务。 */
+    @Synchronized
+    fun resume(id: String): Boolean {
+        val t = tasks[id] ?: return false
+        if (t.state != State.PAUSED) return false
+        t.state = State.QUEUED
+        t.note = "排队中…"
+        pump()
+        persist()
+        return true
+    }
+
+    /** 批量暂停所有在途任务；返回暂停条数。 */
+    @Synchronized
+    fun pauseAll(): Int {
+        var n = 0
+        for (t in tasks.values) {
+            if (t.state == State.QUEUED || t.state == State.RUNNING) {
+                t.state = State.PAUSED
+                t.note = "已暂停"
+                jobs.remove(t.id)?.cancel()
+                n++
+            }
+        }
+        persist()
+        return n
+    }
+
+    /** 批量继续所有手动暂停任务；返回继续条数。 */
+    @Synchronized
+    fun resumeAll(): Int {
+        var n = 0
+        for (t in tasks.values) {
+            if (t.state == State.PAUSED) {
+                t.state = State.QUEUED
+                t.note = "排队中…"
+                n++
+            }
+        }
+        if (n > 0) pump()
+        persist()
         return n
     }
 
@@ -326,8 +443,9 @@ object DownloadQueue {
             t.state = State.QUEUED
             t.error = ""
             t.note = ""
-            // 手动重试重新给满自动重试次数
+            // 手动重试重新给满自动重试次数，并清掉退避时间
             t.autoRetries = 0
+            t.nextRetryAt = 0L
             pump()
             persist()
         }
@@ -342,15 +460,15 @@ object DownloadQueue {
     /**
      * 从队列移除一条**终态**任务（主要是永久失败：源失效 / 章节被删）。
      *
-     * 只允许动 FAILED / CANCELED / DONE：在途（QUEUED / RUNNING）任务不受影响——
-     * 要停在途任务请用 [cancel]。移除前若残留 job 句柄一并摘除取消。
+     * 只允许动 FAILED / CANCELED / DONE：在途（QUEUED / RUNNING / PAUSED / WAITING_FOR_WIFI）任务不受影响——
+     * 要停在途任务请用 [cancel] / [pause]。移除前若残留 job 句柄一并摘除取消。
      *
      * @return 是否真的移除了一条（id 不存在或在途时返回 false）
      */
     @Synchronized
     fun remove(id: String): Boolean {
         val t = tasks[id] ?: return false
-        if (t.state == State.QUEUED || t.state == State.RUNNING) return false
+        if (t.isPending) return false
         jobs.remove(id)?.cancel()
         tasks.remove(id)
         persist()
@@ -359,6 +477,10 @@ object DownloadQueue {
 
     /**
      * 把 QUEUED 的任务真正跑起来（已经跑着的不重复启动）。
+     *
+     * R42：
+     * - 仅 Wi-Fi 开关下不在 Wi-Fi 时，QUEUED 转 [State.WAITING_FOR_WIFI] 不发请求（A-03）；
+     * - 尚未到 [Task.nextRetryAt] 的任务不调度，并用一个定时协程在到期时重新 [pump]（A-06）。
      *
      * ⚠ 锁语义（修正）：必须与 [enqueue]/[cancel]/[cancelAll] 的 `@Synchronized`
      * 用**同一把锁**（即 `DownloadQueue` 这个对象监视器）。启动协程的 lambda 带
@@ -370,31 +492,88 @@ object DownloadQueue {
     private fun pump() {
         val ctx = appCtx ?: return
         val sc = scope ?: return
+        val allowed = networkAllows(Prefs.downloadWifiOnly(ctx), DownloadNet.isWifi(ctx))
+        val now = System.currentTimeMillis()
+        var nextWakeAt = Long.MAX_VALUE
+        var dirty = false
         for (t in tasks.values) {
+            if (t.state == State.WAITING_FOR_WIFI) {
+                if (!allowed) continue
+                t.state = State.QUEUED
+                t.note = "排队中…"
+                dirty = true
+            }
             if (t.state != State.QUEUED) continue
             if (jobs[t.id]?.isActive == true) continue
-            t.state = State.RUNNING
-            t.note = "排队中…"
-            jobs[t.id] = sc.launch(Dispatchers.IO) {
+            if (!allowed) {
+                t.state = State.WAITING_FOR_WIFI
+                t.note = "等待 Wi-Fi"
+                dirty = true
+                continue
+            }
+            if (t.nextRetryAt > now) {
+                if (t.nextRetryAt < nextWakeAt) nextWakeAt = t.nextRetryAt
+                continue
+            }
+            launchTask(ctx, sc, t)
+        }
+        if (dirty) persist()
+        if (nextWakeAt != Long.MAX_VALUE && retryTimer?.isActive != true) {
+            val waitMs = (nextWakeAt - System.currentTimeMillis()).coerceAtLeast(1L)
+            retryTimer = sc.launch {
                 try {
-                    limiter.withKey(t.source.id) {
-                        t.note = "正在解析…"
-                        SourceEngine.fetchChapter(ctx, t.source, t.bookTitle, t.chapter) { msg ->
-                            t.note = msg
-                        }
+                    delay(waitMs)
+                } finally {
+                    synchronized(DownloadQueue) {
+                        retryTimer = null
+                        pump()
                     }
-                    t.state = State.DONE
-                    t.note = "已完成"
-                } catch (ce: kotlinx.coroutines.CancellationException) {
-                    t.state = State.CANCELED
-                    t.note = "已取消"
-                    throw ce
-                } catch (ex: Exception) {
+                }
+            }
+        }
+    }
+
+    /** 真正启动一条任务（调用方已持有对象锁）。 */
+    private fun launchTask(ctx: Context, sc: CoroutineScope, t: Task) {
+        t.state = State.RUNNING
+        t.note = "排队中…"
+        t.nextRetryAt = 0L
+        jobs[t.id] = sc.launch(Dispatchers.IO) {
+            try {
+                limiter.withKey(t.source.id) {
+                    t.note = "正在解析…"
+                    SourceEngine.fetchChapter(ctx, t.source, t.bookTitle, t.chapter) { msg ->
+                        if (t.state == State.RUNNING) t.note = msg
+                    }
+                }
+                // 任务身份保护：只有仍是同一条任务对象且仍处于 RUNNING 时才写完成态
+                synchronized(DownloadQueue) {
+                    if (tasks[t.id] === t && t.state == State.RUNNING) {
+                        t.state = State.DONE
+                        t.note = "已完成"
+                        t.autoRetries = 0
+                        t.nextRetryAt = 0L
+                    }
+                }
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                synchronized(DownloadQueue) {
+                    // 暂停 / 取消已在调用方改好状态；只兜底仍在 RUNNING 的异常取消
+                    if (tasks[t.id] === t && t.state == State.RUNNING) {
+                        t.state = State.CANCELED
+                        t.note = "已取消"
+                    }
+                }
+                throw ce
+            } catch (ex: Exception) {
+                if (ex is kotlinx.coroutines.CancellationException) throw ex
+                var stale = false
+                synchronized(DownloadQueue) { stale = tasks[t.id] !== t }
+                if (!stale) {
                     if (shouldAutoRetry(ex, t.autoRetries)) {
-                        // 瞬时失败：后台重排一次（计数到上限后转 FAILED），不打扰用户；
-                        // finally 收尾后 pump 会把 QUEUED 状态重新捞起跑起来。
+                        // 瞬时失败：记次数并写下次重试时间（退避），到点由定时协程重新 pump
                         t.autoRetries++
                         t.state = State.QUEUED
+                        t.nextRetryAt = nextRetryAt(System.currentTimeMillis(), t.autoRetries)
                         t.note = "排队中…"
                     } else {
                         t.state = State.FAILED
@@ -414,17 +593,17 @@ object DownloadQueue {
                             key = "$book|${t.chapter.url}",
                         )
                     }
-                } finally {
-                    // ★ 必须锁 `DownloadQueue` 本身（不是块内 receiver 的 CoroutineScope），
-                    // 否则与 enqueue/cancel 的 @Synchronized 不是同一把锁 —— 见 pump 的说明。
-                    synchronized(DownloadQueue) { jobs.remove(t.id) }
-                    // 下载是离线缓存增长的主要来源：收尾时按用户开关做一次自动清理
-                    runCatching { OfflineTrim.autoTrimIfEnabled(ctx) }
-                    // 状态落盘：完成 / 失败 / 取消 / 自动重排后刷新在途清单
-                    synchronized(DownloadQueue) { persist() }
-                    // 一个任务结束后接着排下一个（同源会自然被 limiter 串起来）
-                    synchronized(DownloadQueue) { pump() }
                 }
+            } finally {
+                // ★ 必须锁 `DownloadQueue` 本身（不是块内 receiver 的 CoroutineScope），
+                // 否则与 enqueue/cancel 的 @Synchronized 不是同一把锁 —— 见 pump 的说明。
+                synchronized(DownloadQueue) { jobs.remove(t.id) }
+                // 下载是离线缓存增长的主要来源：收尾时按用户开关做一次自动清理
+                runCatching { OfflineTrim.autoTrimIfEnabled(ctx) }
+                // 状态落盘：完成 / 失败 / 取消 / 自动重排后刷新在途清单
+                synchronized(DownloadQueue) { persist() }
+                // 一个任务结束后接着排下一个（同源会自然被 limiter 串起来）
+                synchronized(DownloadQueue) { pump() }
             }
         }
     }
@@ -433,6 +612,8 @@ object DownloadQueue {
     fun describe(t: Task): String = when (t.state) {
         State.QUEUED -> "排队中"
         State.RUNNING -> t.note.ifEmpty { "下载中" }
+        State.PAUSED -> "已暂停"
+        State.WAITING_FOR_WIFI -> "等待 Wi-Fi"
         State.DONE -> "已完成"
         State.FAILED -> "失败：${t.error.ifEmpty { "未知原因" }}"
         State.CANCELED -> "已取消"

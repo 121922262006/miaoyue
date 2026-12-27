@@ -19,27 +19,43 @@ object DownloadQueuePersist {
     private const val FILE = "download_queue.json"
     private const val VERSION = 1
 
-    /** 一条待办的精简记录。 */
+    /**
+     * 一条待办的精简记录。
+     *
+     * R42 / A-06：增 `retries`（已自动重试次数）与 `nextRetryAt`（下次重试时间戳，毫秒，0=立即）；
+     * 旧记录缺这两个字段时按 0 兜底。
+     */
     data class Record(
         val sourceId: String,
         val bookTitle: String,
         val chapterUrl: String,
         val chapterTitle: String,
         val state: DownloadQueue.State,
+        val retries: Int = 0,
+        val nextRetryAt: Long = 0L,
     )
 
     fun file(ctx: Context): File = File(ctx.filesDir, FILE)
 
-    /** 任务在途状态：重启后需要恢复排队的只有这两类。 */
+    /** 任务在途状态：排队 / 下载中 / 手动暂停 / 等待 Wi-Fi 都需要重启后恢复。 */
     fun isPending(state: DownloadQueue.State): Boolean =
-        state == DownloadQueue.State.QUEUED || state == DownloadQueue.State.RUNNING
+        state == DownloadQueue.State.QUEUED || state == DownloadQueue.State.RUNNING ||
+            state == DownloadQueue.State.PAUSED || state == DownloadQueue.State.WAITING_FOR_WIFI
 
     /**
      * 重启恢复时把在途状态归一到可排队状态：
      * 原 RUNNING（中断在途）重置为 QUEUED 重新排队；不标失败、不重复留痕。
      */
-    fun restoreState(state: DownloadQueue.State): DownloadQueue.State =
-        if (state == DownloadQueue.State.RUNNING) DownloadQueue.State.QUEUED else state
+    /**
+     * 重启恢复时把在途状态归一到可排队状态：
+     * 原 RUNNING（中断在途）重置为 QUEUED 重新排队；原 PAUSED 保持 PAUSED（重启后仍暂停，A-01）；
+     * 原 WAITING_FOR_WIFI 回到 QUEUED 由网络判定重新评估；不标失败、不重复留痕。
+     */
+    fun restoreState(state: DownloadQueue.State): DownloadQueue.State = when (state) {
+        DownloadQueue.State.RUNNING -> DownloadQueue.State.QUEUED
+        DownloadQueue.State.WAITING_FOR_WIFI -> DownloadQueue.State.QUEUED
+        else -> state
+    }
 
     /** 按（sourceId + chapterUrl）去重，保留首条。 */
     internal fun dedupe(records: List<Record>): List<Record> {
@@ -76,6 +92,8 @@ object DownloadQueuePersist {
                 "chapterUrl" to it.chapterUrl,
                 "chapterTitle" to it.chapterTitle,
                 "state" to it.state.name,
+                "retries" to it.retries,
+                "nextRetryAt" to it.nextRetryAt,
             )
         }
         return Json.encode(mapOf("version" to VERSION, "items" to items))
@@ -102,6 +120,8 @@ object DownloadQueuePersist {
                     chapterUrl = url,
                     chapterTitle = m["chapterTitle"]?.toString().orEmpty(),
                     state = state,
+                    retries = (m["retries"] as? Number)?.toInt()?.coerceAtLeast(0) ?: 0,
+                    nextRetryAt = (m["nextRetryAt"] as? Number)?.toLong()?.coerceAtLeast(0L) ?: 0L,
                 )
             )
         }
