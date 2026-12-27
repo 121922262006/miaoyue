@@ -2,6 +2,7 @@ package com.dsh.comic
 
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -66,5 +67,12 @@ class BackupSourceRestoreTest {
         assertNotNull(s)
         assertEquals("x", s!!.id)
         assertEquals("", s.rules.searchUrl)
+    }
+
+    @Test
+    fun sourceOverwriteAllowsExplicitEmptyButNotAllMalformed() {
+        assertTrue(Backup.shouldApplySources(arrayLen = 0, parsedCount = 0))
+        assertTrue(Backup.shouldApplySources(arrayLen = 2, parsedCount = 1))
+        assertFalse(Backup.shouldApplySources(arrayLen = 2, parsedCount = 0))
     }
 }

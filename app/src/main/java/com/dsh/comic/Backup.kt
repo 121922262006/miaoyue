@@ -368,6 +368,14 @@ object Backup {
      *
      * @return 各项恢复条数；失败抛异常交给调用方提示。
      */
+    /**
+     * 恢复时是否用备份里的 sources 覆盖当前列表。
+     * 显式 `[]` = 用户备份时确实没有书源 → 允许清空；
+     * 非空但全部解析失败（脏数据/旧格式）→ 保守跳过，不能把本机可用书源清没。
+     */
+    internal fun shouldApplySources(arrayLen: Int, parsedCount: Int): Boolean =
+        arrayLen == 0 || parsedCount > 0
+
     fun importJson(ctx: Context, text: String): Result {
         val root = JSONObject(text)
         val version = root.optInt("version", 0)
@@ -383,8 +391,9 @@ object Backup {
                 val o = arr.optJSONObject(i) ?: continue
                 runCatching { sourceFrom(o) }.getOrNull()?.let { list.add(it) }
             }
-            if (list.isNotEmpty()) {
-                // 覆盖语义：先清空再写入（备份就是完整快照）
+            if (shouldApplySources(arr.length(), list.size)) {
+                // 覆盖语义：先清空再写入（备份就是完整快照）。
+                // 显式空数组也允许清空；但数组非空却全部解析失败时保守跳过，避免把当前书源误清空。
                 SourceStore.save(ctx, list)
                 nSources = list.size
             }

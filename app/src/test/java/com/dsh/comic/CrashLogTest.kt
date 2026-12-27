@@ -39,7 +39,7 @@ class CrashLogTest {
         val text = CrashLog.read(ctx)
         assertTrue("要能看出异常类型", text.contains("IllegalStateException"))
         assertTrue("要能看出异常消息", text.contains("冒烟用的异常"))
-        assertTrue("要带版本号", text.contains("v0.13."))
+        assertTrue("要带版本号", Regex("v\\d+\\.\\d+\\.[0-9]").containsMatchIn(text))
         assertTrue("要带时间戳（年份）", text.contains("20"))
     }
 
