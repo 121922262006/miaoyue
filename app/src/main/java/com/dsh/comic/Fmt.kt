@@ -25,7 +25,9 @@ object Fmt {
      * - `>= 1MB` → `"N.N MB"`（一位小数）
      */
     fun bytes(bytes: Long): String = when {
-        bytes >= 1024 * 1024 -> String.format("%.1f MB", bytes / 1048576.0)
+        // R28：固定 Locale.US —— 旧写法用默认 Locale，德语/法语等区域会显示 "1,5 MB"，
+// 与中文界面和其它文案（"N KB" / "N 小时 M 分"）不一致。
+        bytes >= 1024 * 1024 -> String.format(Locale.US, "%.1f MB", bytes / 1048576.0)
         bytes >= 1024 -> "${bytes / 1024} KB"
         else -> "$bytes B"
     }

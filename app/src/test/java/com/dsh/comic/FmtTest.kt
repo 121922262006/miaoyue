@@ -149,4 +149,16 @@ class FmtTest {
         assertTrue("不该出现『排队』: $s", !s.contains("排队"))
         assertTrue("不该出现『失败』: $s", !s.contains("失败"))
     }
+
+    /** R28：MB 小数分隔符固定为点，不随系统区域变成逗号。 */
+    @Test
+    fun bytesMbUsesDotRegardlessOfDefaultLocale() {
+        val old = java.util.Locale.getDefault()
+        try {
+            java.util.Locale.setDefault(java.util.Locale.GERMANY)
+            assertEquals("1.5 MB", Fmt.bytes(1536L * 1024))
+        } finally {
+            java.util.Locale.setDefault(old)
+        }
+    }
 }
