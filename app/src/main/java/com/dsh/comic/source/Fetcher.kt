@@ -2,11 +2,16 @@ package com.dsh.comic.source
 
 import com.dsh.comic.CleartextPolicy
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
+import java.net.ConnectException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 /**
@@ -126,20 +131,55 @@ class HttpFetcher(
         throw FetchException("Too many redirects for $url")
     }
 
-    /** @return Triple(statusCode, bodyBytes, locationHeader) */
+    /**
+     * @return Triple(statusCode, bodyBytes, locationHeader)
+     *
+     * B-02：在单次请求内做**有界退避重试** —— 429/5xx 与传输类失败按 [RetryPolicy] 重试，
+     * 退避等待走协程 `delay`（可被取消，取消异常原样上抛）；4xx（除 429）不重试；
+     * POST 非幂等只在建连前失败时重试。
+     */
     private suspend fun execute(
         url: String,
         method: String,
         headers: Map<String, String>,
         body: String?,
         noFollow: Boolean = false,
+    ): Triple<Int, ByteArray, String?> {
+        val isIdempotent = method != "POST"
+        var attempt = 0
+        while (true) {
+            attempt++
+            val effectiveUrl = CleartextPolicy.upgradePublicHttp(url)
+            try {
+                val res = executeOnce(effectiveUrl, method, headers, body, noFollow)
+                if (res.first >= 400 && RetryPolicy.shouldRetry(isIdempotent, attempt, RetryPolicy.Failure.HTTP, res.first)) {
+                    delay(RetryPolicy.backoffMs(attempt))
+                    continue
+                }
+                return res
+            } catch (e: IOException) {
+                val kind = when {
+                    e is ConnectException || e is UnknownHostException -> RetryPolicy.Failure.CONNECT
+                    e is SocketTimeoutException && e.message.orEmpty().contains("connect", true) -> RetryPolicy.Failure.CONNECT
+                    else -> RetryPolicy.Failure.IO
+                }
+                if (RetryPolicy.shouldRetry(isIdempotent, attempt, kind)) {
+                    delay(RetryPolicy.backoffMs(attempt))
+                    continue
+                }
+                throw FetchException("${e.javaClass.simpleName}: ${e.message} ($effectiveUrl)")
+            }
+        }
+    }
+
+    /** 单次请求（不重试）：返回状态码 / 正文 / Location；IOException 原样上抛给 [execute] 判定是否重试。 */
+    private suspend fun executeOnce(
+        effectiveUrl: String,
+        method: String,
+        headers: Map<String, String>,
+        body: String?,
+        noFollow: Boolean,
     ): Triple<Int, ByteArray, String?> = withContext(Dispatchers.IO) {
-        // 公网 http:// 会被 network_security_config 拦（CLEARTEXT not permitted，
-        // 请求根本发不出去）—— 这里统一升级成 https 再发：能救回一大批
-        // "只写了 http" 的书源（用户设备 151 条 http 源里 61 条支持 https），
-        // 失败也无损失（原本同样发不出去）。内网/回环地址保持 http（LAN 服务没有证书）。
-        // 详见 CleartextPolicy.upgradePublicHttp。
-        val effectiveUrl = CleartextPolicy.upgradePublicHttp(url)
         val builder = Request.Builder().url(effectiveUrl)
         headers.forEach { (k, v) -> builder.header(k, v) }
         val requestBody = if (method == "POST") {
@@ -151,12 +191,8 @@ class HttpFetcher(
         // ⚠ noFollow 必须真的生效：OkHttp 默认自动跟随重定向，
         // 若这里仍用 client，exchange 永远看不到 3xx，逐跳策略（域名黑名单）形同虚设。
         val call = (if (noFollow) noFollowClient else client).newCall(builder.build())
-        try {
-            call.execute().use { resp ->
-                Triple(resp.code, resp.body?.bytes() ?: ByteArray(0), resp.header("Location"))
-            }
-        } catch (e: IOException) {
-            throw FetchException("${e.javaClass.simpleName}: ${e.message} ($effectiveUrl)")
+        call.execute().use { resp ->
+            Triple(resp.code, resp.body?.bytes() ?: ByteArray(0), resp.header("Location"))
         }
     }
 
@@ -191,7 +227,22 @@ class HttpFetcher(
                 .build()
         }
 
-        fun defaultClient(): OkHttpClient = sharedClient
+        /** 按用途（B-02）分档超时的客户端缓存：都从 sharedClient 派生，共享连接池。 */
+        private val purposeClients = ConcurrentHashMap<RetryPolicy.Purpose, OkHttpClient>()
+
+        private fun buildFor(t: RetryPolicy.Timeouts): OkHttpClient =
+            sharedClient.newBuilder()
+                .connectTimeout(t.connectMs, TimeUnit.MILLISECONDS)
+                .readTimeout(t.readMs, TimeUnit.MILLISECONDS)
+                .callTimeout(t.callMs, TimeUnit.MILLISECONDS)
+                .build()
+
+        /**
+         * 默认客户端。不传 [purpose] 时沿用旧口径（API 档 10s/20s/30s，原为统一的 15s/20s/30s）。
+         * 图片字节传输用 [RetryPolicy.Purpose.IMAGE]（读超时更宽），网页/订阅用 HTML 档。
+         */
+        fun defaultClient(purpose: RetryPolicy.Purpose = RetryPolicy.Purpose.API): OkHttpClient =
+            purposeClients.getOrPut(purpose) { buildFor(RetryPolicy.timeouts(purpose)) }
 
         /** 相对 / 协议相对地址解析（按 RFC 3986，见 [Urls]）。 */
         fun resolveUrl(base: String, ref: String): String = Urls.resolve(base, ref)

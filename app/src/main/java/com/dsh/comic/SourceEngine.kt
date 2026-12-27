@@ -4,9 +4,12 @@ import android.content.Context
 import com.dsh.comic.source.Book
 import com.dsh.comic.source.Chapter
 import com.dsh.comic.source.ComicSource
+import com.dsh.comic.source.DownloadReceipts
 import com.dsh.comic.source.FetchException
 import com.dsh.comic.source.HttpFetcher
+import com.dsh.comic.source.ImageIntegrity
 import com.dsh.comic.source.Paged
+import com.dsh.comic.source.RetryPolicy
 import com.dsh.comic.source.SourceRuntime
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -82,10 +85,23 @@ object SourceEngine {
 
         val id = ComicCache.remoteId(origin)
         val dir = File(ComicCache.dir(ctx), id).apply { mkdirs() }
-        val http = HttpFetcher(HttpFetcher.defaultClient())
+        val http = HttpFetcher(HttpFetcher.defaultClient(RetryPolicy.Purpose.IMAGE))
+        val old = DownloadReceipts.load(ctx, id)
+        val kept = LinkedHashMap<String, DownloadReceipts.Page>()
         var bytes = 0L
         try {
             imgs.forEachIndexed { i, url ->
+                val name = pageName(i)
+                val dst = File(dir, name)
+                val prev = old.pages.firstOrNull { it.name == name }
+                // 回执命中（同名 + URL 摘要 + 字节长度全对）：整章中断后重下时直接复用完整页
+                if (DownloadReceipts.matches(dst, prev, url)) {
+                    kept[name] = prev!!
+                    bytes += dst.length()
+                    onProgress("第 ${i + 1}/${imgs.size} 页已完整，跳过\n$title")
+                    return@forEachIndexed
+                }
+                if (dst.exists()) runCatching { dst.delete() }
                 onProgress("正在下载 ${i + 1}/${imgs.size}\n$title")
                 val b = http.getBytes(url, headers)
                 // 单页大小上限：规则写错（指向视频/整包）时不要把它当图片吃进内存与磁盘。
@@ -95,17 +111,50 @@ object SourceEngine {
                         "第 ${i + 1} 页异常大（${b.size / 1024 / 1024} MB），疑似源规则指向了非图片地址"
                     )
                 }
-                File(dir, String.format("%05d.jpg", i)).writeBytes(b)
+                // 落盘前完整性校验：截断 / 非图片（错误页）直接判失败，不把坏图写进缓存
+                val verdict = ImageIntegrity.check(b)
+                if (verdict != ImageIntegrity.Verdict.OK) {
+                    throw IllegalStateException("第 ${i + 1} 页图片不完整（${verdictText(verdict)}）")
+                }
+                // 临时文件 → 校验通过 → 原子替换（AtomicWrite 内部 tmp + rename）
+                if (!AtomicWrite.writeBytes(dst, b)) {
+                    throw java.io.IOException("第 ${i + 1} 页写入失败")
+                }
+                kept[name] = DownloadReceipts.Page(name, DownloadReceipts.urlHash(url), b.size.toLong())
+                // 每页完成即落回执：中途被杀进程后，下次可跳过已确认的完整页
+                DownloadReceipts.save(ctx, id, DownloadReceipts.Book(complete = false, pages = kept.values.toList()))
                 bytes += b.size
             }
         } catch (e: Exception) {
-            // 半成品不能进书架，否则会读到残缺章节
-            runCatching { dir.deleteRecursively() }
+            // 半成品不能进书架：删掉没有回执确认的文件；已通过校验的完整页保留，下次重试复用
+            runCatching {
+                dir.listFiles()?.forEach { f -> if (f.isFile && f.name !in kept) f.delete() }
+            }
+            if (kept.isEmpty()) {
+                runCatching { dir.deleteRecursively() }
+                DownloadReceipts.remove(ctx, id)
+            } else {
+                DownloadReceipts.save(ctx, id, DownloadReceipts.Book(complete = false, pages = kept.values.toList()))
+            }
             throw e
         }
+        // 完成回执：整章每页都有回执确认
+        DownloadReceipts.save(ctx, id, DownloadReceipts.Book(complete = true, pages = kept.values.toList()))
         // bookTitle 一起落盘：「清除本书译文」只有书级 key，靠它精确区分
         // 《X》与《X · 番外》这类书名互为前缀的两本书（真机复现误删）。
         return ComicCache.registerDir(ctx, id, title, imgs.size, bytes, origin, bookTitle = bookTitle)
+    }
+
+    /** 章节目录内页文件名（与旧口径 `%05d.jpg` 一致，保证旧无回执副本照旧可读）。 */
+    internal fun pageName(index: Int): String = String.format(java.util.Locale.US, "%05d.jpg", index)
+
+    /** 不完整图片的判定原因文案（内部诊断用，不直接进用户界面）。 */
+    internal fun verdictText(v: ImageIntegrity.Verdict): String = when (v) {
+        ImageIntegrity.Verdict.EMPTY -> "空文件"
+        ImageIntegrity.Verdict.UNKNOWN_FORMAT -> "不是可识别的图片"
+        ImageIntegrity.Verdict.TRUNCATED -> "数据被截断"
+        ImageIntegrity.Verdict.BAD_DIMENSIONS -> "尺寸解析失败"
+        ImageIntegrity.Verdict.OK -> "完整"
     }
 
     /** 只探测图片数量（详情页里预估章节大小用；不落盘）。 */
@@ -217,7 +266,7 @@ object SourceEngine {
         // ③b 真实取回第一张图（防盗链/Cookie/Referer 问题只有这一步能发现）
         return try {
             val headers = ImageHeaders.merge(rt.headers, rt.imageRequestHeaders, chapters.first().url)
-            val bytes = HttpFetcher(HttpFetcher.defaultClient()).getBytes(imgs.first(), headers)
+            val bytes = HttpFetcher(HttpFetcher.defaultClient(RetryPolicy.Purpose.IMAGE)).getBytes(imgs.first(), headers)
             if (bytes.isEmpty()) Probe(2, 3, "第一张图是空文件") else Probe(3, 3, "搜索/目录/取图均正常")
         } catch (e: Exception) {
             Probe(2, 3, "首图下载失败：${e.message?.take(60) ?: e.javaClass.simpleName}")

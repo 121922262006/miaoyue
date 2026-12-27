@@ -335,6 +335,9 @@ TEST_FILE_AREA = {
     "MihonDownloadTest": "mihon",
     # R39：统一书源导入识别/兼容分析
     "SourceImportPlannerTest": "source",
+    # R41 / A-05 / B-02：下载图片完整性 + 回执、分级超时与退避重试
+    "ImageIntegrityTest": "source",
+    "RetryPolicyTest": "source",
     "SingleFlightTest": "source",
     # v0.13.484 R19 阅读页加载性能契约（动画判定缓存无 IO / 预取不挡回收位图 / 封面扩展名）
     "ReaderPageLoadPolishTest": "reader",
