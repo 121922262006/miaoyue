@@ -145,4 +145,18 @@ class WebpAnimTest {
         val bytes = join(riffWebpHead(), chunk("VP8 ", ByteArray(10)), vp8x(0x02))
         assertTrue(WebpAnim.isAnimated(bytes))
     }
+
+    /** R32：VP8X 头后没有标志字节（size=0 / 文件被截断）不能越界崩溃。 */
+    @Test
+    fun isAnimated_truncatedVp8xHeader_returnsFalseWithoutCrash() {
+        val bytes = join(riffWebpHead(), chunk("VP8X", ByteArray(0), sizeOverride = 0))
+        assertFalse(WebpAnim.isAnimated(bytes))
+    }
+
+    /** R32：chunk 长度设为 Int.MAX_VALUE 时步进会溢出回绕成负下标，必须安全返回 false。 */
+    @Test
+    fun isAnimated_intMaxChunkSize_returnsFalseWithoutCrash() {
+        val bytes = join(riffWebpHead(), chunk("VP8 ", ByteArray(0), sizeOverride = Int.MAX_VALUE))
+        assertFalse(WebpAnim.isAnimated(bytes))
+    }
 }

@@ -26,17 +26,24 @@ object WebpAnim {
         while (i + 8 <= b.size) {
             val isVp8x = b[i] == 'V'.code.toByte() && b[i + 1] == 'P'.code.toByte() &&
                 b[i + 2] == '8'.code.toByte() && b[i + 3] == 'X'.code.toByte()
-            if (isVp8x) {
-                val flags = b[i + 8].toInt() and 0xFF   // 块头(8B)后第 1 字节 = 全局标志
-                return (flags and 0x02) != 0            // bit1 = ANIMATION
-            }
             // 跳到下一 chunk：fourcc(4) + size(4, LE) + payload(+1 奇数对齐)
             val size = (b[i + 4].toInt() and 0xFF) or
                 ((b[i + 5].toInt() and 0xFF) shl 8) or
                 ((b[i + 6].toInt() and 0xFF) shl 16) or
                 ((b[i + 7].toInt() and 0xFF) shl 24)
+            // R32：负长度（最高位为 1）与越界长度都必须拒绝，避免 i 溢出回绕/循环失控
             if (size < 0) return false
-            i += 8 + size + (size and 1)
+            val payloadStart = i + 8
+            if (payloadStart.toLong() + size > b.size) return false
+            if (isVp8x) {
+                // R32：VP8X 至少要有 1 字节标志位；旧实现只查了 chunk 头，截断文件会在 b[i+8] 越界崩溃
+                if (size < 1) return false
+                val flags = b[payloadStart].toInt() and 0xFF   // 块头(8B)后第 1 字节 = 全局标志
+                return (flags and 0x02) != 0            // bit1 = ANIMATION
+            }
+            val step = 8L + size + (size and 1)
+            if (step > Int.MAX_VALUE || i.toLong() + step > b.size) return false
+            i += step.toInt()
         }
         return false
     }
