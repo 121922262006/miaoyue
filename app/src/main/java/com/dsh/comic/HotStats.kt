@@ -3,6 +3,7 @@ package com.dsh.comic
 import android.content.Context
 import org.json.JSONObject
 import java.io.File
+import java.util.Locale
 
 /**
  * 本地热度统计：记录用户「搜到某本书」与「点开某本书详情」的次数，作为发现页的**热度信号**
@@ -18,6 +19,7 @@ object HotStats {
     private const val FILE = "hot_stats.json"
     private const val OPEN_WEIGHT = 2
     private const val CACHE_MS = 5_000L
+    private val WS = Regex("\\s+")
 
     private var cache: MutableMap<String, Int>? = null
     private var cacheAt = 0L
@@ -25,12 +27,14 @@ object HotStats {
     private fun file(ctx: Context) = File(ctx.filesDir, FILE)
 
     /**
-     * 书名归一化（纯逻辑，可单测）：首尾空白剔除 → 转小写 → 折叠内部空白。
+     * 书名归一化（纯逻辑，可单测）：首尾空白剔除 → 转小写 → 移除所有空白。
      * 口径与原有 `key` 完全一致；空白判定沿用 [Char.isWhitespace]
-     * （含全角空格 / 制表符 / 换行），内部全角空格是否被折叠以现有 `\s+` 正则为准。
+     * （含全角空格 / 制表符 / 换行），内部全角空格是否被移除以现有 `\s+` 正则为准。
+     * R30：小写固定 `Locale.ROOT`，避免土耳其等区域把 I 转成 ı 导致同一本书分成两条热度；
+     * 正则预编译，避免每次归一化都重新构造 Pattern。
      */
     internal fun normalize(name: String): String =
-        name.trim().lowercase().replace(Regex("\\s+"), "")
+        name.trim().lowercase(Locale.ROOT).replace(WS, "")
 
     private fun key(name: String): String = normalize(name)
 
@@ -43,6 +47,8 @@ object HotStats {
     fun hit(ctx: Context, bookName: String, weight: Int = 1) {
         val k = key(bookName)
         if (k.isEmpty()) return
+        // R30：0 / 负数权重不应把已有热度减掉，直接忽略（保守兜底，正常调用只传正数）
+        if (weight <= 0) return
         val m = load(ctx)
         m[k] = (m[k] ?: 0) + weight
         save(ctx, m)
