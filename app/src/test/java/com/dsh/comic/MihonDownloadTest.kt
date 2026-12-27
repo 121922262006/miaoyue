@@ -50,6 +50,18 @@ class MihonDownloadTest {
     }
 
     @Test
+    fun commitRemovesStalePagesNotInNewStage() {
+        val target = File(tmp.root, "ch1").apply { mkdirs() }
+        File(target, "00000.jpg").writeBytes(byteArrayOf(1))
+        File(target, "00009.jpg").writeBytes(byteArrayOf(9))
+        val stage = File(tmp.root, "ch1.tmp").apply { mkdirs() }
+        File(stage, "00000.jpg").writeBytes(byteArrayOf(7))
+
+        assertTrue(MihonDownload.commit(stage, target))
+        assertEquals("旧章多出来的页不能残留", listOf("00000.jpg"), target.list()!!.sorted())
+    }
+
+    @Test
     fun commitRefusesMissingStage() {
         val target = File(tmp.root, "ch1").apply { mkdirs() }
         val old = File(target, "00000.jpg").apply { writeBytes(byteArrayOf(5)) }

@@ -46,8 +46,12 @@ class MihonActivity : AppCompatActivity() {
         if (uri == null) return@registerForActivityResult
         val dlg = Feedback.loading(this, "正在导入扩展…")
         lifecycleScope.launch {
-            val apk = withContext(Dispatchers.IO) { MihonExtensionLoader.import(this@MihonActivity, uri) }
-            dlg.dismiss()
+            val apk = try {
+                withContext(Dispatchers.IO) { MihonExtensionLoader.import(this@MihonActivity, uri) }
+            } finally {
+                // R25：异常/取消都关掉加载框，别让弹窗卡在已销毁的页面上
+                dlg.dismiss()
+            }
             if (apk == null) {
                 Feedback.err(this@MihonActivity, "读取 APK 失败", 20)
             } else {
@@ -221,10 +225,13 @@ class MihonActivity : AppCompatActivity() {
         if (query.isEmpty()) return
         val dlg = Feedback.loading(this, "正在搜索…")
         lifecycleScope.launch {
-            val result = withContext(Dispatchers.IO) {
-                runCatching { source.getSearchManga(1, query, source.getFilterList()) }
+            val result = try {
+                withContext(Dispatchers.IO) {
+                    runCatching { source.getSearchManga(1, query, source.getFilterList()) }
+                }
+            } finally {
+                dlg.dismiss()
             }
-            dlg.dismiss()
             val page = result.getOrNull()
             if (page == null) {
                 val e = result.exceptionOrNull()
@@ -251,10 +258,13 @@ class MihonActivity : AppCompatActivity() {
     private fun openManga(source: Source, manga: SManga) {
         val dlg = Feedback.loading(this, "正在读取章节…")
         lifecycleScope.launch {
-            val update = withContext(Dispatchers.IO) {
-                runCatching { source.getMangaUpdate(manga, emptyList(), true, true) }.getOrNull()
+            val update = try {
+                withContext(Dispatchers.IO) {
+                    runCatching { source.getMangaUpdate(manga, emptyList(), true, true) }.getOrNull()
+                }
+            } finally {
+                dlg.dismiss()
             }
-            dlg.dismiss()
             if (update == null) {
                 Feedback.err(this@MihonActivity, "读取详情失败", 20)
                 return@launch
@@ -299,6 +309,8 @@ class MihonActivity : AppCompatActivity() {
                 tmp.mkdirs()
                 var bytes = 0L
                 var ok = 0
+                // R25：协程取消/异常退出 IO 块时把临时目录清掉，不给缓存目录留半截 .tmp
+                try {
                 for (i in pages.indices) {
                     val page = pages[i]
                     val http = source as? HttpSource
@@ -347,6 +359,10 @@ class MihonActivity : AppCompatActivity() {
                         "mihon://${source.id}/${manga.url}/${chapter.url}",
                         bookTitle = title,
                     )
+                }
+                } finally {
+                    // commit 成功后 tmp 已改名不存在；失败/取消时清掉残留临时目录
+                    if (tmp.exists()) tmp.deleteRecursively()
                 }
             }
             dlg.dismiss()
