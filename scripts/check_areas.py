@@ -336,6 +336,8 @@ TEST_FILE_AREA = {
     "NovelTextCharsCounterTest": "reader",
     # v0.14.12 R48 页级书签携带页内偏移比例（C-03）
     "PageBookmarkEntryTest": "reader",
+    # v0.14.13 R49 双页页码显示区间（C-07）
+    "DualPairLabelTest": "reader",
     "MihonDownloadTest": "mihon",
     # R39：统一书源导入识别/兼容分析
     "SourceImportPlannerTest": "source",

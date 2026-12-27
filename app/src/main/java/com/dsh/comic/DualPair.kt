@@ -37,4 +37,25 @@ object DualPair {
         // 整对内互换：base ↔ base+1
         return base + (base + 1 - position)
     }
+
+    /**
+     * R49 / C-07：双页模式的页码显示文案（1-based）。
+     *
+     * - 非双页 / 总页数 ≤ 1 / 封面独占的第 0 页 / 落单的最后一页 → `"当前页 / 总页数"`；
+     * - 双页且当前页属于完整的一对 → `"起始页–末页 / 总页数"`（如 `"3–4 / 51"`）。
+     *
+     * 槽位与页号在双页模式下 1:1（交换只换画面内容不动页号语义），所以直接按
+     * [pageAt] 同一套 `start + ((cur - start) / 2) * 2` 分组，与 [coverAlone] 口径一致。
+     */
+    fun pageLabel(current: Int, pageCount: Int, coverAlone: Boolean, dual: Boolean): String {
+        val total = pageCount.coerceAtLeast(0)
+        if (total == 0) return "0 / 0"
+        val cur = current.coerceIn(0, total - 1)
+        if (!dual || total <= 1) return "${cur + 1} / $total"
+        val start = if (coverAlone) 1 else 0
+        if (cur < start) return "${cur + 1} / $total"
+        val base = start + ((cur - start) / 2) * 2
+        val last = minOf(base + 1, total - 1)
+        return if (last > base) "${base + 1}–${last + 1} / $total" else "${cur + 1} / $total"
+    }
 }

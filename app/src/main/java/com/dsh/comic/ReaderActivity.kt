@@ -1363,7 +1363,10 @@ class ReaderActivity : AppCompatActivity() {
         // 本函数每帧都跑，而 `TextView.setText` 即使内容一模一样也会重建 Spannable、
         // 走一遍文本测量并 `invalidate` —— `pageOverlay` 还是盖在整页上的浮层，
         // 每帧让它全屏重绘纯属浪费。下面 `subtitle` 早就是这个写法，这里补齐。
-        val pageLabel = "${current + 1} / $displayTotal"
+        // R49 / C-07：双页并排时显示「3–4 / 51」区间；单页 / 封面独占 / 落单页仍「当前页 / 总页数」
+        val pageLabel = DualPair.pageLabel(
+            current, displayTotal, coverAlone = Prefs.dualCoverAlone(this), dual = continuous && dualPage
+        )
         if (pageLabel != lastPageLabel) {
             lastPageLabel = pageLabel
             // 进度条上限跟着视口章页数走：跨章后还留着入口章的 max，进度条位置/拖动都会错
