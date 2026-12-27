@@ -17,17 +17,36 @@ import java.util.concurrent.ConcurrentHashMap
  *
  * 锁的获取顺序固定为「先 key 锁、再全局许可」，不存在交叉等待，因此不会死锁。
  */
-class KeyedLimiter(private val maxParallel: Int = 3) {
+// R29：旧实现 keys map 只增不减 —— 每个出现过的 key 都永久留一个 Mutex，长期追更多本书/多源会一直涨；
+// 且 maxParallel<=0 时 Semaphore(0) 会让任务永久挂起。改为带引用计数的条目，最后一个使用者退出时回收，
+// 并行许可至少为 1。
+class KeyedLimiter(maxParallel: Int = 3) {
 
-    private val global = Semaphore(maxParallel)
-    private val keys = ConcurrentHashMap<String, Mutex>()
+    private class Entry {
+        val mutex = Mutex()
+        var users = 0
+    }
+
+    private val global = Semaphore(maxParallel.coerceAtLeast(1))
+    private val keys = ConcurrentHashMap<String, Entry>()
 
     /** 在 [key] 的串行区内执行 [block]（不同 key 之间仍受 [maxParallel] 限制）。 */
     suspend fun <T> withKey(key: String, block: suspend () -> T): T {
-        val mutex = keys.computeIfAbsent(key) { Mutex() }
-        return mutex.withLock { global.withPermit { block() } }
+        val entry = keys.compute(key) { _, old ->
+            (old ?: Entry()).also { it.users++ }
+        }!!
+        try {
+            return entry.mutex.withLock { global.withPermit { block() } }
+        } finally {
+            keys.computeIfPresent(key) { _, cur ->
+                if (cur === entry) {
+                    cur.users--
+                    if (cur.users <= 0) null else cur
+                } else cur
+            }
+        }
     }
 
-    /** 正在跟踪的 key 数量（诊断/测试用）。 */
+    /** 正在跟踪的 key 数量（诊断/测试用；空闲 key 已回收，全部结束后应为 0）。 */
     val trackedKeys: Int get() = keys.size
 }

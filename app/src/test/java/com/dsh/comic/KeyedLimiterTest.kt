@@ -107,7 +107,25 @@ class KeyedLimiterTest {
 
         assertEquals(1, probeFor("A").get())
         assertEquals(1, probeFor("B").get())
-        assertEquals(2, limiter.trackedKeys)
+        // R29：空闲 key 已回收，全部任务结束后锁表应为空（旧实现会留下 2 个永不释放的 Mutex）
+        assertEquals(0, limiter.trackedKeys)
+    }
+
+    /** R29：空闲 key 的锁条目必须被回收，不能随历史 key 数无限增长。 */
+    @Test
+    fun trackedKeysAreReleasedAfterUse() = runBlocking {
+        val limiter = KeyedLimiter(maxParallel = 2)
+        repeat(50) { i -> limiter.withKey("k-$i") { i } }
+        assertEquals(0, limiter.trackedKeys)
+    }
+
+    /** R29：非法的 maxParallel<=0 不应让任务永远挂起。 */
+    @Test
+    fun nonPositiveMaxParallelStillRuns() = runBlocking {
+        val limiter = KeyedLimiter(maxParallel = 0)
+        val v = limiter.withKey("k") { 7 }
+        assertEquals(7, v)
+        assertEquals(0, limiter.trackedKeys)
     }
 
     @Test
