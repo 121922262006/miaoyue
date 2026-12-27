@@ -37,14 +37,18 @@ object ArticleCache {
         if (shouldSkipSave(guid, html)) return false
         val f = File(dir, key(guid) + ".html")
         val existed = f.exists() && f.length() > 0
-        runCatching { AtomicWrite.write(f, html) }
-        return isNewWrite(existed)
+        // R27：旧实现忽略 AtomicWrite 的返回值，写盘失败（如目标是目录/IO 错）也报"新落盘"，
+        // 调用方据此以为已缓存。只有真正写入成功且此前不是非空文件才算新写入。
+        val ok = runCatching { AtomicWrite.write(f, html) }.getOrDefault(false)
+        return ok && isNewWrite(existed)
     }
 
     fun load(ctx: Context, guid: String): String? = loadIn(dir(ctx), guid)
 
     /** 从指定目录读正文（与 Context 解耦）；缺失 / 空文件 / 读坏返 null。 */
     internal fun loadIn(dir: File, guid: String): String? {
+        // R27：与 has()/save 对齐，空 guid 不参与哈希查缓存
+        if (guid.isEmpty()) return null
         val f = File(dir, key(guid) + ".html")
         if (!f.exists() || f.length() == 0L) return null
         return runCatching { f.readText() }.getOrNull()
@@ -75,7 +79,8 @@ object ArticleCache {
         val cutoff = cutoffMillis(days, now) ?: return 0
         var n = 0
         dir.listFiles()?.forEach {
-            if (it.lastModified() < cutoff) { it.delete(); n++ }
+            // R27：只处理普通文件，且只在真正删除成功时计数（目录/占用文件删除失败不再虚报）
+            if (it.isFile && it.lastModified() < cutoff && it.delete()) n++
         }
         return n
     }

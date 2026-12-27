@@ -155,4 +155,25 @@ class ArticleCacheTest {
         assertEquals(0, ArticleCache.deleteOlderThanIn(cacheDir, -2, now))
         assertEquals("正文", ArticleCache.loadIn(cacheDir, "g"))
     }
+
+    /** R27：写盘失败（目标是目录）不得谎报「新写入」。 */
+    @Test
+    fun saveIn_writeFailureDoesNotReportNewWrite() {
+        val blocked = File(cacheDir, Hex.md5("blocked") + ".html")
+        blocked.mkdirs()
+        assertEquals(false, ArticleCache.saveIn(cacheDir, "blocked", "正文"))
+    }
+
+    /** R27：空 guid 读取不落进 md5("") 文件；过期清理不处理子目录、不虚报删除数。 */
+    @Test
+    fun emptyGuidLoadIsNullAndDeleteCountsOnlyRealFiles() {
+        File(cacheDir, Hex.md5("") + ".html").writeText("不该被读到")
+        assertNull(ArticleCache.loadIn(cacheDir, ""))
+
+        val oldDir = File(cacheDir, "sub.html").apply { mkdirs() }
+        File(oldDir, "inner.txt").writeText("x")
+        oldDir.setLastModified(now - 5 * dayMs)
+        assertEquals(0, ArticleCache.deleteOlderThanIn(cacheDir, days = 1, now = now))
+        assertEquals(true, oldDir.exists())
+    }
 }
