@@ -1,5 +1,7 @@
 package com.dsh.comic
 
+import java.util.Locale
+
 /**
  * 取图请求头。
  *
@@ -38,15 +40,21 @@ object ImageHeaders {
         for ((k, v) in ruleHeaders) {
             if (k.isBlank()) continue
             if (v.equals("none", ignoreCase = true)) {
-                out.remove(k)          // 规则显式写 none = 不带这个头
-                dropped.add(k.lowercase())
+                // R35：HTTP 头名大小写不敏感，旧实现 out.remove(k) 只删同大小写的键，
+                // 源级 "Referer" 遇到规则 "referer:none" 会残留；改为忽略大小写移除全部同名键。
+                out.keys.removeAll { it.equals(k, ignoreCase = true) }
+                dropped.add(k.lowercase(Locale.ROOT))
                 continue
             }
-            if (v.isNotBlank()) out[k] = v
+            if (v.isNotBlank()) {
+                // R35：规则覆盖源级/前一条规则时也忽略大小写移除旧键，避免同时带出两个同名头
+                out.keys.removeAll { it.equals(k, ignoreCase = true) }
+                out[k] = v
+            }
         }
         // 3) 默认 Referer：只在"没有且没被规则明确禁止"时补（大小写不敏感）
         if (!referer.isNullOrBlank() &&
-            KEY_REFERER.lowercase() !in dropped &&
+            KEY_REFERER.lowercase(Locale.ROOT) !in dropped &&
             out.keys.none { it.equals(KEY_REFERER, ignoreCase = true) }
         ) {
             out[KEY_REFERER] = referer

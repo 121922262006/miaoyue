@@ -1,5 +1,7 @@
 package com.dsh.comic
 
+import java.util.Locale
+
 import com.dsh.comic.source.Chapter
 
 /**
@@ -19,6 +21,9 @@ import com.dsh.comic.source.Chapter
  * 纯 Kotlin/JVM：不碰 Android、不碰网络，规则本身能直接单测。
  */
 object ChapterSkip {
+
+    // R35：归一化正则预编译复用，小写固定 Locale.ROOT（土耳其区域 I→ı 会让相同标题判不成重复）
+    private val PUNCT = Regex("[\\s\\u3000\\u00A0\\p{Punct}·—－–_~～、。！？「」『』【】（）()《》]+")
 
     enum class Reason { READ, DUPLICATE, KEYWORD }
 
@@ -43,7 +48,7 @@ object ChapterSkip {
      * 后者要带一张转换表，为这点收益不值得。
      */
     fun normTitle(t: String): String =
-        t.lowercase().replace(Regex("[\\s\\u3000\\u00A0\\p{Punct}·—－–_~～、。！？「」『』【】（）()《》]+"), "")
+        t.lowercase(Locale.ROOT).replace(PUNCT, "")
 
     fun plan(chapters: List<Chapter>, readUrls: Set<String>, rules: Rules): Plan {
         if (chapters.isEmpty()) return Plan(emptyList(), emptyList())

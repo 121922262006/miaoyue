@@ -1,5 +1,7 @@
 package com.dsh.comic
 
+import java.util.Locale
+
 /**
  * 明文（http）流量策略的**纯逻辑**部分（可单测，不碰 Context）。
  *
@@ -79,7 +81,7 @@ object CleartextPolicy {
 
     /** 是否在白名单内的主机（可安全走明文） */
     fun isLanHost(host: String): Boolean {
-        val h = host.trim().lowercase()
+        val h = host.trim().lowercase(Locale.ROOT)
         if (h.isEmpty()) return false
         // 回环（含 IPv6 字面量的几种写法）
         if (h == "localhost" || h == "::1" || h == "[::1]" || h == "0:0:0:0:0:0:0:1") return true

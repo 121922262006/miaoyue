@@ -81,4 +81,24 @@ class ImageHeadersTest {
         assertEquals("http://r/", h["referer"])
         assertFalse("已有小写 referer 时不该再加一个 Referer", h.containsKey("Referer"))
     }
+
+    /** R35：规则 none / 覆盖必须忽略大小写，避免源级头残留或同时出现两个同名头。 */
+    @Test
+    fun ruleRemovalAndOverrideAreCaseInsensitive() {
+        val dropped = ImageHeaders.merge(
+            mapOf("Referer" to "http://a", "X-Keep" to "1"),
+            mapOf("referer" to "none"),
+            "http://fallback",
+        )
+        assertFalse(dropped.keys.any { it.equals("Referer", ignoreCase = true) })
+        assertEquals(1, dropped.size)
+
+        val overridden = ImageHeaders.merge(
+            mapOf("User-Agent" to "SourceUA", "X-Keep" to "1"),
+            mapOf("user-agent" to "RuleUA"),
+            null,
+        )
+        assertEquals(1, overridden.keys.count { it.equals("User-Agent", ignoreCase = true) })
+        assertEquals("RuleUA", overridden["user-agent"])
+    }
 }

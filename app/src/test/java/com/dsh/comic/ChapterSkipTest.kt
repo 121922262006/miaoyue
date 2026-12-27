@@ -129,4 +129,17 @@ class ChapterSkipTest {
             }
         ).isEmpty())
     }
+
+    /** R35：标题归一化必须与系统区域无关（土耳其区域 lowercase 会把 I 变成 ı）。 */
+    @Test
+    fun normTitleIsLocaleIndependent() {
+        val old = java.util.Locale.getDefault()
+        try {
+            java.util.Locale.setDefault(java.util.Locale.forLanguageTag("tr-TR"))
+            assertEquals("bölümi", ChapterSkip.normTitle("BÖLÜM I"))
+            assertEquals(ChapterSkip.normTitle("BÖLÜM I"), ChapterSkip.normTitle("bölüm i"))
+        } finally {
+            java.util.Locale.setDefault(old)
+        }
+    }
 }

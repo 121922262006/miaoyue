@@ -1,5 +1,7 @@
 package com.dsh.comic
 
+import java.util.Locale
+
 /**
  * 把 [Anime4kShader.parse] 出来的 pass 列表**规划成一张可直接执行的渲染图** —— 纯逻辑，可 JVM 单测。
  *
@@ -163,7 +165,7 @@ object Anime4kPlan {
     }
 
     /** 人类可读的显存账（日志用）。 */
-    fun mb(bytes: Long): String = String.format("%.1f MB", bytes / 1048576.0)
+    fun mb(bytes: Long): String = String.format(Locale.US, "%.1f MB", bytes / 1048576.0)
 
     // - ----- ----- ----- ----- ----- ----- ----- ----- ----- ----- ----- ----- -----
     // 分块（大页面用）：整页装不下显存时，把源图按横条切开跑

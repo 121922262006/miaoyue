@@ -201,4 +201,17 @@ class ComicCompressTest {
         assertEquals(314_572L, s.estimatedSaving)
         assertEquals("可压 5 页（共 1.0 MB），预计省 307 KB", s.text())
     }
+
+    /** R35：容量文案固定点号小数，不随系统区域变成逗号。 */
+    @Test
+    fun mbUsesDotUnderCommaLocale() {
+        val old = java.util.Locale.getDefault()
+        try {
+            java.util.Locale.setDefault(java.util.Locale.GERMANY)
+            assertEquals("1.4 MB", ComicCompress.mb(1_500_000L))
+            assertEquals("1.42 GB", ComicCompress.mb(1_530_000_000L))
+        } finally {
+            java.util.Locale.setDefault(old)
+        }
+    }
 }

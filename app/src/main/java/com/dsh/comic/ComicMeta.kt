@@ -1,5 +1,7 @@
 package com.dsh.comic
 
+import java.util.Locale
+
 import android.content.Context
 import androidx.documentfile.provider.DocumentFile
 import java.io.File
@@ -139,7 +141,7 @@ object ComicMeta {
         val seen = HashSet<String>()
         val out = ArrayList<String>()
         for (t in raw) {
-            if (seen.add(t.lowercase())) out.add(t)
+            if (seen.add(t.lowercase(Locale.ROOT))) out.add(t)
         }
         return out
     }
@@ -149,11 +151,11 @@ object ComicMeta {
      * 已有标签不会被删除或覆盖。
      */
     internal fun mergeTags(existing: List<String>, incoming: List<String>): List<String> {
-        val seen = HashSet<String>(existing.map { it.trim().lowercase() }.filter { it.isNotEmpty() })
+        val seen = HashSet<String>(existing.map { it.trim().lowercase(Locale.ROOT) }.filter { it.isNotEmpty() })
         val out = ArrayList<String>(existing)
         for (t in incoming) {
             val clean = t.trim()
-            if (clean.isNotEmpty() && seen.add(clean.lowercase())) out.add(clean)
+            if (clean.isNotEmpty() && seen.add(clean.lowercase(Locale.ROOT))) out.add(clean)
         }
         return out
     }
