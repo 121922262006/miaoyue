@@ -126,7 +126,8 @@ class NovelReaderCopyTest {
             if (v is ViewGroup) for (i in 0 until v.childCount) collect(v.getChildAt(i))
         }
         collect(dialog.window!!.decorView)
-        assertEquals(7, rows.size)
+        // R54 / D-01：新增「本章插图」行（翻页方式之后、音量键翻页之前）
+        assertEquals(8, rows.size)
         val minPx = (48 * act.resources.displayMetrics.density).toInt()
         for (row in rows) {
             assertTrue("设置行高度需 ≥48dp", row.layoutParams.height >= minPx)
@@ -136,7 +137,8 @@ class NovelReaderCopyTest {
         assertTrue(rows[0].contentDescription.toString().startsWith("字号，"))
         assertTrue(rows[1].contentDescription.toString().startsWith("行距，"))
         assertTrue(rows[5].contentDescription.toString().startsWith("翻页方式，"))
-        assertTrue(rows[6].contentDescription.toString().startsWith("音量键翻页，"))
+        assertTrue(rows[6].contentDescription.toString().startsWith("本章插图，"))
+        assertTrue(rows[7].contentDescription.toString().startsWith("音量键翻页，"))
     }
 
     @Suppress("UNCHECKED_CAST")

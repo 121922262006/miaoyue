@@ -115,6 +115,15 @@
                 android:textSize="@dimen/text_caption" />
 
             <ImageButton
+                android:id="@+id/novel_btn_images"
+                android:layout_width="@dimen/touch_min"
+                android:layout_height="@dimen/touch_min"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/novel_reader_images"
+                android:src="@android:drawable/ic_menu_gallery"
+                app:tint="@color/reader_bar_text" />
+
+            <ImageButton
                 android:id="@+id/novel_btn_settings"
                 android:layout_width="@dimen/touch_min"
                 android:layout_height="@dimen/touch_min"

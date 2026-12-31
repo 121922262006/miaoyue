@@ -68,6 +68,13 @@ class NovelParseException(message: String) : Exception(message)
 /** 章节正文落盘口（非 TXT 格式解析时按章写入 cache/；TXT 只建偏移表、不调用）。 */
 interface ChapterSink {
     fun write(index: Int, text: String)
+
+    /**
+     * 章节内嵌插图（R54 / D-01）：[ordinal] 为该章正文里第几个 `[图片]` 占位（0-based），
+     * 解析器按占位出现顺序依次回调；不支持内嵌图的格式（TXT / MOBI）不调用。
+     * 默认空实现，保持既有只写正文的调用方兼容。
+     */
+    fun image(index: Int, ordinal: Int, bytes: ByteArray) {}
 }
 
 /**
@@ -89,7 +96,33 @@ interface NovelParser {
 /** 文本口径与段落提取（纯函数，便于单测）。 */
 object NovelText {
 
-    private const val IMAGE_PLACEHOLDER = "[图片]"
+    const val IMAGE_PLACEHOLDER = "[图片]"
+
+    /**
+     * 正文里每个 `[图片]` 占位的起始下标（按出现顺序；列表下标即插图序号 ordinal）。
+     * 阅读页据此把第 k 个占位替换为 [com.dsh.comic.novel.NovelImages] 里第 k 张插图。
+     */
+    fun placeholderOffsets(text: CharSequence): List<Int> {
+        val out = ArrayList<Int>()
+        var i = 0
+        val n = text.length
+        while (i <= n - IMAGE_PLACEHOLDER.length) {
+            if (matchesAt(text, i)) {
+                out.add(i)
+                i += IMAGE_PLACEHOLDER.length
+            } else {
+                i++
+            }
+        }
+        return out
+    }
+
+    private fun matchesAt(text: CharSequence, at: Int): Boolean {
+        for (k in IMAGE_PLACEHOLDER.indices) {
+            if (text[at + k] != IMAGE_PLACEHOLDER[k]) return false
+        }
+        return true
+    }
 
     /**
      * 字数口径（全格式统一）：去掉空白（含换行）与 `[图片]` 占位符后，
@@ -258,7 +291,8 @@ object NovelText {
         val tag = node.normalName()
         when (tag) {
             "script", "style", "nav", "head", "title" -> return
-            "img" -> { sb.append(IMAGE_PLACEHOLDER); return }
+            // R54 / D-01：图片占位单独成行（滚动模式按行居中显示插图更整齐；字数口径不计占位与换行）
+            "img" -> { sb.append('\n').append(IMAGE_PLACEHOLDER).append('\n'); return }
             "br" -> { sb.append('\n'); return }
         }
         val block = tag in BLOCK_TAGS

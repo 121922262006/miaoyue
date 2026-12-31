@@ -62,36 +62,57 @@ object Fb2NovelParser : NovelParser {
         val author = buildAuthor(ti)
 
         val body = NovelXml.firstByLocal(doc, "body")
-        val pairs = ArrayList<Pair<String, String>>()
+        val drafts = ArrayList<ChapterDraft>()
         if (body != null) {
             val pre = StringBuilder()
+            val preImgs = ArrayList<String>()
             for (c in body.children()) {
                 if (NovelXml.local(c) == "section") continue
                 if (NovelXml.local(c) == "title") continue
-                walkSection(c, pre)
+                walkSection(c, pre, preImgs)
             }
             val preText = NovelText.normalizeText(pre.toString())
             val sections = body.children().filter { NovelXml.local(it) == "section" }
             if (sections.isEmpty()) {
-                if (preText.isNotEmpty()) pairs.add("正文" to preText)
+                if (preText.isNotEmpty()) drafts.add(ChapterDraft("正文", preText, preImgs))
             } else {
-                if (preText.isNotEmpty()) pairs.add("前言" to preText)
-                for (s in sections) collectSection(s, pairs)
+                if (preText.isNotEmpty()) drafts.add(ChapterDraft("前言", preText, preImgs))
+                for (s in sections) collectSection(s, drafts)
             }
         }
-        if (pairs.isEmpty()) throw NovelParseException(FAIL_EMPTY)
+        if (drafts.isEmpty()) throw NovelParseException(FAIL_EMPTY)
+
+        // R54 / D-01：`<binary>` 按需解码（只解正文真正引用到的图，封面走 extractCover）
+        val binEls = HashMap<String, Element>()
+        for (b in NovelXml.allByLocal(doc, "binary")) NovelXml.attr(b, "id")?.let { binEls[it] = b }
+        val decoded = HashMap<String, ByteArray>()
+        fun binaryBytes(id: String): ByteArray? {
+            if (id.isEmpty()) return null
+            decoded[id]?.let { return it }
+            val el = binEls[id] ?: return null
+            val b = decodeBase64(el.text().replace(WS, "")) ?: return null
+            decoded[id] = b
+            return b
+        }
 
         val chapters = ArrayList<ChapterToc>()
         var charCursor = 0
-        for ((t, text) in pairs) {
-            val chars = NovelText.countChars(text)
+        for (d in drafts) {
+            val chars = NovelText.countChars(d.text)
             val ref: ChapterRef = if (fromZip) {
                 ChapterRef.ZipEntry(entryName ?: "book.fb2")
             } else {
                 ChapterRef.InlineRange(charCursor, charCursor + chars)
             }
-            sink.write(chapters.size, text)
-            chapters.add(ChapterToc(chapters.size, t, chars, ref))
+            val idx = chapters.size
+            sink.write(idx, d.text)
+            // 插图序号 = 正文 `[图片]` 占位出现顺序；引用的 binary 缺失 / 不是图片只跳过该张，序号不错位
+            val max = minOf(d.imageIds.size, NovelImages.MAX_IMAGES_PER_CHAPTER)
+            for (ord in 0 until max) {
+                val bytes = binaryBytes(d.imageIds[ord]) ?: continue
+                if (NovelImages.isSupported(bytes)) sink.image(idx, ord, bytes)
+            }
+            chapters.add(ChapterToc(idx, d.title, chars, ref))
             charCursor += chars
         }
 
@@ -122,17 +143,23 @@ object Fb2NovelParser : NovelParser {
         return parts.joinToString(" ")
     }
 
-    private fun collectSection(section: Element, out: MutableList<Pair<String, String>>) {
+    /** 章节草稿：标题 + 正文 + 按占位顺序记录的 `<image>` 引用（binary id）。 */
+    private class ChapterDraft(val title: String, val text: String, val imageIds: List<String>)
+
+    private val WS = Regex("\\s+")
+
+    private fun collectSection(section: Element, out: MutableList<ChapterDraft>) {
         var title = section.children().firstOrNull { NovelXml.local(it) == "title" }?.text()?.trim().orEmpty()
         if (title.isEmpty()) {
             title = NovelXml.firstByLocal(section, "subtitle")?.text()?.trim().orEmpty()
         }
         val sb = StringBuilder()
-        walkSection(section, sb)
+        val imgs = ArrayList<String>()
+        walkSection(section, sb, imgs)
         val text = NovelText.normalizeText(sb.toString())
         if (text.isNotEmpty()) {
             val name = title.takeIf { it.isNotEmpty() && it.length <= 60 } ?: "第 ${out.size + 1} 章"
-            out.add(name to text)
+            out.add(ChapterDraft(name, text, imgs))
         }
         for (c in section.children()) {
             if (NovelXml.local(c) == "section") collectSection(c, out)
@@ -141,7 +168,7 @@ object Fb2NovelParser : NovelParser {
 
     private val LEAF_TAGS = setOf("p", "v", "subtitle", "text-author", "td", "th")
 
-    private fun walkSection(el: Element, sb: StringBuilder) {
+    private fun walkSection(el: Element, sb: StringBuilder, imgs: MutableList<String>? = null) {
         for (c in el.childNodes()) {
             if (c is TextNode) {
                 sb.append(c.wholeText)
@@ -150,29 +177,35 @@ object Fb2NovelParser : NovelParser {
             if (c !is Element) continue
             when (NovelXml.local(c)) {
                 "title", "section", "binary" -> {}
-                "image" -> sb.append("[图片]\n")
+                "image" -> {
+                    sb.append("[图片]\n")
+                    imgs?.add(NovelXml.attr(c, "href").orEmpty().removePrefix("#"))
+                }
                 "empty-line" -> sb.append('\n')
                 in LEAF_TAGS -> {
-                    val t = inlineText(c)
+                    val t = inlineText(c, imgs)
                     if (t.isNotEmpty()) {
                         sb.append(t)
                         sb.append('\n')
                     }
                 }
-                else -> walkSection(c, sb)
+                else -> walkSection(c, sb, imgs)
             }
         }
     }
 
-    private fun inlineText(el: Element): String {
+    private fun inlineText(el: Element, imgs: MutableList<String>? = null): String {
         val sb = StringBuilder()
         for (c in el.childNodes()) {
             if (c is TextNode) sb.append(c.wholeText)
             else if (c is Element) {
                 when (NovelXml.local(c)) {
-                    "image" -> sb.append("[图片]")
+                    "image" -> {
+                        sb.append("[图片]")
+                        imgs?.add(NovelXml.attr(c, "href").orEmpty().removePrefix("#"))
+                    }
                     "binary" -> {}
-                    else -> sb.append(inlineText(c))
+                    else -> sb.append(inlineText(c, imgs))
                 }
             }
         }

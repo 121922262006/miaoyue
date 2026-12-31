@@ -168,6 +168,11 @@ object NovelImporter {
                         .getOrDefault(false)
                     if (!ok) cacheWriteFailed = true
                 }
+
+                // R54 / D-01：内嵌插图落 `cache/<id>/img/<章>_<序号>.<ext>`，失败只跳过该图、不影响导入
+                override fun image(index: Int, ordinal: Int, bytes: ByteArray) {
+                    NovelImages.save(cacheDir, index, ordinal, bytes)
+                }
             }
             val result = try {
                 parser.parse(localFile, sink)

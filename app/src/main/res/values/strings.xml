@@ -21,6 +21,13 @@
     <string name="novel_reader_toc">目录</string>
     <string name="novel_reader_bookmark">书签</string>
     <string name="novel_reader_settings">阅读设置</string>
+    <string name="novel_reader_images">插图</string>
+    <string name="novel_reader_images_none">本章没有插图</string>
+    <string name="novel_reader_images_title">本章插图 %1$d/%2$d</string>
+    <string name="novel_reader_images_prev">上一张</string>
+    <string name="novel_reader_images_next">下一张</string>
+    <string name="novel_reader_setting_images">本章插图</string>
+    <string name="novel_reader_images_count">%1$d 张</string>
     <!-- R11 / v0.13.476：代码内动态文案与共享底栏/引导弹窗文案资源化 -->
     <string name="novel_shelf_subtitle">共 %1$d 本 · 独立小说书架</string>
     <string name="novel_shelf_empty_search_title">没有匹配的小说</string>

@@ -297,6 +297,10 @@ object NovelStore {
             override fun write(index: Int, text: String) {
                 runCatching { AtomicWrite.write(File(dir, "$index.txt"), text) }
             }
+
+            override fun image(index: Int, ordinal: Int, bytes: ByteArray) {
+                NovelImages.save(dir, index, ordinal, bytes)
+            }
         }
         val parsed = runCatching { parser.parse(file, sink) }.isSuccess
         if (!parsed) return false
@@ -329,6 +333,10 @@ object NovelStore {
                 object : ChapterSink {
                     override fun write(index: Int, text: String) {
                         runCatching { AtomicWrite.write(File(dir, "$index.txt"), text) }
+                    }
+
+                    override fun image(index: Int, ordinal: Int, bytes: ByteArray) {
+                        NovelImages.save(dir, index, ordinal, bytes)
                     }
                 }
             }

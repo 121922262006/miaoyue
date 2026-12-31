@@ -1,15 +1,25 @@
 package com.dsh.comic
 
+import android.app.Dialog
 import android.content.Intent
 import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Typeface
+import android.graphics.drawable.BitmapDrawable
 import android.os.Bundle
+import android.text.Layout
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.AlignmentSpan
+import android.text.style.ImageSpan
 import android.util.LruCache
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
+import android.widget.Button
 import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -22,6 +32,7 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.dsh.comic.novel.ChapterToc
 import com.dsh.comic.novel.Novel
+import com.dsh.comic.novel.NovelImages
 import com.dsh.comic.novel.NovelStore.NovelBookmark
 import com.dsh.comic.novel.NovelPaging
 import com.dsh.comic.novel.NovelReaderPrefs
@@ -31,6 +42,7 @@ import com.dsh.comic.novel.NovelText
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import kotlin.math.abs
 
 /**
@@ -149,6 +161,14 @@ class NovelReaderActivity : AppCompatActivity() {
     private var tocDialog: AlertDialog? = null
     private var bookmarksDialog: AlertDialog? = null
     private var choiceDialog: AlertDialog? = null
+
+    /** 插图画廊（R54 / D-01）：全屏 Dialog，独立于进度 / 导航 */
+    private var imagesDialog: Dialog? = null
+
+    /** 插图位图 LRU（键 = 路径@最大宽x高），与章节文本缓存分开计 */
+    private val illustrationCache = object : LruCache<String, Bitmap>(16 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: Bitmap): Int = value.allocationByteCount
+    }
 
     /** 进度条跳转令牌：未缓存章先异步取正文再换算原始下标，只认最新一次拖动。 */
     private var seekToken = 0
@@ -332,6 +352,7 @@ class NovelReaderActivity : AppCompatActivity() {
         findViewById<ImageButton>(R.id.novel_btn_toc).setOnClickListener { showToc() }
         bookmarkBtn.setOnClickListener { showBookmarksDialog() }
         findViewById<ImageButton>(R.id.novel_btn_settings).setOnClickListener { showSettingsDialog() }
+        findViewById<ImageButton>(R.id.novel_btn_images).setOnClickListener { showIllustrations() }
 
         seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {}
@@ -534,7 +555,7 @@ class NovelReaderActivity : AppCompatActivity() {
         private fun bindBody(holder: ScrollVH, position: Int) {
             val cached = chapterCache.get(cacheKey(position))
             if (cached != null) {
-                holder.body.text = NovelPaging.formatText(cached, paraGapPx)
+                holder.body.text = buildBodyText(cached, position)
                 holder.body.setOnClickListener { toggleBars() }
                 // R8：正文刚绑上 → 等这一帧布局出 layout 后再补待恢复的章内偏移
                 if (pendingScroll?.first == position) {
@@ -653,6 +674,138 @@ class NovelReaderActivity : AppCompatActivity() {
     // ------------------------------------------------------------------
     // 章节 / 进度
     // ------------------------------------------------------------------
+
+    // ------------------------------------------------------------------
+    // 内嵌插图（R54 / D-01）
+    // ------------------------------------------------------------------
+
+    private fun bookCacheDir(): File = File(NovelStore.cacheDir(this), novel.id)
+
+    /**
+     * 滚动模式正文：[NovelPaging.formatText] 的段落间距文本上，把第 k 个 `[图片]` 占位替换成本章第 k 张插图。
+     *
+     * 只加 Span、不改字符长度，所以阅读进度 / 书签 / 章内偏移口径完全不受影响；
+     * 没有插图（TXT / MOBI / 旧导入缓存 / 图片缺失）时退化为原样文本，占位文字照旧显示。
+     */
+    private fun buildBodyText(text: String, chapter: Int): CharSequence {
+        val base = NovelPaging.formatText(text, paraGapPx)
+        val images = NovelImages.mapFor(bookCacheDir(), chapter)
+        if (images.isEmpty()) return base
+        val offsets = NovelText.placeholderOffsets(base)
+        if (offsets.isEmpty()) return base
+        val ssb = SpannableStringBuilder(base)
+        val dm = resources.displayMetrics
+        val availW = ((scrollRv.width.takeIf { it > 0 } ?: dm.widthPixels) - marginPx * 2).coerceAtLeast(dp(120))
+        val maxH = (dm.heightPixels * 0.8f).toInt().coerceAtLeast(dp(160))
+        for ((ordinal, start) in offsets.withIndex()) {
+            val file = images[ordinal] ?: continue
+            val bmp = loadIllustration(file, availW, maxH) ?: continue
+            val drawable = BitmapDrawable(resources, bmp)
+            val end = start + NovelText.IMAGE_PLACEHOLDER.length
+            // 占位单独成行时整行居中；段内 inline 图只替换占位本身，不动正文
+            val lineStart = text.lastIndexOf('\n', start - 1).let { if (it < 0) 0 else it + 1 }
+            val nl = text.indexOf('\n', end)
+            val lineEnd = if (nl < 0) text.length else nl
+            if (lineStart <= start && end <= lineEnd &&
+                text.substring(lineStart, start).isBlank() && text.substring(end, lineEnd).isBlank()
+            ) {
+                ssb.setSpan(
+                    AlignmentSpan.Standard(Layout.Alignment.ALIGN_CENTER),
+                    lineStart, lineEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+                )
+            }
+            ssb.setSpan(ImageSpan(drawable), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        return ssb
+    }
+
+    /** 读插图位图（按目标尺寸降采样，LRU 缓存；失败返回 null，调用方退化为占位文字）。 */
+    private fun loadIllustration(file: File, maxW: Int, maxH: Int): Bitmap? {
+        val key = "${file.absolutePath}@${maxW}x$maxH"
+        illustrationCache.get(key)?.let { return it }
+        val bmp = runCatching {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(file.absolutePath, bounds)
+            val w = bounds.outWidth
+            val h = bounds.outHeight
+            if (w <= 0 || h <= 0) return@runCatching null
+            var sample = 1
+            while (w / sample > maxW || h / sample > maxH) sample *= 2
+            val opt = BitmapFactory.Options().apply { inSampleSize = sample }
+            BitmapFactory.decodeFile(file.absolutePath, opt)
+        }.getOrNull() ?: return null
+        illustrationCache.put(key, bmp)
+        return bmp
+    }
+
+    /**
+     * 本章插图画廊（翻页 / 滚动两种模式通用）：全屏 Dialog + 复用漫画 [ZoomImageView]
+     * （双指缩放 / 平移 / 双击缩放），上一张 / 下一张切换，不写进度、不动书签。
+     */
+    private fun showIllustrations() {
+        val chapter = curChapter.coerceAtLeast(0)
+        val files = NovelImages.list(bookCacheDir(), chapter)
+        if (files.isEmpty()) {
+            Feedback.info(this, getString(R.string.novel_reader_images_none))
+            return
+        }
+        imagesDialog?.dismiss()
+        val dm = resources.displayMetrics
+        val maxW = (dm.widthPixels * 2).coerceAtLeast(720)
+        val maxH = (dm.heightPixels * 2).coerceAtLeast(1280)
+        val dlg = Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(0xFF000000.toInt())
+        }
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), 0, dp(4), 0)
+        }
+        val title = TextView(this).apply {
+            setTextColor(0xFFFFFFFF.toInt())
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+        }
+        val closeBtn = ImageButton(this).apply {
+            setImageResource(android.R.drawable.ic_menu_close_clear_cancel)
+            setBackgroundColor(android.graphics.Color.TRANSPARENT)
+            contentDescription = getString(R.string.novel_reader_close)
+            setOnClickListener { dlg.dismiss() }
+        }
+        header.addView(title, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        header.addView(closeBtn, LinearLayout.LayoutParams(dp(48), dp(48)))
+        val zoom = ZoomImageView(this).apply {
+            fitMode = ZoomImageView.FitMode.FIT_SCREEN
+            setBackgroundColor(0xFF000000.toInt())
+        }
+        val footer = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+        }
+        val prevBtn = Button(this).apply { text = getString(R.string.novel_reader_images_prev) }
+        val nextBtn = Button(this).apply { text = getString(R.string.novel_reader_images_next) }
+        footer.addView(prevBtn, LinearLayout.LayoutParams(0, dp(48), 1f))
+        footer.addView(nextBtn, LinearLayout.LayoutParams(0, dp(48), 1f))
+        root.addView(header, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(56)))
+        root.addView(zoom, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+        root.addView(footer, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+
+        fun show(pos: Int) {
+            val p = pos.coerceIn(0, files.size - 1)
+            zoom.bitmap = loadIllustration(files[p], maxW, maxH)
+            title.text = getString(R.string.novel_reader_images_title, p + 1, files.size)
+            prevBtn.isEnabled = p > 0
+            nextBtn.isEnabled = p < files.size - 1
+            prevBtn.setOnClickListener { show(p - 1) }
+            nextBtn.setOnClickListener { show(p + 1) }
+        }
+        dlg.setContentView(root)
+        dlg.setOnDismissListener { imagesDialog = null }
+        imagesDialog = dlg
+        dlg.show()
+        show(0)
+    }
 
     private fun cacheKey(index: Int): String = "${novel.id}:$index"
 
@@ -1030,6 +1183,13 @@ class NovelReaderActivity : AppCompatActivity() {
             }
         }
         addSettingRow(
+            box, getString(R.string.novel_reader_setting_images),
+            getString(
+                R.string.novel_reader_images_count,
+                NovelImages.list(bookCacheDir(), curChapter.coerceAtLeast(0)).size,
+            ),
+        ) { showIllustrations() }
+        addSettingRow(
             box, getString(R.string.novel_reader_setting_vol_key),
             getString(if (NovelReaderPrefs.volKey(this)) R.string.novel_reader_setting_on else R.string.novel_reader_setting_off),
         ) {
@@ -1149,6 +1309,8 @@ class NovelReaderActivity : AppCompatActivity() {
         bookmarksDialog = null
         choiceDialog?.dismiss()
         choiceDialog = null
+        imagesDialog?.dismiss()
+        imagesDialog = null
         super.onDestroy()
     }
 

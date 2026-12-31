@@ -75,15 +75,16 @@ object EpubNovelParser : NovelParser {
                 val html = NovelXml.decode(bytes)
                 val text = NovelText.htmlToText(html)
                 if (text.isEmpty()) continue
+                val doc = runCatching { org.jsoup.Jsoup.parse(html) }.getOrNull()
                 val fallbackTitle = "第 ${chapters.size + 1} 章"
-                val heading = runCatching {
-                    org.jsoup.Jsoup.parse(html).selectFirst("h1, h2, h3")?.text()?.trim().orEmpty()
-                }.getOrDefault("")
+                val heading = doc?.selectFirst("h1, h2, h3")?.text()?.trim().orEmpty()
                 val chapterTitle = labels[item.href]?.takeIf { it.isNotBlank() }
                     ?: heading.takeIf { it.isNotBlank() && it.length <= 40 }
                     ?: fallbackTitle
                 val idx = chapters.size
                 sink.write(idx, text)
+                // R54 / D-01：内嵌图按 `<img>` 文档序 → `[图片]` 占位序号（与 NovelText.walkHtml 同序）
+                if (doc != null) emitChapterImages(z, doc, item.href, idx, sink)
                 chapters.add(
                     ChapterToc(
                         index = idx,
@@ -110,6 +111,37 @@ object EpubNovelParser : NovelParser {
                 chapters = chapters,
                 coverBytes = coverBytes,
             )
+        }
+    }
+
+    /**
+     * 章节内嵌插图（R54 / D-01）：把 body 里每个 `<img>` 解析成 zip 内图片字节并回调 [ChapterSink.image]。
+     * 只收本地相对路径的图片（跳过 data: / http(s) 外链——离线阅读不联网抓图）；
+     * 某张读不到 / 格式不支持 / 超上限时只跳过它，占位序号照常递增，后面的图不会错位。
+     */
+    private fun emitChapterImages(
+        z: NovelZip,
+        doc: org.jsoup.nodes.Document,
+        chapterHref: String,
+        index: Int,
+        sink: ChapterSink,
+    ) {
+        val imgs = doc.body()?.select("img") ?: return
+        if (imgs.isEmpty()) return
+        val dir = if (chapterHref.contains('/')) chapterHref.substringBeforeLast('/') else ""
+        var ordinal = 0
+        for (img in imgs) {
+            val ord = ordinal++
+            if (ord >= NovelImages.MAX_IMAGES_PER_CHAPTER) break
+            val raw = img.attr("src").trim()
+            if (raw.isEmpty() || raw.startsWith("data:", ignoreCase = true) ||
+                raw.startsWith("http://", ignoreCase = true) || raw.startsWith("https://", ignoreCase = true)
+            ) continue
+            val path = NovelXml.resolvePath(dir, raw)
+            if (path.isEmpty()) continue
+            val entry = z.find(path) ?: continue
+            val b = runCatching { z.read(entry) }.getOrNull() ?: continue
+            if (NovelImages.isSupported(b)) sink.image(index, ord, b)
         }
     }
 

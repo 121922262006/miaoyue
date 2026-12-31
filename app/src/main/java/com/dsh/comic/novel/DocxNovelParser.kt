@@ -41,29 +41,46 @@ object DocxNovelParser : NovelParser {
                 throw NovelParseException(FAIL_BROKEN)
             }
 
+            // R54 / D-01：关系表 rId → zip 内媒体路径（内嵌插图）
+            val rels = parseRels(z)
+
             // 段落：按文档顺序；排除文本框/兼容回退里的嵌套段落
-            val paras = ArrayList<Pair<String, Boolean>>() // text to heading
+            val paras = ArrayList<Para>()
             for (p in NovelXml.allByLocal(doc, "p")) {
                 if (insideTextBox(p)) continue
-                val text = NovelText.normalizeText(paragraphText(p))
+                val imgs = ArrayList<String>()
+                val text = NovelText.normalizeText(paragraphText(p, imgs))
                 if (text.isEmpty()) continue
-                paras.add(text to (headingLevel(p) != null))
+                paras.add(Para(text, headingLevel(p) != null, imgs))
             }
             if (paras.isEmpty()) throw NovelParseException(FAIL_EMPTY)
 
-            val pairs: List<Pair<String, String>> = if (paras.any { it.second }) {
+            val drafts: List<ChapterDraft> = if (paras.any { it.heading }) {
                 splitByHeading(paras)
             } else {
-                ChapterSplit.chunkByParagraphs(paras.map { it.first }, CHUNK_PARAGRAPHS)
+                chunkByParagraphs(paras, CHUNK_PARAGRAPHS)
             }
-            if (pairs.isEmpty() || pairs.all { it.second.isBlank() }) throw NovelParseException(FAIL_EMPTY)
+            if (drafts.isEmpty() || drafts.all { it.text.isBlank() }) throw NovelParseException(FAIL_EMPTY)
 
             val chapters = ArrayList<ChapterToc>()
             var cursor = 0
-            for ((t, text) in pairs) {
-                val chars = NovelText.countChars(text)
-                sink.write(chapters.size, text)
-                chapters.add(ChapterToc(chapters.size, t, chars, ChapterRef.InlineRange(cursor, cursor + chars)))
+            val mediaCache = HashMap<String, ByteArray?>()
+            for (d in drafts) {
+                val chars = NovelText.countChars(d.text)
+                val idx = chapters.size
+                sink.write(idx, d.text)
+                // 插图序号 = 正文 `[图片]` 占位出现顺序；rId 缺失 / 媒体缺失只跳过该张，序号不错位
+                val max = minOf(d.ids.size, NovelImages.MAX_IMAGES_PER_CHAPTER)
+                for (ord in 0 until max) {
+                    val rid = d.ids[ord]
+                    if (rid.isEmpty()) continue
+                    val path = rels[rid] ?: continue
+                    val entry = z.find(path) ?: continue
+                    val bytes = if (mediaCache.containsKey(path)) mediaCache[path]
+                    else runCatching { z.read(entry) }.getOrNull().also { mediaCache[path] = it }
+                    if (bytes != null && NovelImages.isSupported(bytes)) sink.image(idx, ord, bytes)
+                }
+                chapters.add(ChapterToc(idx, d.title, chars, ChapterRef.InlineRange(cursor, cursor + chars)))
                 cursor += chars
             }
 
@@ -85,33 +102,110 @@ object DocxNovelParser : NovelParser {
         }
     }
 
-    private fun splitByHeading(paras: List<Pair<String, Boolean>>): List<Pair<String, String>> {
-        val out = ArrayList<Pair<String, String>>()
+    /** 段落草稿：正文 + 是否标题 + 内嵌插图 rId（按 `[图片]` 占位顺序）。 */
+    private class Para(val text: String, val heading: Boolean, val ids: List<String>)
+
+    /** 章节草稿：标题 + 正文 + 内嵌插图 rId（按 `[图片]` 占位顺序）。 */
+    private class ChapterDraft(val title: String, val text: String, val ids: List<String>)
+
+    /**
+     * DOCX 关系表：`word/_rels/document.xml.rels` 里 image 类型关系的 `Id → zip 媒体路径`。
+     * 目标路径相对 `word/`（常见写法 `media/image1.png`）；非 image 关系（样式 / 超链接等）忽略。
+     */
+    private fun parseRels(z: NovelZip): Map<String, String> {
+        val bytes = z.read("word/_rels/document.xml.rels") ?: return emptyMap()
+        val relDoc = runCatching { NovelXml.parse(NovelXml.decode(bytes)) }.getOrNull() ?: return emptyMap()
+        val out = HashMap<String, String>()
+        for (rel in NovelXml.allByLocal(relDoc, "relationship")) {
+            val id = NovelXml.attr(rel, "id") ?: continue
+            val target = NovelXml.attr(rel, "target") ?: continue
+            val type = NovelXml.attr(rel, "type").orEmpty()
+            if (type.isNotEmpty() && !type.endsWith("/image", ignoreCase = true)) continue
+            // 外链图（TargetMode="External" 的 http 目标）不进正文插图
+            if (target.startsWith("http://", ignoreCase = true) || target.startsWith("https://", ignoreCase = true)) continue
+            val path = NovelXml.resolvePath("word", target)
+            if (path.isNotEmpty()) out[id] = path
+        }
+        return out
+    }
+
+    /** 元素内第一个图片关系 id（`r:embed` / `r:id` / `r:link`，值形如 `rId12`） */
+    private fun firstRelId(el: Element): String {
+        for (e in el.allElements) {
+            for (a in e.attributes()) {
+                val local = a.key.substringAfterLast(':').lowercase()
+                val v = a.value.trim()
+                if ((local == "embed" || local == "id" || local == "link") && v.startsWith("rId")) return v
+            }
+        }
+        return ""
+    }
+
+    private fun splitByHeading(paras: List<Para>): List<ChapterDraft> {
+        val out = ArrayList<ChapterDraft>()
         val pre = StringBuilder()
+        val preImgs = ArrayList<String>()
         var title: String? = null
         val body = StringBuilder()
+        val bodyImgs = ArrayList<String>()
         fun flush() {
             val t = title ?: return
             val text = NovelText.normalizeText(body.toString())
+            val imgs = bodyImgs.toList()
             body.setLength(0)
+            bodyImgs.clear()
             // 相邻标题（标题下没有正文）不产出空章节
-            if (text.isNotEmpty()) out.add(t to text)
+            if (text.isNotEmpty()) out.add(ChapterDraft(t, text, imgs))
         }
-        for ((text, isHeading) in paras) {
-            if (isHeading) {
+        for (p in paras) {
+            if (p.heading) {
                 if (title != null) flush()
-                title = text.lineSequence().first().trim().take(60)
+                title = p.text.lineSequence().first().trim().take(60)
             } else if (title == null) {
                 if (pre.isNotEmpty()) pre.append('\n')
-                pre.append(text)
+                pre.append(p.text)
+                preImgs.addAll(p.ids)
             } else {
                 if (body.isNotEmpty()) body.append('\n')
-                body.append(text)
+                body.append(p.text)
+                bodyImgs.addAll(p.ids)
             }
         }
         flush()
         val preText = NovelText.normalizeText(pre.toString())
-        if (preText.isNotEmpty()) out.add(0, "前言" to preText)
+        if (preText.isNotEmpty()) out.add(0, ChapterDraft("前言", preText, preImgs))
+        return out
+    }
+
+    /** 无标题降级：按段落数切块（每块约 [chunkParagraphs] 段），标题「第 N 章」；低于阈值整本单章「正文」。 */
+    private fun chunkByParagraphs(paras: List<Para>, chunkParagraphs: Int): List<ChapterDraft> {
+        val clean = paras.filter { it.text.isNotBlank() }
+        if (clean.isEmpty()) return emptyList()
+        if (clean.size < chunkParagraphs) {
+            return listOf(
+                ChapterDraft(
+                    "正文",
+                    NovelText.normalizeText(clean.joinToString("\n") { it.text }),
+                    clean.flatMap { it.ids },
+                )
+            )
+        }
+        val out = ArrayList<ChapterDraft>()
+        var i = 0
+        var idx = 1
+        while (i < clean.size) {
+            val end = minOf(i + chunkParagraphs, clean.size)
+            val part = clean.subList(i, end)
+            out.add(
+                ChapterDraft(
+                    "第 $idx 章",
+                    NovelText.normalizeText(part.joinToString("\n") { it.text }),
+                    part.flatMap { it.ids },
+                )
+            )
+            i = end
+            idx++
+        }
         return out
     }
 
@@ -144,13 +238,13 @@ object DocxNovelParser : NovelParser {
         return null
     }
 
-    private fun paragraphText(p: Element): String {
+    private fun paragraphText(p: Element, imgs: MutableList<String>): String {
         val sb = StringBuilder()
-        appendInline(p, sb)
+        appendInline(p, sb, imgs)
         return sb.toString()
     }
 
-    private fun appendInline(el: Element, sb: StringBuilder) {
+    private fun appendInline(el: Element, sb: StringBuilder, imgs: MutableList<String>) {
         for (c in el.childNodes()) {
             if (c is TextNode) {
                 sb.append(c.wholeText)
@@ -161,10 +255,13 @@ object DocxNovelParser : NovelParser {
                 "t" -> sb.append(c.text())
                 "tab" -> sb.append('\t')
                 "br", "cr" -> sb.append('\n')
-                "drawing", "pict", "object" -> sb.append("[图片]")
+                "drawing", "pict", "object" -> {
+                    sb.append("[图片]")
+                    imgs.add(firstRelId(c))
+                }
                 "del", "instrtext", "deltext", "ppr", "rpr", "fldchar", "sectpr", "lastrenderedpagebreak" -> {}
                 "p" -> {} // 嵌套段落由外层段落独立收录
-                else -> appendInline(c, sb)
+                else -> appendInline(c, sb, imgs)
             }
         }
     }
