@@ -151,6 +151,30 @@
     <string name="novel_reader_annotation_goto">跳转到此</string>
     <string name="novel_reader_annotation_orphan">位置待校正</string>
     <string name="novel_reader_annotation_none">暂无标注，在上下滚动模式长按选中文字即可添加</string>
+    <!-- R58 / v0.14.22（D-05 小说朗读）：入口 / 控制条 / 设置 / 提示 -->
+    <string name="novel_reader_tts">朗读</string>
+    <string name="novel_tts_title">朗读</string>
+    <string name="novel_tts_play">播放</string>
+    <string name="novel_tts_pause">暂停</string>
+    <string name="novel_tts_prev">上一段</string>
+    <string name="novel_tts_next">下一段</string>
+    <string name="novel_tts_speed">语速</string>
+    <string name="novel_tts_auto_continue">自动续读</string>
+    <string name="novel_tts_sleep">睡眠定时</string>
+    <string name="novel_tts_sleep_off">关闭</string>
+    <string name="novel_tts_sleep_15">15 分钟</string>
+    <string name="novel_tts_sleep_30">30 分钟</string>
+    <string name="novel_tts_sleep_60">60 分钟</string>
+    <string name="novel_tts_sleep_chapter">本章结束</string>
+    <string name="novel_tts_unavailable">未找到可用的系统语音引擎，请在系统设置中启用「文字转语音」</string>
+    <string name="novel_tts_no_text">本章暂无可朗读内容</string>
+    <string name="novel_tts_idle">点「播放」从当前位置开始朗读</string>
+    <string name="novel_tts_now">正在朗读：%1$s · 第 %2$d/%3$d 段</string>
+    <string name="novel_tts_error">朗读出错，已停止</string>
+    <string name="novel_tts_focus_lost">音频被其他应用占用，已暂停朗读</string>
+    <string name="novel_tts_sleep_done">睡眠定时已到，已暂停朗读</string>
+    <string name="novel_tts_no_prev">已是第一段</string>
+    <string name="novel_tts_no_next">已是最后一段</string>
     <string name="novel_reader_mode_scroll">上下滚动</string>
     <string name="novel_reader_mode_page">左右翻页</string>
     <!-- R15 / v0.13.480：书架筛选/多选条、收到文件页、网络来源页剩余硬编码文案资源化（R13-5 后续） -->

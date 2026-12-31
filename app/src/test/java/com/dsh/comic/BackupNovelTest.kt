@@ -196,8 +196,10 @@ class BackupNovelTest {
             "novel_reader_font_family", "novel_reader_font_weight", "novel_reader_content_width",
             "novel_reader_hide_blank", "novel_reader_columns", "novel_reader_keep_screen_on",
             "novel_reader_theme_custom",
+            // R58 / D-05 小说朗读（语速 / 自动续读 / 睡眠定时档位）
+            "novel_tts_speed", "novel_tts_auto_continue", "novel_tts_sleep",
         )
-        assertTrue("全局键清单应登记 15 个小说设置键", Backup.ALL_GLOBAL_PREFS_KEYS.containsAll(novelKeys))
+        assertTrue("全局键清单应登记 18 个小说设置键", Backup.ALL_GLOBAL_PREFS_KEYS.containsAll(novelKeys))
         assertTrue("小说设置键不应进保留白名单", Backup.SNAPSHOT_RETAIN_KEYS.intersect(novelKeys).isEmpty())
     }
 

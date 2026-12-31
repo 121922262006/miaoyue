@@ -49,6 +49,8 @@ import com.dsh.comic.novel.NovelAnnotations
 import com.dsh.comic.novel.NovelImages
 import com.dsh.comic.novel.NovelStore.NovelAnnotation
 import com.dsh.comic.novel.NovelStore.NovelBookmark
+import com.dsh.comic.novel.NovelTts
+import com.dsh.comic.novel.NovelTtsController
 import com.dsh.comic.novel.NovelPaging
 import com.dsh.comic.novel.NovelReaderPrefs
 import com.dsh.comic.novel.NovelReaderStyle
@@ -200,6 +202,20 @@ class NovelReaderActivity : AppCompatActivity() {
     /** 书内标注（R57 / D-04）：当前书的标注列表 + 列表弹窗 */
     private var annotations: List<NovelAnnotation> = emptyList()
     private var annotationsDialog: AlertDialog? = null
+
+    /** 朗读（R58 / D-05）：控制器 / 当前章片段 / 片段游标 / 播放状态 / 弹窗与睡眠定时 */
+    private var tts: NovelTtsController? = null
+    private var ttsInitFailed = false
+    private var ttsSegments: List<NovelTts.Segment> = emptyList()
+    private var ttsChapter = -1
+    private var ttsIndex = -1
+    private var ttsPlaying = false
+    private var ttsDialog: AlertDialog? = null
+    private var ttsPlayBtn: Button? = null
+    private var ttsStatusTv: TextView? = null
+    private var ttsSleepUntil = 0L
+    private var ttsSleepChapterEnd = false
+    private val ttsSleepRunnable = Runnable { checkTtsSleep() }
 
     /** 插图位图 LRU（键 = 路径@最大宽x高），与章节文本缓存分开计 */
     private val illustrationCache = object : LruCache<String, Bitmap>(16 * 1024 * 1024) {
@@ -392,6 +408,7 @@ class NovelReaderActivity : AppCompatActivity() {
         findViewById<ImageButton>(R.id.novel_btn_images).setOnClickListener { showIllustrations() }
         findViewById<ImageButton>(R.id.novel_btn_search).setOnClickListener { showSearchDialog() }
         findViewById<ImageButton>(R.id.novel_btn_annotations).setOnClickListener { showAnnotationsDialog() }
+        findViewById<ImageButton>(R.id.novel_btn_tts).setOnClickListener { showTtsDialog() }
 
         seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {}
@@ -960,6 +977,8 @@ class NovelReaderActivity : AppCompatActivity() {
             else Feedback.info(this, getString(R.string.novel_reader_last_chapter))
             return
         }
+        // R58 / D-05 让位规则：朗读中用户手动跳到别的章（目录 / 书签 / 搜索 / 标注）→ 停止朗读
+        if (ttsPlaying && ch != ttsChapter) stopTts()
         if (pageMode) {
             loadPageChapter(ch, offset.coerceAtLeast(0))
         } else {
@@ -1770,6 +1789,315 @@ class NovelReaderActivity : AppCompatActivity() {
             .show()
     }
 
+    // ------------------------------------------------------------------
+    // 朗读（R58 / D-05）：系统 TextToSpeech，游标 = 章 + 段（片段带原文偏移）
+    // ------------------------------------------------------------------
+
+    private val ttsListener = object : NovelTtsController.Listener {
+        override fun onTtsReady() {
+            updateTtsUi()
+        }
+
+        override fun onTtsUnavailable() {
+            ttsInitFailed = true
+            ttsPlaying = false
+            updateTtsUi()
+            Feedback.info(this@NovelReaderActivity, getString(R.string.novel_tts_unavailable))
+        }
+
+        override fun onSegmentStart(index: Int) {
+            if (index !in ttsSegments.indices) return
+            ttsIndex = index
+            val seg = ttsSegments[index]
+            // 游标跟随画面：直接跳到该片段起点（同时更新阅读进度，退出可续）
+            gotoChapter(ttsChapter, seg.start)
+            updateTtsUi()
+        }
+
+        override fun onSegmentDone(index: Int) {
+            if (!ttsPlaying || index != ttsIndex) return
+            // 睡眠定时「本章结束」：读完本章最后一段就停
+            if (ttsSleepChapterEnd && index >= ttsSegments.lastIndex) {
+                ttsSleepChapterEnd = false
+                ttsSleepUntil = 0L
+                stopTts()
+                Feedback.info(this@NovelReaderActivity, getString(R.string.novel_tts_sleep_done))
+                return
+            }
+            if (index + 1 < ttsSegments.size) {
+                ttsIndex = index + 1
+                speakTtsSegment()
+                return
+            }
+            // 本章读完：自动续读下一章（空章不续）
+            if (!checkAutoContinue()) return
+        }
+
+        override fun onTtsError(index: Int, message: String?) {
+            ttsPlaying = false
+            updateTtsUi()
+            Feedback.info(this@NovelReaderActivity, getString(R.string.novel_tts_error))
+        }
+
+        override fun onAudioFocusLost() {
+            if (ttsPlaying) {
+                pauseTts()
+                Feedback.info(this@NovelReaderActivity, getString(R.string.novel_tts_focus_lost))
+            }
+        }
+    }
+
+    private fun ensureTts(): NovelTtsController? {
+        if (ttsInitFailed) return null
+        tts?.let { return it }
+        val c = try {
+            NovelTtsController(this, ttsListener)
+        } catch (t: Throwable) {
+            ttsInitFailed = true
+            return null
+        }
+        tts = c
+        return c
+    }
+
+    private fun ttsChapterText(ch: Int): String? {
+        val cached = chapterCache.get(cacheKey(ch))
+        if (!cached.isNullOrBlank()) return cached
+        return runCatching { NovelStore.readChapterOrNull(this, novel, ch) }.getOrNull()
+    }
+
+    /** 打开朗读控制条：播放/暂停、上一段/下一段、语速、自动续读、睡眠定时。 */
+    private fun showTtsDialog() {
+        ttsDialog?.dismiss()
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dp(8), 0, dp(8))
+        }
+        val status = TextView(this).apply {
+            text = ttsStatusText()
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setTextColor(UiKit.cValue(this@NovelReaderActivity))
+            setPadding(dp(20), 0, dp(20), dp(8))
+        }
+        ttsStatusTv = status
+        box.addView(status)
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(dp(12), dp(4), dp(12), dp(8))
+        }
+        fun actionBtn(textRes: Int, onClick: () -> Unit): Button = Button(this@NovelReaderActivity).apply {
+            text = getString(textRes)
+            setOnClickListener { onClick() }
+        }
+        val play = actionBtn(if (ttsPlaying) R.string.novel_tts_pause else R.string.novel_tts_play) { toggleTts() }
+        ttsPlayBtn = play
+        row.addView(play)
+        row.addView(actionBtn(R.string.novel_tts_prev) { ttsStep(-1) })
+        row.addView(actionBtn(R.string.novel_tts_next) { ttsStep(1) })
+        box.addView(row)
+        addSettingRow(box, getString(R.string.novel_tts_speed), NovelTts.speedLabel(NovelReaderPrefs.ttsSpeed(this))) {
+            val speeds = intArrayOf(75, 100, 125, 150, 200)
+            val labels = Array(speeds.size) { NovelTts.speedLabel(speeds[it]) }
+            val cur = speeds.indexOfFirst { it == NovelReaderPrefs.ttsSpeed(this) }.let { if (it < 0) 1 else it }
+            chooseDialog(getString(R.string.novel_tts_speed), labels, cur) { which ->
+                NovelReaderPrefs.setTtsSpeed(this, speeds[which])
+                if (ttsPlaying) speakTtsSegment()
+                showTtsDialog()
+            }
+        }
+        addSettingRow(
+            box,
+            getString(R.string.novel_tts_auto_continue),
+            getString(if (NovelReaderPrefs.ttsAutoContinue(this)) R.string.novel_reader_setting_on else R.string.novel_reader_setting_off),
+        ) {
+            NovelReaderPrefs.setTtsAutoContinue(this, !NovelReaderPrefs.ttsAutoContinue(this))
+            showTtsDialog()
+        }
+        addSettingRow(box, getString(R.string.novel_tts_sleep), ttsSleepLabel(NovelReaderPrefs.ttsSleep(this))) {
+            val vals = intArrayOf(
+                NovelTts.SLEEP_OFF, NovelTts.SLEEP_15, NovelTts.SLEEP_30, NovelTts.SLEEP_60, NovelTts.SLEEP_CHAPTER_END,
+            )
+            val labels = Array(vals.size) { ttsSleepLabel(vals[it]) }
+            val cur = vals.indexOfFirst { it == NovelReaderPrefs.ttsSleep(this) }.let { if (it < 0) 0 else it }
+            chooseDialog(getString(R.string.novel_tts_sleep), labels, cur) { which ->
+                NovelReaderPrefs.setTtsSleep(this, vals[which])
+                applyTtsSleep(vals[which])
+                showTtsDialog()
+            }
+        }
+        val scroll = ScrollView(this).apply { addView(box) }
+        ttsDialog = AlertDialog.Builder(this)
+            .setTitle(R.string.novel_tts_title)
+            .setView(scroll)
+            .setNegativeButton(R.string.novel_reader_close, null)
+            .setOnDismissListener {
+                ttsDialog = null
+                ttsPlayBtn = null
+                ttsStatusTv = null
+            }
+            .show()
+    }
+
+    private fun ttsSleepLabel(v: Int): String = when (v) {
+        NovelTts.SLEEP_15 -> getString(R.string.novel_tts_sleep_15)
+        NovelTts.SLEEP_30 -> getString(R.string.novel_tts_sleep_30)
+        NovelTts.SLEEP_60 -> getString(R.string.novel_tts_sleep_60)
+        NovelTts.SLEEP_CHAPTER_END -> getString(R.string.novel_tts_sleep_chapter)
+        else -> getString(R.string.novel_tts_sleep_off)
+    }
+
+    private fun ttsStatusText(): String = when {
+        ttsPlaying && ttsIndex in ttsSegments.indices -> {
+            val chTitle = toc.getOrNull(ttsChapter)?.title.orEmpty().ifBlank { "#${ttsChapter + 1}" }
+            getString(R.string.novel_tts_now, chTitle, ttsIndex + 1, ttsSegments.size)
+        }
+        ttsInitFailed -> getString(R.string.novel_tts_unavailable)
+        else -> getString(R.string.novel_tts_idle)
+    }
+
+    private fun updateTtsUi() {
+        ttsPlayBtn?.text = getString(if (ttsPlaying) R.string.novel_tts_pause else R.string.novel_tts_play)
+        ttsStatusTv?.text = ttsStatusText()
+    }
+
+    private fun toggleTts() {
+        if (ttsPlaying) {
+            pauseTts()
+            return
+        }
+        ensureTts() ?: run {
+            Feedback.info(this, getString(R.string.novel_tts_unavailable))
+            updateTtsUi()
+            return
+        }
+        if (!::novel.isInitialized || toc.isEmpty()) return
+        val raw = ttsChapterText(curChapter)
+        if (raw.isNullOrBlank()) {
+            Feedback.info(this, getString(R.string.novel_tts_no_text))
+            return
+        }
+        if (ttsChapter != curChapter || ttsSegments.isEmpty()) {
+            ttsSegments = NovelTts.segments(raw)
+            ttsChapter = curChapter
+            ttsIndex = NovelTts.indexAtOffset(ttsSegments, curOffset)
+        }
+        if (ttsSegments.isEmpty()) {
+            Feedback.info(this, getString(R.string.novel_tts_no_text))
+            return
+        }
+        if (ttsIndex !in ttsSegments.indices) ttsIndex = 0
+        ttsPlaying = true
+        speakTtsSegment()
+        applyTtsSleep(NovelReaderPrefs.ttsSleep(this))
+        updateTtsUi()
+    }
+
+    private fun speakTtsSegment() {
+        val seg = ttsSegments.getOrNull(ttsIndex) ?: run {
+            pauseTts()
+            return
+        }
+        val c = tts ?: return
+        c.speak(seg.text, ttsIndex, NovelReaderPrefs.ttsSpeed(this))
+        updateTtsUi()
+    }
+
+    private fun pauseTts() {
+        if (!ttsPlaying) return
+        ttsPlaying = false
+        tts?.stop()
+        clearTtsSleep()
+        updateTtsUi()
+    }
+
+    private fun stopTts() {
+        ttsPlaying = false
+        tts?.stop()
+        clearTtsSleep()
+        updateTtsUi()
+    }
+
+    /** 上一段 / 下一段（越界给提示，不绕圈）。 */
+    private fun ttsStep(step: Int) {
+        if (ttsSegments.isEmpty()) {
+            if (!ttsPlaying) {
+                toggleTts()
+                return
+            }
+            return
+        }
+        val target = ttsIndex + step
+        if (target !in ttsSegments.indices) {
+            Feedback.info(this, getString(if (step < 0) R.string.novel_tts_no_prev else R.string.novel_tts_no_next))
+            return
+        }
+        ttsIndex = target
+        if (ttsPlaying) {
+            speakTtsSegment()
+        } else {
+            gotoChapter(ttsChapter, ttsSegments[target].start)
+            updateTtsUi()
+        }
+    }
+
+    /** 本章读完后的去向：自动续读开 → 找下一章非空文本从第 1 段继续；否则停。 */
+    private fun checkAutoContinue(): Boolean {
+        if (!NovelReaderPrefs.ttsAutoContinue(this)) {
+            stopTts()
+            return false
+        }
+        val nextCh = ttsChapter + 1
+        if (nextCh !in toc.indices) {
+            stopTts()
+            Feedback.info(this, getString(R.string.novel_reader_last_chapter))
+            return false
+        }
+        val raw = ttsChapterText(nextCh)
+        val segs = if (raw != null) NovelTts.segments(raw) else emptyList()
+        if (segs.isEmpty()) {
+            stopTts()
+            Feedback.info(this, getString(R.string.novel_tts_no_text))
+            return false
+        }
+        if (raw != null) chapterCache.put(cacheKey(nextCh), raw)
+        ttsChapter = nextCh
+        ttsSegments = segs
+        ttsIndex = 0
+        gotoChapter(nextCh, segs[0].start)
+        speakTtsSegment()
+        return true
+    }
+
+    // ---- 睡眠定时 ----
+
+    private fun applyTtsSleep(v: Int) {
+        handler.removeCallbacks(ttsSleepRunnable)
+        ttsSleepChapterEnd = v == NovelTts.SLEEP_CHAPTER_END
+        ttsSleepUntil = if (v > 0) System.currentTimeMillis() + v * 60_000L else 0L
+        if (v > 0) handler.postDelayed(ttsSleepRunnable, 1_000L)
+    }
+
+    private fun clearTtsSleep() {
+        handler.removeCallbacks(ttsSleepRunnable)
+        ttsSleepUntil = 0L
+        ttsSleepChapterEnd = false
+    }
+
+    private fun checkTtsSleep() {
+        if (ttsSleepUntil <= 0L) return
+        if (System.currentTimeMillis() >= ttsSleepUntil) {
+            ttsSleepUntil = 0L
+            ttsSleepChapterEnd = false
+            if (ttsPlaying) {
+                stopTts()
+                Feedback.info(this, getString(R.string.novel_tts_sleep_done))
+            }
+            return
+        }
+        handler.postDelayed(ttsSleepRunnable, 1_000L)
+    }
+
     private fun chooseDialog(title: String, labels: Array<String>, checked: Int, onPick: (Int) -> Unit) {
         choiceDialog?.dismiss()
         choiceDialog = AlertDialog.Builder(this)
@@ -1838,7 +2166,8 @@ class NovelReaderActivity : AppCompatActivity() {
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
         if (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN || keyCode == KeyEvent.KEYCODE_VOLUME_UP) {
-            if (::novel.isInitialized && toc.isNotEmpty() && NovelReaderPrefs.volKey(this)) {
+            if (::novel.isInitialized && toc.isNotEmpty() && NovelReaderPrefs.volKey(this) && !ttsPlaying) {
+                // R58 / D-05：朗读进行中音量键让位给系统音量（不翻页），避免与朗读冲突
                 // 长按只认第一次按下：系统重复事件不过滤会连翻十几页（与漫画阅读器同口径）
                 if ((event?.repeatCount ?: 0) == 0) {
                     turnPage(forward = keyCode == KeyEvent.KEYCODE_VOLUME_DOWN)
@@ -1886,6 +2215,16 @@ class NovelReaderActivity : AppCompatActivity() {
         // R57：标注列表弹窗随页面销毁关闭
         annotationsDialog?.dismiss()
         annotationsDialog = null
+        // R58：朗读随页面销毁停止并释放 TTS 引擎
+        ttsPlaying = false
+        ttsSleepUntil = 0L
+        ttsSleepChapterEnd = false
+        ttsDialog?.dismiss()
+        ttsDialog = null
+        ttsPlayBtn = null
+        ttsStatusTv = null
+        runCatching { tts?.shutdown() }
+        tts = null
         super.onDestroy()
     }
 

@@ -661,4 +661,27 @@ object NovelReaderPrefs {
 
     fun setThemeCustom(c: Context, v: String) =
         sp(c).edit().putString(K_THEME_CUSTOM, NovelReaderStyle.normalizeTheme(v)).apply()
+
+    // ---- R58 / D-05 朗读（语速 / 自动续读 / 睡眠定时） ----
+
+    const val K_TTS_SPEED = "novel_tts_speed"
+    const val K_TTS_AUTO_CONTINUE = "novel_tts_auto_continue"
+    const val K_TTS_SLEEP = "novel_tts_sleep"
+
+    fun ttsSpeed(c: Context): Int =
+        NovelTts.normalizeSpeed(sp(c).getInt(K_TTS_SPEED, NovelTts.SPEED_DEFAULT))
+
+    fun setTtsSpeed(c: Context, v: Int) =
+        sp(c).edit().putInt(K_TTS_SPEED, NovelTts.normalizeSpeed(v)).apply()
+
+    fun ttsAutoContinue(c: Context): Boolean = sp(c).getBoolean(K_TTS_AUTO_CONTINUE, true)
+
+    fun setTtsAutoContinue(c: Context, v: Boolean) =
+        sp(c).edit().putBoolean(K_TTS_AUTO_CONTINUE, v).apply()
+
+    fun ttsSleep(c: Context): Int =
+        NovelTts.normalizeSleep(sp(c).getInt(K_TTS_SLEEP, NovelTts.SLEEP_OFF))
+
+    fun setTtsSleep(c: Context, v: Int) =
+        sp(c).edit().putInt(K_TTS_SLEEP, NovelTts.normalizeSleep(v)).apply()
 }
