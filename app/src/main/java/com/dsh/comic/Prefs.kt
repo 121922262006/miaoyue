@@ -1450,6 +1450,18 @@ object Prefs {
     fun autoPinRecent(c: Context): Boolean = sp(c).getBoolean(K_AUTO_PIN, true)
     fun setAutoPinRecent(c: Context, v: Boolean) { sp(c).edit().putBoolean(K_AUTO_PIN, v).apply() }
 
+    /**
+     * R75 / E-01：书架当前标签（全部 / 最近 / 未读 / 私密 / 有更新）独立持久化，
+     * 重启后回到上次看的标签。键值语义见 [ShelfUpdates.TAB_ALL]…[ShelfUpdates.TAB_MAX]，
+     * 读回时钳位到合法范围（脏值按「全部」）。
+     */
+    private const val K_SHELF_TAB = "shelf_tab"
+    fun shelfTab(c: Context): Int =
+        sp(c).getInt(K_SHELF_TAB, ShelfUpdates.TAB_ALL).coerceIn(ShelfUpdates.TAB_ALL, ShelfUpdates.TAB_MAX)
+    fun setShelfTab(c: Context, v: Int) {
+        sp(c).edit().putInt(K_SHELF_TAB, v.coerceIn(ShelfUpdates.TAB_ALL, ShelfUpdates.TAB_MAX)).apply()
+    }
+
     fun spanCount(c: Context): Int = sp(c).getInt(K_SPAN, 3)
     fun setSpanCount(c: Context, v: Int) { sp(c).edit().putInt(K_SPAN, v).apply() }
 

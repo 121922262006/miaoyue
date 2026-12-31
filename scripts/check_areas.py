@@ -161,6 +161,7 @@ ROOT_FILE_AREA = {
     "ShelfMetaMerge": "library",
     "ShelfSearch": "library",
     "ShelfSort": "library",
+    "ShelfUpdates": "library",
     "ShelfSnapshot": "library",
     "ShelfBatch": "library",
     "ShelfGhosts": "library",
@@ -327,6 +328,8 @@ TEST_FILE_AREA = {
     "ShelfCacheTest": "library",
     "ShelfEnhancementsTest": "library",
     "ShelfMetaRobolectricTest": "library",
+    # R75 / E-01：书架「有更新」独立筛选纯判定（ShelfUpdates）
+    "ShelfUpdatesTest": "library",
     "PrivateShelfFilterTest": "library",
     # v0.13.460 UI P0：书架底部导航装配 + 头图高度/inset 策略（被测对象在 LibraryActivity）
     "ShelfNavHeaderTest": "library",

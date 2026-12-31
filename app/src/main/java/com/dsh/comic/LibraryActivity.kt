@@ -48,6 +48,8 @@ class LibraryActivity : AppCompatActivity() {
         private const val FILTER_RECENT = 1
         private const val FILTER_UNREAD = 2
         private const val FILTER_PRIVATE = 3
+        /** R75 / E-01：「有更新」独立筛选（只对在线追更书：登记册里有新章的，显示其缓存章条目） */
+        private const val FILTER_UPDATED = ShelfUpdates.TAB_UPDATED
 
         /** 多选模式：无 / 来源 / 漫画 */
         const val MODE_NONE = 0
@@ -759,7 +761,9 @@ class LibraryActivity : AppCompatActivity() {
         // ④ startScan 里的 switchTab ⑤ onResume
         // 其中 ①②④⑤ 用的都是同一份数据。①② 这里静默掉，④ 见 `startScan`，
         // ⑤ 见 `onResume` —— 冷启动的完整过滤从 5 次降到 1 次。
-        setShelfTab(FILTER_ALL, quiet = true)
+        // R75 / E-01：标签选择独立持久化 —— 冷启动先恢复上次看的标签（含「有更新」），
+        // 脏值在 Prefs.shelfTab 里已钳位到 0..4，这里不用再兜。
+        setShelfTab(Prefs.shelfTab(this), quiet = true)
         switchTab(TAB_SHELF, quiet = true)
         // 从独立小说书架点前 4 项回来：切到指定页签（只在合法 1..3 范围内生效）
         val requestedTab = intent?.getIntExtra(EXTRA_TAB, -1) ?: -1
@@ -2437,9 +2441,9 @@ class LibraryActivity : AppCompatActivity() {
         }
     }
 
-    /** 「N 本有新章」点开：书名 + 新章数列表；去「在线漫画」页打开对应书。 */
+    /** 「N 本有新章」长按：书名 + 新章数列表（顺序走 [ShelfUpdates.pick]）；去「在线漫画」页打开对应书。 */
     private fun showUpdatedBooks(items: List<OnlineBooks.Item>) {
-        val labels = items.map { "${it.title}（新 ${it.lastCount - it.cachedCount} 章）" }.toTypedArray()
+        val labels = items.map { ShelfUpdates.rowLabel(it) }.toTypedArray()
         val d = android.app.AlertDialog.Builder(this)
             .setTitle("有新章的在线书（${items.size} 本）")
             .setItems(labels) { _, _ ->
@@ -2514,15 +2518,19 @@ class LibraryActivity : AppCompatActivity() {
             setTextColor(androidx.core.content.ContextCompat.getColor(this@LibraryActivity, R.color.accent))
             setOnClickListener { collections.createEmpty() }
         })
-        // 「有更新」提示（在线书）：OnlineBooks 里 lastCount > cachedCount = 已知有新章没抓。
-        // 放合集行尾而不是通知 —— 通知一划就没，书架常驻可见。
+        // 「有更新」筛选 chip（在线书）：OnlineBooks 里 lastCount > cachedCount = 已知有新章没抓。
+        // R75 / E-01：点一下 = 切到「有更新」独立筛选（选中时高亮），再点一下回「全部」；
+        // 长按仍可看「哪几本、各新几章」的名单（原点击动作降级为长按）。
         runCatching {
-            val updated = OnlineBooks.list(this).filter { it.lastCount > it.cachedCount }
-            if (updated.isNotEmpty()) {
+            val allOnline = OnlineBooks.list(this)
+            val updated = ShelfUpdates.pick(allOnline)
+            val badge = ShelfUpdates.badge(allOnline)
+            if (badge.isNotEmpty()) {
+                val active = shelfTab == FILTER_UPDATED
                 row.addView(com.google.android.material.button.MaterialButton(
                     this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle
                 ).apply {
-                    text = "🌐 ${updated.size} 本有新章"
+                    text = if (active) "$badge · 已筛选" else badge
                     textSize = 12f
                     minWidth = 0
                     minimumWidth = 0
@@ -2530,8 +2538,19 @@ class LibraryActivity : AppCompatActivity() {
                     layoutParams = LinearLayout.LayoutParams(
                         android.view.ViewGroup.LayoutParams.WRAP_CONTENT, dp(34)
                     )
-                    setTextColor(androidx.core.content.ContextCompat.getColor(this@LibraryActivity, R.color.accent))
-                    setOnClickListener { showUpdatedBooks(updated) }
+                    if (active) {
+                        setBackgroundColor(androidx.core.content.ContextCompat.getColor(this@LibraryActivity, R.color.accent))
+                        setTextColor(androidx.core.content.ContextCompat.getColor(this@LibraryActivity, R.color.on_accent))
+                    } else {
+                        setTextColor(androidx.core.content.ContextCompat.getColor(this@LibraryActivity, R.color.accent))
+                    }
+                    setOnClickListener {
+                        setShelfTab(if (shelfTab == FILTER_UPDATED) FILTER_ALL else FILTER_UPDATED)
+                    }
+                    setOnLongClickListener {
+                        showUpdatedBooks(updated)
+                        true
+                    }
                 })
             }
         }
@@ -3059,6 +3078,8 @@ class LibraryActivity : AppCompatActivity() {
      */
     private fun setShelfTab(t: Int, quiet: Boolean = false) {
         shelfTab = t
+        // R75 / E-01：标签选择独立持久化（重启后回到上次看的标签）
+        Prefs.setShelfTab(this, t)
         val texts = intArrayOf(R.id.tab_all_text, R.id.tab_recent_text, R.id.tab_unread_text, R.id.tab_private_text)
         val inds = intArrayOf(R.id.ind_all, R.id.ind_recent, R.id.ind_unread, R.id.ind_private)
         for (i in texts.indices) {
@@ -3070,7 +3091,32 @@ class LibraryActivity : AppCompatActivity() {
             )
             findViewById<View>(inds[i]).visibility = if (i == t) View.VISIBLE else View.INVISIBLE
         }
+        // 「有更新」没有自己的文字 tab（标签行 360dp 屏已被 4 tab + 3 图标占满），
+        // 选中态由合集行尾的「🌐 N 本有新章」chip 高亮表示 —— 切换后要重建那一行。
+        if (!quiet) runCatching { rebuildCollectionRow() }
+        if (t == FILTER_UPDATED) kickOnlineRefreshIfDue()
         if (!quiet) applyFilter()
+    }
+
+    /**
+     * R75 / E-01 最小刷新策略：切到「有更新」筛选时，若在线书检查开着、且距上次检查已满间隔
+     * （`online_update_interval_hours`），静默入队一次 OneTimeWork（无提示、不阻塞）。
+     * 判定见 [ShelfUpdates.shouldKickRefresh]；入队失败静默忽略（不影响筛选展示）。
+     */
+    private fun kickOnlineRefreshIfDue() {
+        runCatching {
+            val items = OnlineBooks.list(this)
+            val due = ShelfUpdates.shouldKickRefresh(
+                lastCheckAt = ShelfUpdates.latestCheckAt(items),
+                now = System.currentTimeMillis(),
+                intervalHours = Prefs.onlineUpdateIntervalHours(this),
+                enabled = Prefs.onlineUpdateEnabled(this),
+            )
+            if (due) {
+                val req = androidx.work.OneTimeWorkRequest.Builder(OnlineUpdateWorker::class.java).build()
+                androidx.work.WorkManager.getInstance(this).enqueue(req)
+            }
+        }
     }
 
     /** 排序：给个弹窗选，别再用「点一下换一种」那种猜谜式交互 */
@@ -3196,9 +3242,20 @@ class LibraryActivity : AppCompatActivity() {
         // 这里取一份快照给「过滤 + 排序 + 报数」共用，stat 降到 3 次。
         // （快照只在本次调用内有效，不跨帧持有 —— 所以不存在"改了元数据书架不刷新"。）
         val metaMap = ShelfMeta.all(this)
+        // R75 / E-01：「有更新」键集合（在线登记册里有新章的书的缓存章条目键）。
+        // 与 entryAuthorByKey 共用同一次 ComicCache.list 快照（上面那句），不额外读盘。
+        val cacheEntries = ComicCache.list(this)
         // 索引条目作者兜底：ShelfMeta 没回填作者时，搜索仍能按 ComicInfo 落在索引里的作者命中。
-        val entryAuthorByKey = ComicCache.list(this)
+        val entryAuthorByKey = cacheEntries
             .associateBy({ ComicCache.keyOfEntry(it) }, { it.author })
+        val updatedKeys: Set<String> = runCatching {
+            ShelfUpdates.updatedKeys(
+                OnlineBooks.list(this),
+                cacheEntries.map {
+                    ShelfUpdates.EntryRef(it.originUri, it.bookTitle, it.title, ComicCache.keyOfEntry(it))
+                },
+            )
+        }.getOrDefault(emptySet())
         val unlocked = PrivateShelfLock.isUnlocked()
         // 两个高频键（最近打开时间、读到第几页）**一次读完**，
         // 每本各 1 次 SP 读，之后全是内存查表。共用方有五处：
@@ -3229,12 +3286,14 @@ class LibraryActivity : AppCompatActivity() {
             }
             // 关键词：书名 / 显示标题 / 作者（ShelfMeta 优先，缺省兜底索引作者）/ 标签 / 合集名
             if (!spec.isEmpty && !matches(c, spec, entryAuthorByKey[c.key].orEmpty())) return@filter false
-            when (shelfTab) {
-                FILTER_RECENT -> openedAt(c.key) > 0
-                FILTER_UNREAD -> lastPageOf(c.key) == 0
-                FILTER_PRIVATE -> meta?.privateBook == true
-                else -> true
-            }
+            // 标签：唯一口径走 ShelfUpdates.tabHit（「未读」与「有更新」取并集，R75 / E-01）
+            ShelfUpdates.tabHit(
+                tab = shelfTab,
+                opened = openedAt(c.key) > 0,
+                unread = lastPageOf(c.key) == 0,
+                isPrivate = meta?.privateBook == true,
+                updated = c.key in updatedKeys,
+            )
         }
         // 排序键原来靠 getOrPut 懒加载，只覆盖"真正比较到"的书，
         // 现在改成上面那次预读，比较器里全是内存查表。
@@ -3294,10 +3353,7 @@ class LibraryActivity : AppCompatActivity() {
             // 合集筛选时标题要显示合集名，否则用户看到「全部 1 本」会以为书丢了
             val label = when {
                 shelfCollection.isNotEmpty() -> shelfCollection
-                shelfTab == FILTER_RECENT -> "最近"
-                shelfTab == FILTER_UNREAD -> "未读"
-                shelfTab == FILTER_PRIVATE -> "私密"
-                else -> "全部"
+                else -> ShelfUpdates.tabLabel(shelfTab)
             }
             subtitle.text = "$label ${list.size} 本 / 共 $totalVisible 本"
             if (q.isNotEmpty()) subtitle.text = "${subtitle.text} · 搜「$q」"
@@ -3316,14 +3372,12 @@ class LibraryActivity : AppCompatActivity() {
         if (empty.getTag(R.id.empty) == EmptyKind.FILTERED) return
         empty.removeAllViews()
         empty.setTag(R.id.empty, EmptyKind.FILTERED)
-        val title = when (shelfTab) {
-            FILTER_RECENT -> "还没有最近看过的"
-            FILTER_UNREAD -> "全都看过了 🎉"
-            else -> "这里没有漫画"
-        }
+        val title = ShelfUpdates.emptyTitle(shelfTab)
+        val sub = if (shelfTab == FILTER_UPDATED) "有新章的在线书还没在本地出现缓存章，或还没有待续的新章。"
+        else "换个标签看看，或者回到「全部」。"
         val card = UiKit.stateCard(
             this, R.drawable.ic_shelf, title,
-            "换个标签看看，或者回到「全部」。",
+            sub,
             "看全部", R.drawable.ic_shelf
         ) { setShelfTab(FILTER_ALL) }
         empty.addView(card)
