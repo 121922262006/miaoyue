@@ -152,13 +152,15 @@ class HttpFetcher(
         noFollow: Boolean = false,
     ): Raw {
         val isIdempotent = method != "POST"
+        // R70 / C-13：图片档的重试次数可调（默认 2 次额外重试 → 3 次尝试）；其余档位仍是 MAX_ATTEMPTS
+        val maxAttempts = RetryPolicy.maxAttempts(purpose)
         var attempt = 0
         while (true) {
             attempt++
             val effectiveUrl = CleartextPolicy.upgradePublicHttp(url)
             try {
                 val res = executeOnce(effectiveUrl, method, headers, body, noFollow)
-                if (res.code >= 400 && RetryPolicy.shouldRetry(isIdempotent, attempt, RetryPolicy.Failure.HTTP, res.code)) {
+                if (res.code >= 400 && RetryPolicy.shouldRetry(isIdempotent, attempt, RetryPolicy.Failure.HTTP, res.code, maxAttempts)) {
                     delay(RetryPolicy.backoffMs(attempt))
                     continue
                 }
@@ -169,7 +171,7 @@ class HttpFetcher(
                     e is SocketTimeoutException && e.message.orEmpty().contains("connect", true) -> RetryPolicy.Failure.CONNECT
                     else -> RetryPolicy.Failure.IO
                 }
-                if (RetryPolicy.shouldRetry(isIdempotent, attempt, kind)) {
+                if (RetryPolicy.shouldRetry(isIdempotent, attempt, kind, null, maxAttempts)) {
                     delay(RetryPolicy.backoffMs(attempt))
                     continue
                 }

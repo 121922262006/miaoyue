@@ -43,6 +43,18 @@ object SourceEngine {
     /** 同一章只落一份：以章节 URL 作为去重键。 */
     fun originOf(src: ComicSource, chapterUrl: String): String = "online:${src.id}:$chapterUrl"
 
+    /**
+     * R70 / C-13：把「图片加载」偏好（重试次数 / 请求超时秒数）同步进 [RetryPolicy]，
+     * 并重建 HTTP 客户端缓存，让新的超时档位在图片档（在线源取图 / 下载）立刻生效。
+     *
+     * 调用点：`App.onCreate`（进程启动按已存偏好恢复）、阅读设置页改完这两项或「恢复默认阅读设置」后。
+     * 默认值（2 次重试 / 15 秒）与调优前逐项一致：15s 连接 / 30s 读取 / 60s 整通 / 最多 3 次尝试。
+     */
+    fun applyImageTuning(ctx: Context) {
+        RetryPolicy.applyImageTuning(Prefs.imageRetries(ctx), Prefs.imageTimeoutSec(ctx))
+        HttpFetcher.rebuildClients()
+    }
+
     /** 章节落地后的书名（书架显示）。 */
     fun titleOf(bookTitle: String, chapterTitle: String): String {
         val book = bookTitle.trim()

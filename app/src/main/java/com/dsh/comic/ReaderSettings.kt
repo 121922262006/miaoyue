@@ -215,6 +215,23 @@ object ReaderSettings {
                 })
                 // 「预载 N 页」开关已下线：阅读器邻页预取由 PageAdapter 内部跨度控制，
                 // 不消费 reader_preload_pages 键（兼容旧值见 Prefs.preloadPages 的注释）。
+                // R70 / C-13：图片加载（在线源取图 / 下载）—— 重试次数与请求超时可调；
+                // 「预载页数」仍不下线重开。改完就地同步进 RetryPolicy 并重建 HTTP 客户端。
+                grp("图片加载（在线源）")
+                box.addView(rowChoice(
+                    ctx, "下载失败重试次数", imageRetryLabel(ctx), IMAGE_RETRY_LABELS
+                ) { idx ->
+                    Prefs.setImageRetries(ctx, IMAGE_RETRY_VALUES[idx])
+                    SourceEngine.applyImageTuning(ctx)
+                    notify()
+                })
+                box.addView(rowChoice(
+                    ctx, "请求超时", imageTimeoutLabel(ctx), IMAGE_TIMEOUT_LABELS
+                ) { idx ->
+                    Prefs.setImageTimeoutSec(ctx, IMAGE_TIMEOUT_VALUES[idx])
+                    SourceEngine.applyImageTuning(ctx)
+                    notify()
+                })
             }
 
             // - ----- ---- 操作与手势 - ----- ----
@@ -361,6 +378,26 @@ object ReaderSettings {
 
     internal val RES = arrayOf("省流量", "默认", "高清", "原图")
     fun resLabel(ctx: Activity) = RES.getOrElse(Prefs.resolution(ctx)) { "默认" }
+
+    /** R70 / C-13：图片下载重试次数（额外重试，不含首次）。0 = 不重试；默认 2（总计 3 次尝试）。 */
+    private val IMAGE_RETRY_VALUES = intArrayOf(0, 1, 2, 3, 4)
+    private val IMAGE_RETRY_LABELS = arrayOf("不重试", "1 次", "2 次（默认）", "3 次", "4 次")
+
+    fun imageRetryLabel(ctx: Activity): String {
+        val cur = Prefs.imageRetries(ctx)
+        val i = IMAGE_RETRY_VALUES.indexOf(cur)
+        return if (i >= 0) IMAGE_RETRY_LABELS[i] else "$cur 次"
+    }
+
+    /** R70 / C-13：图片请求超时（基准秒数：连接 = 基准，读取 = 2×，整通 = 4×）。默认 15 秒 = 旧口径 15s/30s/60s。 */
+    private val IMAGE_TIMEOUT_VALUES = intArrayOf(5, 10, 15, 20, 30, 60)
+    private val IMAGE_TIMEOUT_LABELS = arrayOf("5 秒", "10 秒", "15 秒（默认）", "20 秒", "30 秒", "60 秒")
+
+    fun imageTimeoutLabel(ctx: Activity): String {
+        val cur = Prefs.imageTimeoutSec(ctx)
+        val i = IMAGE_TIMEOUT_VALUES.indexOf(cur)
+        return if (i >= 0) IMAGE_TIMEOUT_LABELS[i] else "$cur 秒"
+    }
 
     /**
      * 暗黑模式三态文案（与 设置页 `Pages.DARK_LABELS` 同一套）。

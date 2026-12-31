@@ -145,6 +145,8 @@ class ReaderPrefsActivity : AppCompatActivity() {
                     .setMessage("当前所有阅读设置（含本书单独设置）都会回到出厂默认。书签、阅读进度、深色主题不受影响。")
                     .setPositiveButton("恢复默认") { _, _ ->
                         Prefs.resetReadingSettings(ctx)
+                        // R70 / C-13：「图片加载」两项也被清回默认 → 同步回 RetryPolicy 并重建客户端
+                        runCatching { SourceEngine.applyImageTuning(ctx) }
                         dirty = true
                         render()
                         Feedback.ok(ctx, "已恢复默认阅读设置", bottomMarginDp = 70)

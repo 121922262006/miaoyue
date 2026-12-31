@@ -160,6 +160,8 @@ object Backup {
         "reader_pairing_restarts_v1", "reader_sharpen_pct",
         "reader_auto_zoom_wide", "reader_zoom_start_edge", "auto_scroll_level",
         "reader_menu_autohide", "reader_orientation", "auto_webtoon", "sync_auto",
+        // R70 / C-13 图片加载（重试次数 / 请求超时秒数）
+        "reader_image_retries", "reader_image_timeout_sec",
         "follow_interval_hours", "follow_wifi_only", "download_wifi_only", "download_concurrency", "download_limit_kib", "online_update_enabled",
         "online_update_interval_hours", "online_smart_update", "repo_auto_check",
         "proxy_mode", "proxy_host", "proxy_port", "proxy_bypass", "proxy_user", "proxy_pass",

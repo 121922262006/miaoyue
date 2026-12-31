@@ -47,6 +47,9 @@ class App : Application(), androidx.work.Configuration.Provider {
         // 放在最前面，解析就能与崩溃落盘/JS 引擎安装/排期重做**重叠**掉。
         // 详见 Prefs.warm 的 KDoc。
         runCatching { Prefs.warm(this) }
+        // R70 / C-13：按用户偏好恢复「图片加载」调优（重试次数 / 请求超时秒数）。
+        // 默认值即旧口径，不改任何行为；用户调过才与旧版不同。必须在任何抓图之前。
+        runCatching { SourceEngine.applyImageTuning(this) }
         // WorkManager 改成"后台线程提前建"（manifest 里已摘掉
         // `androidx.work.WorkManagerInitializer`，配置见下面的 Configuration.Provider）。
         //

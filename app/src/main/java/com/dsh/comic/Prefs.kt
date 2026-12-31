@@ -477,6 +477,40 @@ object Prefs {
     fun preloadPages(c: Context): Int = sp(c).getInt(K_PRELOAD, 1)
     fun setPreloadPages(c: Context, v: Int) { sp(c).edit().putInt(K_PRELOAD, v).apply() }
 
+    /**
+     * R70 / C-13：图片加载 —— 失败后的重试次数（额外重试，不含首次）。
+     *
+     * 默认 [DEFAULT_IMAGE_RETRIES]（2 → 首发 1 次 + 重试 2 次 = 3 次尝试，与旧 MAX_ATTEMPTS 一致）。
+     * 写入后由 [SourceEngine.applyImageTuning] 同步进 `RetryPolicy` 并重建 HTTP 客户端；
+     * 只影响图片档（在线源取图 / 下载），不改搜索 / 目录 / 订阅页面的请求策略。
+     */
+    fun imageRetries(c: Context): Int =
+        sp(c).getInt(K_IMG_RETRIES, DEFAULT_IMAGE_RETRIES).coerceIn(0, MAX_IMAGE_RETRIES)
+
+    fun setImageRetries(c: Context, v: Int) {
+        sp(c).edit().putInt(K_IMG_RETRIES, v.coerceIn(0, MAX_IMAGE_RETRIES)).apply()
+    }
+
+    /**
+     * R70 / C-13：图片加载 —— 请求超时基准秒数。
+     *
+     * 默认 [DEFAULT_IMAGE_TIMEOUT_SEC]（15 → 连接 15s / 读取 30s / 整通 60s，与旧口径逐项一致）。
+     * 超出 `[MIN_IMAGE_TIMEOUT_SEC], [MAX_IMAGE_TIMEOUT_SEC]` 一律夹取。
+     */
+    fun imageTimeoutSec(c: Context): Int = sp(c).getInt(K_IMG_TIMEOUT, DEFAULT_IMAGE_TIMEOUT_SEC)
+        .coerceIn(MIN_IMAGE_TIMEOUT_SEC, MAX_IMAGE_TIMEOUT_SEC)
+
+    fun setImageTimeoutSec(c: Context, v: Int) {
+        sp(c).edit().putInt(K_IMG_TIMEOUT, v.coerceIn(MIN_IMAGE_TIMEOUT_SEC, MAX_IMAGE_TIMEOUT_SEC)).apply()
+    }
+
+    /** R70 / C-13 默认值 / 边界（供 `RetryPolicy` 与设置页共用口径）。 */
+    const val DEFAULT_IMAGE_RETRIES: Int = 2
+    const val MAX_IMAGE_RETRIES: Int = 4
+    const val DEFAULT_IMAGE_TIMEOUT_SEC: Int = 15
+    const val MIN_IMAGE_TIMEOUT_SEC: Int = 5
+    const val MAX_IMAGE_TIMEOUT_SEC: Int = 60
+
     /** 自动裁边：裁掉扫描件四周的白边/黑边（默认关，避免误裁彩页）。 */
     fun cropBorders(c: Context): Boolean = getBoolSetting(c, K_CROP, "crop", false)
     fun setCropBorders(c: Context, v: Boolean) = setBoolSetting(c, K_CROP, "crop", v)
@@ -1302,6 +1336,10 @@ object Prefs {
     private const val K_DIRMODE = "reader_dir_mode"
     private const val K_SLICE = "reader_slice_count"
     private const val K_PRELOAD = "reader_preload_pages"
+    /** R70 / C-13：图片下载失败后的额外重试次数（不含首次；默认 2 → 总尝试 3 次，与旧口径一致）。 */
+    private const val K_IMG_RETRIES = "reader_image_retries"
+    /** R70 / C-13：图片请求超时基准秒数（默认 15 → 连接 15s / 读取 30s / 整通 60s，与旧口径一致）。 */
+    private const val K_IMG_TIMEOUT = "reader_image_timeout_sec"
     private const val OVERRIDE_ENABLED = "override_enabled"
     private const val K_CROP = "reader_crop_borders"
     private const val K_SUPER_RES = "reader_super_res"
@@ -1550,6 +1588,7 @@ object Prefs {
             K_DUAL_COVER, K_DUAL_SWAP, K_EINK_GRAY, K_WIDE_SPLIT, K_AUTO_ZOOM_WIDE,
             K_ZOOM_START_EDGE, K_AUTO_SCROLL, K_MENU_AUTOHIDE, K_READER_ORIENT,
             K_AUTO_WEBTOON, K_STATUSBAR, K_INDICATOR,
+            K_IMG_RETRIES, K_IMG_TIMEOUT,
         ).forEach { e.remove(it) }
         // 书级覆盖层：名字集合 = setBookOverride 播种的那批 + 覆盖开关（见其注释）
         readerScope()?.let { key ->
