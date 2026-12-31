@@ -109,6 +109,24 @@
     <string name="novel_reader_bg_paper1">纸张 1 · 暖白</string>
     <string name="novel_reader_bg_paper2">纸张 2 · 护眼绿</string>
     <string name="novel_reader_bg_night">夜间</string>
+    <!-- R55 / v0.14.19（D-02 小说排版增强）：字体族 / 字重 / 内容宽度 / 隐藏空行 / 分栏 / 常亮 / 自定义配色 -->
+    <string name="novel_reader_setting_font_family">字体</string>
+    <string name="novel_reader_font_system">系统默认</string>
+    <string name="novel_reader_font_serif">衬线（宋体）</string>
+    <string name="novel_reader_font_sans">无衬线（黑体）</string>
+    <string name="novel_reader_setting_font_weight">字重</string>
+    <string name="novel_reader_weight_normal">常规</string>
+    <string name="novel_reader_weight_bold">加粗</string>
+    <string name="novel_reader_setting_content_width">内容宽度</string>
+    <string name="novel_reader_width_auto">跟随边距</string>
+    <string name="novel_reader_setting_hide_blank">隐藏空行</string>
+    <string name="novel_reader_setting_columns">分栏</string>
+    <string name="novel_reader_columns_auto">自动</string>
+    <string name="novel_reader_columns_single">单栏</string>
+    <string name="novel_reader_columns_double">双栏</string>
+    <string name="novel_reader_setting_keep_on">屏幕常亮</string>
+    <string name="novel_reader_bg_custom">自定义</string>
+    <string name="novel_reader_setting_theme_custom">自定义配色</string>
     <string name="novel_reader_mode_scroll">上下滚动</string>
     <string name="novel_reader_mode_page">左右翻页</string>
     <!-- R15 / v0.13.480：书架筛选/多选条、收到文件页、网络来源页剩余硬编码文案资源化（R13-5 后续） -->
@@ -244,4 +262,13 @@
     <string name="compare_original_on">原图对比：开（已旁路画质增强）</string>
     <string name="compare_original_off">原图对比：关（已恢复画质增强）</string>
     <string name="tune_compare_label">原图对比（临时旁路增强）</string>
+    <!-- R55 / v0.14.19：自定义配色预设名（顺序与 NovelReaderStyle.CUSTOM_PALETTES 一致） -->
+    <string-array name="novel_reader_custom_palette_names">
+        <item>羊皮纸</item>
+        <item>护眼绿</item>
+        <item>墨夜</item>
+        <item>深海</item>
+        <item>暖阳</item>
+        <item>樱粉</item>
+    </string-array>
 </resources>

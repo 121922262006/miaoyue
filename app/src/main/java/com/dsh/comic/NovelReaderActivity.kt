@@ -19,6 +19,7 @@ import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.widget.Button
 import android.widget.ImageButton
 import android.widget.LinearLayout
@@ -150,6 +151,13 @@ class NovelReaderActivity : AppCompatActivity() {
     private var marginPx = 0
     private var marginDpNow = 20
     private var colors = NovelReaderStyle.Colors(0xFFFAF7F3.toInt(), 0xFF2B2B2B.toInt())
+
+    // R55 / D-02 排版增强
+    private var widthDpNow = 0
+    private var collapseBlank = false
+    private var twoColumnNow = false
+    private var keepScreenNow = false
+    private var bodyTypeface: Typeface = Typeface.SERIF
 
     private var barsVisible = true
     private var suppressSeek = false
@@ -380,7 +388,20 @@ class NovelReaderActivity : AppCompatActivity() {
         marginPx = (marginDpNow * dm.density).toInt()
         val night = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
             Configuration.UI_MODE_NIGHT_YES
-        colors = NovelReaderStyle.colors(NovelReaderPrefs.bgMode(this), night)
+        // R55 / D-02：自定义配色只在 bgMode == BG_CUSTOM 时生效，坏值/空值由 colors() 回退跟随日夜
+        colors = NovelReaderStyle.colors(NovelReaderPrefs.bgMode(this), night, NovelReaderPrefs.themeCustom(this))
+        widthDpNow = NovelReaderPrefs.contentWidthDp(this)
+        collapseBlank = NovelReaderPrefs.hideBlank(this)
+        bodyTypeface = NovelReaderStyle.typeface(
+            NovelReaderPrefs.fontFamily(this),
+            NovelReaderPrefs.fontWeight(this) == NovelReaderPrefs.WEIGHT_BOLD,
+        )
+        // 双栏：仅左右翻页模式生效；自动档按屏宽 ≥ 600dp 判定（旋转 / 分屏后随 applySettings 重算）
+        val widthDp = (dm.widthPixels / dm.density).toInt()
+        twoColumnNow = NovelReaderStyle.twoColumn(NovelReaderPrefs.columns(this), isPageModePref(), widthDp)
+        keepScreenNow = NovelReaderPrefs.keepScreenOn(this)
+        if (keepScreenNow) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }
 
     private fun isPageModePref(): Boolean = NovelReaderPrefs.pageMode(this) == NovelReaderPrefs.MODE_PAGE
@@ -415,6 +436,25 @@ class NovelReaderActivity : AppCompatActivity() {
     // 左右翻页模式
     // ------------------------------------------------------------------
 
+    /**
+     * 翻页模式横向留白（R55 / D-02 内容宽度）：
+     * 未设内容宽度（[widthDpNow] == 0）→ 跟随边距；否则按目标宽度居中，且不小于边距。
+     */
+    private fun pagePaddingH(): Int {
+        if (widthDpNow <= 0 || pageView.width <= 0) return marginPx
+        val target = (widthDpNow * resources.displayMetrics.density).toInt()
+        return maxOf(marginPx, (pageView.width - target) / 2)
+    }
+
+    /** 滚动模式每章左右内边距（与翻页模式同一内容宽度口径）。 */
+    private fun scrollPaddingH(): Int {
+        val m = (marginDpNow * resources.displayMetrics.density).toInt()
+        if (widthDpNow <= 0) return m
+        val target = (widthDpNow * resources.displayMetrics.density).toInt()
+        val w = scrollRv.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
+        return maxOf(m, (w - target) / 2)
+    }
+
     private fun pageConfig(): NovelPaging.Config = NovelPaging.Config(
         widthPx = pageView.width,
         heightPx = pageView.height,
@@ -422,6 +462,12 @@ class NovelReaderActivity : AppCompatActivity() {
         textSizePx = fontPx,
         lineSpacingMultiplier = lineMult,
         paraGapPx = paraGapPx,
+        paddingHPx = pagePaddingH(),
+        typeface = bodyTypeface,
+        bold = NovelReaderPrefs.fontWeight(this) == NovelReaderPrefs.WEIGHT_BOLD,
+        collapseBlank = collapseBlank,
+        twoColumn = twoColumnNow,
+        gutterPx = if (twoColumnNow) dp(20) else 0,
     )
 
     /**
@@ -533,16 +579,19 @@ class NovelReaderActivity : AppCompatActivity() {
 
         override fun onBindViewHolder(holder: ScrollVH, position: Int) {
             val d = resources.displayMetrics
-            val m = (marginDpNow * d.density).toInt()
-            holder.box.setPadding(m, (14 * d.density).toInt(), m, (20 * d.density).toInt())
+            // R55 / D-02：内容宽度上限生效时左右留白取居中值（不小于边距）
+            val hp = scrollPaddingH()
+            holder.box.setPadding(hp, (14 * d.density).toInt(), hp, (20 * d.density).toInt())
             holder.title.text = toc.getOrNull(position)?.title.orEmpty()
             holder.title.setTextSize(TypedValue.COMPLEX_UNIT_PX, fontPx * 0.82f)
             holder.title.setTextColor(colors.text)
             holder.title.alpha = 0.72f
+            holder.title.typeface = bodyTypeface
             holder.box.setBackgroundColor(colors.bg)
             holder.body.setTextSize(TypedValue.COMPLEX_UNIT_PX, fontPx)
             holder.body.setLineSpacing(0f, lineMult)
             holder.body.setTextColor(colors.text)
+            holder.body.typeface = bodyTypeface
             holder.title.setOnClickListener { toggleBars() }
             bindBody(holder, position)
         }
@@ -688,7 +737,8 @@ class NovelReaderActivity : AppCompatActivity() {
      * 没有插图（TXT / MOBI / 旧导入缓存 / 图片缺失）时退化为原样文本，占位文字照旧显示。
      */
     private fun buildBodyText(text: String, chapter: Int): CharSequence {
-        val base = NovelPaging.formatText(text, paraGapPx)
+        // R55 / D-02：隐藏空行只压行高不改字符下标（buildBodyText 里插图定位仍用原文偏移）
+        val base = NovelPaging.formatText(text, paraGapPx, collapseBlank)
         val images = NovelImages.mapFor(bookCacheDir(), chapter)
         if (images.isEmpty()) return base
         val offsets = NovelText.placeholderOffsets(base)
@@ -1110,6 +1160,41 @@ class NovelReaderActivity : AppCompatActivity() {
                 showSettingsDialog()
             }
         }
+        // R55 / D-02：字体族
+        val familyLabels = arrayOf(
+            getString(R.string.novel_reader_font_system), getString(R.string.novel_reader_font_serif),
+            getString(R.string.novel_reader_font_sans),
+        )
+        addSettingRow(
+            box, getString(R.string.novel_reader_setting_font_family),
+            familyLabels[NovelReaderPrefs.fontFamily(this)],
+        ) {
+            chooseDialog(
+                getString(R.string.novel_reader_setting_font_family), familyLabels,
+                NovelReaderPrefs.fontFamily(this),
+            ) { idx ->
+                NovelReaderPrefs.setFontFamily(this, idx)
+                applySettings()
+                showSettingsDialog()
+            }
+        }
+        // R55 / D-02：字重
+        val weightLabels = arrayOf(
+            getString(R.string.novel_reader_weight_normal), getString(R.string.novel_reader_weight_bold),
+        )
+        addSettingRow(
+            box, getString(R.string.novel_reader_setting_font_weight),
+            weightLabels[NovelReaderPrefs.fontWeight(this)],
+        ) {
+            chooseDialog(
+                getString(R.string.novel_reader_setting_font_weight), weightLabels,
+                NovelReaderPrefs.fontWeight(this),
+            ) { idx ->
+                NovelReaderPrefs.setFontWeight(this, idx)
+                applySettings()
+                showSettingsDialog()
+            }
+        }
         addSettingRow(
             box, getString(R.string.novel_reader_setting_line_gap),
             getString(R.string.novel_reader_line_gap_value, NovelReaderPrefs.lineGapPercent(this) / 100f),
@@ -1155,18 +1240,56 @@ class NovelReaderActivity : AppCompatActivity() {
                 showSettingsDialog()
             }
         }
+        // R55 / D-02：内容宽度（0 自动跟随边距；否则 320..720dp 居中）
+        addSettingRow(
+            box, getString(R.string.novel_reader_setting_content_width),
+            if (NovelReaderPrefs.contentWidthDp(this) == NovelReaderPrefs.WIDTH_AUTO) {
+                getString(R.string.novel_reader_width_auto)
+            } else {
+                getString(R.string.novel_reader_unit_dp, NovelReaderPrefs.contentWidthDp(this))
+            },
+        ) {
+            val values = listOf(NovelReaderPrefs.WIDTH_AUTO, 320, 400, 480, 560, 640, 720)
+            chooseDialog(
+                getString(R.string.novel_reader_setting_content_width),
+                values.map {
+                    if (it == NovelReaderPrefs.WIDTH_AUTO) getString(R.string.novel_reader_width_auto)
+                    else getString(R.string.novel_reader_unit_dp, it)
+                }.toTypedArray(),
+                values.indexOf(NovelReaderPrefs.contentWidthDp(this)).coerceAtLeast(0),
+            ) { idx ->
+                NovelReaderPrefs.setContentWidthDp(this, values[idx])
+                applySettings()
+                showSettingsDialog()
+            }
+        }
+        // R55 / D-02：隐藏空行（只压行高，不改字符偏移）
+        addSettingRow(
+            box, getString(R.string.novel_reader_setting_hide_blank),
+            getString(if (NovelReaderPrefs.hideBlank(this)) R.string.novel_reader_setting_on else R.string.novel_reader_setting_off),
+        ) {
+            NovelReaderPrefs.setHideBlank(this, !NovelReaderPrefs.hideBlank(this))
+            applySettings()
+            showSettingsDialog()
+        }
         val bgLabels = arrayOf(
             getString(R.string.novel_reader_bg_follow), getString(R.string.novel_reader_bg_paper1),
             getString(R.string.novel_reader_bg_paper2), getString(R.string.novel_reader_bg_night),
+            getString(R.string.novel_reader_bg_custom),
         )
         addSettingRow(
             box, getString(R.string.novel_reader_setting_bg),
             bgLabels[NovelReaderPrefs.bgMode(this)],
         ) {
             chooseDialog(getString(R.string.novel_reader_setting_bg), bgLabels, NovelReaderPrefs.bgMode(this)) { idx ->
-                NovelReaderPrefs.setBgMode(this, idx)
-                applySettings()
-                showSettingsDialog()
+                if (idx == NovelReaderPrefs.BG_CUSTOM) {
+                    // 选「自定义」先挑一套预设配色，再写 theme_custom + 切到自定义档
+                    showCustomThemeDialog()
+                } else {
+                    NovelReaderPrefs.setBgMode(this, idx)
+                    applySettings()
+                    showSettingsDialog()
+                }
             }
         }
         val modeLabels = arrayOf(
@@ -1181,6 +1304,32 @@ class NovelReaderActivity : AppCompatActivity() {
                 applySettings()
                 showSettingsDialog()
             }
+        }
+        // R55 / D-02：分栏（仅左右翻页模式生效；自动档宽屏 ≥600dp 才双栏）
+        val colLabels = arrayOf(
+            getString(R.string.novel_reader_columns_auto), getString(R.string.novel_reader_columns_single),
+            getString(R.string.novel_reader_columns_double),
+        )
+        addSettingRow(
+            box, getString(R.string.novel_reader_setting_columns),
+            colLabels[NovelReaderPrefs.columns(this)],
+        ) {
+            chooseDialog(
+                getString(R.string.novel_reader_setting_columns), colLabels, NovelReaderPrefs.columns(this),
+            ) { idx ->
+                NovelReaderPrefs.setColumns(this, idx)
+                applySettings()
+                showSettingsDialog()
+            }
+        }
+        // R55 / D-02：屏幕常亮（与漫画 reader_keep_screen_on 口径一致但独立键，互不影响）
+        addSettingRow(
+            box, getString(R.string.novel_reader_setting_keep_on),
+            getString(if (NovelReaderPrefs.keepScreenOn(this)) R.string.novel_reader_setting_on else R.string.novel_reader_setting_off),
+        ) {
+            NovelReaderPrefs.setKeepScreenOn(this, !NovelReaderPrefs.keepScreenOn(this))
+            readStyle()
+            showSettingsDialog()
         }
         addSettingRow(
             box, getString(R.string.novel_reader_setting_images),
@@ -1202,6 +1351,21 @@ class NovelReaderActivity : AppCompatActivity() {
             .setView(scroll)
             .setNegativeButton(R.string.novel_reader_close, null)
             .show()
+    }
+
+    /** 自定义配色（R55 / D-02）：挑一套预设写入 `novel_reader_theme_custom` 并把背景切到「自定义」。 */
+    private fun showCustomThemeDialog() {
+        val labels = resources.getStringArray(R.array.novel_reader_custom_palette_names)
+        val palettes = NovelReaderStyle.CUSTOM_PALETTES
+        val cur = NovelReaderStyle.parseTheme(NovelReaderPrefs.themeCustom(this))
+        val checked = palettes.indexOfFirst { it == cur }.coerceAtLeast(0)
+        chooseDialog(getString(R.string.novel_reader_setting_theme_custom), labels, checked) { idx ->
+            val p = palettes.getOrNull(idx) ?: return@chooseDialog
+            NovelReaderPrefs.setThemeCustom(this, NovelReaderStyle.encodeTheme(p))
+            NovelReaderPrefs.setBgMode(this, NovelReaderPrefs.BG_CUSTOM)
+            applySettings()
+            showSettingsDialog()
+        }
     }
 
     private fun chooseDialog(title: String, labels: Array<String>, checked: Int, onPick: (Int) -> Unit) {

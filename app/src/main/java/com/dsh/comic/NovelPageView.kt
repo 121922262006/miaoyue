@@ -26,6 +26,8 @@ class NovelPageView @JvmOverloads constructor(
     private var chapterText: String = ""
     private var layout: StaticLayout? = null
     private var pages: List<Int> = listOf(0)
+    /** 单栏视角的换栏起点（双栏时 2p / 2p+1 栏拼成一页；单栏与 [pages] 相同）。 */
+    private var columns: List<Int> = listOf(0)
     private var pageIndex: Int = 0
     private var bgColor: Int = 0xFFFAF7F3.toInt()
     private var textColor: Int = 0xFF2B2B2B.toInt()
@@ -66,6 +68,7 @@ class NovelPageView @JvmOverloads constructor(
         if (cfg.widthPx <= 0 || cfg.heightPx <= 0) {
             layout = null
             pages = listOf(0)
+            columns = listOf(0)
             pageIndex = 0
             invalidate()
             return false
@@ -73,7 +76,9 @@ class NovelPageView @JvmOverloads constructor(
         // 正文颜色跟当前配色走（v0.13.464）：此前布局用写死的黑字，夜间黑压黑不可读
         val l = NovelPaging.buildLayout(text, cfg.copy(textColor = colors.text))
         layout = l
-        pages = if (text.isEmpty()) listOf(0) else NovelPaging.paginateFromLayout(l, cfg.heightPx, cfg.paddingPx)
+        // R55 / D-02：双栏 = 两栏拼一页；每栏都按内容区高度切，再用 spreadPages 两两合并成页起点
+        columns = if (text.isEmpty()) listOf(0) else NovelPaging.paginateColumns(l, cfg)
+        pages = if (cfg.twoColumn) NovelPaging.spreadPages(columns) else columns
         pageIndex = NovelPaging.pageOfOffset(pages, startOffset.coerceAtLeast(0))
         invalidate()
         onPageChanged?.invoke(pageIndex, pages.size)
@@ -130,12 +135,34 @@ class NovelPageView @JvmOverloads constructor(
         canvas.drawColor(bgColor)
         val l = layout ?: return
         if (w() <= 0 || h() <= 0) return
+        val c = cfg ?: return
+        val hp = NovelPaging.horizontalPadding(c)
+        val vp = paddingPx
+        if (c.twoColumn) {
+            // R55 / D-02 双栏：整章是一份「栏宽 × 两倍页高」的 layout；
+            // 第 p 页画第 2p、2p+1 栏，各自把该栏起始行顶部对齐内容区上沿并裁剪到本栏矩形
+            val colW = NovelPaging.columnWidth(c)
+            val gutter = c.gutterPx.coerceAtLeast(0)
+            val maxLen = maxOf(0, chapterText.length)
+            for (col in 0..1) {
+                val start = columns.getOrNull(pageIndex * 2 + col) ?: break
+                val line = l.getLineForOffset(start.coerceIn(0, maxLen))
+                val top = l.getLineTop(line)
+                val left = hp + col * (colW + gutter)
+                canvas.save()
+                canvas.clipRect(left, vp, left + colW, h() - vp)
+                canvas.translate(left.toFloat(), vp - top.toFloat())
+                l.draw(canvas)
+                canvas.restore()
+            }
+            return
+        }
         val start = pages.getOrElse(pageIndex) { 0 }.coerceIn(0, maxOf(0, chapterText.length))
         val line = l.getLineForOffset(start)
         val top = l.getLineTop(line)
         canvas.save()
-        canvas.clipRect(paddingPx, paddingPx, w() - paddingPx, h() - paddingPx)
-        canvas.translate(paddingPx.toFloat(), paddingPx - top.toFloat())
+        canvas.clipRect(hp, vp, w() - hp, h() - vp)
+        canvas.translate(hp.toFloat(), vp - top.toFloat())
         l.draw(canvas)
         canvas.restore()
     }

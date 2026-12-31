@@ -458,8 +458,9 @@ class NovelStoreImporterRobolectricTest {
         NovelReaderPrefs.setMarginDp(ctx, 100)
         assertEquals(40, NovelReaderPrefs.marginDp(ctx))
 
+        // R55 / D-02：背景新增「4 自定义」档，上限从 3 → 4
         NovelReaderPrefs.setBgMode(ctx, 9)
-        assertEquals(3, NovelReaderPrefs.bgMode(ctx))
+        assertEquals(4, NovelReaderPrefs.bgMode(ctx))
         NovelReaderPrefs.setPageMode(ctx, -1)
         assertEquals(0, NovelReaderPrefs.pageMode(ctx))
         assertEquals(true, NovelReaderPrefs.volKey(ctx))

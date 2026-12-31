@@ -487,7 +487,7 @@ object NovelReaderPrefs {
     const val DEFAULT_PARA_GAP = 10
     const val DEFAULT_MARGIN = 20
 
-    /** 背景：0 跟随日夜 / 1 纸张 1 / 2 纸张 2 / 3 夜间 */
+    /** 背景：0 跟随日夜 / 1 纸张 1 / 2 纸张 2 / 3 夜间 / 4 自定义（R55） */
     const val BG_FOLLOW = 0
     const val BG_PAPER1 = 1
     const val BG_PAPER2 = 2
@@ -520,8 +520,8 @@ object NovelReaderPrefs {
     fun marginDp(c: Context): Int = sp(c).getInt(K_MARGIN, DEFAULT_MARGIN).coerceIn(8, 40)
     fun setMarginDp(c: Context, v: Int) = sp(c).edit().putInt(K_MARGIN, v.coerceIn(8, 40)).apply()
 
-    fun bgMode(c: Context): Int = sp(c).getInt(K_BG, BG_FOLLOW).coerceIn(0, 3)
-    fun setBgMode(c: Context, v: Int) = sp(c).edit().putInt(K_BG, v.coerceIn(0, 3)).apply()
+    fun bgMode(c: Context): Int = sp(c).getInt(K_BG, BG_FOLLOW).coerceIn(BG_FOLLOW, BG_CUSTOM)
+    fun setBgMode(c: Context, v: Int) = sp(c).edit().putInt(K_BG, v.coerceIn(BG_FOLLOW, BG_CUSTOM)).apply()
 
     fun pageMode(c: Context): Int = sp(c).getInt(K_MODE, MODE_SCROLL).coerceIn(0, 1)
     fun setPageMode(c: Context, v: Int) = sp(c).edit().putInt(K_MODE, v.coerceIn(0, 1)).apply()
@@ -531,4 +531,68 @@ object NovelReaderPrefs {
 
     fun shelfSort(c: Context): Int = sp(c).getInt(K_SHELF_SORT, SORT_ADDED).coerceIn(0, 3)
     fun setShelfSort(c: Context, v: Int) = sp(c).edit().putInt(K_SHELF_SORT, v.coerceIn(0, 3)).apply()
+
+    // ---- R55 / D-02 排版增强（字体族 / 字重 / 内容宽度 / 隐藏空行 / 分栏 / 常亮 / 自定义配色） ----
+
+    const val K_FONT_FAMILY = "novel_reader_font_family"
+    const val K_FONT_WEIGHT = "novel_reader_font_weight"
+    const val K_CONTENT_WIDTH = "novel_reader_content_width"
+    const val K_HIDE_BLANK = "novel_reader_hide_blank"
+    const val K_COLUMNS = "novel_reader_columns"
+    const val K_KEEP_ON = "novel_reader_keep_screen_on"
+    const val K_THEME_CUSTOM = "novel_reader_theme_custom"
+
+    /** 背景「自定义」档（与 [NovelReaderStyle.BG_CUSTOM] 同值） */
+    const val BG_CUSTOM = 4
+
+    const val FAMILY_SYSTEM = 0
+    const val FAMILY_SERIF = 1
+    const val FAMILY_SANS = 2
+    const val FAMILY_COUNT = 3
+
+    const val WEIGHT_NORMAL = 0
+    const val WEIGHT_BOLD = 1
+
+    /** 内容宽度：0 = 自动（跟随边距）；否则钳到 [280, 720] dp */
+    const val WIDTH_AUTO = 0
+    const val WIDTH_MIN = 280
+    const val WIDTH_MAX = 720
+
+    const val COL_AUTO = 0
+    const val COL_SINGLE = 1
+    const val COL_DOUBLE = 2
+
+    fun normalizeFamily(v: Int): Int = v.coerceIn(FAMILY_SYSTEM, FAMILY_SANS)
+    fun normalizeWeight(v: Int): Int = if (v == WEIGHT_BOLD) WEIGHT_BOLD else WEIGHT_NORMAL
+    fun normalizeWidth(v: Int): Int = if (v <= 0) WIDTH_AUTO else v.coerceIn(WIDTH_MIN, WIDTH_MAX)
+    fun normalizeColumns(v: Int): Int = v.coerceIn(COL_AUTO, COL_DOUBLE)
+
+    fun fontFamily(c: Context): Int = normalizeFamily(sp(c).getInt(K_FONT_FAMILY, FAMILY_SERIF))
+    fun setFontFamily(c: Context, v: Int) =
+        sp(c).edit().putInt(K_FONT_FAMILY, normalizeFamily(v)).apply()
+
+    fun fontWeight(c: Context): Int = normalizeWeight(sp(c).getInt(K_FONT_WEIGHT, WEIGHT_NORMAL))
+    fun setFontWeight(c: Context, v: Int) =
+        sp(c).edit().putInt(K_FONT_WEIGHT, normalizeWeight(v)).apply()
+
+    fun contentWidthDp(c: Context): Int = normalizeWidth(sp(c).getInt(K_CONTENT_WIDTH, WIDTH_AUTO))
+    fun setContentWidthDp(c: Context, v: Int) =
+        sp(c).edit().putInt(K_CONTENT_WIDTH, normalizeWidth(v)).apply()
+
+    fun hideBlank(c: Context): Boolean = sp(c).getBoolean(K_HIDE_BLANK, false)
+    fun setHideBlank(c: Context, v: Boolean) = sp(c).edit().putBoolean(K_HIDE_BLANK, v).apply()
+
+    fun columns(c: Context): Int = normalizeColumns(sp(c).getInt(K_COLUMNS, COL_AUTO))
+    fun setColumns(c: Context, v: Int) =
+        sp(c).edit().putInt(K_COLUMNS, normalizeColumns(v)).apply()
+
+    fun keepScreenOn(c: Context): Boolean = sp(c).getBoolean(K_KEEP_ON, false)
+    fun setKeepScreenOn(c: Context, v: Boolean) = sp(c).edit().putBoolean(K_KEEP_ON, v).apply()
+
+    /** 自定义配色（规范化的 "bg,text,link" 十进制串；非法 / 未设置为空串）。 */
+    fun themeCustom(c: Context): String =
+        NovelReaderStyle.normalizeTheme(sp(c).getString(K_THEME_CUSTOM, "") ?: "")
+
+    fun setThemeCustom(c: Context, v: String) =
+        sp(c).edit().putString(K_THEME_CUSTOM, NovelReaderStyle.normalizeTheme(v)).apply()
 }
