@@ -292,6 +292,38 @@ object SourceEngine {
     }
 
     /**
+     * R74 / B-05：解析「这个源用当前体检关键词能拿到的第一张图」—— 搜索首个结果 → 详情 → 第一章 →
+     * 首图地址 + 按 [ImageHeaders.merge] 口径合并好的取图头（含 Referer / UA / 规则 `@Header`）。
+     *
+     * 供 `ImageProbe.run` 做范围探测（Range 0-31 双 Referer）使用；任何一步拿不到都返回 null（不抛）。
+     */
+    suspend fun firstImageTarget(src: ComicSource, keyword: String): FirstImageTarget? {
+        return try {
+            val rt = runtime(src)
+            val book = rt.search(keyword).items.firstOrNull() ?: return null
+            val (_, chapters) = rt.detail(book.bookUrl)
+            val ch = chapters.firstOrNull() ?: return null
+            val imgs = rt.images(ch.url, maxPages = 1)
+            val url = imgs.firstOrNull() ?: return null
+            val pageRef = rt.rebase(ch.url)
+            val headers = ImageHeaders.merge(rt.headers, rt.imageRequestHeaders, pageRef)
+            FirstImageTarget(url, headers, book.name, ch.title)
+        } catch (e: Exception) {
+            null
+        } catch (e: Error) {
+            null
+        }
+    }
+
+    /** [firstImageTarget] 的结果：首图地址、取图头（与真实取图一致）、书名与章节名（报告展示用）。 */
+    data class FirstImageTarget(
+        val url: String,
+        val headers: Map<String, String>,
+        val bookName: String,
+        val chapterTitle: String,
+    )
+
+    /**
      * 这次失败是不是「网络本身到不了」。
      *
      * 判据：IOException 家族（`SocketTimeoutException` / `UnknownHostException` /

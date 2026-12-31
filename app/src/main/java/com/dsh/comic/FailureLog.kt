@@ -110,6 +110,7 @@ object FailureLog {
         "persist" -> "断点"
         "download" -> "下载"
         "update" -> "更新"
+        "probe" -> "图片诊断"
         else -> area
     }
 

@@ -2,6 +2,15 @@
 
 本文件记录喵阅面向用户的变更（从 v0.13.343 起）。面向新用户的下载与上手说明见 [Release 说明模板](.github/RELEASE_NOTES.md)。
 
+## [v0.14.38] - 2027-01-01
+
+### 网络诊断探针：图片级 Range 双 Referer（R74 · 三参考仓清单 P2 B-05）
+
+- 体检菜单新增「诊断某源首图」：解析出该源首图地址与真实取图头后，发 `Range: bytes=0-31` 双探（带 / 不带 Referer 各一次），只读前 32 字节即断开，绝不整图下载
+- 按两次结果对比给出判定：可访问 / 防盗链（仅带 Referer 能取到）/ 带 Referer 被拒而不带可用 / 取不到（看状态码）/ 网络不可达；并展示耗时、状态码、Content-Type、Content-Range、首 16 字节 hex 与 Range 退化说明（416 / 忽略 Range）
+- 每次诊断写 `FailureLog`（新类目 `probe` → 「图片诊断」）；新增 `source/ImageProbe.kt`、`SourceEngine.firstImageTarget` 与 15 项单测（ImageProbeTest）
+- 详见 `docs/迭代记录_R74_网络诊断探针图片级Range双Referer_v0.14.38.md`
+
 ## [v0.14.37] - 2027-01-01
 
 ### 小说专注模式：上下遮罩边界可调（R73 · 三参考仓清单 P2 D-11）

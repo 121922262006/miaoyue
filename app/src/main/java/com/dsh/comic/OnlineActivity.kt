@@ -27,6 +27,7 @@ import com.dsh.comic.source.Book
 import com.dsh.comic.source.Chapter
 import com.dsh.comic.source.ComicSource
 import com.dsh.comic.source.HttpFetcher
+import com.dsh.comic.source.ImageProbe
 import com.dsh.comic.source.Json
 import com.dsh.comic.source.RepoClient
 import com.dsh.comic.source.SourceImportPlanner
@@ -835,16 +836,68 @@ class OnlineActivity : AppCompatActivity() {
                     "深度体检（推荐）：搜一次 + 探目录 + 真取第一张图",
                     "快速体检：每个源只搜一次",
                     "改体检关键词（当前「$key」）",
+                    "诊断某源首图（Range 探针：带 / 不带 Referer 各探一次）",
                 )
             ) { _, which ->
                 when (which) {
                     0 -> runHealthCheck(srcs, key, quick = false)
                     1 -> runHealthCheck(srcs, key, quick = true)
-                    else -> askHealthKeyword()
+                    2 -> askHealthKeyword()
+                    else -> pickSourceForImageProbe(srcs, key)
                 }
             }
             .setNegativeButton("取消", null)
             .show()
+    }
+
+    // R74 / B-05：网络诊断探针（图片级）—— 选一个源，用体检查询词解析出首图，再发 Range 0-31 双探
+
+    private fun pickSourceForImageProbe(srcs: List<ComicSource>, key: String) {
+        val names = srcs.map { it.name }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("诊断哪个源的首图")
+            .setItems(names) { _, i -> runImageProbe(srcs[i], key) }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
+    private fun runImageProbe(s: ComicSource, key: String) {
+        if (taskJob?.isActive == true) {
+            Feedback.warn(this, "当前有任务在跑，先停下再诊断", 20)
+            return
+        }
+        Feedback.warn(this, "正在诊断「${s.name}」首图…", 20)
+        lifecycleScope.launch {
+            val msg = withContext(Dispatchers.IO) {
+                val target = try {
+                    withTimeout(PROBE_TIMEOUT_MS) { SourceEngine.firstImageTarget(s, key) }
+                } catch (e: Exception) {
+                    null
+                }
+                if (target == null) {
+                    "「${s.name}」拿不到首图地址（搜索「$key」/ 详情 / 取图规则没给出图片，或该源目录为空）"
+                } else {
+                    val report = try {
+                        withTimeout(PROBE_TIMEOUT_MS) { ImageProbe.run(target.url, target.headers) }
+                    } catch (e: Exception) {
+                        null
+                    }
+                    if (report == null) {
+                        "首图地址：${target.url}\n探测超时（${PROBE_TIMEOUT_MS / 1000}s）"
+                    } else {
+                        // R74 / B-05：每次诊断都写 FailureLog（area=probe），可访问与防盗链也留痕，便于对照
+                        runCatching { FailureLog.record(this@OnlineActivity, ImageProbe.AREA, report.logLine) }
+                        "书：${target.bookName} · ${target.chapterTitle}\n" + report.text
+                    }
+                }
+            }
+            if (isFinishing || isDestroyed) return@launch
+            AlertDialog.Builder(this@OnlineActivity)
+                .setTitle("首图诊断 · ${s.name}")
+                .setMessage(msg)
+                .setPositiveButton("知道了", null)
+                .show()
+        }
     }
 
     private fun askHealthKeyword() {
