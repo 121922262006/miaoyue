@@ -2398,8 +2398,8 @@ object Pages {
             when {
                 enabled.isEmpty() -> resultBox.addView(
                     comicHint(a, if (SourceStore.list(a).isEmpty())
-                        "还没有书源。去「设置 → 更多 → 在线漫画（书源）」导入一个。"
-                    else "所有书源都被禁用了，去「设置 → 更多 → 在线漫画」里启用。")
+                        a.getString(R.string.discover_no_sources_hint)
+                    else a.getString(R.string.discover_sources_disabled_hint))
                 )
                 a.comicSearching -> resultBox.addView(comicHint(a, "搜索中…（有结果的源会陆续出现）"))
                 a.comicQuery.isBlank() -> resultBox.addView(

@@ -183,6 +183,9 @@
     <string name="library_filter_unread">未读</string>
     <string name="library_filter_private">私密</string>
     <string name="library_search">搜索</string>
+    <!-- R66：发现页「搜漫画」无书源引导（校正为设置页实际路径：设置 → 在线漫画（书源）） -->
+    <string name="discover_no_sources_hint">还没有书源。去「设置 → 在线漫画（书源）」导入一个。</string>
+    <string name="discover_sources_disabled_hint">所有书源都被禁用了，去「设置 → 在线漫画（书源）」里启用。</string>
     <string name="library_sort">排序</string>
     <string name="library_sources">书源</string>
     <string name="library_search_save_hint">长按：保存/管理搜索</string>

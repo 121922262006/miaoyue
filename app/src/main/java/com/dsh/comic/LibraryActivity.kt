@@ -176,6 +176,10 @@ class LibraryActivity : AppCompatActivity() {
     /** 是否正在搜索（决定是否显示"搜索中…"）。 */
     var comicSearching = false
 
+    // R66：上次构建发现页时的书源签名；从在线漫画/设置返回或切回发现页时
+    // 若书源总数、启用集合或内置书源状态变化，则重建发现页（搜漫画 + 推荐区）。
+    private var discoverSourceSig: String? = null
+
     // ---- 多选 / 批量：来源与漫画共用一条操作条（逻辑已抽到 ShelfBatch） ----
     lateinit var batch: ShelfBatch
         private set
@@ -967,6 +971,39 @@ class LibraryActivity : AppCompatActivity() {
         } else {
             shelfBuiltOnCreate = false
         }
+        // R66：从在线漫画（书源）页 / 设置页返回发现页时，若书源发生变化
+        // （如首次导入 342 条内置书源、启用/禁用/删除书源），重建搜漫画与推荐区，
+        // 避免页面停留在旧的“还没有书源 / 暂时没有推荐”空态。
+        if (tab == TAB_DISCOVER) refreshDiscoverIfSourcesChanged()
+    }
+
+    /** R66：当前发现页书源签名（总数 + 已启用书源 id + 内置书源状态令牌）。 */
+    private fun currentDiscoverSourceSig(): String {
+        val all = SourceStore.list(this)
+        val enabled = SourceStore.enabled(this)
+        val state = runCatching {
+            getSharedPreferences("builtin_sources_state", MODE_PRIVATE).all.entries
+                .sortedBy { it.key }
+                .joinToString("\u0001") { "${it.key}=${it.value}" }
+        }.getOrDefault("")
+        return DiscoverSourceSignature.of(
+            totalCount = all.size,
+            enabledIds = enabled.map { it.id },
+            stateToken = state,
+        )
+    }
+
+    /** R66：仅当发现页已构建且书源签名变化时重建（首次构建交给 switchTab）。 */
+    private fun refreshDiscoverIfSourcesChanged() {
+        val box = tabBoxes[TAB_DISCOVER] ?: return
+        if (box.childCount == 0) return
+        val now = currentDiscoverSourceSig()
+        if (DiscoverSourceSignature.changed(discoverSourceSig, now)) {
+            val y = pageScrollY()
+            discoverSourceSig = now
+            Pages.buildDiscover(this, box)
+            restorePageScrollY(y)
+        }
     }
 
     // ================= 页面切换 =================
@@ -1039,8 +1076,17 @@ class LibraryActivity : AppCompatActivity() {
             TAB_SHELF -> { subtitle.text = ""; if (!quiet) applyFilter() }
             TAB_DISCOVER -> {
                 val box = tabBox(TAB_DISCOVER)
-                // 建过一次就复用：发现页会联网拉推荐，重建 = 重新打几十个源站请求
-                if (box.childCount == 0) Pages.buildDiscover(this, box)
+                // 建过一次就复用：发现页会联网拉推荐，重建 = 重新打几十个源站请求。
+                // R66：但若书源集合/内置书源状态变了（首次导入、启停、删除），
+                // 必须重建搜漫画区块与推荐区，不能继续显示旧空态。
+                val now = currentDiscoverSourceSig()
+                if (box.childCount == 0) {
+                    discoverSourceSig = now
+                    Pages.buildDiscover(this, box)
+                } else if (DiscoverSourceSignature.changed(discoverSourceSig, now)) {
+                    discoverSourceSig = now
+                    Pages.buildDiscover(this, box)
+                }
             }
             // 缓存页 / 设置页每次重建：显示的是会变的本地数字（占用、追更数量），
             // 重建一次几十毫秒，比维护一堆失效标记可靠
@@ -1150,7 +1196,12 @@ class LibraryActivity : AppCompatActivity() {
         }
     }
 
-    fun rebuildDiscover() = Pages.buildDiscover(this, tabBox(TAB_DISCOVER))
+    fun rebuildDiscover() {
+        val y = pageScrollY()
+        discoverSourceSig = currentDiscoverSourceSig()
+        Pages.buildDiscover(this, tabBox(TAB_DISCOVER))
+        restorePageScrollY(y)
+    }
 
     /**
      * 非书架页（发现/缓存/设置）的滚动位置。后台对账修正数字后会重建整页，
