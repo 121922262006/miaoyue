@@ -879,6 +879,70 @@ object Prefs {
     fun dualSwap(c: Context): Boolean = getBoolSetting(c, K_DUAL_SWAP, "dualswap", false)
     fun setDualSwap(c: Context, v: Boolean) = setBoolSetting(c, K_DUAL_SWAP, "dualswap", v)
 
+    // ---- R52 / C-01：按章双页配对边界（书 key → 章 key → 0-based 重新起点列表） ----
+    // 不是开关而是每本书每章的"数据"（像书签 / 阅读进度校验一样按书隔离），用单一全局键存
+    // JSON，不进书级覆盖层 bk_* 播种表，也不随 resetReadingSettings 清掉（用户配一次很费劲）。
+    /**
+     * 这本书全部章的配对重新起点（章 key → 已去重升序的 0-based 起点）。
+     * 读坏数据 / 无数据返回空表。
+     */
+    fun pairingRestartsForBook(c: Context, bookKey: String): Map<String, List<Int>> =
+        DualPair.decodeRestartStore(sp(c).getString(K_PAIRING_RESTARTS, null))[bookKey].orEmpty()
+
+    /** 某一章的双页配对重新起点（0-based 有序去重）；未配置返回空表（走默认配对）。 */
+    fun pairingRestartsForChapter(c: Context, bookKey: String, chapterKey: String): List<Int> =
+        pairingRestartsForBook(c, bookKey)[chapterKey].orEmpty()
+
+    /**
+     * 给某章新增一个重新配对起点（0-based），按 [pageCount] / [coverAlone] 规范化后落盘，
+     * 返回该章规范化后的完整起点列表；非法 / 无意义起点不会落盘（返回原列表）。
+     */
+    fun addPairingRestart(
+        c: Context,
+        bookKey: String,
+        chapterKey: String,
+        startIndex: Int,
+        pageCount: Int,
+        coverAlone: Boolean,
+    ): List<Int> {
+        val all = DualPair.decodeRestartStore(sp(c).getString(K_PAIRING_RESTARTS, null))
+        val before = all[bookKey]?.get(chapterKey).orEmpty()
+        val after = DualPair.addRestart(before, startIndex, pageCount, coverAlone)
+        saveChapterPairingRestarts(c, all, bookKey, chapterKey, after)
+        return after
+    }
+
+    /** 移除某章的一个重新配对起点，返回移除后该章的起点列表。 */
+    fun removePairingRestart(c: Context, bookKey: String, chapterKey: String, startIndex: Int): List<Int> {
+        val all = DualPair.decodeRestartStore(sp(c).getString(K_PAIRING_RESTARTS, null))
+        val before = all[bookKey]?.get(chapterKey).orEmpty()
+        val after = DualPair.removeRestart(before, startIndex)
+        saveChapterPairingRestarts(c, all, bookKey, chapterKey, after)
+        return after
+    }
+
+    /** 恢复某章默认配对：清掉该章全部起点，返回空表。 */
+    fun clearPairingRestarts(c: Context, bookKey: String, chapterKey: String): List<Int> {
+        val all = DualPair.decodeRestartStore(sp(c).getString(K_PAIRING_RESTARTS, null))
+        saveChapterPairingRestarts(c, all, bookKey, chapterKey, emptyList())
+        return emptyList()
+    }
+
+    private fun saveChapterPairingRestarts(
+        c: Context,
+        all: Map<String, Map<String, List<Int>>>,
+        bookKey: String,
+        chapterKey: String,
+        chapterList: List<Int>,
+    ) {
+        val next = LinkedHashMap<String, Map<String, List<Int>>>()
+        for ((bk, byCh) in all) next[bk] = LinkedHashMap(byCh)
+        val byCh = LinkedHashMap(next[bookKey].orEmpty())
+        if (chapterList.isEmpty()) byCh.remove(chapterKey) else byCh[chapterKey] = chapterList
+        if (byCh.isEmpty()) next.remove(bookKey) else next[bookKey] = byCh
+        sp(c).edit().putString(K_PAIRING_RESTARTS, DualPair.encodeRestartStore(next)).apply()
+    }
+
     /**
      * 墨水屏单色：页面渲染成灰度。
      *
@@ -1242,6 +1306,7 @@ object Prefs {
     private const val K_EINK = "reader_eink_refresh"
     private const val K_DUAL_COVER = "reader_dual_cover_alone"
     private const val K_DUAL_SWAP = "reader_dual_swap"
+    private const val K_PAIRING_RESTARTS = "reader_pairing_restarts_v1"
     private const val K_EINK_GRAY = "reader_eink_gray"
     private const val K_WIDE_SPLIT = "reader_wide_split"
     private const val K_AUTO_ZOOM_WIDE = "reader_auto_zoom_wide"

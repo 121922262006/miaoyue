@@ -486,6 +486,8 @@ class ReaderActivity : AppCompatActivity() {
             // 槽位 → (章 key, 章内页号) 的换算必须与 savePage 时一致：
             // 跑批写的是**章级 key + 章内下标**，不是全书页号。
             { slot -> translatedFileAt(slot) },
+            // R52 / C-01：按 书 key + 章 key 取当前章的双页配对边界（未配置 → 空表）
+            { pairingRestartsNow() },
         )
         pager.adapter = adapter
         vscroll.layoutManager = if (dualPage) GridLayoutManager(this, 2) else LinearLayoutManager(this)
@@ -1370,8 +1372,10 @@ class ReaderActivity : AppCompatActivity() {
         // 走一遍文本测量并 `invalidate` —— `pageOverlay` 还是盖在整页上的浮层，
         // 每帧让它全屏重绘纯属浪费。下面 `subtitle` 早就是这个写法，这里补齐。
         // R49 / C-07：双页并排时显示「3–4 / 51」区间；单页 / 封面独占 / 落单页仍「当前页 / 总页数」
+        // R52 / C-01：按本章自定义配对边界分组（落单页 / 封面仍单页显示）
         val pageLabel = DualPair.pageLabel(
-            current, displayTotal, coverAlone = Prefs.dualCoverAlone(this), dual = continuous && dualPage
+            current, displayTotal, coverAlone = Prefs.dualCoverAlone(this),
+            dual = continuous && dualPage, restarts = pairingRestartsNow(),
         )
         if (pageLabel != lastPageLabel) {
             lastPageLabel = pageLabel
@@ -3042,6 +3046,146 @@ class ReaderActivity : AppCompatActivity() {
     }
 
     /**
+     * R52 / C-01：当前视口章的「双页配对重新起点」（0-based 有序去重）。
+     *
+     * 按 书 key + 章 key 从 Prefs 读（与长按菜单「调整本章配页」写入同一口径）；
+     * 还没拿到书/章 key 或没配置时返回空表 → 默认配对（封面独占 / 逐对相邻）。
+     * 只影响双页摆位，不改槽位语义 —— 进度、书签、跳页、预载仍按槽位（= 页号）记账。
+     */
+    private fun pairingRestartsNow(): List<Int> {
+        val bk = bookKeyOf() ?: return emptyList()
+        val ck = chapterKeyOf() ?: return emptyList()
+        return runCatching { Prefs.pairingRestartsForChapter(this, bk, ck) }.getOrDefault(emptyList())
+    }
+
+    /**
+     * R52 / C-01：「调整本章配页」对话框（双页并排时长按菜单进入）。
+     *
+     * 除「封面独占一页」外，可对当前章指定若干「重新配对起点」（1-based 页号）：
+     * 从该页起重新按两页一组配对；前一段落凑不成对时，落单页独占一行（见 [DualPair.spanFor]）。
+     * 已存边界逐条可移除、「恢复本章默认」一键清空；改完立即重排网格并刷新页码区间。
+     * 边界按 书 key + 章 key 持久化（[Prefs.addPairingRestart] 等），重启/重进本章仍保留。
+     */
+    private fun showPairingDialog() {
+        val total = chapterPagesOf()
+        val bk = bookKeyOf()
+        val ck = chapterKeyOf()
+        if (total <= 0 || bk == null || ck == null) return
+        val coverAlone = Prefs.dualCoverAlone(this)
+        val range = DualPair.restartInputRange(total, coverAlone)
+        if (range.isEmpty()) {
+            Feedback.info(this, getString(R.string.pairing_too_short, total), 30)
+            return
+        }
+        val saved = runCatching { Prefs.pairingRestartsForChapter(this, bk, ck) }.getOrDefault(emptyList())
+        val pad = UiKit.dp(this, 20)
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, pad, pad, 0)
+        }
+        root.addView(TextView(this).apply {
+            text = getString(R.string.pairing_dialog_hint, range.first, range.last)
+            textSize = 14f
+        })
+        val defaultStart = (current + 1).coerceIn(range.first, range.last)
+        val input = android.widget.EditText(this).apply {
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            setText(defaultStart.toString())
+            setSelectAllOnFocus(true)
+            gravity = Gravity.CENTER
+        }
+        fun curInput(): Int = input.text.toString().trim().toIntOrNull() ?: defaultStart
+        val minus = android.widget.Button(this).apply {
+            text = "−"
+            setOnClickListener {
+                input.setText((curInput() - 1).coerceIn(range.first, range.last).toString())
+                input.setSelection(input.text.length)
+            }
+        }
+        val plus = android.widget.Button(this).apply {
+            text = "+"
+            setOnClickListener {
+                input.setText((curInput() + 1).coerceIn(range.first, range.last).toString())
+                input.setSelection(input.text.length)
+            }
+        }
+        root.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(minus)
+            addView(input, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(plus)
+        })
+        root.addView(TextView(this).apply {
+            text = getString(R.string.pairing_saved_title, saved.size)
+            textSize = 14f
+            setPadding(0, UiKit.dp(this@ReaderActivity, 12), 0, 0)
+        })
+        if (saved.isEmpty()) {
+            root.addView(TextView(this).apply {
+                text = getString(R.string.pairing_empty)
+                textSize = 13f
+                alpha = 0.7f
+            })
+        }
+        val dlgRef = arrayOfNulls<android.app.AlertDialog>(1)
+        fun reapplyPairing() {
+            applyDual()
+            onPositionChanged()
+        }
+        for (b in saved) {
+            root.addView(LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                addView(TextView(this@ReaderActivity).apply {
+                    text = getString(R.string.pairing_item_prefix, b + 1)
+                    textSize = 14f
+                }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                addView(android.widget.Button(this@ReaderActivity).apply {
+                    text = getString(R.string.pairing_btn_remove)
+                    setOnClickListener {
+                        runCatching { Prefs.removePairingRestart(this@ReaderActivity, bk, ck, b) }
+                        Feedback.ok(this@ReaderActivity, getString(R.string.pairing_removed, b + 1))
+                        dlgRef[0]?.dismiss()
+                        reapplyPairing()
+                        showPairingDialog()
+                    }
+                })
+            })
+        }
+        val dlg = android.app.AlertDialog.Builder(this)
+            .setTitle(R.string.pairing_dialog_title)
+            .setView(root)
+            .setPositiveButton(R.string.pairing_btn_apply, null)
+            .setNeutralButton(R.string.pairing_btn_restore, null)
+            .setNegativeButton(R.string.pairing_btn_close, null)
+            .create()
+        dlgRef[0] = dlg
+        dlg.setOnShowListener {
+            dlg.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val n = input.text.toString().trim().toIntOrNull()
+                if (n == null || n < range.first || n > range.last) {
+                    Feedback.err(this, getString(R.string.pairing_err_range, range.first, range.last))
+                } else {
+                    runCatching { Prefs.addPairingRestart(this, bk, ck, n - 1, total, coverAlone) }
+                    Feedback.ok(this, getString(R.string.pairing_added, n))
+                    dlg.dismiss()
+                    reapplyPairing()
+                    showPairingDialog()
+                }
+            }
+            dlg.getButton(android.app.AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+                runCatching { Prefs.clearPairingRestarts(this, bk, ck) }
+                Feedback.ok(this, getString(R.string.pairing_restored))
+                dlg.dismiss()
+                reapplyPairing()
+                showPairingDialog()
+            }
+        }
+        dlg.show()
+    }
+
+    /**
      * 双页模式：横向翻页时一屏并排两页（GridLayoutManager span=2）。
      * 用 ViewPager2 的 offscreenPageLimit 兼顾预加载；页数为奇数时最后一页单独显示。
      */
@@ -3051,9 +3195,18 @@ class ReaderActivity : AppCompatActivity() {
                 // 「封面单页」：第 0 页独占一行，后面的页才两两成对。
                 // 不做这个对齐，双页模式下整本书的跨页都会错位（用户调研里反馈的
                 // venera#647 都在报「双页错位/跨页对不上」）。
-                if (Prefs.dualCoverAlone(this@ReaderActivity)) {
-                    spanSizeLookup = object : GridLayoutManager.SpanSizeLookup() {
-                        override fun getSpanSize(position: Int): Int = if (position == 0) 2 else 1
+                // R52 / C-01：除封面外，各段落（按章配对边界重分段）长度为奇数时，
+                // 落单的末页也独占一行（span=2），下一段的新配对才能从新行开始。
+                // 边界是动态的（可随时改），所以 lookup 一律动态读宿主当前章的边界。
+                spanSizeLookup = object : GridLayoutManager.SpanSizeLookup() {
+                    override fun getSpanSize(position: Int): Int {
+                        val total = adapter.pageCount
+                        if (position < 0 || position >= total) return 1
+                        return DualPair.spanFor(
+                            position, total,
+                            Prefs.dualCoverAlone(this@ReaderActivity),
+                            pairingRestartsNow(),
+                        )
                     }
                 }
             }
@@ -3292,6 +3445,10 @@ class ReaderActivity : AppCompatActivity() {
             // （原话是"4~5 秒"，那是桌面 CPU 的数字；真机 20~30 秒。）
             items += "AI 上色预览（这一页）" to { previewColorize() }
             items += "跳到第 N 页（共 $total 页）" to { askJumpToPage(total) }
+            // R52 / C-01：双页并排时可按章调整配对起点（某页起重新两页一组，落单末页独占一行）
+            if (continuous && dualPage) {
+                items += getString(R.string.reader_menu_pairing) to { showPairingDialog() }
+            }
             // 章节目录已是底栏一级按钮（多章书），长按菜单不再重复挂入口
             items += "检查重复页" to { checkDuplicatePages() }
             // 整章翻译原来只藏在「长按翻译本页」里，而且是从**当前页**

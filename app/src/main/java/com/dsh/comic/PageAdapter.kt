@@ -111,6 +111,11 @@ class PageAdapter(
      * 返回 null 表示这一页没有译文、照常显示原图。宿主负责换算章 key + 章内页号。
      */
     private val translatedPageFile: (slot: Int) -> java.io.File? = { null },
+    /**
+     * R52 / C-01：当前章的双页配对「重新起点」（0-based 有序去重，见 [DualPair]）。
+     * 双页并排时由宿主按 书 key + 章 key 从 Prefs 读；没配置 / 单页 / 非双页返回空表（默认配对）。
+     */
+    private val pairingRestarts: () -> List<Int> = { emptyList() },
 ) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
 
     var pageCount: Int = 0
@@ -199,7 +204,7 @@ class PageAdapter(
      */
     private fun shownPage(position: Int): Int =
         if (columns() < 2) position
-        else DualPair.pageAt(position, pageCount, coverAloneInDual(), dualSwap())
+        else DualPair.pageAt(position, pageCount, coverAloneInDual(), dualSwap(), pairingRestarts())
 
     override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
         if (holder is HeaderVH) {

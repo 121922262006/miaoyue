@@ -215,4 +215,20 @@
     <string name="backup_cat_stats">阅读统计</string>
     <string name="backup_cat_sources">书源与订阅</string>
     <string name="backup_cat_shelf">书架元数据（合集 / 标签 / 离线索引 / 小说索引 / 下载待办）</string>
+    <!-- R52 / C-01：按章双页配对边界 -->
+    <string name="reader_menu_pairing">调整本章配页…</string>
+    <string name="pairing_dialog_title">调整本章配页</string>
+    <string name="pairing_dialog_hint">指定一页作为「重新配对起点」：从该页起重新两页一组，前一段落落单的末页独占一行。可输入 %1$d–%2$d。</string>
+    <string name="pairing_saved_title">已设边界（%1$d）</string>
+    <string name="pairing_empty">本章暂无自定义配页边界（默认配对）</string>
+    <string name="pairing_item_prefix">从第 %1$d 页起重新配对</string>
+    <string name="pairing_btn_apply">应用</string>
+    <string name="pairing_btn_remove">移除</string>
+    <string name="pairing_btn_restore">恢复本章默认</string>
+    <string name="pairing_btn_close">关闭</string>
+    <string name="pairing_err_range">请输入 %1$d - %2$d 之间的页码</string>
+    <string name="pairing_added">已设置从第 %1$d 页起重新配对</string>
+    <string name="pairing_removed">已移除第 %1$d 页起的重新配对</string>
+    <string name="pairing_restored">已恢复本章默认配对</string>
+    <string name="pairing_too_short">本章共 %1$d 页，页数太少，无需调整配页</string>
 </resources>

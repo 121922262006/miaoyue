@@ -341,6 +341,7 @@ TEST_FILE_AREA = {
     "PageBookmarkEntryTest": "reader",
     # v0.14.13 R49 双页页码显示区间（C-07）
     "DualPairLabelTest": "reader",
+    "DualPairRestartTest": "reader",
     "ChapterCompletionPolicyTest": "reader",
     "MihonDownloadTest": "mihon",
     # R39：统一书源导入识别/兼容分析

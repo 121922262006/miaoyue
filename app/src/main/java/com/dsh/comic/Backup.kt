@@ -156,6 +156,7 @@ object Backup {
         "cross_page_context", "reader_gpu_min_gain", "reader_tap_zone", "reader_tap_invert_h",
         "reader_tap_invert_v", "reader_dim_level", "reader_eink_refresh",
         "reader_dual_cover_alone", "reader_dual_swap", "reader_eink_gray", "reader_wide_split",
+        "reader_pairing_restarts_v1",
         "reader_auto_zoom_wide", "reader_zoom_start_edge", "auto_scroll_level",
         "reader_menu_autohide", "reader_orientation", "auto_webtoon", "sync_auto",
         "follow_interval_hours", "follow_wifi_only", "download_wifi_only", "download_concurrency", "download_limit_kib", "online_update_enabled",
