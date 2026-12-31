@@ -41,6 +41,13 @@ object DownloadQueue {
 
     enum class State { QUEUED, RUNNING, PAUSED, WAITING_FOR_WIFI, DONE, FAILED, CANCELED }
 
+    /** R64：Mihon 扩展章节的下载载荷（仅内存队列持有；进程重启后由扩展重新入队）。 */
+    data class MihonJob(
+        val source: eu.kanade.tachiyomi.source.Source,
+        val manga: eu.kanade.tachiyomi.source.model.SManga,
+        val chapter: eu.kanade.tachiyomi.source.model.SChapter,
+    )
+
     data class Task(
         val id: String,
         val source: ComicSource,
@@ -63,6 +70,8 @@ object DownloadQueue {
          * 不必再拿书名去猜（同名公开书不再被误藏）。
          */
         val comicKey: String = "",
+        /** R64：非空表示这是 Mihon 扩展章节任务，执行时走 [MihonDownload.fetchChapter] 而非规则引擎。 */
+        val mihon: MihonJob? = null,
     ) {
         val title: String get() = chapter.title
         /** 是否处于在途（排队 / 下载中 / 暂停 / 等待 Wi-Fi）。 */
@@ -287,6 +296,9 @@ object DownloadQueue {
         val ctx = appCtx ?: return
         val records = tasks.values.mapNotNull { t ->
             if (!DownloadQueuePersist.isPending(t.state)) return@mapNotNull null
+            // R64：Mihon 任务持有扩展 Source 对象，无法用 sourceId 从 SourceStore 重建；
+            // 不落盘（进程被杀后需重新进扩展页入队），避免恢复时变成找不到源的僵尸任务。
+            if (t.mihon != null) return@mapNotNull null
             DownloadQueuePersist.Record(
                 sourceId = t.source.id,
                 bookTitle = t.bookTitle,
@@ -334,6 +346,52 @@ object DownloadQueue {
             // 顺带算出这一章下载后的书架 key（口径见 Task.comicKey 注释）
             val comicKey = ComicCache.remoteId(SourceEngine.originOf(source, ch.url))
             tasks[id] = Task(id, source, bookTitle, ch, comicKey = comicKey)
+            added++
+        }
+        pump()
+        persist()
+        return added
+    }
+
+    /**
+     * R64：把 Mihon 扩展选中的章节批量入全局下载队列。
+     *
+     * 用合成 ComicSource/Chapter 占位（`mihon://<source.id>`），真实抓取走 [Task.mihon]；
+     * 复用队列的暂停/继续/重试/取消、同源串行、前台保活服务与完成通知。
+     * 同一扩展源同一漫画同一章在途时不会重复入队。
+     */
+    @Synchronized
+    fun enqueueMihon(
+        source: eu.kanade.tachiyomi.source.Source,
+        manga: eu.kanade.tachiyomi.source.model.SManga,
+        bookTitle: String,
+        chapters: List<eu.kanade.tachiyomi.source.model.SChapter>,
+    ): Int {
+        if (chapters.isEmpty()) return 0
+        val sourceId = "mihon://${source.id}"
+        val synthSource = ComicSource(id = sourceId, name = source.name.ifBlank { "Mihon" })
+        val title = bookTitle.ifBlank { "Mihon 漫画" }
+        var added = 0
+        for (ch in chapters) {
+            val chapterUrl = "${manga.url}\n${ch.url}"
+            val key = "$sourceId|$chapterUrl"
+            if (tasks.values.any {
+                    "${it.source.id}|${it.chapter.url}" == key &&
+                        it.state != State.DONE && it.state != State.CANCELED
+                }
+            ) continue
+            val id = "dq-${seq.incrementAndGet()}"
+            val chapter = Chapter(title = ch.name, url = chapterUrl)
+            val origin = "mihon://${source.id}/${manga.url}/${ch.url}"
+            val comicKey = ComicCache.remoteId(origin)
+            tasks[id] = Task(
+                id = id,
+                source = synthSource,
+                bookTitle = title,
+                chapter = chapter,
+                comicKey = comicKey,
+                mihon = MihonJob(source, manga, ch),
+            )
             added++
         }
         pump()
@@ -603,10 +661,21 @@ object DownloadQueue {
                 limiter.withKey(t.source.id) {
                     t.note = "正在解析…"
                     runCatching { DownloadKeepAliveService.update(ctx, notificationSummary()) }
-                    SourceEngine.fetchChapter(ctx, t.source, t.bookTitle, t.chapter) { msg ->
-                        if (t.state == State.RUNNING) {
-                            t.note = msg
-                            runCatching { DownloadKeepAliveService.update(ctx, notificationSummary()) }
+                    val mj = t.mihon
+                    if (mj != null) {
+                        // R64：Mihon 扩展章节，走扩展自己的取页/取图逻辑
+                        kotlinx.coroutines.runBlocking { MihonDownload.fetchChapter(ctx, mj.source, mj.manga, mj.chapter) { msg ->
+                            if (t.state == State.RUNNING) {
+                                t.note = msg
+                                runCatching { DownloadKeepAliveService.update(ctx, notificationSummary()) }
+                            }
+                        } }
+                    } else {
+                        SourceEngine.fetchChapter(ctx, t.source, t.bookTitle, t.chapter) { msg ->
+                            if (t.state == State.RUNNING) {
+                                t.note = msg
+                                runCatching { DownloadKeepAliveService.update(ctx, notificationSummary()) }
+                            }
                         }
                     }
                 }

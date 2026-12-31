@@ -1,6 +1,7 @@
 package com.dsh.comic
 
 import android.app.AlertDialog
+import android.content.Context
 import android.graphics.Typeface
 import android.os.Bundle
 import android.text.InputType
@@ -274,103 +275,114 @@ class MihonActivity : AppCompatActivity() {
                 Feedback.info(this@MihonActivity, "这本没有章节", 20)
                 return@launch
             }
-            val shown = chapters.take(300)
-            val labels = shown.map { c ->
-                c.name + if (c.scanlator.isNullOrBlank()) "" else "  [${c.scanlator}]"
-            }.toTypedArray()
-            AlertDialog.Builder(this@MihonActivity)
-                .setTitle("${manga.title} · ${chapters.size} 章")
-                .setItems(labels) { _, i -> downloadChapter(source, manga, shown[i]) }
-                .setNegativeButton("关闭", null)
-                .show()
+            // R64：整本全选下载 —— 章节弹窗改 RecyclerView 多选，全选覆盖全部章节（展示上限 300 仅影响列表渲染）
+            val cached = ComicCache.list(this@MihonActivity).map { it.originUri }.toHashSet()
+            val items = chapters.map { c ->
+                val done = "mihon://${source.id}/${manga.url}/${c.url}" in cached
+                ChapterSelect.Item(
+                    key = c.url,
+                    title = c.name.ifBlank { "未命名章节" },
+                    subtitle = listOfNotNull(
+                        c.scanlator?.takeIf { it.isNotBlank() },
+                        "已下载".takeIf { done },
+                    ).joinToString(" · "),
+                    downloaded = done,
+                )
+            }
+            val byUrl = chapters.associateBy { it.url }
+            ChapterSelectDialog.show(
+                this@MihonActivity,
+                "${manga.title.ifBlank { "Mihon 漫画" }} · ${chapters.size} 章",
+                items,
+                300,
+            ) { chosen ->
+                val sel = chosen.mapNotNull { byUrl[it.key] }
+                if (sel.isEmpty()) return@show
+                val n = enqueueMihonBatch(source, manga, sel)
+                if (n > 0) {
+                    Feedback.ok(this@MihonActivity, "已加入下载队列 $n 章，可在「缓存」页查看进度", 24)
+                } else {
+                    Feedback.info(this@MihonActivity, "所选章节已在下载队列中", 20)
+                }
+            }
         }
     }
 
-    private fun downloadChapter(source: Source, manga: SManga, chapter: SChapter) {
-        val dlg = Feedback.loading(this, "正在读取页面…")
-        lifecycleScope.launch {
-            val pages = withContext(Dispatchers.IO) {
-                runCatching { source.getPageList(chapter) }.getOrNull()
-            }
-            if (pages.isNullOrEmpty()) {
-                dlg.dismiss()
-                Feedback.err(this@MihonActivity, "这一章没有可下载的页面", 20)
-                return@launch
-            }
-            val title = manga.title.ifBlank { "Mihon 漫画" }
-            val chapterTitle = chapter.name.ifBlank { "未命名章节" }
-            val id = ComicCache.remoteId("mihon://${source.id}/${manga.url}/${chapter.url}")
-            val dir = File(ComicCache.dir(this@MihonActivity), id)
-            val result = withContext(Dispatchers.IO) {
-                // R23：先下到临时目录，全部成功后再整体替换旧目录 ——
-                // 旧实现一上来就 deleteRecursively() 旧下载，中途失败/退出会把已下好的章删空。
-                val tmp = File(dir.parentFile, dir.name + ".tmp")
-                tmp.deleteRecursively()
-                tmp.mkdirs()
-                var bytes = 0L
-                var ok = 0
-                // R25：协程取消/异常退出 IO 块时把临时目录清掉，不给缓存目录留半截 .tmp
-                try {
-                for (i in pages.indices) {
-                    val page = pages[i]
-                    val http = source as? HttpSource
-                    val request = http?.let { runCatching { it.getImageRequest(page) }.getOrNull() }
-                        ?: runCatching {
-                            val raw = page.imageUrl?.takeIf { it.isNotBlank() }
-                                ?: http?.getImageUrl(page)
-                                ?: page.url
-                            val url = resolvePageUrl(source, chapter, raw) ?: return@runCatching null
-                            Request.Builder()
-                                .url(url)
-                                .headers(http?.headers ?: Headers.Builder().build())
-                                .build()
-                        }.getOrNull()
-                        ?: continue
-                    val client = http?.client ?: MihonHost.network.client
-                    runCatching {
-                        client.newCall(request).execute().use { response ->
-                            if (!response.isSuccessful) return@use
-                            val body = response.body ?: return@use
-                            val data = body.bytes()
-                            File(tmp, MihonDownload.pageFileName(i)).writeBytes(data)
-                            bytes += data.size
-                            ok++
-                        }
+    /** R64：把选中的 Mihon 章节一次性投入全局下载队列（复用暂停/重试/前台保活）。 */
+    private fun enqueueMihonBatch(source: Source, manga: SManga, chapters: List<SChapter>): Int {
+        DownloadQueue.attach(this)
+        return DownloadQueue.enqueueMihon(source, manga, manga.title, chapters)
+    }
+
+    private fun dp(v: Int): Int =
+        TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics).toInt()
+}
+
+/** R23：Mihon 章下载的落盘小工具（纯函数，便于 JVM 单测）。 */
+internal object MihonDownload {
+
+    /**
+     * R64：下载一章 Mihon 扩展章节（供 DownloadQueue 队列任务调用，运行在 IO 线程）。
+     *
+     * 与旧版单章直下的落盘规则完全一致：先写 `.tmp` 临时目录，全部成功后再整体替换旧目录；
+     * 失败 / 取消 / 成功都会清掉残留临时目录。成功返回成功页数；无可下载页或一页都没成功抛异常，
+     * 由队列统一标失败并走自动重试 / 手动重试。
+     */
+    suspend fun fetchChapter(
+        ctx: Context,
+        source: Source,
+        manga: SManga,
+        chapter: SChapter,
+        onProgress: (String) -> Unit = {},
+    ): Int {
+        val pages = source.getPageList(chapter)
+        if (pages.isNullOrEmpty()) throw IllegalStateException("这一章没有可下载的页面")
+        val title = manga.title.ifBlank { "Mihon 漫画" }
+        val chapterTitle = chapter.name.ifBlank { "未命名章节" }
+        val origin = "mihon://${source.id}/${manga.url}/${chapter.url}"
+        val id = ComicCache.remoteId(origin)
+        val dir = File(ComicCache.dir(ctx), id)
+        val tmp = File(dir.parentFile, dir.name + ".tmp")
+        tmp.deleteRecursively()
+        tmp.mkdirs()
+        var bytes = 0L
+        var ok = 0
+        try {
+            for (i in pages.indices) {
+                val page = pages[i]
+                val http = source as? HttpSource
+                val request = http?.let { runCatching { it.getImageRequest(page) }.getOrNull() }
+                    ?: runCatching {
+                        val raw = page.imageUrl?.takeIf { it.isNotBlank() }
+                            ?: http?.getImageUrl(page)
+                            ?: page.url
+                        val url = resolvePageUrl(source, chapter, raw) ?: return@runCatching null
+                        Request.Builder()
+                            .url(url)
+                            .headers(http?.headers ?: Headers.Builder().build())
+                            .build()
+                    }.getOrNull()
+                    ?: continue
+                val client = http?.client ?: MihonHost.network.client
+                runCatching {
+                    client.newCall(request).execute().use { response ->
+                        if (!response.isSuccessful) return@use
+                        val body = response.body ?: return@use
+                        val data = body.bytes()
+                        File(tmp, pageFileName(i)).writeBytes(data)
+                        bytes += data.size
+                        ok++
                     }
-                    if (i % 5 == 0) {
-                        withContext(Dispatchers.Main) {
-                            dlg.setText("正在下载 ${i + 1}/${pages.size}")
-                        }
-                    }
                 }
-                if (ok == 0) {
-                    tmp.deleteRecursively()
-                    null
-                } else if (!MihonDownload.commit(tmp, dir)) {
-                    tmp.deleteRecursively()
-                    null
-                } else {
-                    ComicCache.registerDir(
-                        this@MihonActivity,
-                        id,
-                        "$title · $chapterTitle",
-                        ok,
-                        bytes,
-                        "mihon://${source.id}/${manga.url}/${chapter.url}",
-                        bookTitle = title,
-                    )
-                }
-                } finally {
-                    // commit 成功后 tmp 已改名不存在；失败/取消时清掉残留临时目录
-                    if (tmp.exists()) tmp.deleteRecursively()
-                }
+                if (i % 5 == 0) onProgress("正在下载 ${i + 1}/${pages.size}")
             }
-            dlg.dismiss()
-            if (result == null) {
-                Feedback.err(this@MihonActivity, "下载失败：没有一页成功", 20)
-            } else {
-                Feedback.ok(this@MihonActivity, "已收进书架：$title · $chapterTitle", 24)
-            }
+            if (ok == 0) throw IllegalStateException("下载失败：没有一页成功")
+            if (!commit(tmp, dir)) throw IllegalStateException("下载失败：写入缓存目录失败")
+            ComicCache.registerDir(ctx, id, "$title · $chapterTitle", ok, bytes, origin, bookTitle = title)
+            return ok
+        } finally {
+            // commit 成功后 tmp 已改名不存在；失败/取消时清掉残留临时目录
+            if (tmp.exists()) tmp.deleteRecursively()
         }
     }
 
@@ -390,13 +402,6 @@ class MihonActivity : AppCompatActivity() {
         }
         return null
     }
-
-    private fun dp(v: Int): Int =
-        TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics).toInt()
-}
-
-/** R23：Mihon 章下载的落盘小工具（纯函数，便于 JVM 单测）。 */
-internal object MihonDownload {
     /** 页码 —— 固定 Locale.US，避免阿拉伯数字区域生成非 ASCII 文件名。 */
     fun pageFileName(i: Int): String = String.format(java.util.Locale.US, "%05d.jpg", i)
 

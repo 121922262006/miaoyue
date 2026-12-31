@@ -191,6 +191,9 @@ ROOT_FILE_AREA = {
     "OpenFileActivity": "library",
     "ComicCompress": "library",
     "ComicCompressor": "library",
+    # R64：章节多选 / 整本全选下载（Mihon 扩展 + 在线书源共用纯逻辑与多选弹窗）
+    "ChapterSelect": "library",
+    "ChapterSelectDialog": "library",
     # 小说模式（v0.13.461）：书架/导入归 library；阅读页与分页视图归 reader
     "NovelShelfActivity": "library",
     "NovelShelfAdapter": "library",
@@ -301,6 +304,8 @@ TEST_FILE_AREA = {
     "BackupExportScopeTest": "library",
     "BackupSourceRestoreTest": "library",
     "BackupValuesTest": "library",
+    # R64：章节多选 / 整本全选下载纯逻辑单测
+    "ChapterSelectTest": "library",
     "ComicCacheRobolectricTest": "library",
     "ComicMetaTagsTest": "library",
     "ComicMetaTitleTest": "library",

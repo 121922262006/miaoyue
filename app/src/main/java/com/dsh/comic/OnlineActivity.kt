@@ -13,6 +13,7 @@ import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.ImageButton
 import android.widget.ImageView
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
@@ -1365,6 +1366,42 @@ class OnlineActivity : AppCompatActivity() {
 
     // ================= 批量下载 =================
 
+    /** R64：在线书源详情页「选章下载」——多选弹窗，全选/只选未下载一键入队。 */
+    private fun showDownloadPicker(s: ComicSource, book: Book) {
+        val chapters = detailChapters
+        if (chapters.isEmpty()) {
+            Feedback.info(this, "这个源没有章节", 20)
+            return
+        }
+        val items = chapters.map { c ->
+            val done = SourceEngine.originOf(s, c.url) in cachedOrigins
+            val bits = listOfNotNull(
+                c.time.takeIf { it.isNotEmpty() },
+                c.group.takeIf { it.isNotEmpty() },
+                "已缓存".takeIf { done },
+            )
+            ChapterSelect.Item(
+                key = c.url,
+                title = c.title.ifEmpty { "第 ? 话" },
+                subtitle = bits.joinToString(" · "),
+                downloaded = done,
+            )
+        }
+        ChapterSelectDialog.show(this, "${book.name.ifEmpty { "详情" }} · ${chapters.size} 章", items, 300) { chosen ->
+            val keys = chosen.map { it.key }.toHashSet()
+            val picked = chapters.filter { it.url in keys }
+            if (picked.isNotEmpty()) enqueuePickedChapters(s, book, picked)
+        }
+    }
+
+    /** 把用户明确勾选的章节直接入队（不再套章节跳过规则，尊重用户选择）。 */
+    private fun enqueuePickedChapters(s: ComicSource, book: Book, chapters: List<Chapter>) {
+        DownloadQueue.attach(this)
+        val n = DownloadQueue.enqueue(s, book.name, chapters)
+        status.text = "已加入下载队列 $n 章"
+        Feedback.ok(this, "已加入下载队列 $n 章，可在「缓存」页查看进度", 24)
+    }
+
     /**
      * 批量抓章。
      *
@@ -1613,6 +1650,7 @@ class OnlineActivity : AppCompatActivity() {
                     }
                     val all = textButton("下载全部") {}
                     val missing = textButton("下载未读") {}
+                    val pick = textButton("选章下载") {}
                     val stop = textButton("停止") {}
                     // 追更（P1-⑩）：详情页直接开关，比让用户去设置页找合理
                     val follow = textButton("追更") {}
@@ -1622,10 +1660,20 @@ class OnlineActivity : AppCompatActivity() {
                     val resume = textButton("继续读") {}
                     bar.addView(resume)
                     bar.addView(all)
+                    bar.addView(pick)
                     bar.addView(missing)
                     bar.addView(stop)
                     bar.addView(follow)
-                    ToolsVH(bar, all, missing, stop, follow, resume)
+                    // R64：按钮变多后窄屏会挤掉，包一层横向滚动保持每个按钮可点
+                    val hscroll = HorizontalScrollView(this@OnlineActivity).apply {
+                        isHorizontalScrollBarEnabled = false
+                        layoutParams = RecyclerView.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                        )
+                        addView(bar)
+                    }
+                    card.addView(hscroll)
+                    ToolsVH(card, all, missing, pick, stop, follow, resume)
                 }
                 5 -> {
                     // 发现页的分类入口：名称 + url + 箭头
@@ -1772,6 +1820,7 @@ class OnlineActivity : AppCompatActivity() {
                         downloadChapters(r.s, r.b, detailChapters, onlyMissing = true)
                         adapter.notifyDataSetChanged()
                     }
+                    h.pick.setOnClickListener { showDownloadPicker(r.s, r.b) }
                     h.stop.setOnClickListener {
                         // 只停**当前这个源**的排队任务。原来调 cancelAll 会把别的书一起停掉。
                         DownloadQueue.attach(this@OnlineActivity)
@@ -1873,7 +1922,7 @@ class OnlineActivity : AppCompatActivity() {
     private class ChVH(v: View, val title: TextView, val sub: TextView) : RecyclerView.ViewHolder(v)
 
     private class ToolsVH(
-        v: View, val all: TextView, val missing: TextView, val stop: TextView,
+        v: View, val all: TextView, val missing: TextView, val pick: TextView, val stop: TextView,
         val follow: TextView, val resume: TextView,
     ) : RecyclerView.ViewHolder(v)
 
