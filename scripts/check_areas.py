@@ -185,6 +185,7 @@ ROOT_FILE_AREA = {
     "AutoBackup": "library",
     "AutoBackupWorker": "library",
     "CbzExport": "library",
+    "ComicExport": "library",
     "ZipArchive": "library",
     "RarArchive": "library",
     "OpenFileActivity": "library",

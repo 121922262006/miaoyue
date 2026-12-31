@@ -8,4 +8,8 @@
     <files-path
         name="update"
         path="update/" />
+    <!-- R59 / A-08：单本导出「分享」的临时包（<cache>/exports/），仅按 uri 粒度临时授权给接收方 -->
+    <cache-path
+        name="exports"
+        path="exports/" />
 </paths>

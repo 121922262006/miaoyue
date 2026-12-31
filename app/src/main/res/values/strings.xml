@@ -319,4 +319,21 @@
         <item>暖阳</item>
         <item>樱粉</item>
     </string-array>
+    <!-- R59 / v0.14.23（A-08 导出健壮性与多格式）：导出目标选项 / 进度 / 结果 / 错误 -->
+    <string name="export_title">导出《%1$s》</string>
+    <string name="export_opt_share">导出 CBZ 并分享</string>
+    <string name="export_opt_cbz">导出 CBZ 到文件（.cbz）</string>
+    <string name="export_opt_zip">导出整书 ZIP 到文件（.zip）</string>
+    <string name="export_opt_folder">导出原图文件夹到目录</string>
+    <string name="export_fmt_cbz">CBZ 单文件（.cbz）</string>
+    <string name="export_fmt_zip">整书 ZIP（.zip）</string>
+    <string name="export_fmt_folder">原图文件夹（逐页图片）</string>
+    <string name="export_batch_format_title">批量导出格式</string>
+    <string name="export_pdf_unsupported">PDF 不支持导出（它的页不是图片字节）</string>
+    <string name="export_processing">正在导出《%1$s》…</string>
+    <string name="export_processing_pages">正在导出《%1$s》 %2$d/%3$d 页</string>
+    <string name="export_target_unavailable">打不开导出目标</string>
+    <string name="export_done">已导出《%1$s》</string>
+    <string name="export_share_title">分享《%1$s》</string>
+    <string name="export_folder_done">已导出 %1$d 页到文件夹</string>
 </resources>

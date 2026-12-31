@@ -10,6 +10,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import com.dsh.comic.source.Book
@@ -23,6 +24,8 @@ import androidx.recyclerview.widget.RecyclerView
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.FileOutputStream
 
 class LibraryActivity : AppCompatActivity() {
 
@@ -471,27 +474,44 @@ class LibraryActivity : AppCompatActivity() {
         if (uri != null) imports.importFolder(uri)
     }
 
-    // ---- 导出 CBZ ----
-    // 单本走 CreateDocument（用户自己命名/选位置）；批量走 OpenDocumentTree（选一个目录，逐本落文件）。
+    // ---- 导出（R59 / A-08：CBZ / 整书 ZIP / 原图文件夹 / 分享） ----
+    // 单本走 CreateDocument（用户自己命名/选位置）；批量与文件夹走 OpenDocumentTree（选一个目录）。
     private var pendingCbzComic: Comic? = null
+    private var pendingExportFormat: ComicExport.Format = ComicExport.Format.CBZ
+    private var pendingFolderComic: Comic? = null
     private var pendingExportList: List<Comic> = emptyList()
+    private var pendingBatchFormat: ComicExport.Format = ComicExport.Format.CBZ
 
     private val createCbz = registerForActivityResult(
         ActivityResultContracts.CreateDocument("application/vnd.comicbook+zip")
     ) { uri ->
         val c = pendingCbzComic
         pendingCbzComic = null
-        if (uri != null && c != null) exportCbzOne(c, uri)
+        if (uri != null && c != null) exportOne(c, uri, pendingExportFormat)
+    }
+
+    private val createZip = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("application/zip")
+    ) { uri ->
+        val c = pendingCbzComic
+        pendingCbzComic = null
+        if (uri != null && c != null) exportOne(c, uri, ComicExport.Format.ZIP)
     }
 
     private val pickExportDir = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        val single = pendingFolderComic
+        pendingFolderComic = null
         val list = pendingExportList
+        val fmt = pendingBatchFormat
         pendingExportList = emptyList()
-        if (uri != null && list.isNotEmpty()) {
+        if (uri != null) {
             runCatching {
                 contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
             }
-            exportCbzBatch(list, uri)
+            if (single != null) exportFolderOne(single, uri)
+            else if (list.isNotEmpty()) {
+                if (fmt == ComicExport.Format.FOLDER) exportFolderBatch(list, uri) else exportCbzBatch(list, uri, fmt)
+            }
         }
     }
 
@@ -1250,13 +1270,29 @@ class LibraryActivity : AppCompatActivity() {
                     }
                     2 -> scrapes.scrapeComics(keys)
                     3 -> {
-                        // PDF 没有原始图片字节：先剔掉再问目录；全被剔光就直说
+                        // PDF 没有原始图片字节：先剔掉再问格式/目录；全被剔光就直说
                         val chosen = all.filter { it.key in keys && it.kind != Comic.Kind.PDF }
                         if (chosen.isEmpty()) {
-                            toastErr("选中的都是 PDF，导出不了 CBZ")
+                            toastErr(getString(R.string.export_pdf_unsupported))
                         } else {
-                            pendingExportList = chosen
-                            pickExportDir.launch(null)
+                            val fmts = arrayOf(
+                                getString(R.string.export_fmt_cbz),
+                                getString(R.string.export_fmt_zip),
+                                getString(R.string.export_fmt_folder),
+                            )
+                            androidx.appcompat.app.AlertDialog.Builder(this)
+                                .setTitle(R.string.export_batch_format_title)
+                                .setItems(fmts) { _, which ->
+                                    pendingExportList = chosen
+                                    pendingBatchFormat = when (which) {
+                                        0 -> ComicExport.Format.CBZ
+                                        1 -> ComicExport.Format.ZIP
+                                        else -> ComicExport.Format.FOLDER
+                                    }
+                                    pickExportDir.launch(null)
+                                }
+                                .setNegativeButton("取消", null)
+                                .show()
                         }
                     }
                 }
@@ -1884,44 +1920,129 @@ class LibraryActivity : AppCompatActivity() {
         dlg.setNegativeButton("取消", null).show()
     }
 
-    // ================= 导出 CBZ =================
+    // ================= 导出（CBZ / ZIP / 原图文件夹 / 分享） =================
 
-    /** 单本导出入口：PDF 没有"原始页字节"，直接说清原因，别导出个打不开的包 */
+    /** 单本导出入口：先选目标（分享 / CBZ 文件 / ZIP 文件 / 原图文件夹）；PDF 没有原始页字节，直接拒绝 */
     private fun startExportCbz(comic: Comic) {
         if (comic.kind == Comic.Kind.PDF) {
-            toastErr("PDF 不支持导出为 CBZ（它的页不是图片字节）")
+            toastErr(getString(R.string.export_pdf_unsupported))
             return
         }
-        pendingCbzComic = comic
-        createCbz.launch(CbzExport.fileName(comic.title))
+        val opts = arrayOf(
+            getString(R.string.export_opt_share),
+            getString(R.string.export_opt_cbz),
+            getString(R.string.export_opt_zip),
+            getString(R.string.export_opt_folder),
+        )
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle(getString(R.string.export_title, comic.title.take(16)))
+            .setItems(opts) { _, which ->
+                when (which) {
+                    0 -> exportShareTemp(comic)
+                    1 -> {
+                        pendingCbzComic = comic
+                        pendingExportFormat = ComicExport.Format.CBZ
+                        createCbz.launch(ComicExport.fileName(comic.title, ComicExport.Format.CBZ))
+                    }
+                    2 -> {
+                        pendingCbzComic = comic
+                        createZip.launch(ComicExport.fileName(comic.title, ComicExport.Format.ZIP))
+                    }
+                    else -> {
+                        pendingFolderComic = comic
+                        pickExportDir.launch(null)
+                    }
+                }
+            }
+            .setNegativeButton("取消", null)
+            .show()
     }
 
-    private fun exportCbzOne(comic: Comic, uri: Uri) {
-        val loader = Feedback.loading(this, "正在导出《${comic.title}》…")
+    /** 单本写到 SAF 目标（CBZ / ZIP 同一包结构，仅后缀 / MIME 不同）。 */
+    private fun exportOne(comic: Comic, uri: Uri, format: ComicExport.Format) {
+        val loader = Feedback.loading(this, getString(R.string.export_processing, comic.title))
         lifecycleScope.launch {
             val err = withContext(Dispatchers.IO) {
                 runCatching {
                     // R6：长书导出可能几十秒——报页级进度，别让用户看着静止的圈以为卡死
-                    writeCbz(comic, uri) { done, total ->
-                        runOnUiThread { loader.setText("正在导出《${comic.title}》 $done/$total 页") }
+                    writeArchive(comic, uri) { done, total ->
+                        runOnUiThread { loader.setText(getString(R.string.export_processing_pages, comic.title, done, total)) }
                     }
                 }.exceptionOrNull()
             }
             loader.dismiss()
-            if (err == null) toastOk("已导出《${comic.title}》")
-            else toastErr("导出失败：${err.message ?: "文件不可读"}")
+            if (err == null) {
+                toastOk(getString(R.string.export_done, comic.title))
+            } else {
+                // R59 / A-08：失败只清本次写了一半的目标文件；删不掉给出手动清理提示
+                val cleanup = ComicExport.cleanupOnFailure(uri.toString()) {
+                    contentResolver.delete(uri, null, null) > 0
+                }
+                toastErr(ComicExport.failureMessage(err.message, cleanup))
+            }
         }
     }
 
-    /** 真打包：一页一页读、一页一页写（不整包进内存）；ComicInfo.xml 带上书架上的显示信息 */
-    private fun writeCbz(comic: Comic, uri: Uri, onProgress: ((Int, Int) -> Unit)? = null): Int {
-        ComicSession.open(this, comic).use { session ->
-            val out = contentResolver.openOutputStream(uri) ?: throw java.io.IOException("打不开导出目标")
-            out.use {
-                return CbzExport.write(
-                    out, session.pageCount, { i -> session.imageBytes(i) }, comicInfoFor(comic, session.pageCount),
-                    onPage = { done -> onProgress?.invoke(done, session.pageCount) },
-                )
+    /**
+     * 真打包：一页一页读、一页一页写（不整包进内存）；ComicInfo.xml 带上书架上的显示信息。
+     * R59 / A-08：整次写出包在按书 key 的租约里——同一本书并发发起的两笔导出排队，不并发写同一输出；
+     * 只锁导出侧，不占书架读副本的路径。
+     */
+    private fun writeArchive(comic: Comic, uri: Uri, onProgress: ((Int, Int) -> Unit)? = null): Int =
+        ComicExport.withLease(comic.key) {
+            ComicSession.open(this, comic).use { session ->
+                val out = contentResolver.openOutputStream(uri) ?: throw java.io.IOException(getString(R.string.export_target_unavailable))
+                out.use {
+                    CbzExport.write(
+                        out, session.pageCount, { i -> session.imageBytes(i) }, comicInfoFor(comic, session.pageCount),
+                        onPage = { done -> onProgress?.invoke(done, session.pageCount) },
+                    )
+                }
+            }
+        }
+
+    /** 单本 → 应用缓存临时包 → FileProvider uri → 系统分享（失败只动本次临时文件）。 */
+    private fun exportShareTemp(comic: Comic) {
+        val loader = Feedback.loading(this, getString(R.string.export_processing, comic.title))
+        lifecycleScope.launch {
+            var err: Throwable? = null
+            var tmp: File? = null
+            val uri = withContext(Dispatchers.IO) {
+                runCatching {
+                    val dir = File(cacheDir, ComicExport.SHARE_DIR).apply { mkdirs() }
+                    val f = File(dir, ComicExport.fileName(comic.title, ComicExport.Format.CBZ))
+                    tmp = f
+                    ComicExport.withLease(comic.key) {
+                        ComicSession.open(this@LibraryActivity, comic).use { session ->
+                            FileOutputStream(f).use { out ->
+                                CbzExport.write(
+                                    out, session.pageCount, { i -> session.imageBytes(i) }, comicInfoFor(comic, session.pageCount),
+                                    onPage = { done ->
+                                        runOnUiThread {
+                                            loader.setText(getString(R.string.export_processing_pages, comic.title, done, session.pageCount))
+                                        }
+                                    },
+                                )
+                            }
+                        }
+                    }
+                    FileProvider.getUriForFile(this@LibraryActivity, packageName + ".files", f)
+                }.onFailure { err = it }.getOrNull()
+            }
+            loader.dismiss()
+            if (err == null && uri != null) {
+                val send = Intent(Intent.ACTION_SEND).apply {
+                    type = ComicExport.Format.CBZ.mime
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                runCatching { startActivity(Intent.createChooser(send, getString(R.string.export_share_title, comic.title))) }
+                    .onFailure { err = it }
+            }
+            if (err != null) {
+                val f = tmp
+                val cleanup = ComicExport.cleanupOnFailure(f?.absolutePath) { f == null || !f.exists() || f.delete() }
+                toastErr(ComicExport.failureMessage(err?.message, cleanup))
             }
         }
     }
@@ -1940,8 +2061,63 @@ class LibraryActivity : AppCompatActivity() {
         )
     }
 
-    /** 批量导出：用户已选好目录，逐本写一个 .cbz 进去（单本失败不中断，最后汇总） */
-    private fun exportCbzBatch(comics: List<Comic>, tree: Uri) {
+    /** 原图文件夹：在选中的目录下建同名子目录，逐页写原始图片字节（零填充页名，扩展名按字节嗅探）。 */
+    private fun exportFolderOne(comic: Comic, tree: Uri) {
+        val parent = androidx.documentfile.provider.DocumentFile.fromTreeUri(this, tree)
+        if (parent == null) {
+            toastErr("打不开目标文件夹")
+            return
+        }
+        val loader = Feedback.loading(this, getString(R.string.export_processing, comic.title))
+        lifecycleScope.launch {
+            var err: Throwable? = null
+            var sub: androidx.documentfile.provider.DocumentFile? = null
+            val pages = withContext(Dispatchers.IO) {
+                runCatching {
+                    ComicExport.withLease(comic.key) {
+                        ComicSession.open(this@LibraryActivity, comic).use { session ->
+                            val dir = parent.createDirectory(ComicExport.fileName(comic.title, ComicExport.Format.FOLDER))
+                                ?: throw java.io.IOException(getString(R.string.export_target_unavailable))
+                            sub = dir
+                            writeFolderPages(session, dir) { done, total ->
+                                runOnUiThread { loader.setText(getString(R.string.export_processing_pages, comic.title, done, total)) }
+                            }
+                        }
+                    }
+                }.onFailure { err = it }.getOrDefault(0)
+            }
+            loader.dismiss()
+            if (err == null) {
+                toastOk(getString(R.string.export_folder_done, pages))
+            } else {
+                val d = sub
+                val cleanup = ComicExport.cleanupOnFailure(d?.uri?.toString()) { d == null || d.delete() }
+                toastErr(ComicExport.failureMessage(err?.message, cleanup))
+            }
+        }
+    }
+
+    private fun writeFolderPages(
+        session: ComicSession,
+        dir: androidx.documentfile.provider.DocumentFile,
+        onProgress: ((Int, Int) -> Unit)? = null,
+    ): Int {
+        val total = session.pageCount
+        var written = 0
+        for (i in 0 until total) {
+            val bytes = session.imageBytes(i)
+            val name = CbzExport.pageName(i + 1, total, CbzExport.extOf(bytes))
+            val doc = dir.createFile("image/*", name) ?: throw java.io.IOException(getString(R.string.export_target_unavailable))
+            val out = contentResolver.openOutputStream(doc.uri) ?: throw java.io.IOException(getString(R.string.export_target_unavailable))
+            out.use { it.write(bytes) }
+            written++
+            onProgress?.invoke(written, total)
+        }
+        return written
+    }
+
+    /** 批量导出单文件包（CBZ / ZIP 共用）：用户已选好目录，逐本写一个包（单本失败不中断，最后汇总） */
+    private fun exportCbzBatch(comics: List<Comic>, tree: Uri, format: ComicExport.Format = ComicExport.Format.CBZ) {
         val dir = androidx.documentfile.provider.DocumentFile.fromTreeUri(this, tree)
         if (dir == null) {
             toastErr("打不开目标文件夹")
@@ -1953,24 +2129,80 @@ class LibraryActivity : AppCompatActivity() {
             val failed = ArrayList<String>()
             for ((i, c) in comics.withIndex()) {
                 loader.setText("正在导出 ${i + 1}/${comics.size}：${c.title.take(16)}")
+                var docUri: Uri? = null
                 val err = withContext(Dispatchers.IO) {
                     runCatching {
-                        val doc = dir.createFile("application/vnd.comicbook+zip", CbzExport.fileName(c.title))
+                        val doc = dir.createFile(format.mime, ComicExport.fileName(c.title, format))
                             ?: throw java.io.IOException("在目标目录建文件失败")
+                        docUri = doc.uri
                         // R6：每本内部也报页级进度（大书才看得出在动）
-                        writeCbz(c, doc.uri) { done, total ->
+                        writeArchive(c, doc.uri) { done, total ->
                             runOnUiThread {
                                 loader.setText("正在导出 ${i + 1}/${comics.size}：${c.title.take(16)} $done/$total 页")
                             }
                         }
                     }.exceptionOrNull()
                 }
-                // R6：失败要带一句原因（"哪本为什么失败"比只报个数可排查得多）
-                if (err == null) ok++ else failed.add("${c.title}（${err.message?.take(24) ?: "文件不可读"}）")
+                // R59 / A-08：失败只清本次建的半成品文件，删不掉给路径提示
+                if (err == null) ok++
+                else {
+                    val u = docUri
+                    val cleanup = ComicExport.cleanupOnFailure(u?.toString()) { u == null || contentResolver.delete(u, null, null) > 0 }
+                    val base = "${c.title}（${err.message?.take(24) ?: "文件不可读"}）"
+                    failed.add(if (cleanup.deleted) base else "$base〔半成品删不掉：${cleanup.leftoverPath}〕")
+                }
             }
             loader.dismiss()
             when {
-                ok > 0 && failed.isEmpty() -> toastOk("已导出 $ok 本 CBZ")
+                ok > 0 && failed.isEmpty() -> toastOk("已导出 $ok 本 ${format.ext.uppercase()}")
+                ok > 0 -> warn78("已导出 $ok 本；${failed.size} 本失败：" + failed.take(3).joinToString("、"))
+                else -> toastErr("导出失败：" + failed.take(3).joinToString("、"))
+            }
+            exitSelect()
+        }
+    }
+
+    /** 批量导出原图文件夹：每本在目标目录下建同名子目录，逐页写原始图片字节（单本失败不中断） */
+    private fun exportFolderBatch(comics: List<Comic>, tree: Uri) {
+        val dir = androidx.documentfile.provider.DocumentFile.fromTreeUri(this, tree)
+        if (dir == null) {
+            toastErr("打不开目标文件夹")
+            return
+        }
+        val loader = Feedback.loading(this, "正在导出 0/${comics.size}…")
+        lifecycleScope.launch {
+            var ok = 0
+            val failed = ArrayList<String>()
+            for ((i, c) in comics.withIndex()) {
+                loader.setText("正在导出 ${i + 1}/${comics.size}：${c.title.take(16)}")
+                var sub: androidx.documentfile.provider.DocumentFile? = null
+                val err = withContext(Dispatchers.IO) {
+                    runCatching {
+                        ComicExport.withLease(c.key) {
+                            ComicSession.open(this@LibraryActivity, c).use { session ->
+                                val d = dir.createDirectory(ComicExport.fileName(c.title, ComicExport.Format.FOLDER))
+                                    ?: throw java.io.IOException("在目标目录建文件夹失败")
+                                sub = d
+                                writeFolderPages(session, d) { done, total ->
+                                    runOnUiThread {
+                                        loader.setText("正在导出 ${i + 1}/${comics.size}：${c.title.take(16)} $done/$total 页")
+                                    }
+                                }
+                            }
+                        }
+                    }.exceptionOrNull()
+                }
+                if (err == null) ok++
+                else {
+                    val d = sub
+                    val cleanup = ComicExport.cleanupOnFailure(d?.uri?.toString()) { d == null || d.delete() }
+                    val base = "${c.title}（${err.message?.take(24) ?: "文件不可读"}）"
+                    failed.add(if (cleanup.deleted) base else "$base〔半成品删不掉：${cleanup.leftoverPath}〕")
+                }
+            }
+            loader.dismiss()
+            when {
+                ok > 0 && failed.isEmpty() -> toastOk("已导出 $ok 本原图文件夹")
                 ok > 0 -> warn78("已导出 $ok 本；${failed.size} 本失败：" + failed.take(3).joinToString("、"))
                 else -> toastErr("导出失败：" + failed.take(3).joinToString("、"))
             }
@@ -2351,7 +2583,7 @@ class LibraryActivity : AppCompatActivity() {
             items += (if (isCached) "删除离线副本（清这本书的缓存）" else "缓存到本地（离线可读）") to {
                 if (isCached) removeOffline(c) else importComic(c)
             }
-            items += "导出为 CBZ" to { startExportCbz(c) }
+            items += "导出…" to { startExportCbz(c) }
         }
         items += "多选管理" to { enterComicSelect(c.key) }
         val menu = android.app.AlertDialog.Builder(this)
