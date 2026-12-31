@@ -438,6 +438,53 @@ class PrefsRobolectricTest {
         assertEquals(0, Prefs.totalPagesRead(ctx))
     }
 
+    // ============ 小说阅读统计（R63 / D-07）============
+
+    @Test
+    fun addNovelStatsWritesDayTotalAndRangesInOneGo() {
+        Prefs.addNovelStats(ctx, "20261031", seconds = 30, chars = 0, ranges = null)
+        assertEquals(30L, Prefs.novelReadingSeconds(ctx, "20261031"))
+        assertEquals(30L, Prefs.totalNovelReadingSeconds(ctx))
+        assertEquals(0, Prefs.novelChars(ctx, "20261031"))
+
+        Prefs.addNovelStats(ctx, "20261031", seconds = 0, chars = 120, ranges = "0:0-120")
+        assertEquals("只加字数不该动时长", 30L, Prefs.novelReadingSeconds(ctx, "20261031"))
+        assertEquals(120, Prefs.novelChars(ctx, "20261031"))
+        assertEquals(120, Prefs.totalNovelChars(ctx))
+        assertEquals("0:0-120", Prefs.novelRanges(ctx, "20261031"))
+
+        Prefs.addNovelStats(ctx, "20261031", seconds = 5, chars = 0, ranges = null)
+        assertEquals(35L, Prefs.totalNovelReadingSeconds(ctx))
+        assertEquals("只加时长不该动字数", 120, Prefs.totalNovelChars(ctx))
+        assertEquals("0:0-120", Prefs.novelRanges(ctx, "20261031"))
+    }
+
+    @Test
+    fun novelStatsSameDayAndNextDayAreSeparate() {
+        Prefs.addNovelStats(ctx, "20261031", seconds = 10, chars = 100, ranges = "0:0-100")
+        Prefs.addNovelStats(ctx, "20261031", seconds = 5, chars = 50, ranges = "0:0-150")
+        assertEquals(150, Prefs.novelChars(ctx, "20261031"))
+        assertEquals(150, Prefs.totalNovelChars(ctx))
+        assertEquals(15L, Prefs.totalNovelReadingSeconds(ctx))
+
+        // 隔天重新从空区间计（当日字数独立；累计继续累加）
+        Prefs.addNovelStats(ctx, "20261101", seconds = 20, chars = 100, ranges = "0:0-100")
+        assertEquals(150, Prefs.novelChars(ctx, "20261031"))
+        assertEquals(100, Prefs.novelChars(ctx, "20261101"))
+        assertEquals(250, Prefs.totalNovelChars(ctx))
+        assertEquals(35L, Prefs.totalNovelReadingSeconds(ctx))
+        assertEquals("0:0-150", Prefs.novelRanges(ctx, "20261031"))
+        assertEquals("0:0-100", Prefs.novelRanges(ctx, "20261101"))
+    }
+
+    @Test
+    fun addNovelStatsWithNothingIsNoop() {
+        Prefs.addNovelStats(ctx, "20261031", seconds = 0, chars = 0, ranges = null)
+        assertEquals(0L, Prefs.totalNovelReadingSeconds(ctx))
+        assertEquals(0, Prefs.totalNovelChars(ctx))
+        assertEquals("", Prefs.novelRanges(ctx, "20261031"))
+    }
+
     // ============ 已保存搜索（P1-6）============
 
     @Test

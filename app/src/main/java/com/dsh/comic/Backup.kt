@@ -78,7 +78,7 @@ object Backup {
             key.startsWith("novel_progress_") || key.startsWith("novel_opened_at_") -> Category.PROGRESS
         key.startsWith("page_bookmarks_") || key.startsWith("novel_bookmarks_") ||
             key.startsWith("novel_annotations_") -> Category.BOOKMARKS
-        key.startsWith("stat_sec_") || key.startsWith("stat_pages_") -> Category.STATS
+        key.startsWith("stat_") -> Category.STATS
         key == "rss_sources_v1" || key == "remote_sources_v1" || key == "source_repo_subs_v1" ||
             key == "remote_sort" || key == "source_health_keyword" -> Category.SOURCES
         else -> Category.READING
@@ -163,7 +163,8 @@ object Backup {
         "follow_interval_hours", "follow_wifi_only", "download_wifi_only", "download_concurrency", "download_limit_kib", "online_update_enabled",
         "online_update_interval_hours", "online_smart_update", "repo_auto_check",
         "proxy_mode", "proxy_host", "proxy_port", "proxy_bypass", "proxy_user", "proxy_pass",
-        "update_auto_check", "stat_sec_total", "stat_pages_total", "reader_show_statusbar",
+        "update_auto_check", "stat_sec_total", "stat_pages_total",
+    "stat_novel_sec_total", "stat_novel_chars_total", "reader_show_statusbar",
         "reader_show_indicator", "rss_sources_v1", "shelf_saved_searches_v1",
         "ch_skip_read_v1", "ch_skip_dup_v1", "ch_filter_keywords_v1", "remote_sources_v1",
         "remote_sort", "source_repo_subs_v1",

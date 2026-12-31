@@ -1240,6 +1240,45 @@ object Prefs {
             .sortedDescending()
             .take(limit)
 
+    // ---- 小说阅读统计（R63 / D-07）----
+    // 漫画沿用上面的 stat_sec_* / stat_pages_*；小说独立记 stat_novel_*，弹窗分区展示。
+
+    fun novelReadingSeconds(c: Context, day: String): Long = sp(c).getLong("stat_novel_sec_$day", 0L)
+
+    fun totalNovelReadingSeconds(c: Context): Long = sp(c).getLong("stat_novel_sec_total", 0L)
+
+    fun novelChars(c: Context, day: String): Int = sp(c).getInt("stat_novel_chars_$day", 0)
+
+    fun totalNovelChars(c: Context): Int = sp(c).getInt("stat_novel_chars_total", 0)
+
+    /** 当日小说已读字符区间编码（`章:起-止;...`，见 `NovelReadingStat`）。 */
+    fun novelRanges(c: Context, day: String): String = sp(c).getString("stat_novel_ranges_$day", "").orEmpty()
+
+    /**
+     * 记一次小说阅读统计：当日 + 累计 + 区间编码，**一次 `apply` 写掉**。
+     *
+     * @param seconds 本次结算的阅读秒数；0 = 不记时长
+     * @param chars 本次去重后新增字数；0 = 不记字数
+     * @param ranges 合并后的当日区间编码；null = 不更新区间
+     */
+    fun addNovelStats(c: Context, day: String, seconds: Long, chars: Int, ranges: String? = null) {
+        val hasSec = seconds > 0
+        val hasChars = chars > 0 && ranges != null
+        val hasRanges = ranges != null
+        if (!hasSec && !hasChars && !hasRanges) return
+        val e = sp(c).edit()
+        if (hasSec) {
+            e.putLong("stat_novel_sec_$day", novelReadingSeconds(c, day) + seconds)
+            e.putLong("stat_novel_sec_total", totalNovelReadingSeconds(c) + seconds)
+        }
+        if (hasChars) {
+            e.putInt("stat_novel_chars_$day", novelChars(c, day) + chars)
+            e.putInt("stat_novel_chars_total", totalNovelChars(c) + chars)
+        }
+        if (ranges != null) e.putString("stat_novel_ranges_$day", ranges)
+        e.apply()
+    }
+
     /** 状态栏：阅读时是否显示系统状态栏（默认关 = 全屏沉浸） */
     fun showStatusBar(c: Context): Boolean = sp(c).getBoolean(K_STATUSBAR, false)
     fun setShowStatusBar(c: Context, v: Boolean) { sp(c).edit().putBoolean(K_STATUSBAR, v).apply() }

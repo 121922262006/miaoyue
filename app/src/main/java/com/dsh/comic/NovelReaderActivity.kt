@@ -8,6 +8,7 @@ import android.graphics.BitmapFactory
 import android.graphics.Typeface
 import android.graphics.drawable.BitmapDrawable
 import android.os.Bundle
+import android.os.SystemClock
 import android.text.Layout
 import android.text.SpannableStringBuilder
 import android.text.Spanned
@@ -54,11 +55,13 @@ import com.dsh.comic.novel.NovelTts
 import com.dsh.comic.novel.NovelTtsController
 import com.dsh.comic.novel.NovelPaging
 import com.dsh.comic.novel.NovelReaderPrefs
+import com.dsh.comic.novel.NovelReadingStat
 import com.dsh.comic.novel.NovelReaderStyle
 import com.dsh.comic.novel.NovelSearch
 import com.dsh.comic.novel.NovelStore
 import com.dsh.comic.novel.NovelText
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -273,6 +276,11 @@ class NovelReaderActivity : AppCompatActivity() {
     /** 等 pageView 首次布局的重试计数（防无限 post）。 */
     private var layoutRetries = 0
 
+    // ---- R63 / D-07 阅读统计（小说时长 + 当日去重字数）----
+    private var statsTick: Job? = null
+    private var readSinceAt = 0L
+    private var readPendingMs = 0L
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_novel_reader)
@@ -374,6 +382,7 @@ class NovelReaderActivity : AppCompatActivity() {
                     trackScrollPosition()
                     updateProgressUi()
                     scheduleSave()
+                    recordVisibleScrollRange()
                 }
             }
         })
@@ -386,6 +395,9 @@ class NovelReaderActivity : AppCompatActivity() {
                 updatePageInfo()
                 updateProgressUi(force = true)
                 scheduleSave()
+                // R63 / D-07：翻页模式按当前页的章内可见区间记字数（当日去重）
+                val (s, e) = pageView.currentPageRange()
+                if (e > s) recordNovelChars(curChapter, s, e)
             }
         }
         pageView.onCenterTap = {
@@ -684,6 +696,8 @@ class NovelReaderActivity : AppCompatActivity() {
                     pendingScrollRetries = 0
                     holder.body.post { applyPendingScrollIfReady(position) }
                 }
+                // R63 / D-07：正文绑上布局后补记当前可见区间（阅读统计字数去重）
+                holder.body.post { recordVisibleScrollRange(position, holder) }
                 return
             }
             val failed = failedChapters.contains(position)
@@ -706,6 +720,78 @@ class NovelReaderActivity : AppCompatActivity() {
                 }
             }
         }
+    }
+
+    // ---- R63 / D-07：阅读统计（小说时长 + 当日去重字数）----
+
+    /** 进入前台开始计时；10 秒 tick 结算一次，onPause 再结算尾段。 */
+    private fun startNovelStats() {
+        if (readSinceAt <= 0L) readSinceAt = SystemClock.uptimeMillis()
+        statsTick?.cancel()
+        statsTick = lifecycleScope.launch {
+            while (true) {
+                delay(10_000L)
+                flushNovelReading()
+            }
+        }
+    }
+
+    private fun stopNovelStats() {
+        statsTick?.cancel()
+        statsTick = null
+        flushNovelReading()
+    }
+
+    private fun flushNovelReading(now: Long = SystemClock.uptimeMillis()) {
+        val r = ReadingClock.flush(readPendingMs, readSinceAt, now)
+        readPendingMs = r.pendingMs
+        if (readSinceAt > 0L) readSinceAt = now
+        if (r.seconds > 0) {
+            Prefs.addNovelStats(this, Fmt.dayKey(), r.seconds.toLong(), 0, null)
+        }
+    }
+
+    /**
+     * 记一段本章可见区间：[start, end) 为原始正文字符下标。
+     * 同一自然日内同段反复看不重复计数；解码/合并/编码后单次 apply 落盘。
+     */
+    private fun recordNovelChars(chapter: Int, start: Int, end: Int) {
+        if (chapter !in toc.indices || end <= start) return
+        val day = Fmt.dayKey()
+        val cur = NovelReadingStat.decode(Prefs.novelRanges(this, day))
+        val m = NovelReadingStat.add(cur, NovelReadingStat.Segment(chapter, start, end))
+        if (m.added <= 0) return
+        Prefs.addNovelStats(this, day, 0, m.added, NovelReadingStat.encode(m.ranges))
+    }
+
+    /** 滚动模式：取首个可见章 holder 的当前屏幕行区间换算原始字符区间。 */
+    private fun recordVisibleScrollRange(position: Int = -1, holderArg: ScrollVH? = null) {
+        if (pageMode || scrollRv.height <= 0) return
+        val pos: Int
+        val holder: ScrollVH
+        if (holderArg != null && position in toc.indices) {
+            pos = position
+            holder = holderArg
+        } else {
+            val lm = scrollRv.layoutManager as? LinearLayoutManager ?: return
+            val p = lm.findFirstVisibleItemPosition()
+            if (p !in toc.indices) return
+            pos = p
+            holder = scrollRv.findViewHolderForAdapterPosition(p) as? ScrollVH ?: return
+        }
+        val layout = holder.body.layout ?: return
+        if (layout.height <= 0) return
+        val raw = chapterCache.get(cacheKey(pos)) ?: return
+        val topInRv = holder.itemView.top + holder.body.top
+        val yTop = (scrollRv.paddingTop - topInRv).coerceIn(0, layout.height - 1)
+        val yBottom = (scrollRv.paddingTop + scrollRv.height - scrollRv.paddingBottom - topInRv)
+            .coerceIn(0, layout.height - 1)
+        if (yBottom < yTop) return
+        val l1 = layout.getLineForVertical(yTop)
+        val l2 = layout.getLineForVertical(yBottom)
+        val s = layout.getLineStart(l1).coerceIn(0, raw.length)
+        val e = layout.getLineEnd(l2).coerceIn(s, raw.length)
+        if (e > s) recordNovelChars(pos, s, e)
     }
 
     private fun trackScrollPosition() {
@@ -2228,8 +2314,14 @@ class NovelReaderActivity : AppCompatActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        if (::novel.isInitialized) startNovelStats()
+    }
+
     override fun onPause() {
         super.onPause()
+        stopNovelStats()
         saveProgressNow()
     }
 

@@ -57,6 +57,10 @@ class BackupExportScopeTest {
     fun statKeysGoToStats() {
         assertEquals(Backup.Category.STATS, Backup.categoryOfPref("stat_sec_2026-12-27"))
         assertEquals(Backup.Category.STATS, Backup.categoryOfPref("stat_pages_total"))
+        // R63 / D-07：小说统计键与当日区间也归统计分类
+        assertEquals(Backup.Category.STATS, Backup.categoryOfPref("stat_novel_sec_2026-12-27"))
+        assertEquals(Backup.Category.STATS, Backup.categoryOfPref("stat_novel_chars_total"))
+        assertEquals(Backup.Category.STATS, Backup.categoryOfPref("stat_novel_ranges_2026-12-27"))
     }
 
     @Test

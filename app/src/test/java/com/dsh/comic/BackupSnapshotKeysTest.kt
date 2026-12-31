@@ -129,6 +129,7 @@ class BackupSnapshotKeysTest {
             "rss_sources_v1", "remote_sources_v1", "source_repo_subs_v1",
             // 统计类全局键
             "stat_sec_total", "stat_pages_total",
+            "stat_novel_sec_total", "stat_novel_chars_total",
         )
         managedGlobal.forEach {
             assertTrue("被管理键 $it 应在全局键清单里（核对基准需覆盖它）", it in Backup.ALL_GLOBAL_PREFS_KEYS)

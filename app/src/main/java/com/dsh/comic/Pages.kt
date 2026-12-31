@@ -4261,35 +4261,63 @@ object Pages {
 
     fun fmtDuration(seconds: Long): String = Fmt.duration(seconds)
 
-    /** 设置页那一行右侧的摘要：今日阅读时长。 */
+    /** 设置页那一行右侧的摘要：今日阅读时长（漫画 / 小说分区）。 */
     fun statsBrief(a: android.content.Context): String {
-        val today = Prefs.readingSeconds(a, dayKey())
-        val pages = Prefs.pagesRead(a, dayKey())
-        return if (today <= 0 && pages <= 0) "今天还没读" else "今天 ${fmtDuration(today)} · $pages 页"
+        val day = dayKey()
+        val today = Prefs.readingSeconds(a, day)
+        val pages = Prefs.pagesRead(a, day)
+        val nSec = Prefs.novelReadingSeconds(a, day)
+        val nChars = Prefs.novelChars(a, day)
+        if (today <= 0 && pages <= 0 && nSec <= 0 && nChars <= 0) return "今天还没读"
+        val parts = ArrayList<String>(2)
+        if (today > 0 || pages > 0) parts.add("漫画 ${fmtDuration(today)} · $pages 页")
+        if (nSec > 0 || nChars > 0) parts.add("小说 ${fmtDuration(nSec)} · ${fmtChars(nChars)}")
+        return "今天 " + parts.joinToString(" · ")
     }
 
-    /** 阅读统计对话框：今日 / 近 7 天 / 累计 + 最近 7 天明细。 */
+    /** 字数展示：不足 1 万显示原值，过万折算为「x.x 万字」。 */
+    fun fmtChars(n: Int): String =
+        if (n >= 10000) String.format(java.util.Locale.US, "%.1f 万字", n / 10000.0) else "$n 字"
+
+    /** 阅读统计对话框（R63 / D-07）：漫画（页数 / 时长）与小说（字数 / 时长）分区 + 最近 7 天明细。 */
     fun showStatsDialog(a: LibraryActivity) {
-        val todaySec = Prefs.readingSeconds(a, dayKey())
-        val todayPages = Prefs.pagesRead(a, dayKey())
+        val today = dayKey()
+        val todaySec = Prefs.readingSeconds(a, today)
+        val todayPages = Prefs.pagesRead(a, today)
+        val todayNSec = Prefs.novelReadingSeconds(a, today)
+        val todayNChars = Prefs.novelChars(a, today)
         var weekSec = 0L
         var weekPages = 0
+        var weekNSec = 0L
+        var weekNChars = 0
         val lines = mutableListOf<String>()
         for (i in 0 until 7) {
             val key = dayKey(-i)
             val s = Prefs.readingSeconds(a, key)
             val p = Prefs.pagesRead(a, key)
+            val ns = Prefs.novelReadingSeconds(a, key)
+            val nc = Prefs.novelChars(a, key)
             weekSec += s
             weekPages += p
-            if (s > 0 || p > 0) {
+            weekNSec += ns
+            weekNChars += nc
+            if (s > 0 || p > 0 || ns > 0 || nc > 0) {
                 val label = if (i == 0) "今天" else "$i 天前"
-                lines.add("　$label　${fmtDuration(s)} · $p 页")
+                val parts = ArrayList<String>(2)
+                if (s > 0 || p > 0) parts.add("漫画 ${fmtDuration(s)} · $p 页")
+                if (ns > 0 || nc > 0) parts.add("小说 ${fmtDuration(ns)} · ${fmtChars(nc)}")
+                lines.add("　$label　" + parts.joinToString(" ｜ "))
             }
         }
         val msg = buildString {
+            append("【漫画】\n")
             append("今天：${fmtDuration(todaySec)} · $todayPages 页\n")
             append("近 7 天：${fmtDuration(weekSec)} · $weekPages 页\n")
             append("累计：${fmtDuration(Prefs.totalReadingSeconds(a))} · ${Prefs.totalPagesRead(a)} 页\n")
+            append("\n【小说】\n")
+            append("今天：${fmtDuration(todayNSec)} · ${fmtChars(todayNChars)}\n")
+            append("近 7 天：${fmtDuration(weekNSec)} · ${fmtChars(weekNChars)}\n")
+            append("累计：${fmtDuration(Prefs.totalNovelReadingSeconds(a))} · ${fmtChars(Prefs.totalNovelChars(a))}\n")
             if (lines.isNotEmpty()) {
                 append("\n最近 7 天明细：\n")
                 append(lines.joinToString("\n"))
@@ -4306,7 +4334,7 @@ object Pages {
     private fun clearStats(a: LibraryActivity) {
         val sp = a.getSharedPreferences("comic_reader", android.content.Context.MODE_PRIVATE)
         val edit = sp.edit()
-        sp.all.keys.filter { it.startsWith("stat_sec_") || it.startsWith("stat_pages_") }
+        sp.all.keys.filter { it.startsWith("stat_") }
             .forEach { edit.remove(it) }
         edit.apply()
         Feedback.ok(a, "阅读统计已清零", 20)
