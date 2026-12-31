@@ -370,6 +370,10 @@ class ReaderActivity : AppCompatActivity() {
     private var dualPage = false
     private var slideBrightness = true
 
+    // R69 / C-09：阅读页窗口是否持有焦点。阅读页所有弹窗（菜单 / 设置 / 目录 / 书签 / 长按菜单…）
+    // 都是独立窗口，打开时本窗口失焦 —— 此时不响应音量键与翻页键，把按键让给弹窗 / 系统。
+    private var windowHasFocus = true
+
     /**
      * R53 / C-05：「原图对比」临时旁路增强（纯会话态，不写 Prefs）。
      * 打开时当前屏所有页面改画未增强原图；长按菜单 / 阅读调节面板都可切换，退出阅读器失效。
@@ -4113,9 +4117,15 @@ class ReaderActivity : AppCompatActivity() {
     /**
      * 音量键翻页。开启后音量键不再调音量，改成上一页/下一页。
      * 关闭时返回 false，走系统默认音量行为。
+     *
+     * R69 / C-09：
+     * - 弹窗（菜单 / 设置 / 目录 / 书签 / 长按菜单…）打开时阅读页窗口失焦，此时不翻页、也不拦截音量键；
+     * - 外接键盘 / DPad 映射：左·上·PageUp = 上一页，右·下·PageDown·空格 = 下一页（纯判定在 [VolumeKeyAction]）。
      */
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        val modalOpen = !windowHasFocus
         if (volKeyPage && (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN)) {
+            if (modalOpen) return false
             if (event?.repeatCount ?: 0 == 0) {
                 // 章内翻页；到本章头/尾且用户开了「到章末跳章」时，顺势跳到上/下一章
                 // （判定在 [VolumeKeyAction]，纯逻辑有单测）
@@ -4139,7 +4149,22 @@ class ReaderActivity : AppCompatActivity() {
             }
             return true
         }
+        if (VolumeKeyAction.isNavKey(keyCode)) {
+            when (VolumeKeyAction.resolveNavKey(keyCode, modalOpen, repeat = (event?.repeatCount ?: 0) > 0)) {
+                VolumeKeyAction.NavAct.PREV_PAGE -> prevPage()
+                VolumeKeyAction.NavAct.NEXT_PAGE -> nextPage()
+                VolumeKeyAction.NavAct.NONE -> if (modalOpen) return false
+            }
+            // 弹窗打开时不消费（让给弹窗），其余（已翻页 / 连发忽略）都消费掉，免得 DPad 把焦点移走
+            return true
+        }
         return super.onKeyDown(keyCode, event)
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        // R69 / C-09：弹窗窗口抢走焦点 → false；关闭回到阅读页 → true
+        windowHasFocus = hasFocus
     }
 
     override fun onKeyUp(keyCode: Int, event: KeyEvent?): Boolean {
