@@ -5,6 +5,8 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Paint
 import android.graphics.Typeface
 import android.graphics.drawable.BitmapDrawable
 import android.os.Bundle
@@ -27,6 +29,7 @@ import android.view.Gravity
 import android.view.KeyEvent
 import android.view.Menu
 import android.view.MenuItem
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -41,12 +44,14 @@ import android.widget.SeekBar
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.dsh.comic.novel.ChapterToc
 import com.dsh.comic.novel.Novel
 import com.dsh.comic.novel.NovelAnnotations
+import com.dsh.comic.novel.NovelCatalog
 import com.dsh.comic.novel.NovelDialogue
 import com.dsh.comic.novel.NovelImages
 import com.dsh.comic.novel.NovelStore.NovelAnnotation
@@ -197,6 +202,12 @@ class NovelReaderActivity : AppCompatActivity() {
     private var tocDialog: AlertDialog? = null
     private var bookmarksDialog: AlertDialog? = null
     private var choiceDialog: AlertDialog? = null
+
+    // R68 / D-09：目录弹窗会话内缓存（标题项 / 刻度 / 主刻度）。buildCumChars 时失效
+    // （TOC 自愈重建或重进阅读页即清），二次打开目录不再重算整本目录字符串与刻度。
+    private var tocItemsCache: Array<String>? = null
+    private var tocTicksCache: List<Int>? = null
+    private var tocMajorsCache: Set<Int>? = null
 
     /** 插图画廊（R54 / D-01）：全屏 Dialog，独立于进度 / 导航 */
     private var imagesDialog: Dialog? = null
@@ -354,6 +365,10 @@ class NovelReaderActivity : AppCompatActivity() {
     }
 
     private fun buildCumChars() {
+        // R68 / D-09：目录变化（首进 / TOC 自愈重建）时清掉目录弹窗缓存
+        tocItemsCache = null
+        tocTicksCache = null
+        tocMajorsCache = null
         cumChars = IntArray(toc.size + 1)
         var acc = 0
         for (i in toc.indices) {
@@ -1134,21 +1149,20 @@ class NovelReaderActivity : AppCompatActivity() {
 
     private fun seekToPercent(p: Int) {
         if (toc.isEmpty()) return
-        val target = (totalChars.toLong() * p.coerceIn(0, 100) / 100).toInt()
-        var ch = 0
-        var off = 0
-        for (i in toc.indices) {
-            val start = cumChars[i]
-            val end = cumChars[i + 1]
-            if (target < end || i == toc.lastIndex) {
-                ch = i
-                off = (target - start).coerceIn(0, toc[i].charCount)
-                break
-            }
-        }
-        // off 是字数口径（与目录 charCount 一致），gotoChapter 要的是原始文本下标：
-        // 直接传会把落点整体前移（空白/换行越多偏得越多）。缓存命中当场换算；未命中
-        // 先异步取章正文再换算跳转（后一次拖动用 seekToken 作废旧请求）。
+        // R68 / D-09：定位公式与目录进度条共用 NovelCatalog.locate（p% → 千分比）
+        val loc = NovelCatalog.locate(cumChars, totalChars, p.coerceIn(0, 100) * (NovelCatalog.PERMILLE / 100)) ?: return
+        jumpToChapterChars(loc.first, loc.second)
+    }
+
+    /**
+     * 跳到「第 ch 章、章内已读字数口径 offChars」的位置（seek 进度条 / 目录弹窗进度条共用）。
+     * offChars 是字数口径（与目录 charCount 一致），gotoChapter 要的是原始文本下标：
+     * 直接传会把落点整体前移（空白/换行越多偏得越多）。缓存命中当场换算；未命中
+     * 先异步取章正文再换算跳转（后一次拖动用 seekToken 作废旧请求）。
+     */
+    private fun jumpToChapterChars(ch: Int, offChars: Int) {
+        if (ch !in toc.indices) return
+        val off = offChars.coerceAtLeast(0)
         val token = ++seekToken
         val cached = chapterCache.get(cacheKey(ch))
         if (cached != null) {
@@ -1182,17 +1196,74 @@ class NovelReaderActivity : AppCompatActivity() {
     // 目录 / 书签
     // ------------------------------------------------------------------
 
+    /** 目录弹窗标题项（会话内缓存；TOC 变化时由 [buildCumChars] 清空）。 */
+    private fun tocItems(): Array<String> =
+        tocItemsCache ?: toc.map { it.title }.toTypedArray().also { tocItemsCache = it }
+
+    private fun tocTicks(): List<Int> =
+        tocTicksCache ?: NovelCatalog.tickPositions(cumChars, totalChars).also { tocTicksCache = it }
+
+    private fun tocMajors(): Set<Int> =
+        tocMajorsCache ?: NovelCatalog.majorMarks(tocTicks()).toSet().also { tocMajorsCache = it }
+
+    /**
+     * 目录弹窗（R68 / D-09 改版）：
+     * - 标题区自带进度条：按各章字数占比打点（主刻度长、次刻度短），游标是当前阅读位置；
+     *   点按 / 拖动进度条实时预览目标章，松手跳到该章；
+     * - 列表改为单选样式（当前章高亮、自动滚到当前章附近），点某章照旧跳章；
+     * - 目录项 / 刻度在本次阅读会话内缓存，反复开关不重复构造。
+     */
     private fun showToc() {
-        val labels = toc.map { it.title }.toTypedArray()
+        if (toc.isEmpty()) return
+        val items = tocItems()
         tocDialog?.dismiss()
-        tocDialog = AlertDialog.Builder(this)
-            .setTitle(getString(R.string.novel_reader_toc_title, curChapter + 1, toc.size))
-            .setItems(labels) { _, which ->
+        val titleTv = UiKit.text(
+            this,
+            getString(R.string.novel_reader_toc_title, curChapter + 1, toc.size),
+            17f, UiKit.cTitle(this), true
+        )
+        val strip = CatalogStripView(this).apply {
+            positions = tocTicks()
+            majors = tocMajors()
+            marker = NovelCatalog.progressPermille(cumChars, totalChars, curChapter, doneCharsInChapter())
+            contentDescription = getString(R.string.novel_reader_toc_strip_desc)
+            onPreview = { pm ->
+                val loc = NovelCatalog.locate(cumChars, totalChars, pm)
+                titleTv.text = if (loc != null) {
+                    getString(R.string.novel_reader_toc_preview, loc.first + 1, toc.size, toc[loc.first].title)
+                } else {
+                    getString(R.string.novel_reader_toc_title, curChapter + 1, toc.size)
+                }
+            }
+            onSeek = { pm ->
+                val loc = NovelCatalog.locate(cumChars, totalChars, pm)
+                if (loc != null) {
+                    jumpToChapterChars(loc.first, loc.second)
+                    updateProgressUi(force = true)
+                }
+                tocDialog?.dismiss()
+            }
+        }
+        val titleBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(14), dp(20), dp(4))
+            addView(titleTv)
+            addView(strip, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(40)
+            ).apply { topMargin = dp(2) })
+        }
+        val dlg = AlertDialog.Builder(this)
+            .setCustomTitle(titleBox)
+            .setSingleChoiceItems(items, curChapter) { d, which ->
                 gotoChapter(which, 0)
                 updateProgressUi(force = true)
+                d.dismiss()
             }
             .setNegativeButton(R.string.novel_reader_close, null)
             .show()
+        // 目录很长时把列表滚到当前章附近（上面留 2 行上下文）
+        dlg.listView?.setSelection((curChapter - 2).coerceAtLeast(0))
+        tocDialog = dlg
     }
 
     /**
@@ -2361,4 +2432,108 @@ class NovelReaderActivity : AppCompatActivity() {
     }
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+}
+
+/**
+ * R68 / D-09：目录弹窗顶部的进度条打点视图。
+ *
+ * - 轨道 + 已读进度（accent）+ 各章起点刻度（次刻度短、主刻度长）；
+ * - 游标：当前阅读位置 / 拖动中的预览位置；
+ * - 点按或左右拖动：实时回调 [onPreview]（标题区预览目标章），抬手回调 [onSeek] 跳章。
+ */
+private class CatalogStripView(context: android.content.Context) : View(context) {
+    var positions: List<Int> = emptyList()
+    var majors: Set<Int> = emptySet()
+    var marker: Int = 0
+    var onPreview: ((Int) -> Unit)? = null
+    var onSeek: ((Int) -> Unit)? = null
+
+    private val density = resources.displayMetrics.density
+    private val padH = 10f * density
+    private val trackH = 4f * density
+    private val tickMinor = 7f * density
+    private val tickMajor = 13f * density
+    private val markerR = 7f * density
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val cTrack = ContextCompat.getColor(context, R.color.hairline)
+    private val cTick = UiKit.cValue(context)
+    private val cMajor = UiKit.cTitle(context)
+    private val cAccent = ContextCompat.getColor(context, R.color.accent)
+    private val cMarker = ContextCompat.getColor(context, R.color.accent_deep)
+
+    init {
+        isClickable = true
+        isFocusable = true
+    }
+
+    /** 屏幕 x → 千分比（0..1000，含左右内边距的夹取）。 */
+    private fun permilleAt(x: Float): Int {
+        val left = padH
+        val w = (width - padH * 2).coerceAtLeast(1f)
+        return (((x - left) / w) * NovelCatalog.PERMILLE).toInt().coerceIn(0, NovelCatalog.PERMILLE)
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        val cy = height / 2f
+        val left = padH
+        val right = width - padH
+        if (right <= left) return
+        val w = right - left
+        paint.style = Paint.Style.STROKE
+        paint.strokeCap = Paint.Cap.ROUND
+        paint.color = cTrack
+        paint.strokeWidth = trackH
+        canvas.drawLine(left, cy, right, cy, paint)
+        for (p in positions) {
+            if (p !in 1 until NovelCatalog.PERMILLE) continue
+            val x = left + w * p / NovelCatalog.PERMILLE
+            val major = p in majors
+            paint.color = if (major) cMajor else cTick
+            paint.strokeWidth = (if (major) 1.6f else 1f) * density
+            canvas.drawLine(x, cy - (if (major) tickMajor else tickMinor), x, cy + (if (major) 3f * density else 0f), paint)
+        }
+        val mx = left + w * marker.coerceIn(0, NovelCatalog.PERMILLE) / NovelCatalog.PERMILLE
+        paint.color = cAccent
+        paint.strokeWidth = trackH
+        canvas.drawLine(left, cy, mx, cy, paint)
+        paint.style = Paint.Style.FILL
+        paint.color = cMarker
+        canvas.drawCircle(mx, cy, markerR, paint)
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                parent?.requestDisallowInterceptTouchEvent(true)
+                marker = permilleAt(event.x)
+                onPreview?.invoke(marker)
+                invalidate()
+                return true
+            }
+            MotionEvent.ACTION_MOVE -> {
+                marker = permilleAt(event.x)
+                onPreview?.invoke(marker)
+                invalidate()
+                return true
+            }
+            MotionEvent.ACTION_UP -> {
+                marker = permilleAt(event.x)
+                invalidate()
+                performClick()
+                onSeek?.invoke(marker)
+                return true
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                invalidate()
+                return true
+            }
+        }
+        return super.onTouchEvent(event)
+    }
+
+    override fun performClick(): Boolean {
+        super.performClick()
+        return true
+    }
 }

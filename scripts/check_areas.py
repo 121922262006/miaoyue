@@ -356,6 +356,8 @@ TEST_FILE_AREA = {
     # v0.13.485 R20 小说阅读页书签命中纯函数契约（滚动 ±80 字 / 翻页半开区间）
     "NovelReaderBookmarkScrollTest": "reader",
     "NovelTextCharsCounterTest": "reader",
+    # R68 / D-09：目录进度条打点与位置换算（纯逻辑）
+    "NovelCatalogTest": "reader",
     # v0.14.12 R48 页级书签携带页内偏移比例（C-03）
     "PageBookmarkEntryTest": "reader",
     # v0.14.13 R49 双页页码显示区间（C-07）

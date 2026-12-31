@@ -86,6 +86,9 @@
     <string name="novel_reader_bookmark_removed">已移除当前位置书签</string>
     <string name="novel_reader_bookmark_added">已添加书签</string>
     <string name="novel_reader_toc_title">目录 · 当前第 %1$d/%2$d 章</string>
+    <!-- R68 / D-09：目录弹窗进度条打点进度的预览与无障碍描述 -->
+    <string name="novel_reader_toc_preview">目录 · 跳到第 %1$d/%2$d 章：%3$s</string>
+    <string name="novel_reader_toc_strip_desc">目录进度条，点按或拖动跳到对应章节</string>
     <string name="novel_reader_bookmark_remove_action">✕ 移除当前位置书签</string>
     <string name="novel_reader_bookmark_add_action">＋ 添加当前位置书签</string>
     <string name="novel_reader_bookmark_dialog_title">书签（%1$d）</string>
