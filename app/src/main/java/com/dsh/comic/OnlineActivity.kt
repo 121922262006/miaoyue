@@ -764,7 +764,12 @@ class OnlineActivity : AppCompatActivity() {
             Feedback.warn(this, "先输入要搜的书名", 20)
             return
         }
-        val srcs = SourceStore.enabled(this)
+        // R67：常用书源优先 —— 置顶 / 用过的源排在前面，结果列表先出现它们
+        val srcs = DiscoverSearchModel.planSearch(
+            SourceStore.enabled(this),
+            CommonSourceStore.usageMap(this),
+            CommonSourceStore.pinned(this),
+        ).let { it.common + it.normal }
         if (srcs.isEmpty()) {
             Feedback.warn(this, if (SourceStore.list(this).isEmpty()) "还没有书源，先导入一个" else "所有书源都被禁用了", 20)
             return
@@ -1398,6 +1403,7 @@ class OnlineActivity : AppCompatActivity() {
     private fun enqueuePickedChapters(s: ComicSource, book: Book, chapters: List<Chapter>) {
         DownloadQueue.attach(this)
         val n = DownloadQueue.enqueue(s, book.name, chapters)
+        CommonSourceStore.hit(this, s.id, 1)
         status.text = "已加入下载队列 $n 章"
         Feedback.ok(this, "已加入下载队列 $n 章，可在「缓存」页查看进度", 24)
     }
@@ -1767,7 +1773,11 @@ class OnlineActivity : AppCompatActivity() {
                             }
                         }
                     }
-                    h.itemView.setOnClickListener { openBook(r.s, r.b) }
+                    h.itemView.setOnClickListener {
+                        // R67：从在线漫画搜索结果点开详情同样计入常用书源（与发现页搜索同权重）
+                        CommonSourceStore.hit(this@OnlineActivity, r.s.id, 2)
+                        openBook(r.s, r.b)
+                    }
                 }
                 is Row.Ch -> {
                     val h = holder as ChVH

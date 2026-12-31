@@ -182,6 +182,12 @@
             android:exported="false"
             android:configChanges="orientation|screenSize|keyboardHidden|uiMode" />
 
+        <!-- R67：书源插件内页（皮皮喵式 Tab：最新 / 推荐 / 日榜…） -->
+        <activity
+            android:name=".SourcePluginActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|keyboardHidden|uiMode" />
+
         <!-- Mihon/Tachiyomi 扩展（实验）：只加载用户自己导入的 APK。 -->
         <activity
             android:name=".MihonActivity"

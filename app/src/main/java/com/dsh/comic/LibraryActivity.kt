@@ -176,6 +176,9 @@ class LibraryActivity : AppCompatActivity() {
     /** 是否正在搜索（决定是否显示"搜索中…"）。 */
     var comicSearching = false
 
+    /** R67：聚合搜索的按源筛选；null = 按作品聚合，非 null = 只看该源原始结果。 */
+    var comicFilterSource: String? = null
+
     // R66：上次构建发现页时的书源签名；从在线漫画/设置返回或切回发现页时
     // 若书源总数、启用集合或内置书源状态变化，则重建发现页（搜漫画 + 推荐区）。
     private var discoverSourceSig: String? = null

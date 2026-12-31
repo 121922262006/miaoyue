@@ -67,6 +67,8 @@ object Pages {
     private const val SEARCH_CONCURRENCY = 6
     /** 单个源的搜索上限；超时算失败，不拖住整批。 */
     private const val SEARCH_TIMEOUT_MS = 15_000L
+    /** R67：常用源优先通道更宽的超时（常用源多半可用，但站慢时别和普通源一起被砍）。 */
+    private const val SEARCH_COMMON_TIMEOUT_MS = 22_000L
     /** 结果最多渲染这么多条（再多没人翻，且封面是并发网络请求）。 */
     private const val MAX_RESULTS = 60
     /** 发现页「推荐」补充来源：explore 拉不到内容时，用这些热门词轮换着去各源搜索。 */
@@ -2401,21 +2403,76 @@ object Pages {
                         a.getString(R.string.discover_no_sources_hint)
                     else a.getString(R.string.discover_sources_disabled_hint))
                 )
-                a.comicSearching -> resultBox.addView(comicHint(a, "搜索中…（有结果的源会陆续出现）"))
+                a.comicSearching -> resultBox.addView(comicHint(a, "搜索中…（常用源优先，有结果的源会陆续出现）"))
                 a.comicQuery.isBlank() -> resultBox.addView(
-                    comicHint(a, "已启用 ${enabled.size} 个书源。输入书名后点「搜索」。")
+                    comicHint(a, "已启用 ${enabled.size} 个书源。输入书名后点「搜索」，跨源结果会按作品聚合。")
                 )
                 a.comicResults.isEmpty() -> resultBox.addView(
                     comicHint(a, "没搜到「${a.comicQuery}」。换个关键词，或去在线漫画里体检一下书源。")
                 )
                 else -> {
-                    val srcCount = a.comicResults.map { it.first.id }.distinct().size
-                    resultBox.addView(comicHint(a, "找到 ${a.comicResults.size} 条 · 来自 $srcCount 个源"))
-                    a.comicResults.take(MAX_RESULTS).forEach { (s, b) ->
-                        resultBox.addView(comicResultCard(a, s, b) { openOnlineDetail(a, s, b) })
+                    val results = a.comicResults
+                    val usage = CommonSourceStore.usageMap(a)
+                    val pinned = CommonSourceStore.pinned(a)
+                    val aggregated = DiscoverSearchModel.aggregate(results, usage, pinned)
+                    val srcCount = results.map { it.first.id }.distinct().size
+                    resultBox.addView(comicHint(
+                        a,
+                        "找到 ${results.size} 条 · 聚合为 ${aggregated.size} 部作品 · 来自 $srcCount 个源"
+                    ))
+                    // R67：保留按源查看 / 筛选（横向 chips：全部聚合 + 每个命中源）
+                    val facets = DiscoverSearchModel.sourceFacets(results)
+                    if (a.comicFilterSource != null && facets.none { it.first.id == a.comicFilterSource }) {
+                        a.comicFilterSource = null
                     }
-                    if (a.comicResults.size > MAX_RESULTS) {
-                        resultBox.addView(comicHint(a, "只显示前 $MAX_RESULTS 条；书名更精确可缩小范围。"))
+                    val chips = LinearLayout(a).apply { orientation = LinearLayout.HORIZONTAL }
+                    fun addChip(label: String, on: Boolean, onClick: () -> Unit) {
+                        chips.addView(TextView(a).apply {
+                            text = label
+                            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                            setTextColor(if (on) Color.WHITE else UiKit.cTitle(a))
+                            setPadding(UiKit.dp(a, 11), UiKit.dp(a, 5), UiKit.dp(a, 11), UiKit.dp(a, 5))
+                            background = android.graphics.drawable.GradientDrawable().apply {
+                                cornerRadius = UiKit.dp(a, 13).toFloat()
+                                setColor(ContextCompat.getColor(a, if (on) R.color.accent else R.color.bg_row))
+                                if (!on) setStroke(UiKit.dp(a, 1), ContextCompat.getColor(a, R.color.hairline))
+                            }
+                            setOnClickListener { onClick() }
+                            layoutParams = LinearLayout.LayoutParams(
+                                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+                            ).apply { marginEnd = UiKit.dp(a, 6) }
+                        })
+                    }
+                    addChip("全部聚合（${aggregated.size}）", a.comicFilterSource == null) {
+                        a.comicFilterSource = null
+                        renderResults()
+                    }
+                    facets.forEach { (s, n) ->
+                        addChip("${s.name.ifBlank { s.id }}（$n）", a.comicFilterSource == s.id) {
+                            a.comicFilterSource = s.id
+                            renderResults()
+                        }
+                    }
+                    resultBox.addView(android.widget.HorizontalScrollView(a).apply {
+                        isHorizontalScrollBarEnabled = false
+                        addView(chips)
+                    })
+                    val filter = a.comicFilterSource
+                    if (filter != null) {
+                        val list = DiscoverSearchModel.filterBySource(results, filter)
+                        list.take(MAX_RESULTS).forEach { (s, b) ->
+                            resultBox.addView(comicResultCard(a, s, b) { openOnlineDetail(a, s, b) })
+                        }
+                        if (list.size > MAX_RESULTS) {
+                            resultBox.addView(comicHint(a, "只显示前 $MAX_RESULTS 条；书名更精确可缩小范围。"))
+                        }
+                    } else {
+                        aggregated.take(MAX_RESULTS).forEach { g ->
+                            resultBox.addView(aggregatedResultCard(a, g) { s, b -> openOnlineDetail(a, s, b) })
+                        }
+                        if (aggregated.size > MAX_RESULTS) {
+                            resultBox.addView(comicHint(a, "只显示前 $MAX_RESULTS 部；书名更精确可缩小范围。"))
+                        }
                     }
                 }
             }
@@ -2429,19 +2486,29 @@ object Pages {
             a.comicQuery = key
             a.comicSearching = true
             a.comicResults = emptyList()
+            a.comicFilterSource = null
             renderResults()
             a.lifecycleScope.launch {
-                val gate = Semaphore(Prefs.searchConcurrency(a))
+                val usage = CommonSourceStore.usageMap(a)
+                val pinned = CommonSourceStore.pinned(a)
+                val plan = DiscoverSearchModel.planSearch(srcs, usage, pinned)
+                val maxConc = Prefs.searchConcurrency(a).coerceAtLeast(1)
+                // 常用源优先通道：独立并发额度（不排在普通源后面等槽位），超时更宽。
+                val commonGate = Semaphore(maxConc)
+                val normalSlots = maxOf(1, maxConc - plan.common.size.coerceAtMost(maxOf(0, maxConc - 1)))
+                val normalGate = Semaphore(normalSlots)
                 val out = java.util.Collections.synchronizedList(mutableListOf<Pair<ComicSource, Book>>())
-                srcs.map { s ->
+                fun launchSearch(s: ComicSource, gate: Semaphore, timeoutMs: Long) =
                     launch(Dispatchers.IO) {
                         gate.withPermit {
-                            runCatching { withTimeout(SEARCH_TIMEOUT_MS) { SourceEngine.search(s, key) } }
+                            runCatching { withTimeout(timeoutMs) { SourceEngine.search(s, key) } }
                                 .getOrNull()
                                 ?.forEach { out.add(s to it) }
                         }
                     }
-                }.joinAll()
+                val commonJobs = plan.common.map { launchSearch(it, commonGate, SEARCH_COMMON_TIMEOUT_MS) }
+                val normalJobs = plan.normal.map { launchSearch(it, normalGate, SEARCH_TIMEOUT_MS) }
+                (commonJobs + normalJobs).joinAll()
                 a.comicSearching = false
                 a.comicResults = out.toList()
                 // 发现页热度：搜索命中的书各 +1（作为「搜索数当热度」的本地信号）
@@ -2484,6 +2551,95 @@ object Pages {
             setPadding(UiKit.dp(a, 4), UiKit.dp(a, 6), UiKit.dp(a, 4), UiKit.dp(a, 6))
         }
 
+    /** R67：聚合结果卡：同一作品多源命中合并成一张；标注来自 N 个源，可展开选源。 */
+    private fun aggregatedResultCard(
+        a: LibraryActivity,
+        g: DiscoverSearchModel.AggregatedBook,
+        onOpen: (ComicSource, Book) -> Unit,
+    ): View {
+        val outer = LinearLayout(a).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = UiKit.dp(a, 8) }
+        }
+        // 书源表只查一次：结果多时每个来源行都去 SourceStore.list 会反复解析整份书源 JSON。
+        val byId = SourceStore.list(a).associateBy { it.id }
+        val primary = g.primary
+        val main = UiKit.card(a).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(UiKit.dp(a, 10), UiKit.dp(a, 10), UiKit.dp(a, 10), UiKit.dp(a, 10))
+            setOnClickListener {
+                byId[primary.sourceId]?.let { onOpen(it, primary.book) }
+            }
+        }
+        val cover = ImageView(a).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            setBackgroundColor(ContextCompat.getColor(a, R.color.bg_row))
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        main.addView(cover, LinearLayout.LayoutParams(UiKit.dp(a, 54), UiKit.dp(a, 74)))
+        val info = LinearLayout(a).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(UiKit.dp(a, 10), 0, 0, 0)
+        }
+        info.addView(UiKit.text(a, g.title.ifEmpty { "（无标题）" }, 14f, UiKit.cTitle(a), true))
+        val usage = CommonSourceStore.usage(a, primary.sourceId)
+        val pinned = primary.sourceId in CommonSourceStore.pinned(a)
+        val meta = listOf(
+            g.author,
+            if (g.sourceCount > 1) "来自 ${g.sourceCount} 个源" else "来自 1 个源 · ${primary.sourceName}",
+            if (pinned) "已置顶" else if (usage > 0) "常用源优先" else "",
+        ).filter { it.isNotEmpty() }.joinToString(" · ")
+        if (meta.isNotEmpty()) info.addView(UiKit.text(a, meta, 12f, UiKit.cValue(a)))
+        if (primary.book.lastChapter.isNotEmpty()) {
+            info.addView(UiKit.text(a, "最新：${primary.book.lastChapter}", 11f, UiKit.cValue(a)))
+        }
+        main.addView(info, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        if (primary.book.coverUrl.isNotEmpty()) {
+            a.lifecycleScope.launch {
+                val bmp = OnlineCover.load(primary.book.coverUrl)
+                if (bmp != null) cover.setImageBitmap(bmp)
+            }
+        }
+        outer.addView(main)
+        if (g.sourceCount > 1) {
+            val sourcesBox = LinearLayout(a).apply {
+                orientation = LinearLayout.VERTICAL
+                visibility = View.GONE
+                setPadding(UiKit.dp(a, 12), UiKit.dp(a, 4), UiKit.dp(a, 2), UiKit.dp(a, 2))
+            }
+            val toggle = UiKit.text(
+                a, "来自 ${g.sourceCount} 个源 · 展开选源 ▾", 11f,
+                ContextCompat.getColor(a, R.color.accent_deep)
+            ).apply {
+                setPadding(UiKit.dp(a, 4), UiKit.dp(a, 5), UiKit.dp(a, 4), UiKit.dp(a, 5))
+                isClickable = true
+                setOnClickListener {
+                    val show = sourcesBox.visibility != View.VISIBLE
+                    sourcesBox.visibility = if (show) View.VISIBLE else View.GONE
+                    text = "来自 ${g.sourceCount} 个源 · " + if (show) "收起选源 ▴" else "展开选源 ▾"
+                }
+            }
+            outer.addView(toggle)
+            for (h in g.hits) {
+                val ss = byId[h.sourceId] ?: continue
+                val row = UiKit.text(
+                    a,
+                    "${h.sourceName} · ${h.book.lastChapter.ifBlank { "查看详情" }}  ›",
+                    12f, UiKit.cTitle(a)
+                ).apply {
+                    setPadding(UiKit.dp(a, 6), UiKit.dp(a, 8), UiKit.dp(a, 6), UiKit.dp(a, 8))
+                    setOnClickListener { onOpen(ss, h.book) }
+                }
+                sourcesBox.addView(row)
+            }
+            outer.addView(sourcesBox)
+        }
+        return outer
+    }
+
     /** 一条搜索结果：封面 + 书名 / 作者 · 来源 / 最新章。点一下进详情。 */
     private fun comicResultCard(a: LibraryActivity, s: ComicSource, b: Book, onOpen: () -> Unit): View {
         val card = UiKit.card(a).apply {
@@ -2523,8 +2679,9 @@ object Pages {
 
     /** 点结果 → 打开在线漫画的详情页（带书源 id + 书的 JSON，见 [OnlineIntent]）。 */
     private fun openOnlineDetail(a: LibraryActivity, s: ComicSource, b: Book) {
-        // 点开详情 = 比搜索更强的兴趣信号，热度 +2
+        // 点开详情 = 比搜索更强的兴趣信号，热度 +2；同时计入常用书源（R67）
         HotStats.hit(a, b.name, HotStats.openWeight())
+        CommonSourceStore.hit(a, s.id, 2)
         a.startActivity(android.content.Intent(a, OnlineActivity::class.java).apply {
             putExtra(OnlineIntent.EXTRA_SOURCE_ID, s.id)
             putExtra(OnlineIntent.EXTRA_BOOK_JSON, Json.encode(b.toJson()))
@@ -2727,46 +2884,181 @@ object Pages {
     // 发现页 v4：常用书源 + 推荐流（未在书架/未缓存的新书）
     // ==================================================================
 
-    /** 顶部「常用书源」横向条：按源健康分排序，点一下直接进该源的发现浏览。 */
+    /** R67：发现页「书源插件」区（皮皮喵式小图标栅格）：常用源优先，长按置顶/隐藏，点击进源内 Tab 页。 */
     private fun buildSourceQuickBar(a: LibraryActivity, box: LinearLayout) {
-        val srcs = SourceStore.enabled(a).sortedByDescending { it.healthScore }.take(8)
-        if (srcs.isEmpty()) return
-        box.addView(UiKit.text(a, "常用书源", 13f, UiKit.cValue(a)).apply {
-            setPadding(UiKit.dp(a, 16), UiKit.dp(a, 4), UiKit.dp(a, 16), UiKit.dp(a, 4))
+        val all = SourceStore.list(a)
+        if (all.isEmpty()) return
+        val usage = CommonSourceStore.usageMap(a)
+        val pinned = CommonSourceStore.pinned(a)
+        val hidden = CommonSourceStore.hidden(a)
+        val cards = SourcePluginModel.pluginCards(all, usage, pinned, hidden)
+        val head = LinearLayout(a).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(UiKit.dp(a, 16), UiKit.dp(a, 8), UiKit.dp(a, 10), UiKit.dp(a, 2))
+        }
+        head.addView(
+            UiKit.text(a, "书源插件", 15f, UiKit.cTitle(a), true),
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        )
+        head.addView(UiKit.text(a, "管理 / 更多 ›", 13f, ContextCompat.getColor(a, R.color.accent_deep)).apply {
+            setPadding(UiKit.dp(a, 10), UiKit.dp(a, 6), UiKit.dp(a, 6), UiKit.dp(a, 6))
+            isClickable = true
+            setOnClickListener { showSourcePluginManage(a) }
         })
-        val row = LinearLayout(a).apply { orientation = LinearLayout.HORIZONTAL }
-        for (s in srcs) {
-            row.addView(TextView(a).apply {
-                text = buildString {
-                    append(s.name)
-                    // 体检时效：分数是"体检那一刻"的，源坏了要等点开才发现 ——
-                    // 常驻显示得分与新鲜度，超过两周提醒去「在线漫画」重跑
-                    if (s.healthCheckedAt > 0L) {
-                        append("（可用 ${s.healthScore}/${s.healthTotal}）")
-                        if (System.currentTimeMillis() - s.healthCheckedAt > 14L * 86_400_000) append("·过期")
-                    } else {
-                        append("（未体检）")
+        box.addView(head)
+        // 有源但全被隐藏时保留标题栏：否则「管理 / 更多」入口跟着消失，用户再也恢复不了。
+        if (cards.isEmpty()) {
+            box.addView(UiKit.text(a, "书源插件已全部隐藏，点右上「管理 / 更多」恢复", 11f, UiKit.cValue(a)).apply {
+                setPadding(UiKit.dp(a, 16), UiKit.dp(a, 2), UiKit.dp(a, 16), UiKit.dp(a, 6))
+            })
+            return
+        }
+        val palette = intArrayOf(
+            Color.parseColor("#FF7A59"), Color.parseColor("#F2A65A"), Color.parseColor("#4FB286"),
+            Color.parseColor("#5B8DEF"), Color.parseColor("#9B6BDF"), Color.parseColor("#D96BA0"),
+        )
+        val grid = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL }
+        for (chunk in cards.take(12).chunked(4)) {
+            val row = LinearLayout(a).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(UiKit.dp(a, 8), UiKit.dp(a, 2), UiKit.dp(a, 8), UiKit.dp(a, 2))
+            }
+            for (c in chunk) {
+                val s = c.source
+                val cell = LinearLayout(a).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.CENTER_HORIZONTAL
+                    setPadding(UiKit.dp(a, 2), UiKit.dp(a, 4), UiKit.dp(a, 2), UiKit.dp(a, 4))
+                    isClickable = true
+                    setOnClickListener {
+                        CommonSourceStore.hit(a, s.id, 1)
+                        a.startActivity(android.content.Intent(a, SourcePluginActivity::class.java).apply {
+                            putExtra(SourcePluginActivity.EXTRA_SOURCE_ID, s.id)
+                        })
+                    }
+                    setOnLongClickListener {
+                        androidx.appcompat.app.AlertDialog.Builder(a)
+                            .setTitle(s.name.ifBlank { s.id })
+                            .setItems(arrayOf(
+                                if (c.pinned) "取消置顶" else "置顶常用源",
+                                if (c.hidden) "取消隐藏" else "隐藏该插件",
+                            )) { _, which ->
+                                if (which == 0) CommonSourceStore.setPinned(a, s.id, !c.pinned)
+                                else CommonSourceStore.setHidden(a, s.id, !c.hidden)
+                                a.rebuildDiscover()
+                            }
+                            .show()
+                        true
                     }
                 }
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                setTextColor(UiKit.cTitle(a))
-                setPadding(UiKit.dp(a, 12), UiKit.dp(a, 7), UiKit.dp(a, 12), UiKit.dp(a, 7))
-                background = chipBg(a, false)
-                setOnClickListener {
-                    a.startActivity(android.content.Intent(a, OnlineActivity::class.java).apply {
-                        putExtra(OnlineIntent.EXTRA_SOURCE_ID, s.id)
-                    })
+                val icon = TextView(a).apply {
+                    text = s.name.trim().take(1).ifEmpty { "源" }
+                    gravity = Gravity.CENTER
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+                    setTextColor(Color.WHITE)
+                    background = android.graphics.drawable.GradientDrawable().apply {
+                        cornerRadius = UiKit.dp(a, 12).toFloat()
+                        setColor(palette[(s.id.hashCode() and Int.MAX_VALUE) % palette.size])
+                    }
                 }
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { rightMargin = UiKit.dp(a, 8) }
-            })
+                cell.addView(icon, LinearLayout.LayoutParams(UiKit.dp(a, 44), UiKit.dp(a, 44)))
+                cell.addView(UiKit.text(a, s.name.ifBlank { s.id }, 11f, UiKit.cTitle(a)).apply {
+                    maxLines = 1
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                    gravity = Gravity.CENTER_HORIZONTAL
+                    setPadding(0, UiKit.dp(a, 3), 0, 0)
+                }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+                val status = when {
+                    c.pinned -> "置顶"
+                    c.usage > 0 -> "常用 ${c.usage}"
+                    else -> SourcePluginModel.healthLabel(c)
+                }
+                cell.contentDescription = "${s.name.ifBlank { s.id }} 书源插件 · $status"
+                cell.addView(UiKit.text(
+                    a, status, 9f,
+                    if (c.pinned || c.usage > 0) ContextCompat.getColor(a, R.color.accent_deep) else UiKit.cValue(a)
+                ))
+                row.addView(cell, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            }
+            // 补齐空位，避免最后一行图标被拉伸
+            repeat(4 - chunk.size) {
+                row.addView(View(a), LinearLayout.LayoutParams(0, 1, 1f))
+            }
+            grid.addView(row)
         }
-        box.addView(android.widget.HorizontalScrollView(a).apply {
-            isHorizontalScrollBarEnabled = false
-            setPadding(UiKit.dp(a, 12), 0, UiKit.dp(a, 12), UiKit.dp(a, 6))
-            addView(row)
+        box.addView(grid)
+        box.addView(UiKit.text(a, "点开插件看 最新 / 推荐 / 日榜；长按可置顶或隐藏（共 ${all.size} 个书源，这里按常用度排前 ${minOf(12, cards.size)} 个）", 10f, UiKit.cValue(a)).apply {
+            setPadding(UiKit.dp(a, 16), 0, UiKit.dp(a, 16), UiKit.dp(a, 4))
         })
+    }
+
+    /** R67：「管理 / 更多」——全部书源列表：看常用次数、置顶/隐藏、清空统计。 */
+    private fun showSourcePluginManage(a: LibraryActivity) {
+        val all = SourceStore.list(a)
+        val usage = CommonSourceStore.usageMap(a)
+        val pinned = CommonSourceStore.pinned(a)
+        val hidden = CommonSourceStore.hidden(a)
+        val rows = SourcePluginModel.allSourceRows(all, usage, pinned, hidden)
+        val list = LinearLayout(a).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(UiKit.dp(a, 16), UiKit.dp(a, 8), UiKit.dp(a, 16), UiKit.dp(a, 8))
+        }
+        val actions = LinearLayout(a).apply { orientation = LinearLayout.HORIZONTAL }
+        actions.addView(UiKit.text(a, "清空常用统计", 12f, ContextCompat.getColor(a, R.color.accent_deep)).apply {
+            setPadding(UiKit.dp(a, 4), UiKit.dp(a, 8), UiKit.dp(a, 14), UiKit.dp(a, 8))
+            isClickable = true
+        })
+        actions.addView(UiKit.text(a, "全部取消隐藏", 12f, ContextCompat.getColor(a, R.color.accent_deep)).apply {
+            setPadding(UiKit.dp(a, 4), UiKit.dp(a, 8), UiKit.dp(a, 14), UiKit.dp(a, 8))
+            isClickable = true
+        })
+        list.addView(actions)
+        list.addView(UiKit.text(a, "共 ${rows.size} 个书源 · 置顶 ${pinned.size} · 隐藏 ${hidden.size}", 11f, UiKit.cValue(a)))
+        var dlg: androidx.appcompat.app.AlertDialog? = null
+        fun reopen() {
+            dlg?.dismiss()
+            showSourcePluginManage(a)
+            a.rebuildDiscover()
+        }
+        actions.getChildAt(0).setOnClickListener {
+            CommonSourceStore.clearUsage(a)
+            reopen()
+        }
+        actions.getChildAt(1).setOnClickListener {
+            for (id in CommonSourceStore.hidden(a)) CommonSourceStore.setHidden(a, id, false)
+            reopen()
+        }
+        for (c in rows) {
+            val s = c.source
+            val row = LinearLayout(a).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, UiKit.dp(a, 3), 0, UiKit.dp(a, 3))
+            }
+            val info = UiKit.text(
+                a,
+                "${if (c.pinned) "📌 " else ""}${s.name.ifBlank { s.id }} · 常用 ${c.usage} 次 · ${SourcePluginModel.healthLabel(c)}" +
+                    (if (c.hidden) " · 已隐藏" else "") + (if (!s.enabled) " · 已停用" else ""),
+                12f, if (c.hidden || !s.enabled) UiKit.cValue(a) else UiKit.cTitle(a)
+            )
+            row.addView(info, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            row.addView(UiKit.text(a, if (c.pinned) "取消置顶" else "置顶", 11f, ContextCompat.getColor(a, R.color.accent_deep)).apply {
+                setPadding(UiKit.dp(a, 6), UiKit.dp(a, 6), UiKit.dp(a, 6), UiKit.dp(a, 6))
+                setOnClickListener { CommonSourceStore.setPinned(a, s.id, !c.pinned); reopen() }
+            })
+            row.addView(UiKit.text(a, if (c.hidden) "显示" else "隐藏", 11f, ContextCompat.getColor(a, R.color.accent_deep)).apply {
+                setPadding(UiKit.dp(a, 6), UiKit.dp(a, 6), UiKit.dp(a, 6), UiKit.dp(a, 6))
+                setOnClickListener { CommonSourceStore.setHidden(a, s.id, !c.hidden); reopen() }
+            })
+            list.addView(row)
+        }
+        val scroll = android.widget.ScrollView(a).apply { addView(list) }
+        dlg = androidx.appcompat.app.AlertDialog.Builder(a)
+            .setTitle("书源插件管理")
+            .setView(scroll)
+            .setNegativeButton("关闭", null)
+            .show()
     }
 
     /** 推荐流：并发从各源发现页拉一页，过滤「已在书架 / 已缓存」，按热度+更新时间排序。 */

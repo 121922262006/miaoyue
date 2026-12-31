@@ -196,6 +196,8 @@ ROOT_FILE_AREA = {
     "ChapterSelectDialog": "library",
     # R66：发现页书源变化签名（从在线漫画返回 / 切回发现页时决定是否重建搜漫画与推荐区）
     "DiscoverSourceSignature": "library",
+    # R67：发现页搜漫画聚合搜索 + 常用源优先（纯逻辑）
+    "DiscoverSearchModel": "library",
     # 小说模式（v0.13.461）：书架/导入归 library；阅读页与分页视图归 reader
     "NovelShelfActivity": "library",
     "NovelShelfAdapter": "library",
@@ -206,6 +208,10 @@ ROOT_FILE_AREA = {
     "ArticleCache": "source",
     "DownloadQueuePersist": "source",
     "SourceEngine": "source",
+    # R67：书源小插件（源内 Tab 页 / 插件栅格）与常用书源统计
+    "CommonSourceStore": "source",
+    "SourcePluginModel": "source",
+    "SourcePluginActivity": "source",
     "SourceResolver": "source",
     "SourceRepoCheck": "source",
     "SourceStore": "source",
@@ -311,6 +317,8 @@ TEST_FILE_AREA = {
     # R66：发现页书源变化签名 / 引导文案单测
     "DiscoverSourceSignatureTest": "library",
     "DiscoverHintTextTest": "library",
+    # R67：聚合搜索 / 常用源优先纯逻辑单测
+    "DiscoverSearchModelTest": "library",
     "ComicCacheRobolectricTest": "library",
     "ComicMetaTagsTest": "library",
     "ComicMetaTitleTest": "library",
@@ -380,6 +388,9 @@ TEST_FILE_AREA = {
     # v0.13.460 UI P0：阅读器顶/底栏系统栏避让纯计算（被测对象在 ReaderActivity）
     "ReaderBarInsetsTest": "reader",
     # source
+    # R67：书源插件纯逻辑 / 常用书源统计（Robolectric）
+    "SourcePluginModelTest": "source",
+    "CommonSourceStoreTest": "source",
     "OnlineUpdateSummaryTest": "source",
     "RemoteSourceNormalizeTest": "source",
     "RemoteTlsIntegrationTest": "source",
