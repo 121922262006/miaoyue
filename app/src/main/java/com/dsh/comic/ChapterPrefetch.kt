@@ -41,6 +41,29 @@ object ChapterPrefetch {
     private val NONE_IDLE = Decision(false, false, "不在边界区")
 
     /**
+     * R71 / C-08：预取失败后的冷却时长（毫秒）。
+     *
+     * 抓不到时不能每滚一帧就重试一次（打爆网络 / 日志）；冷却期内 [decide] 的 `busy` 为真。
+     */
+    const val FAIL_COOLDOWN_MS: Long = 30_000L
+
+    /**
+     * R71 / C-08：预取失败后的处理口径（参考 CMP `automaticAdjacentPaused` / `adjacentFailed`）。
+     *
+     * 相邻接续章与远端预取章要分开：
+     * - 相邻「下一章」失败 → [PAUSE_AUTO_NEXT]：**暂停自动续章**（滚到章末不再自动抓下一章）+
+     *   提示 + 留手动「下一章」，避免一直空抓；
+     * - 相邻「上一章」/ 远端预取失败 → [COOLDOWN]：只走冷却，不影响当前阅读与向后续章。
+     *
+     * @param forward true = 往后（下一章）；false = 往前（上一章）
+     * @param adjacent true = 紧邻当前章的接续章；false = 远端预取章
+     */
+    enum class FailAction { PAUSE_AUTO_NEXT, COOLDOWN }
+
+    fun failAction(forward: Boolean, adjacent: Boolean = true): FailAction =
+        if (adjacent && forward) FailAction.PAUSE_AUTO_NEXT else FailAction.COOLDOWN
+
+    /**
      * 该不该预取。
      *
      * @param pageIndex 当前槽位落在本章的第几页（0 基）
@@ -48,6 +71,8 @@ object ChapterPrefetch {
      * @param hasNext 目录里还有下一章（不是"窗口里有"，是**书里还有**）
      * @param hasPrev 目录里还有上一章
      * @param busy 已经有预取任务在跑 —— 一律不重复触发（并发抓章是最容易把内存打爆的写法）
+     * @param nextPaused R71 / C-08：相邻下一章刚失败、已暂停自动续章 —— 章末不再自动抓下一章，
+     *        但上一章（单页章两边都算边界区）仍可预取；手动「下一章」成功后会复位
      */
     fun decide(
         pageIndex: Int,
@@ -55,6 +80,7 @@ object ChapterPrefetch {
         hasNext: Boolean,
         hasPrev: Boolean,
         busy: Boolean,
+        nextPaused: Boolean = false,
     ): Decision {
         if (busy) return Decision(false, false, "已有预取任务在跑")
         if (pageCount <= 0) return Decision(false, false, "本章没有页")
@@ -62,9 +88,18 @@ object ChapterPrefetch {
 
         // 章末区：往后预取优先于往前（用户大概率是往下读）
         val nearEnd = pageIndex >= pageCount - EDGE_PAGES
-        if (nearEnd && hasNext) return Decision(true, false, "接近章末（第 ${pageIndex + 1}/$pageCount 页）")
-
         val nearStart = pageIndex < EDGE_PAGES
+        if (nearEnd && hasNext) {
+            if (nextPaused) {
+                // 下一章已暂停自动续章：不自动空抓，但上一章（若有）仍可预取（单页章两边都挨着）
+                if (nearStart && hasPrev) {
+                    return Decision(false, true, "接近章首（第 ${pageIndex + 1}/$pageCount 页）")
+                }
+                return Decision(false, false, "下一章加载失败，已暂停自动续章")
+            }
+            return Decision(true, false, "接近章末（第 ${pageIndex + 1}/$pageCount 页）")
+        }
+
         if (nearStart && hasPrev) return Decision(false, true, "接近章首（第 ${pageIndex + 1}/$pageCount 页）")
 
         return NONE_IDLE

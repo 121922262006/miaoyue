@@ -943,6 +943,18 @@ class ReaderActivity : AppCompatActivity() {
     private var prefetchCooldownUntil = 0L
 
     /**
+     * R71 / C-08：相邻「下一章」抓取失败 → 暂停自动续章（滚动到章末不再自动空抓），
+     * 给提示并保留章末「下一章」手动入口；手动切章成功 / 接上新章后复位（见 [clearPrefetchPause]）。
+     */
+    private var autoNextPaused = false
+
+    /** R71 / C-08：复位自动续章暂停与失败冷却（手动「下一章」成功 / 已接上新章）。 */
+    private fun clearPrefetchPause() {
+        autoNextPaused = false
+        prefetchCooldownUntil = 0L
+    }
+
+    /**
      * 滚动时问一次"该不该预取"。决策全在 [ChapterPrefetch]（纯逻辑、有单测），
      * 这里只负责把结果翻译成动作。
      */
@@ -956,6 +968,7 @@ class ReaderActivity : AppCompatActivity() {
             hasNext = nav.next != null,
             hasPrev = nav.prev != null,
             busy = busy,
+            nextPaused = autoNextPaused,
         )
         if (d.needNext) prefetchChapter(true) else if (d.needPrev) prefetchChapter(false)
     }
@@ -1006,7 +1019,7 @@ class ReaderActivity : AppCompatActivity() {
                         return@launch
                     }
                 }
-                prefetchCooldownUntil = SystemClock.uptimeMillis() + 30_000
+                prefetchCooldownUntil = SystemClock.uptimeMillis() + ChapterPrefetch.FAIL_COOLDOWN_MS
                 return@launch
             }
             // 1) 先看缓存：已下载过的章直接开，不联网
@@ -1038,11 +1051,22 @@ class ReaderActivity : AppCompatActivity() {
             tip.dismiss()
             val entry = r.getOrNull()
             if (entry == null) {
-                prefetchCooldownUntil = SystemClock.uptimeMillis() + 30_000
+                // R71 / C-08：区分失败影响面 —— 相邻下一章失败 → 暂停自动续章 + 提示 + 留手动「下一章」；
+                // 上一章 / 远端预取失败 → 只走冷却，不打扰当前阅读、不影响向后续章。
+                val action = ChapterPrefetch.failAction(forward, adjacent = true)
+                prefetchCooldownUntil = SystemClock.uptimeMillis() + ChapterPrefetch.FAIL_COOLDOWN_MS
                 android.util.Log.w(
                     "ChapterWindow",
-                    "预取失败 ch=$targetIdx: ${r.exceptionOrNull()?.message}"
+                    "预取失败 ch=$targetIdx forward=$forward action=$action: ${r.exceptionOrNull()?.message}"
                 )
+                if (action == ChapterPrefetch.FailAction.PAUSE_AUTO_NEXT) {
+                    autoNextPaused = true
+                    Feedback.warn(
+                        this@ReaderActivity,
+                        "下一章加载失败，已暂停自动续章；可点章末「下一章」手动重试",
+                        70,
+                    )
+                }
                 return@launch
             }
             attachChapter(entry, targetIdx, forward)
@@ -1061,6 +1085,8 @@ class ReaderActivity : AppCompatActivity() {
     private suspend fun attachChapter(entry: ComicCache.Entry, idx: Int, forward: Boolean) {
         val w = pageWindow ?: return
         if (w.contains(idx)) return
+        // R71 / C-08：新章接通 → 自动续章暂停与失败冷却一并复位（恢复连续滚动自动预取）
+        clearPrefetchPause()
         val c = ComicCache.toComic(this, entry)
         val s = withContext(Dispatchers.IO) {
             runCatching { ComicSession.open(this@ReaderActivity, c) }.getOrNull()
@@ -2545,6 +2571,8 @@ class ReaderActivity : AppCompatActivity() {
         }
         val cached = ComicCache.list(this).firstOrNull { it.originUri == SourceEngine.originOf(src, target.url) }
         if (cached != null) {
+            // R71 / C-08：手动切章成功（哪怕是被暂停的下一章）→ 复位自动续章暂停与冷却
+            clearPrefetchPause()
             reopenChapter(cached, targetIndex)
             return
         }
@@ -2568,6 +2596,8 @@ class ReaderActivity : AppCompatActivity() {
                 Feedback.err(this@ReaderActivity, "抓取失败：${r.exceptionOrNull()?.message ?: "未知原因"}", 70)
                 return@launch
             }
+            // R71 / C-08：手动切章成功 → 复位自动续章暂停与冷却
+            clearPrefetchPause()
             reopenChapter(entry, targetIndex)
         }
     }

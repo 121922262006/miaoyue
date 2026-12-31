@@ -90,4 +90,63 @@ class ChapterPrefetchTest {
         assertEquals(setOf(3, 4, 2), ChapterPrefetch.keepSet(3, hasNext = true, hasPrev = true))
         assertEquals(setOf(3, 2), ChapterPrefetch.keepSet(3, hasNext = false, hasPrev = true))
     }
+
+    // ---- R71 / C-08：相邻章失败暂停连续加载 ----
+
+    @Test
+    fun failAction_nextAdjacentPausesAutoNext() {
+        assertEquals(ChapterPrefetch.FailAction.PAUSE_AUTO_NEXT, ChapterPrefetch.failAction(forward = true, adjacent = true))
+        // 上一章 / 远端预取失败只冷却，不影响当前阅读与向后续章
+        assertEquals(ChapterPrefetch.FailAction.COOLDOWN, ChapterPrefetch.failAction(forward = false, adjacent = true))
+        assertEquals(ChapterPrefetch.FailAction.COOLDOWN, ChapterPrefetch.failAction(forward = true, adjacent = false))
+        assertEquals(ChapterPrefetch.FailAction.COOLDOWN, ChapterPrefetch.failAction(forward = false, adjacent = false))
+        // 默认按相邻接续章口径
+        assertEquals(ChapterPrefetch.FailAction.PAUSE_AUTO_NEXT, ChapterPrefetch.failAction(forward = true))
+        assertEquals(30_000L, ChapterPrefetch.FAIL_COOLDOWN_MS)
+    }
+
+    @Test
+    fun nextPaused_blocksAutoNextPrefetchAtChapterEnd() {
+        // 下一章失败已暂停：章末不再自动抓下一章（不会一直空抓）
+        val d = ChapterPrefetch.decide(
+            pageIndex = 19, pageCount = 20, hasNext = true, hasPrev = true, busy = false, nextPaused = true,
+        )
+        assertFalse("暂停自动续章后不得自动抓下一章", d.needNext)
+        assertFalse("章末（非章首）也不该转去预取上一章", d.needPrev)
+        assertFalse(d.any)
+    }
+
+    @Test
+    fun nextPaused_stillAllowsPrevPrefetchOnSinglePageChapter() {
+        // 单页章：章首章末重叠；下一章暂停时仍可按需预取上一章
+        val d = ChapterPrefetch.decide(
+            pageIndex = 0, pageCount = 1, hasNext = true, hasPrev = true, busy = false, nextPaused = true,
+        )
+        assertFalse(d.needNext)
+        assertTrue("上一章仍可预取", d.needPrev)
+    }
+
+    @Test
+    fun nextPaused_doesNotAffectPrevSideOrNoNext() {
+        // 章首预取上一章不受 nextPaused 影响
+        val d = ChapterPrefetch.decide(
+            pageIndex = 0, pageCount = 30, hasNext = true, hasPrev = true, busy = false, nextPaused = true,
+        )
+        assertTrue(d.needPrev)
+        assertFalse(d.needNext)
+        // 最后一章（没有下一章）nextPaused 不影响既有判断
+        val last = ChapterPrefetch.decide(
+            pageIndex = 19, pageCount = 20, hasNext = false, hasPrev = true, busy = false, nextPaused = true,
+        )
+        assertFalse(last.any)
+    }
+
+    @Test
+    fun nextPausedFalse_keepsLegacyForwardPrefetch() {
+        // 默认（未暂停）行为不变：章末照常预取下一章
+        val d = ChapterPrefetch.decide(
+            pageIndex = 19, pageCount = 20, hasNext = true, hasPrev = true, busy = false,
+        )
+        assertTrue(d.needNext)
+    }
 }
