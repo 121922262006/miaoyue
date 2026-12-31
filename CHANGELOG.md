@@ -2,6 +2,16 @@
 
 本文件记录喵阅面向用户的变更（从 v0.13.343 起）。面向新用户的下载与上手说明见 [Release 说明模板](.github/RELEASE_NOTES.md)。
 
+## [v0.14.25] - 2026-12-31
+
+### WebView / 网页登录混合架构评估 + 站点会话模型（R61 · B-04）
+
+- 新增评估文档 `docs/评估_B04_WebView与站点会话_v0.14.25.md`：站点覆盖矩阵、后台 WebView 代价与隔离边界、单站点试点方案与风险清单
+- 新增 `SiteSession` 站点会话纯模型（`source/SiteSession.kt`）：token / cookies / userId / 时间 / generation 代数
+- `SiteSessionCodec` JSON 编解码容错（坏数据、缺字段、错型）；`SiteSessionGuard` 只接受更大代防并发覆盖，401 清会话判定，日志脱敏摘要
+- 已规划：会话落盘交给 `SecretStore` 加密，明文不进 SP / 备份 / 日志；真实 WebView 登录试点留待后续单独立项
+- 新增 `SiteSessionTest` 纯逻辑单测 10 项；详见 `docs/迭代记录_R61_WebView评估与站点会话_v0.14.25.md`
+
 ## [v0.14.24] - 2026-12-31
 
 ### 单站多域名镜像 failover（R60 · B-03）
