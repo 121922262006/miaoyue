@@ -455,6 +455,175 @@ object Backup {
     internal fun shouldApplySources(arrayLen: Int, parsedCount: Int): Boolean =
         arrayLen == 0 || parsedCount > 0
 
+    // ---- R72 / E-02：备份恢复四阶段接缝（prepared → applying → committed / rolled-back） ----
+
+    /**
+     * 恢复阶段（纯状态机）。终态 [COMMITTED] / [ROLLED_BACK] 不可再迁移。
+     * 中断判定只看「是否停在 [PREPARED] / [APPLYING]」——那说明恢复没走完，需要回滚。
+     */
+    enum class RestorePhase { PREPARED, APPLYING, COMMITTED, ROLLED_BACK }
+
+    /** 阶段迁移是否合法（纯判定，便于单测钉死）。 */
+    fun canTransit(from: RestorePhase, to: RestorePhase): Boolean = when (from) {
+        RestorePhase.PREPARED -> to == RestorePhase.APPLYING || to == RestorePhase.ROLLED_BACK
+        RestorePhase.APPLYING -> to == RestorePhase.COMMITTED || to == RestorePhase.ROLLED_BACK
+        RestorePhase.COMMITTED, RestorePhase.ROLLED_BACK -> false
+    }
+
+    /** 上次恢复停在半路（[PREPARED] / [APPLYING]）→ 需要回滚；终态或没有日志 → false。纯判定。 */
+    fun needsRecovery(phase: RestorePhase?): Boolean =
+        phase == RestorePhase.PREPARED || phase == RestorePhase.APPLYING
+
+    /** 接缝日志的独立 SP 文件：不混进 `comic_reader`、不进备份，清数据即消失。 */
+    private const val RESTORE_SP = "comic_reader_restore_seam"
+    private const val RK_PHASE = "phase"
+    private const val RK_AT = "prepared_at"
+    private const val RK_PREFS = "prefs_snapshot"
+    private const val RK_SOURCES = "sources_snapshot"
+
+    private fun restoreSp(ctx: Context) = ctx.getSharedPreferences(RESTORE_SP, Context.MODE_PRIVATE)
+
+    /** 当前未完成的恢复阶段（无日志 → null）。 */
+    fun pendingRestorePhase(ctx: Context): RestorePhase? =
+        restoreSp(ctx).getString(RK_PHASE, null)?.let { n ->
+            runCatching { RestorePhase.valueOf(n) }.getOrNull()
+        }
+
+    /**
+     * R72 / E-02：纯快照编码 —— 对 [keys] 里的每个键，若 [existing] 里有旧值就记下编码值，
+     * 没有就只记键名（回滚时识别为「原本不存在 → remove」）。
+     */
+    internal fun snapshotOf(keys: List<String>, existing: Map<String, Any?>): String {
+        val arr = JSONArray()
+        val values = JSONObject()
+        for (k in keys) {
+            arr.put(k)
+            if (existing.containsKey(k)) values.put(k, encodeValue(existing[k]))
+        }
+        return JSONObject().apply {
+            put("keys", arr)
+            put("values", values)
+        }.toString()
+    }
+
+    /** R72 / E-02：解快照 —— 键 → 应还原的旧值；值为 null 表示「原本没有该键 → remove」。纯函数。 */
+    internal fun decodePrefsSnapshot(snapshot: String): Map<String, Any?> {
+        val o = runCatching { JSONObject(snapshot) }.getOrNull() ?: return emptyMap()
+        val keys = o.optJSONArray("keys") ?: JSONArray()
+        val values = o.optJSONObject("values") ?: JSONObject()
+        val out = LinkedHashMap<String, Any?>()
+        for (i in 0 until keys.length()) {
+            val k = keys.optString(i)
+            if (k.isEmpty()) continue
+            out[k] = if (values.has(k)) decodeValue(values.opt(k)) else null
+        }
+        return out
+    }
+
+    /** R72 / E-02：应用前快照 —— 备份 `prefs` 将要覆盖的非凭据键的本机旧值（凭据不随备份写回，无需快照）。 */
+    internal fun snapshotPrefsForRollback(sp: android.content.SharedPreferences, backupPrefs: JSONObject?): String {
+        val keys = ArrayList<String>()
+        backupPrefs?.keys()?.forEach { k -> if (!shouldSkipSecretPref(k)) keys.add(k) }
+        return snapshotOf(keys, sp.all)
+    }
+
+    /** R72 / E-02：按快照把偏好写回旧值（有旧值 → 还原；原本没有 → remove）。返回处理的键数。 */
+    internal fun restorePrefsFromSnapshot(sp: android.content.SharedPreferences, snapshot: String): Int {
+        val entries = decodePrefsSnapshot(snapshot)
+        if (entries.isEmpty()) return 0
+        val edit = sp.edit()
+        for ((k, v) in entries) {
+            when (v) {
+                is String -> edit.putString(k, v)
+                is Boolean -> edit.putBoolean(k, v)
+                is Int -> edit.putInt(k, v)
+                is Long -> edit.putLong(k, v)
+                is Float -> edit.putFloat(k, v)
+                is Set<*> -> edit.putStringSet(k, v.map { it.toString() }.toSet())
+                is Number -> {
+                    val d = v.toDouble()
+                    if (d == Math.floor(d) && !d.isInfinite()) edit.putInt(k, d.toInt())
+                    else edit.putFloat(k, d.toFloat())
+                }
+                else -> edit.remove(k)
+            }
+        }
+        edit.commit()
+        return entries.size
+    }
+
+    /** R72 / E-02：PREPARED（只落阶段，尚未改任何数据）→ 快照偏好 / 书源 → APPLYING。 */
+    private fun prepareRestore(ctx: Context, root: JSONObject) {
+        val sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        restoreSp(ctx).edit()
+            .putString(RK_PHASE, RestorePhase.PREPARED.name)
+            .putLong(RK_AT, System.currentTimeMillis())
+            .remove(RK_PREFS)
+            .remove(RK_SOURCES)
+            .commit()
+        val prefsSnap = snapshotPrefsForRollback(sp, root.optJSONObject("prefs"))
+        val sourcesSnap = runCatching { SourceStore.exportJson(ctx, SourceStore.list(ctx)) }.getOrDefault("")
+        restoreSp(ctx).edit()
+            .putString(RK_PREFS, prefsSnap)
+            .putString(RK_SOURCES, sourcesSnap)
+            .putString(RK_PHASE, RestorePhase.APPLYING.name)
+            .commit()
+    }
+
+    /** R72 / E-02：成功提交 —— 清掉快照，阶段置 [COMMITTED]。 */
+    private fun commitRestore(ctx: Context) {
+        restoreSp(ctx).edit()
+            .putString(RK_PHASE, RestorePhase.COMMITTED.name)
+            .remove(RK_PREFS)
+            .remove(RK_SOURCES)
+            .commit()
+    }
+
+    /**
+     * R72 / E-02：回滚 —— 有快照就写回旧偏好 / 旧书源并重载内存缓存，阶段置 [ROLLED_BACK]。
+     * 幂等：终态 / 无日志直接返回 0；阶段日志与快照在结束时清掉。
+     *
+     * @return 回滚动作数（还原的偏好键数 + 书源还原 1 项）
+     */
+    internal fun rollbackRestore(ctx: Context): Int {
+        val phase = pendingRestorePhase(ctx) ?: return 0
+        if (!needsRecovery(phase)) return 0
+        val sp = restoreSp(ctx)
+        val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        var n = 0
+        sp.getString(RK_PREFS, null)?.let { snap ->
+            n += runCatching { restorePrefsFromSnapshot(prefs, snap) }.getOrDefault(0)
+        }
+        sp.getString(RK_SOURCES, null)?.takeIf { it.isNotEmpty() }?.let { js ->
+            runCatching { SourceStore.save(ctx, SourceStore.parseImport(js)) }.let { if (it.isSuccess) n++ }
+        }
+        runCatching { reloadAfterRestore(ctx) }
+        sp.edit()
+            .putString(RK_PHASE, RestorePhase.ROLLED_BACK.name)
+            .remove(RK_PREFS)
+            .remove(RK_SOURCES)
+            .commit()
+        return n
+    }
+
+    /**
+     * R72 / E-02：启动时检查上次恢复是否被中断（prepared / applying 留在日志里）：
+     * 有则按快照回滚（幂等），返回回滚动作数；无 / 已终态返回 0。
+     *
+     * 只读一个小 SP + 至多还原偏好 / 书源，不做全库扫描，放 `App.onCreate` 里也是轻量操作。
+     */
+    fun recoverInterruptedRestore(ctx: Context): Int {
+        val phase = pendingRestorePhase(ctx) ?: return 0
+        if (!needsRecovery(phase)) return 0
+        android.util.Log.w("MiaoYue", "检测到中断的备份恢复（$phase），按快照回滚")
+        return rollbackRestore(ctx)
+    }
+
+    /**
+     * R72 / E-02：外层入口 = 校验 → 暂存（prepared）→ 应用（applying）→ 提交 / 回滚。
+     * 应用阶段任一异常 → 回滚快照后原样重抛（调用方仍按旧约定拿到异常提示）；
+     * 进程被杀 → 下次启动 [recoverInterruptedRestore] 回滚。
+     */
     fun importJson(ctx: Context, text: String): Result {
         val root = JSONObject(text)
         val version = root.optInt("version", 0)
@@ -465,7 +634,19 @@ object Backup {
         if (!schemaCompatible(schema)) {
             throw IllegalArgumentException("备份格式过新（schema $schema）")
         }
+        prepareRestore(ctx, root)
+        val result = try {
+            applyImport(ctx, root, schema)
+        } catch (e: Throwable) {
+            runCatching { rollbackRestore(ctx) }
+            throw e
+        }
+        commitRestore(ctx)
+        return result
+    }
 
+    /** [importJson] 的「应用」段（R72 / E-02 从外层抽出，原逻辑逐行未改；异常由外层回滚后重抛）。 */
+    private fun applyImport(ctx: Context, root: JSONObject, schema: Int): Result {
         // 1) 书源
         var nSources = 0
         root.optJSONArray("sources")?.let { arr ->

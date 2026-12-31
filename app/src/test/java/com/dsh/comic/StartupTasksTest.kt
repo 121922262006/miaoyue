@@ -98,6 +98,42 @@ class StartupTasksTest {
         assertEquals("名字重复会让日志分不清是谁失败了", names.size, names.toSet().size)
     }
 
+    // ---------------- R72 / E-02：启动装配顺序契约 ----------------
+
+    @Test
+    fun `jobs 严格符合 ORDER 契约`() {
+        val jobs = StartupTasks.jobs(ctx)
+        assertEquals("任务名序列必须与 ORDER 完全一致", StartupTasks.ORDER, jobs.map { it.name })
+        assertTrue("followsContract 必须为真", StartupTasks.followsContract(jobs))
+    }
+
+    @Test
+    fun `契约自检能识别换序缺项与多出`() {
+        val jobs = StartupTasks.jobs(ctx)
+        assertFalse("换序算违约", StartupTasks.followsContract(jobs.reversed()))
+        assertFalse("缺项算违约", StartupTasks.followsContract(jobs.drop(1)))
+        assertFalse("多出算违约", StartupTasks.followsContract(jobs + StartupTasks.Job("extra") {}))
+        assertFalse("空清单算违约", StartupTasks.followsContract(emptyList()))
+    }
+
+    @Test
+    fun `ORDER 无重复且核心五项顺序稳定`() {
+        assertEquals("名字不能重复", StartupTasks.ORDER.size, StartupTasks.ORDER.toSet().size)
+        assertEquals("首个任务 = 追更重排", "follow-reschedule", StartupTasks.ORDER.first())
+        assertEquals(
+            "核心五项顺序固定（个人版可在末尾追加专属任务）",
+            listOf(
+                "follow-reschedule",
+                "auto-backup-reschedule",
+                "offline-enhance-enqueue",
+                "translate-night-enqueue",
+                "online-update-reschedule",
+            ),
+            StartupTasks.ORDER.take(5),
+        )
+        assertTrue("ORDER 至少含核心五项", StartupTasks.ORDER.size >= 5)
+    }
+
     @Test
     fun `组装清单本身不执行任何任务`() {
         // 这条是"搬出主线程"的前提：jobs(ctx) 只建 lambda。

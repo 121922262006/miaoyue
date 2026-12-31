@@ -55,7 +55,32 @@ object StartupTasks {
     data class Job(val name: String, val run: () -> Unit)
 
     /**
-     * 组装任务清单。
+     * R72 / E-02：**启动装配顺序契约**（参考 CMP `PortableAppGraph`）。
+     *
+     * 冷启动装配分三段，顺序是硬契约：
+     * 1. **首帧前（`App.onCreate`）**：只做轻量且必须最早的 —— 暗黑模式 `uiMode`、
+     *    `Prefs.warm`（异步解析 SP）、图片调优 `SourceEngine.applyImageTuning`、中断恢复回滚
+     *    `Backup.recoverInterruptedRestore`（只读一个小 SP）、崩溃落盘 / Rhino / Mihon / LLM 后端注册；
+     *    **禁止**：列全库、逐本 `enqueue`、读整份 JSON 数据文件（旧版就是把这些压在首帧前）。
+     * 2. **首帧之后**：延迟 [DEFAULT_DELAY_MS] 再由 [schedule] 跑后台排期。
+     * 3. **后台排期顺序**：严格按 [ORDER] 顺序执行（顺序而非并发：都碰 WorkManager 同一份
+     *    SQLite，并发只会排队；顺序让日志时间线可读），单个失败不影响后续（[runAll]）。
+     *
+     * 改 [jobs] 时必须同步改 [ORDER]，[followsContract] 与 `StartupTasksTest` 会拦。
+     */
+    val ORDER: List<String> = listOf(
+        "follow-reschedule",
+        "auto-backup-reschedule",
+        "offline-enhance-enqueue",
+        "translate-night-enqueue",
+        "online-update-reschedule",
+    )
+
+    /** R72 / E-02：顺序契约自检 —— 任务名序列必须与 [ORDER] 完全一致（缺项 / 多出 / 换序都算违约）。 */
+    fun followsContract(jobs: List<Job>): Boolean = jobs.map { it.name } == ORDER
+
+    /**
+     * 组装任务清单（顺序即契约，见 [ORDER]）。
      *
      * ★ 注意这里**只组装不执行**：`run` 是 lambda，`Follow.list` / `ComicCache.comics`
      * 都在真正跑的时候才读盘。所以调用 [jobs] 本身是零成本的

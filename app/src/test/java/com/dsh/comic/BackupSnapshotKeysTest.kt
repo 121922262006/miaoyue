@@ -168,4 +168,76 @@ class BackupSnapshotKeysTest {
         val backup = setOf("fit_mode")
         assertEquals(setOf("cache_limit_mb"), Backup.keysToRemoveForSnapshot(local, backup))
     }
+
+    // ---------- R72 / E-02：恢复四阶段接缝 ----------
+
+    @Test
+    fun restorePhaseTransitionsAreStrict() {
+        val P = Backup.RestorePhase.PREPARED
+        val A = Backup.RestorePhase.APPLYING
+        val C = Backup.RestorePhase.COMMITTED
+        val R = Backup.RestorePhase.ROLLED_BACK
+        // 合法迁移
+        assertTrue(Backup.canTransit(P, A))
+        assertTrue(Backup.canTransit(P, R))
+        assertTrue(Backup.canTransit(A, C))
+        assertTrue(Backup.canTransit(A, R))
+        // 非法迁移：不能跳过准备/应用，终态不可再动
+        assertFalse("PREPARED 不能直接提交", Backup.canTransit(P, C))
+        assertFalse("APPLYING 不能回到 PREPARED", Backup.canTransit(A, P))
+        assertFalse("COMMITTED 是终态", Backup.canTransit(C, A))
+        assertFalse("COMMITTED 不能再回滚", Backup.canTransit(C, R))
+        assertFalse("COMMITTED 不能再提交", Backup.canTransit(C, C))
+        assertFalse("ROLLED_BACK 是终态", Backup.canTransit(R, A))
+        assertFalse("ROLLED_BACK 不能再提交", Backup.canTransit(R, C))
+        assertFalse("ROLLED_BACK 不能再回滚", Backup.canTransit(R, R))
+    }
+
+    @Test
+    fun interruptedRestorePhasesNeedRecovery() {
+        assertTrue("PREPARED = 快照落盘但没走完", Backup.needsRecovery(Backup.RestorePhase.PREPARED))
+        assertTrue("APPLYING = 应用到一半", Backup.needsRecovery(Backup.RestorePhase.APPLYING))
+        assertFalse("COMMITTED 已完成", Backup.needsRecovery(Backup.RestorePhase.COMMITTED))
+        assertFalse("ROLLED_BACK 已回滚", Backup.needsRecovery(Backup.RestorePhase.ROLLED_BACK))
+        assertFalse("没有日志", Backup.needsRecovery(null))
+    }
+
+    @Test
+    fun prefsRollbackSnapshotRoundTripsAllValueTypes() {
+        val existing = mapOf<String, Any?>(
+            "k_int" to 7,
+            "k_long" to 9_000_000_000L,
+            "k_float" to 1.5f,
+            "k_str" to "abc",
+            "k_bool" to true,
+            "k_set" to setOf("a", "b"),
+        )
+        val snap = Backup.snapshotOf(listOf("k_int", "k_long", "k_float", "k_str", "k_bool", "k_set", "k_missing"), existing)
+        val decoded = Backup.decodePrefsSnapshot(snap)
+        assertEquals(7, decoded.size)
+        assertEquals(7, decoded["k_int"])
+        assertEquals(9_000_000_000L, decoded["k_long"])
+        assertEquals(1.5f, decoded["k_float"])
+        assertEquals("abc", decoded["k_str"])
+        assertEquals(true, decoded["k_bool"])
+        assertEquals(setOf("a", "b"), decoded["k_set"])
+        assertTrue("快照里没有旧值的键必须解为 null（回滚时 remove）", decoded.containsKey("k_missing"))
+        assertEquals(null, decoded["k_missing"])
+    }
+
+    @Test
+    fun prefsRollbackSnapshotIgnoresKeysNotInBackup() {
+        val existing = mapOf<String, Any?>("a" to 1, "keep_me" to 2)
+        val sn = Backup.snapshotOf(listOf("a"), existing)
+        val decoded = Backup.decodePrefsSnapshot(sn)
+        assertEquals(setOf("a"), decoded.keys)
+        assertFalse("备份里没有的本机键不进快照（不会被回滚动到）", decoded.containsKey("keep_me"))
+    }
+
+    @Test
+    fun malformedPrefsSnapshotDecodesEmpty() {
+        assertTrue(Backup.decodePrefsSnapshot("not json").isEmpty())
+        assertTrue(Backup.decodePrefsSnapshot("{}").isEmpty())
+        assertTrue(Backup.snapshotOf(emptyList(), mapOf("a" to 1)).let { Backup.decodePrefsSnapshot(it).isEmpty() })
+    }
 }

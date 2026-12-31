@@ -50,6 +50,8 @@ class App : Application(), androidx.work.Configuration.Provider {
         // R70 / C-13：按用户偏好恢复「图片加载」调优（重试次数 / 请求超时秒数）。
         // 默认值即旧口径，不改任何行为；用户调过才与旧版不同。必须在任何抓图之前。
         runCatching { SourceEngine.applyImageTuning(this) }
+        // R72 / E-02：上次备份恢复若在半路被杀（prepared / applying 留盘），启动时按快照回滚（幂等、轻量）
+        runCatching { Backup.recoverInterruptedRestore(this) }
         // WorkManager 改成"后台线程提前建"（manifest 里已摘掉
         // `androidx.work.WorkManagerInitializer`，配置见下面的 Configuration.Provider）。
         //

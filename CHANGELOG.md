@@ -2,6 +2,15 @@
 
 本文件记录喵阅面向用户的变更（从 v0.13.343 起）。面向新用户的下载与上手说明见 [Release 说明模板](.github/RELEASE_NOTES.md)。
 
+## [v0.14.36] - 2027-01-01
+
+### 备份恢复四阶段接缝 + 启动装配顺序契约（R72 · 三参考仓清单 P2 E-02）
+
+- 备份恢复改为 prepared → applying → committed / rolled_back 四阶段：应用前在独立日志 SP 记下偏好与书源快照；应用中途异常自动回滚并原样抛出，进程被杀则下次启动 `Backup.recoverInterruptedRestore` 自动回滚（幂等）
+- 回滚只还原偏好层与书源层（书架元数据 / 小说索引 / 下载待办为幂等覆盖式恢复，不回滚）
+- 启动装配顺序抽为 `StartupTasks.ORDER` + `followsContract` 自检，并在 KDoc 写清首帧前禁止的重活；`App.onCreate` 接入中断恢复检查
+- `BackupSnapshotKeysTest` 追加 5 项、`StartupTasksTest` 追加 3 项单测；详见 `docs/迭代记录_R72_恢复接缝与启动装配顺序契约_v0.14.36.md`
+
 ## [v0.14.35] - 2027-01-01
 
 ### 相邻章失败暂停连续加载（R71 · 三参考仓清单 P2 C-08）
