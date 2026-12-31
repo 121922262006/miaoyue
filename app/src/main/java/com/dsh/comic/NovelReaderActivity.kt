@@ -53,6 +53,8 @@ import com.dsh.comic.novel.Novel
 import com.dsh.comic.novel.NovelAnnotations
 import com.dsh.comic.novel.NovelCatalog
 import com.dsh.comic.novel.NovelDialogue
+import com.dsh.comic.novel.NovelFocusMask
+import com.dsh.comic.novel.NovelFocusMaskView
 import com.dsh.comic.novel.NovelImages
 import com.dsh.comic.novel.NovelStore.NovelAnnotation
 import com.dsh.comic.novel.NovelStore.NovelBookmark
@@ -194,6 +196,9 @@ class NovelReaderActivity : AppCompatActivity() {
 
     private var barsVisible = true
     private var suppressSeek = false
+
+    /** R73 / D-11：专注模式上下遮罩（代码插入在内容之上、顶/底栏之下；关时 GONE 不拦截任何触摸）。 */
+    private var focusMask: NovelFocusMaskView? = null
 
     /** 当前阅读设置弹窗：每次选完一项会重开以刷新数值，旧窗必须先关，否则层层叠加。 */
     private var settingsDialog: AlertDialog? = null
@@ -380,6 +385,7 @@ class NovelReaderActivity : AppCompatActivity() {
     }
 
     private fun setupViews() {
+        setupFocusMask()
         scrollRv.layoutManager = LinearLayoutManager(this)
         scrollAdapter = ScrollAdapter()
         scrollAdapter.setHasStableIds(true)
@@ -487,6 +493,30 @@ class NovelReaderActivity : AppCompatActivity() {
 
     private fun isPageModePref(): Boolean = NovelReaderPrefs.pageMode(this) == NovelReaderPrefs.MODE_PAGE
 
+    /** R73 / D-11：把专注模式遮罩插进内容（滚动 / 翻页视图）之上、顶/底栏之下 —— 顶底栏永远压在遮罩上面。 */
+    private fun setupFocusMask() {
+        if (focusMask != null) return
+        val parent = root as? ViewGroup ?: return
+        val fm = NovelFocusMaskView(this)
+        val idx = parent.indexOfChild(topBar).let { if (it < 0) parent.childCount else it }
+        parent.addView(fm, idx, ViewGroup.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT,
+        ))
+        fm.onChanged = { t, b -> NovelReaderPrefs.setFocusBands(this, t, b) }
+        focusMask = fm
+    }
+
+    /** R73 / D-11：按偏好刷新遮罩（关 → GONE 不画不拦截触摸；开 → 应用钳位后的上下比例）。 */
+    private fun applyFocusMask() {
+        val fm = focusMask ?: return
+        val on = NovelReaderPrefs.focusEnabled(this)
+        fm.visibility = if (on) View.VISIBLE else View.GONE
+        if (on) {
+            val (t, b) = NovelReaderPrefs.focusBands(this)
+            fm.setBands(t, b)
+        }
+    }
+
     /** 按设置刷新样式并从当前章节/字符偏移重新定位（改字号、切翻页方式都走这里）。 */
     private fun applySettings() {
         val oldPage = pageMode
@@ -496,6 +526,7 @@ class NovelReaderActivity : AppCompatActivity() {
         } else if (!oldPage) trackScrollPosition()
         readStyle()
         pageMode = isPageModePref()
+        applyFocusMask()
 
         root.setBackgroundColor(colors.bg)
         scrollRv.visibility = if (pageMode) View.GONE else View.VISIBLE
@@ -1537,6 +1568,47 @@ class NovelReaderActivity : AppCompatActivity() {
                 }
                 .setNegativeButton("取消", null)
                 .show()
+        }
+        // R73 / D-11：专注模式（上下遮罩压暗 + 高度可调；阅读页里也能直接拖边界线）
+        addSettingRow(
+            box, getString(R.string.novel_reader_setting_focus),
+            getString(if (NovelReaderPrefs.focusEnabled(this)) R.string.novel_reader_setting_on else R.string.novel_reader_setting_off),
+        ) {
+            NovelReaderPrefs.setFocusEnabled(this, !NovelReaderPrefs.focusEnabled(this))
+            applySettings()
+            showSettingsDialog()
+        }
+        val focusPctValues = (0..NovelFocusMask.MAX_PERCENT step 5).toList()
+        addSettingRow(
+            box, getString(R.string.novel_reader_setting_focus_top),
+            getString(R.string.novel_reader_focus_percent_value, NovelReaderPrefs.focusBands(this).first),
+        ) {
+            val curTop = NovelReaderPrefs.focusBands(this).first
+            chooseDialog(
+                getString(R.string.novel_reader_setting_focus_top),
+                focusPctValues.map { getString(R.string.novel_reader_focus_percent_value, it) }.toTypedArray(),
+                focusPctValues.indexOf(curTop).coerceAtLeast(0),
+            ) { idx ->
+                // 两层之和上限 80% 由 setFocusTopPercent 内部钳位（会连带收一点下遮罩）
+                NovelReaderPrefs.setFocusTopPercent(this, focusPctValues[idx])
+                applySettings()
+                showSettingsDialog()
+            }
+        }
+        addSettingRow(
+            box, getString(R.string.novel_reader_setting_focus_bottom),
+            getString(R.string.novel_reader_focus_percent_value, NovelReaderPrefs.focusBands(this).second),
+        ) {
+            val curBottom = NovelReaderPrefs.focusBands(this).second
+            chooseDialog(
+                getString(R.string.novel_reader_setting_focus_bottom),
+                focusPctValues.map { getString(R.string.novel_reader_focus_percent_value, it) }.toTypedArray(),
+                focusPctValues.indexOf(curBottom).coerceAtLeast(0),
+            ) { idx ->
+                NovelReaderPrefs.setFocusBottomPercent(this, focusPctValues[idx])
+                applySettings()
+                showSettingsDialog()
+            }
         }
         val bgLabels = arrayOf(
             getString(R.string.novel_reader_bg_follow), getString(R.string.novel_reader_bg_paper1),

@@ -706,4 +706,48 @@ object NovelReaderPrefs {
 
     fun setDialogueQuotes(c: Context, v: String) =
         sp(c).edit().putString(K_DIALOGUE_QUOTES, NovelDialogue.pairs(v).let { if (it.isEmpty()) NovelDialogue.DEFAULT_QUOTES else v.trim() }).apply()
+
+    // ---- R73 / D-11 专注模式（上下遮罩压暗，边界比例 0..45% 且两层之和 ≤ 80%） ----
+
+    const val K_FOCUS_ON = "novel_focus_on"
+    const val K_FOCUS_TOP = "novel_focus_top"
+    const val K_FOCUS_BOTTOM = "novel_focus_bottom"
+
+    fun focusEnabled(c: Context): Boolean = sp(c).getBoolean(K_FOCUS_ON, false)
+    fun setFocusEnabled(c: Context, v: Boolean) = sp(c).edit().putBoolean(K_FOCUS_ON, v).apply()
+
+    /** 上遮罩比例（%）：与下遮罩成对钳位后返回（单侧 ≤45%，两层之和 ≤80%）。 */
+    fun focusTopPercent(c: Context): Int = focusBands(c).first
+
+    /** 下遮罩比例（%）。 */
+    fun focusBottomPercent(c: Context): Int = focusBands(c).second
+
+    /** 当前生效的 (上, 下) 遮罩比例 —— 存储值越界 / 之和过大时在这里统一夹回。 */
+    fun focusBands(c: Context): Pair<Int, Int> {
+        val s = sp(c)
+        return NovelFocusMask.clampPair(
+            s.getInt(K_FOCUS_TOP, NovelFocusMask.DEFAULT_TOP),
+            s.getInt(K_FOCUS_BOTTOM, NovelFocusMask.DEFAULT_BOTTOM),
+        )
+    }
+
+    /** 写上遮罩比例（会把下遮罩一起钳位进合法区间，两键同一次 commit）。 */
+    fun setFocusTopPercent(c: Context, v: Int) {
+        val b = focusBands(c).second
+        val (t, nb) = NovelFocusMask.clampPair(v, b)
+        sp(c).edit().putInt(K_FOCUS_TOP, t).putInt(K_FOCUS_BOTTOM, nb).apply()
+    }
+
+    /** 写下遮罩比例（同上，连带钳位上遮罩）。 */
+    fun setFocusBottomPercent(c: Context, v: Int) {
+        val t = focusBands(c).first
+        val (nt, b) = NovelFocusMask.clampPair(t, v)
+        sp(c).edit().putInt(K_FOCUS_TOP, nt).putInt(K_FOCUS_BOTTOM, b).apply()
+    }
+
+    /** 拖动边界后一次写入最终 (上, 下) 比例（各自钳位后落盘）。 */
+    fun setFocusBands(c: Context, top: Int, bottom: Int) {
+        val (t, b) = NovelFocusMask.clampPair(top, bottom)
+        sp(c).edit().putInt(K_FOCUS_TOP, t).putInt(K_FOCUS_BOTTOM, b).apply()
+    }
 }

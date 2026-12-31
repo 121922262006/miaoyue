@@ -129,7 +129,8 @@ class NovelReaderCopyTest {
         // R54 / D-01：新增「本章插图」行（翻页方式之后、音量键翻页之前）
         // R55 / D-02：再增 字体 / 字重 / 内容宽度 / 隐藏空行 / 分栏 / 屏幕常亮（共 14 行）
         // R62 / D-06：再增 对白引号高亮 / 对白引号集（共 16 行）
-        assertEquals(16, rows.size)
+        // R73 / D-11：再增 专注模式（上下遮罩）/ 上遮罩高度 / 下遮罩高度（共 19 行）
+        assertEquals(19, rows.size)
         val minPx = (48 * act.resources.displayMetrics.density).toInt()
         for (row in rows) {
             assertTrue("设置行高度需 ≥48dp", row.layoutParams.height >= minPx)
@@ -145,12 +146,16 @@ class NovelReaderCopyTest {
         assertTrue(rows[7].contentDescription.toString().startsWith("隐藏空行，"))
         assertTrue(rows[8].contentDescription.toString().startsWith("对白引号高亮，"))
         assertTrue(rows[9].contentDescription.toString().startsWith("对白引号集，"))
-        assertTrue(rows[10].contentDescription.toString().startsWith("背景，"))
-        assertTrue(rows[11].contentDescription.toString().startsWith("翻页方式，"))
-        assertTrue(rows[12].contentDescription.toString().startsWith("分栏，"))
-        assertTrue(rows[13].contentDescription.toString().startsWith("屏幕常亮，"))
-        assertTrue(rows[14].contentDescription.toString().startsWith("本章插图，"))
-        assertTrue(rows[15].contentDescription.toString().startsWith("音量键翻页，"))
+        // R73 / D-11：专注模式三行插在对白引号集之后（10/11/12），其后各行索引顺延 +3
+        assertTrue(rows[10].contentDescription.toString().startsWith("专注模式（上下遮罩），"))
+        assertTrue(rows[11].contentDescription.toString().startsWith("上遮罩高度，"))
+        assertTrue(rows[12].contentDescription.toString().startsWith("下遮罩高度，"))
+        assertTrue(rows[13].contentDescription.toString().startsWith("背景，"))
+        assertTrue(rows[14].contentDescription.toString().startsWith("翻页方式，"))
+        assertTrue(rows[15].contentDescription.toString().startsWith("分栏，"))
+        assertTrue(rows[16].contentDescription.toString().startsWith("屏幕常亮，"))
+        assertTrue(rows[17].contentDescription.toString().startsWith("本章插图，"))
+        assertTrue(rows[18].contentDescription.toString().startsWith("音量键翻页，"))
     }
 
     @Suppress("UNCHECKED_CAST")
