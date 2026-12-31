@@ -1,6 +1,7 @@
 package com.dsh.comic.novel
 
 import android.annotation.SuppressLint
+import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.text.Layout
@@ -49,6 +50,10 @@ object NovelPaging {
         val gutterPx: Int = 0,
         /** 书内标注样式区间（R57 / D-04）：翻页模式由 [buildLayout] 叠加到底层文本 Span 上。 */
         val marks: List<AnnotationMark> = emptyList(),
+        /** 对白引号配对高亮（R62 / D-06）：关闭时与旧渲染完全一致（不加任何 Span）。 */
+        val dialogue: Boolean = false,
+        /** 对白引号集（两两一组：开、闭）。 */
+        val dialogueQuotes: String = NovelDialogue.DEFAULT_QUOTES,
     )
 
     /** 一条标注在正文里的绘制区间 `[start, end)` + 样式（[NovelAnnotations.STYLE_*]）。 */
@@ -84,6 +89,30 @@ object NovelPaging {
     }
 
     /**
+     * 对白段底色（R62 / D-06）：圆角矩形 + 内缩「内边距」，逐行绘制；
+     * 只画背景不改字符，滚动与翻页的偏移口径都不变。
+     */
+    private class DialogueBgSpan(private val color: Int, private val insetPx: Int) : android.text.style.LineBackgroundSpan {
+        override fun drawBackground(
+            c: Canvas, p: Paint, left: Int, right: Int, top: Int, baseline: Int, bottom: Int,
+            text: CharSequence, start: Int, end: Int, lnum: Int,
+        ) {
+            val old = p.color
+            p.color = color
+            val pad = insetPx.coerceAtLeast(0)
+            val l = (left + pad).toFloat()
+            val r = (right - pad).toFloat()
+            val t = (top + pad / 3).toFloat()
+            val b = (bottom - pad / 3).toFloat()
+            if (r > l && b > t) {
+                val rad = (insetPx * 1.6f).coerceAtLeast(4f)
+                c.drawRoundRect(l, t, r, b, rad, rad, p)
+            }
+            p.color = old
+        }
+    }
+
+    /**
      * 找出空行的换行符下标（空行 = 该换行符前一个字符也是换行，或位于文首）。
      * 纯函数便于单测；返回的是原文下标，可直接挂 [BlankLineSpan]。
      */
@@ -101,13 +130,20 @@ object NovelPaging {
         paraGapPx: Int,
         collapseBlank: Boolean = false,
         marks: List<AnnotationMark> = emptyList(),
+        dialogue: Boolean = false,
+        dialogueQuotes: String = NovelDialogue.DEFAULT_QUOTES,
+        textColor: Int = 0xFF000000.toInt(),
     ): CharSequence {
-        if (paraGapPx <= 0 && !collapseBlank && marks.isEmpty()) return text
+        if (paraGapPx <= 0 && !collapseBlank && marks.isEmpty() && !dialogue) return text
         val paras = text.split('\n')
         val ssb = SpannableStringBuilder()
+        val paraStarts = IntArray(paras.size)
+        val paraEnds = IntArray(paras.size)
         for (i in paras.indices) {
             val p = paras[i]
+            paraStarts[i] = ssb.length
             if (p.isNotEmpty()) ssb.append(p)
+            paraEnds[i] = ssb.length
             if (i < paras.lastIndex) {
                 // 空行不重复加段距，避免段间空白翻倍
                 val prevNonEmpty = p.isNotEmpty()
@@ -117,6 +153,17 @@ object NovelPaging {
                 if (paraGapPx > 0 && prevNonEmpty && nextNonEmpty && pos < ssb.length) {
                     ssb.setSpan(ParaGapSpan(paraGapPx), pos, pos + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 }
+            }
+        }
+        if (dialogue) {
+            // R62 / D-06：对白段落底色 + 圆角；关开关时不加任何 Span，与旧版完全一致
+            val flags = NovelDialogue.dialogueParas(paras, dialogueQuotes)
+            val color = NovelDialogue.tint(textColor)
+            for (i in paras.indices) {
+                if (!flags[i]) continue
+                val s = paraStarts[i]
+                val e = paraEnds[i]
+                if (e > s) ssb.setSpan(DialogueBgSpan(color, 14), s, e, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             }
         }
         if (collapseBlank) {
@@ -148,7 +195,10 @@ object NovelPaging {
         paraGapPx: Int,
         collapseBlank: Boolean = false,
         marks: List<AnnotationMark> = emptyList(),
-    ): CharSequence = buildText(text, paraGapPx, collapseBlank, marks)
+        dialogue: Boolean = false,
+        dialogueQuotes: String = NovelDialogue.DEFAULT_QUOTES,
+        textColor: Int = 0xFF000000.toInt(),
+    ): CharSequence = buildText(text, paraGapPx, collapseBlank, marks, dialogue, dialogueQuotes, textColor)
 
     /** 横向内边距：显式给了 [Config.paddingHPx] 就用它，否则沿用 [Config.paddingPx]。 */
     fun horizontalPadding(cfg: Config): Int = if (cfg.paddingHPx >= 0) cfg.paddingHPx else cfg.paddingPx
@@ -174,7 +224,7 @@ object NovelPaging {
     @SuppressLint("WrongConstant") // 值 1 与 LineBreaker.BREAK_STRATEGY_SIMPLE 相同；后者 API 29+ 不能直接引用
     fun buildLayout(text: String, cfg: Config): StaticLayout {
         val contentWidth = columnWidth(cfg)
-        val cs = buildText(text, cfg.paraGapPx, cfg.collapseBlank, cfg.marks)
+        val cs = buildText(text, cfg.paraGapPx, cfg.collapseBlank, cfg.marks, cfg.dialogue, cfg.dialogueQuotes, cfg.textColor)
         return StaticLayout.Builder.obtain(cs, 0, cs.length, paintOf(cfg), contentWidth)
             .setAlignment(Layout.Alignment.ALIGN_NORMAL)
             .setLineSpacing(0f, cfg.lineSpacingMultiplier.coerceAtLeast(0.5f))

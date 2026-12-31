@@ -46,6 +46,7 @@ import androidx.recyclerview.widget.RecyclerView
 import com.dsh.comic.novel.ChapterToc
 import com.dsh.comic.novel.Novel
 import com.dsh.comic.novel.NovelAnnotations
+import com.dsh.comic.novel.NovelDialogue
 import com.dsh.comic.novel.NovelImages
 import com.dsh.comic.novel.NovelStore.NovelAnnotation
 import com.dsh.comic.novel.NovelStore.NovelBookmark
@@ -176,6 +177,9 @@ class NovelReaderActivity : AppCompatActivity() {
     // R55 / D-02 排版增强
     private var widthDpNow = 0
     private var collapseBlank = false
+    /** R62 / D-06：对白样式（引号配对高亮）开关与引号集。 */
+    private var dialogueOn = true
+    private var dialogueQuotes = NovelDialogue.DEFAULT_QUOTES
     private var twoColumnNow = false
     private var keepScreenNow = false
     private var bodyTypeface: Typeface = Typeface.SERIF
@@ -440,6 +444,8 @@ class NovelReaderActivity : AppCompatActivity() {
         colors = NovelReaderStyle.colors(NovelReaderPrefs.bgMode(this), night, NovelReaderPrefs.themeCustom(this))
         widthDpNow = NovelReaderPrefs.contentWidthDp(this)
         collapseBlank = NovelReaderPrefs.hideBlank(this)
+        dialogueOn = NovelReaderPrefs.dialogueStyle(this)
+        dialogueQuotes = NovelReaderPrefs.dialogueQuotes(this)
         bodyTypeface = NovelReaderStyle.typeface(
             NovelReaderPrefs.fontFamily(this),
             NovelReaderPrefs.fontWeight(this) == NovelReaderPrefs.WEIGHT_BOLD,
@@ -517,6 +523,8 @@ class NovelReaderActivity : AppCompatActivity() {
         twoColumn = twoColumnNow,
         gutterPx = if (twoColumnNow) dp(20) else 0,
         marks = marks,
+        dialogue = dialogueOn,
+        dialogueQuotes = dialogueQuotes,
     )
 
     /** R57 / D-04：把本章标注锚定到正文，产出翻页模式可用的绘制区间（位置待校正的不画）。 */
@@ -805,7 +813,11 @@ class NovelReaderActivity : AppCompatActivity() {
     private fun buildBodyText(text: String, chapter: Int): CharSequence {
         // R55 / D-02：隐藏空行只压行高不改字符下标（buildBodyText 里插图定位仍用原文偏移）
         // R57 / D-04：叠加本章标注（高亮 / 下划线 / 柔光），失配的不画
-        val base = NovelPaging.formatText(text, paraGapPx, collapseBlank, annotationMarks(chapter, text))
+        val base = NovelPaging.formatText(
+            text, paraGapPx, collapseBlank, annotationMarks(chapter, text),
+            dialogue = dialogueOn, dialogueQuotes = dialogueQuotes,
+            textColor = colors.text,
+        )
         val images = NovelImages.mapFor(bookCacheDir(), chapter)
         if (images.isEmpty()) return base
         val offsets = NovelText.placeholderOffsets(base)
@@ -1340,6 +1352,34 @@ class NovelReaderActivity : AppCompatActivity() {
             NovelReaderPrefs.setHideBlank(this, !NovelReaderPrefs.hideBlank(this))
             applySettings()
             showSettingsDialog()
+        }
+        // R62 / D-06：对白样式（引号配对高亮）——开关 + 引号集
+        addSettingRow(
+            box, getString(R.string.novel_reader_setting_dialogue),
+            getString(if (NovelReaderPrefs.dialogueStyle(this)) R.string.novel_reader_setting_on else R.string.novel_reader_setting_off),
+        ) {
+            NovelReaderPrefs.setDialogueStyle(this, !NovelReaderPrefs.dialogueStyle(this))
+            applySettings()
+            showSettingsDialog()
+        }
+        addSettingRow(
+            box, getString(R.string.novel_reader_setting_dialogue_quotes),
+            NovelReaderPrefs.dialogueQuotes(this),
+        ) {
+            val et = EditText(this).apply {
+                hint = getString(R.string.novel_reader_dialogue_quotes_hint)
+                setText(NovelReaderPrefs.dialogueQuotes(this@NovelReaderActivity))
+            }
+            androidx.appcompat.app.AlertDialog.Builder(this)
+                .setTitle(getString(R.string.novel_reader_setting_dialogue_quotes))
+                .setView(et)
+                .setPositiveButton("保存") { _, _ ->
+                    NovelReaderPrefs.setDialogueQuotes(this, et.text.toString())
+                    applySettings()
+                    showSettingsDialog()
+                }
+                .setNegativeButton("取消", null)
+                .show()
         }
         val bgLabels = arrayOf(
             getString(R.string.novel_reader_bg_follow), getString(R.string.novel_reader_bg_paper1),

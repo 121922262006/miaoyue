@@ -684,4 +684,22 @@ object NovelReaderPrefs {
 
     fun setTtsSleep(c: Context, v: Int) =
         sp(c).edit().putInt(K_TTS_SLEEP, NovelTts.normalizeSleep(v)).apply()
+
+    // ---- R62 / D-06 对白样式（引号配对高亮 + 引号集） ----
+
+    const val K_DIALOGUE_STYLE = "novel_dialogue_style"
+    const val K_DIALOGUE_QUOTES = "novel_dialogue_quotes"
+
+    fun dialogueStyle(c: Context): Boolean = sp(c).getBoolean(K_DIALOGUE_STYLE, true)
+    fun setDialogueStyle(c: Context, v: Boolean) =
+        sp(c).edit().putBoolean(K_DIALOGUE_STYLE, v).apply()
+
+    /** 引号集（两两一组，默认「」『』“”）；非法/空回退默认。 */
+    fun dialogueQuotes(c: Context): String {
+        val raw = sp(c).getString(K_DIALOGUE_QUOTES, "") ?: ""
+        return if (NovelDialogue.pairs(raw).isEmpty()) NovelDialogue.DEFAULT_QUOTES else raw.trim()
+    }
+
+    fun setDialogueQuotes(c: Context, v: String) =
+        sp(c).edit().putString(K_DIALOGUE_QUOTES, NovelDialogue.pairs(v).let { if (it.isEmpty()) NovelDialogue.DEFAULT_QUOTES else v.trim() }).apply()
 }

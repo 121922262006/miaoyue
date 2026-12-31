@@ -178,6 +178,7 @@ object Backup {
         "novel_reader_theme_custom",
         // R58 / D-05 小说朗读：语速 / 自动续读 / 睡眠定时档位
         "novel_tts_speed", "novel_tts_auto_continue", "novel_tts_sleep",
+        "novel_dialogue_style", "novel_dialogue_quotes",
     )
 
     /**
