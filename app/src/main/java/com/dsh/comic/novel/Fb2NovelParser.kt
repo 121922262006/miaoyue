@@ -60,6 +60,8 @@ object Fb2NovelParser : NovelParser {
         val ti = desc?.let { NovelXml.firstByLocal(it, "title-info") }
         val title = ti?.let { NovelXml.firstByLocal(it, "book-title")?.text()?.trim() }.orEmpty()
         val author = buildAuthor(ti)
+        // R65 / D-08：FB2 `<sequence name number>` 系列元数据
+        val seriesMeta = NovelSeries.parseFb2(ti)
 
         val body = NovelXml.firstByLocal(doc, "body")
         val drafts = ArrayList<ChapterDraft>()
@@ -127,6 +129,8 @@ object Fb2NovelParser : NovelParser {
                 chapterCount = chapters.size,
                 totalChars = total,
                 encoding = null,
+                series = seriesMeta?.name.orEmpty(),
+                seriesIndex = seriesMeta?.index ?: 0.0,
             ),
             chapters = chapters,
             coverBytes = cover,

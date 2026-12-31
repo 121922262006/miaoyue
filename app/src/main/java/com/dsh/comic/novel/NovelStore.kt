@@ -129,6 +129,8 @@ object NovelStore {
                     put("addedAt", n.addedAt)
                     put("originUri", n.originUri)
                     put("hasCover", n.hasCover)
+                    if (n.series.isNotEmpty()) put("series", n.series)
+                    if (n.seriesIndex > 0.0) put("seriesIndex", n.seriesIndex)
                 }
             )
         }
@@ -163,6 +165,8 @@ object NovelStore {
                     addedAt = o.optLong("addedAt"),
                     originUri = o.optString("originUri"),
                     hasCover = o.optBoolean("hasCover", false),
+                    series = NovelSeries.cleanName(o.optString("series")),
+                    seriesIndex = NovelSeries.cleanIndex(o.opt("seriesIndex")?.toString()),
                 )
             )
         }

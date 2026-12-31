@@ -2,6 +2,15 @@
 
 本文件记录喵阅面向用户的变更（从 v0.13.343 起）。面向新用户的下载与上手说明见 [Release 说明模板](.github/RELEASE_NOTES.md)。
 
+## [v0.14.29] - 2027-01-01
+
+### 小说系列归组一期：EPUB / FB2 系列元数据 + 归组模型（R65 · D-08 一期）
+
+- 新增 `novel/NovelSeries.kt`：解析 EPUB（calibre `calibre:series` / EPUB3 `belongs-to-collection`）与 FB2 `<sequence>` 系列名及卷序，自动归组排序纯逻辑
+- 小说索引新增 `series` / `seriesIndex` 字段（旧索引缺省为空 / 0，不迁移不崩）；进度与书签仍按单本 ID，归组仅属展示层
+- 手动归组表独立 JSON（`version=1`）：合并 / 移出 / 卷序排序纯逻辑，坏记录跳过、根损坏回退单本，不静默清空
+- 新增 `NovelSeriesTest` 11 项单测；详见 `docs/迭代记录_R65_小说系列归组一期_v0.14.29.md`
+
 ## [v0.14.28] - 2026-12-31
 
 ### 整本全选下载：Mihon 扩展 + 在线书源章节多选（R64 · 用户插单）

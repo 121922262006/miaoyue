@@ -38,6 +38,9 @@ data class NovelMeta(
     val chapterCount: Int,
     val totalChars: Int,
     val encoding: String? = null,
+    /** R65 / D-08：EPUB / FB2 元数据解析出的系列名与卷序（空串/0 表示无系列）。 */
+    val series: String = "",
+    val seriesIndex: Double = 0.0,
 )
 
 data class NovelParseResult(
@@ -60,6 +63,9 @@ data class Novel(
     val addedAt: Long = 0L,
     val originUri: String = "",
     val hasCover: Boolean = false,
+    /** R65 / D-08：自动系列元数据（展示层归组用，不影响进度 / 书签）。 */
+    val series: String = "",
+    val seriesIndex: Double = 0.0,
 )
 
 /** 解析失败：消息直接作为失败清单里的原因（用户可读）。 */

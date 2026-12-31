@@ -216,6 +216,8 @@ object NovelImporter {
                 addedAt = System.currentTimeMillis(),
                 originUri = originUri,
                 hasCover = coverFile.exists(),
+                series = result.meta.series,
+                seriesIndex = result.meta.seriesIndex,
             )
             if (!NovelStore.upsert(ctx, novel)) throw NovelParseException(FAIL_WRITE)
             return novel

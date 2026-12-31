@@ -40,6 +40,8 @@ object EpubNovelParser : NovelParser {
 
             val title = NovelXml.firstByLocal(opf, "title")?.text()?.trim().orEmpty()
             val author = NovelXml.firstByLocal(opf, "creator")?.text()?.trim().orEmpty()
+            // R65 / D-08：系列元数据（calibre / EPUB3）
+            val seriesMeta = NovelSeries.parseEpub(opf)
 
             val items = HashMap<String, Item>()
             for (el in NovelXml.allByLocal(opf, "item")) {
@@ -107,6 +109,8 @@ object EpubNovelParser : NovelParser {
                     chapterCount = chapters.size,
                     totalChars = total,
                     encoding = null,
+                    series = seriesMeta?.name.orEmpty(),
+                    seriesIndex = seriesMeta?.index ?: 0.0,
                 ),
                 chapters = chapters,
                 coverBytes = coverBytes,
