@@ -46,11 +46,15 @@ object SuperResFilter {
      *
      * @return 是否真的改动了像素。档位为关 / 尺寸过小 / 数组不够长时返回 false 且**不动**数组。
      */
-    fun enhanceInPlace(px: IntArray, w: Int, h: Int, level: Int): Boolean {
+    fun enhanceInPlace(
+        px: IntArray, w: Int, h: Int, level: Int,
+        sharpenPct: Int = SuperRes.SHARPEN_PCT_DEFAULT,
+    ): Boolean {
         if (level == SuperRes.LEVEL_OFF) return false
         if (w < 3 || h < 3) return false
         if (px.size < w * h) return false
-        val strength = SuperRes.sharpenStrength(level)
+        // R53 / C-05：强度 0% → 系数 0 → 直接返回（不做任何多余算力，也不动数组）
+        val strength = SuperRes.sharpenStrength(level, sharpenPct)
         if (strength <= 0f) return false
         unsharpInPlace(
             px, w, h,

@@ -200,6 +200,19 @@ object ReaderSettings {
                     Prefs.setGpuMinGainTenths(ctx, GPU_MIN_GAIN_TENTHS[idx])
                     notify()
                 })
+                // R53 / C-05：锐化强度（0~100%，5% 步进）—— 与档位分键（reader_sharpen_pct）；
+                // 0% = 不锐化（省电，直接不跑 USM）；100% = 历史基准强度
+                val pctLabels = Array(SuperRes.SHARPEN_PCT_MAX / SuperRes.SHARPEN_PCT_STEP + 1) { i ->
+                    val pct = i * SuperRes.SHARPEN_PCT_STEP
+                    if (pct == SuperRes.SHARPEN_PCT_DEFAULT) "$pct%（默认）" else "$pct%"
+                }
+                box.addView(rowSlider(
+                    ctx, "锐化强度（0% = 不锐化）", pctLabels,
+                    Prefs.sharpenPct(ctx) / SuperRes.SHARPEN_PCT_STEP,
+                ) { idx ->
+                    Prefs.setSharpenPct(ctx, SuperRes.normalizeSharpenPct(idx * SuperRes.SHARPEN_PCT_STEP))
+                    notify()
+                })
                 // 「预载 N 页」开关已下线：阅读器邻页预取由 PageAdapter 内部跨度控制，
                 // 不消费 reader_preload_pages 键（兼容旧值见 Prefs.preloadPages 的注释）。
             }
@@ -446,6 +459,49 @@ object ReaderSettings {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
         })
         return row
+    }
+
+    /**
+     * R53 / C-05：滑杆行（0..labels.size-1 离散档）。拖动即回调 [onChange]（值标签同步刷新），
+     * 松手不改写别的状态 —— 设置页由调用方落 Prefs 并置脏标记。
+     */
+    private fun rowSlider(
+        ctx: Activity, title: String, labels: Array<String>, progress: Int, onChange: (Int) -> Unit
+    ): View {
+        val col = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(ctx, 18), dp(ctx, 6), dp(ctx, 18), dp(ctx, 4))
+        }
+        val valueTv = TextView(ctx).apply {
+            text = labels.getOrElse(progress) { labels.first() }
+            setTextColor(UiKit.cValue(ctx))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+        }
+        col.addView(LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(TextView(ctx).apply {
+                text = title
+                setTextColor(UiKit.cTitle(ctx))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            addView(valueTv)
+        })
+        val sb = android.widget.SeekBar(ctx).apply {
+            max = labels.size - 1
+            this.progress = progress.coerceIn(0, labels.size - 1)
+        }
+        sb.setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(s: android.widget.SeekBar?, v: Int, fromUser: Boolean) {
+                valueTv.text = labels.getOrElse(v) { labels.first() }
+                if (fromUser) onChange(v)
+            }
+            override fun onStartTrackingTouch(s: android.widget.SeekBar?) {}
+            override fun onStopTrackingTouch(s: android.widget.SeekBar?) {}
+        })
+        col.addView(sb)
+        return col
     }
 
     /** 开关行；点整行或开关都能切 */

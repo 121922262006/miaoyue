@@ -44,9 +44,12 @@ object SuperResCache {
             value.bitmap.byteCount.coerceAtLeast(1)
     }
 
-    /** 取缓存结果；已回收的条目视为未命中并剔除。 */
-    fun get(contentKey: String, level: Int, gain: Float): SuperResRenderer.Enhanced? {
-        val k = SuperRes.cacheKey(contentKey, level, gain)
+    /** 取缓存结果；已回收的条目视为未命中并剔除。R53 / C-05：键含锐化强度（5% 分档）。 */
+    fun get(
+        contentKey: String, level: Int, gain: Float,
+        sharpenPct: Int = SuperRes.SHARPEN_PCT_DEFAULT,
+    ): SuperResRenderer.Enhanced? {
+        val k = SuperRes.cacheKey(contentKey, level, gain, sharpenPct)
         val e = cache.get(k) ?: return null
         if (e.bitmap.isRecycled) {
             cache.remove(k)
@@ -55,12 +58,15 @@ object SuperResCache {
         return e
     }
 
-    /** 放入缓存。已回收的位图不入（应当由调用方丢弃）。 */
-    fun put(contentKey: String, level: Int, gain: Float, result: SuperResRenderer.Enhanced) {
+    /** 放入缓存。已回收的位图不入（应当由调用方丢弃）。R53 / C-05：键含锐化强度。 */
+    fun put(
+        contentKey: String, level: Int, gain: Float, result: SuperResRenderer.Enhanced,
+        sharpenPct: Int = SuperRes.SHARPEN_PCT_DEFAULT,
+    ) {
         if (result.bitmap.isRecycled) return
         // R50 / C-04：单张结果超过整块 LRU 预算就不入（进来会把别的热页全挤掉还占不住预算）
         if (result.bitmap.byteCount > cache.maxSize()) return
-        cache.put(SuperRes.cacheKey(contentKey, level, gain), result)
+        cache.put(SuperRes.cacheKey(contentKey, level, gain, sharpenPct), result)
     }
 
     /**

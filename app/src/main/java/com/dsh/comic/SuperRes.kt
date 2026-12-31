@@ -100,14 +100,49 @@ object SuperRes {
         return v.coerceIn(GPU_MIN_GAIN_MIN, GPU_MIN_GAIN_MAX)
     }
 
+    // ---- R53 / C-05：锐化强度（0~100%，5% 步进） ----
+
+    /** 锐化强度百分比下界（0% = 不锐化，等效关闭锐化）。 */
+    const val SHARPEN_PCT_MIN = 0
+
+    /** 锐化强度百分比上界（100% = 既有基准强度，不放大 halo 护栏之外的副作用）。 */
+    const val SHARPEN_PCT_MAX = 100
+
+    /** 锐化强度步进（5% 一档，共 21 档）。 */
+    const val SHARPEN_PCT_STEP = 5
+
+    /** 锐化强度默认值（100% = 历史行为）。 */
+    const val SHARPEN_PCT_DEFAULT = 100
+
+    /**
+     * 锐化强度规范化：夹到 [SHARPEN_PCT_MIN]..[SHARPEN_PCT_MAX]，按 [SHARPEN_PCT_STEP] 四舍五入。
+     * 纯函数：存 Prefs / 缓存键 / 滑杆都走它，保证「52 与 50 是同一档」。
+     */
+    fun normalizeSharpenPct(pct: Int): Int {
+        val c = pct.coerceIn(SHARPEN_PCT_MIN, SHARPEN_PCT_MAX)
+        val step = SHARPEN_PCT_STEP
+        return ((c + step / 2) / step) * step
+    }
+
+    /** 强度百分比 → 0f..1f 系数（0% = 0f，100% = 1f）。 */
+    fun sharpenIntensity(pct: Int): Float = normalizeSharpenPct(pct) / 100f
+
     /**
      * 锐化强度（0f = 不锐化）。值越大边缘越"硬"，但也越容易起白边（halo）。
      * 增强档用更大的强度，因为它同时做了抗锯齿来压 halo。
+     *
+     * R53 / C-05：[sharpenPct]（0~100%，5% 步进）线性缩放基准强度；
+     * 默认 [SHARPEN_PCT_DEFAULT] = 100% 与历史系数完全一致。关档 / AI 超分档恒 0
+     * （AI 档是 CNN 重建，不做 USM；GPU 不可用回落 CPU 增强档时按增强档系数 × 强度）。
      */
-    fun sharpenStrength(level: Int): Float = when (level) {
-        LEVEL_SHARPEN -> 0.45f
-        LEVEL_ENHANCE -> 0.70f
-        else -> 0f
+    fun sharpenStrength(level: Int, sharpenPct: Int = SHARPEN_PCT_DEFAULT): Float {
+        val base = when (level) {
+            LEVEL_SHARPEN -> 0.45f
+            LEVEL_ENHANCE -> 0.70f
+            else -> 0f
+        }
+        if (base <= 0f) return 0f
+        return base * sharpenIntensity(sharpenPct)
     }
 
     /**
@@ -426,8 +461,13 @@ object SuperRes {
      * [contentKey] 由宿主给（`PageAdapter` 用「阅读会话命名空间 # 页号」构造），
      * 保证不同书、不同页互不串味；同一页即使被重新解码（得到新的 Bitmap 对象）也能命中。
      */
-    fun cacheKey(contentKey: String, level: Int, gain: Float): String =
-        "$contentKey|$level|${cacheGainBucket(gain)}"
+    fun cacheKey(
+        contentKey: String,
+        level: Int,
+        gain: Float,
+        sharpenPct: Int = SHARPEN_PCT_DEFAULT,
+    ): String =
+        "$contentKey|$level|${cacheGainBucket(gain)}|${normalizeSharpenPct(sharpenPct)}"
 }
 
 /**

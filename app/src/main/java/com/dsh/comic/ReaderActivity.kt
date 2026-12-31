@@ -370,6 +370,12 @@ class ReaderActivity : AppCompatActivity() {
     private var dualPage = false
     private var slideBrightness = true
 
+    /**
+     * R53 / C-05：「原图对比」临时旁路增强（纯会话态，不写 Prefs）。
+     * 打开时当前屏所有页面改画未增强原图；长按菜单 / 阅读调节面板都可切换，退出阅读器失效。
+     */
+    private var compareOriginal = false
+
     // ---- 阅读统计 / 夜间调光 / 墨水屏刷新 ----
     /** 遮光层（夜间调光）。 */
     private var dimView: View? = null
@@ -1278,6 +1284,37 @@ class ReaderActivity : AppCompatActivity() {
             Prefs.setDimLevel(ctx, v)
             applyDim()   // 即时生效：拖到哪压到哪
         })
+        // R53 / C-05：锐化强度滑杆（0~100%，5% 步进，21 档）—— 拖动即刻推给当前屏页面实时预览；
+        // 实际重算走 150ms 去抖（见 ZoomImageView.sharpenPct），停手后才算一次
+        val pctLabels = Array(SuperRes.SHARPEN_PCT_MAX / SuperRes.SHARPEN_PCT_STEP + 1) { i ->
+            val pct = i * SuperRes.SHARPEN_PCT_STEP
+            if (pct == SuperRes.SHARPEN_PCT_DEFAULT) "$pct%（默认）" else "$pct%"
+        }
+        col.addView(slider(
+            "锐化强度（画质增强）", pctLabels,
+            Prefs.sharpenPct(ctx) / SuperRes.SHARPEN_PCT_STEP,
+        ) { v ->
+            val pct = SuperRes.normalizeSharpenPct(v * SuperRes.SHARPEN_PCT_STEP)
+            Prefs.setSharpenPct(ctx, pct)
+            applySharpenPctLive(pct)
+        })
+        // R53 / C-05：原图对比（临时旁路增强）—— 打开即看未增强原图，取消恢复
+        val cmpRow = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, UiKit.dp(ctx, 8), 0, 0)
+        }
+        cmpRow.addView(TextView(ctx).apply {
+            text = getString(R.string.tune_compare_label)
+            setTextColor(UiKit.cTitle(ctx))
+            textSize = 15f
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        cmpRow.addView(UiKit.tintSwitch(ctx, androidx.appcompat.widget.SwitchCompat(ctx).apply {
+            isChecked = compareOriginal
+            setOnCheckedChangeListener { _, v -> if (compareOriginal != v) toggleCompareOriginal() }
+        }))
+        col.addView(cmpRow)
 
         androidx.appcompat.app.AlertDialog.Builder(ctx)
             .setTitle("阅读调节")
@@ -3046,6 +3083,47 @@ class ReaderActivity : AppCompatActivity() {
     }
 
     /**
+     * R53 / C-05：当前屏所有页面视图（连续滚动 / 翻页容器里的 [ZoomImageView] 递归收集）。
+     * 只用于把会话态（原图对比）与实时强度推给**已挂载**的页面；新绑定页面在 bind 时读同样的值。
+     */
+    private fun eachPageImage(block: (ZoomImageView) -> Unit) {
+        fun walk(v: View) {
+            if (v is ZoomImageView) {
+                block(v)
+            } else if (v is ViewGroup) {
+                for (i in 0 until v.childCount) walk(v.getChildAt(i))
+            }
+        }
+        walk(vscroll)
+        walk(pager)
+    }
+
+    /**
+     * R53 / C-05：把「原图对比」推到适配器与当前屏所有页面（临时旁路增强，不丢已有增强图/缓存）。
+     */
+    private fun applyCompareOriginal() {
+        adapter.compareOriginal = compareOriginal
+        eachPageImage { it.compareOriginal = compareOriginal }
+    }
+
+    /** R53 / C-05：切换「原图对比」并给一句明确反馈（一眼可见差异）。 */
+    private fun toggleCompareOriginal() {
+        compareOriginal = !compareOriginal
+        applyCompareOriginal()
+        Feedback.info(
+            this,
+            getString(if (compareOriginal) R.string.compare_original_on else R.string.compare_original_off),
+            48,
+        )
+    }
+
+    /** R53 / C-05：锐化强度滑杆实时预览 —— 直接推给当前屏页面（自身 150ms 去抖后重算一次）。 */
+    private fun applySharpenPctLive(pct: Int) {
+        val n = SuperRes.normalizeSharpenPct(pct)
+        eachPageImage { it.sharpenPct = n }
+    }
+
+    /**
      * R52 / C-01：当前视口章的「双页配对重新起点」（0-based 有序去重）。
      *
      * 按 书 key + 章 key 从 Prefs 读（与长按菜单「调整本章配页」写入同一口径）；
@@ -3281,6 +3359,8 @@ class ReaderActivity : AppCompatActivity() {
         updateBarVisibility()
         // 自动识别条漫会把 continuous 从 false 改成 true —— 窗口要跟着建起来
         syncWindow()
+        // R53 / C-05：设置页里改了锐化强度 / 原图对比等，整表重绑时按最新值刷新
+        adapter.compareOriginal = compareOriginal
         adapter.notifyDataSetChanged()
     }
 
@@ -3445,6 +3525,10 @@ class ReaderActivity : AppCompatActivity() {
             // （原话是"4~5 秒"，那是桌面 CPU 的数字；真机 20~30 秒。）
             items += "AI 上色预览（这一页）" to { previewColorize() }
             items += "跳到第 N 页（共 $total 页）" to { askJumpToPage(total) }
+            // R53 / C-05：原图对比（临时旁路画质增强，纯会话态；再点一次恢复）
+            items += getString(
+                if (compareOriginal) R.string.reader_menu_compare_off else R.string.reader_menu_compare_on
+            ) to { toggleCompareOriginal() }
             // R52 / C-01：双页并排时可按章调整配对起点（某页起重新两页一组，落单末页独占一行）
             if (continuous && dualPage) {
                 items += getString(R.string.reader_menu_pairing) to { showPairingDialog() }

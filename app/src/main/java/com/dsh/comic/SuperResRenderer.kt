@@ -96,6 +96,7 @@ object SuperResRenderer {
         level: Int,
         gain: Float,
         visible: android.graphics.Rect? = null,
+        sharpenPct: Int = SuperRes.SHARPEN_PCT_DEFAULT,
     ): Enhanced {
         if (level == SuperRes.LEVEL_OFF) return untouched(src)
         val sw = src.width
@@ -134,9 +135,9 @@ object SuperResRenderer {
             val gpu = runCatching { enhanceGpu(ctx, src, gain, cap, crop) }.getOrNull()
             if (gpu != null) return gpu
             android.util.Log.i("SuperRes", "GPU 超分不可用，回落 CPU 增强档")
-            return enhanceCpu(src, SuperRes.LEVEL_ENHANCE, gain, cap, crop).copy(gpuFallback = true)
+            return enhanceCpu(src, SuperRes.LEVEL_ENHANCE, gain, cap, crop, sharpenPct).copy(gpuFallback = true)
         }
-        return enhanceCpu(src, level, gain, cap, crop)
+        return enhanceCpu(src, level, gain, cap, crop, sharpenPct)
     }
 
     /**
@@ -207,6 +208,7 @@ object SuperResRenderer {
     private fun enhanceCpu(
         src: Bitmap, level: Int, gain: Float, cap: Int,
         crop: android.graphics.Rect?,
+        sharpenPct: Int = SuperRes.SHARPEN_PCT_DEFAULT,
     ): Enhanced {
         return try {
             val work = if (crop != null) {
@@ -224,7 +226,7 @@ object SuperResRenderer {
                 px = Resample.resize(px, work.width, work.height, dw, dh)
             }
 
-            val didEnhance = SuperResFilter.enhanceInPlace(px, dw, dh, level)
+            val didEnhance = SuperResFilter.enhanceInPlace(px, dw, dh, level, sharpenPct)
             if (!didEnhance && k <= 1.02f) {
                 // 既没放大也没锐化 → 与旧行为一致：原样返回**同一个对象**
                 // （ZoomImageView 用 `r !== src` 判断要不要采用；返回新对象会被当成"算过了"）

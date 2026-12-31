@@ -278,6 +278,7 @@ object Prefs {
             seedBool("crop", K_CROP, false)
             seedInt("superres", K_SUPER_RES, SuperRes.DEFAULT_LEVEL)
             seedInt("gpumingain", K_GPU_MIN_GAIN, (SuperRes.GPU_MIN_GAIN_DEFAULT * 10).toInt())
+            seedInt("sharpenpct", K_SHARPEN_PCT, SuperRes.SHARPEN_PCT_DEFAULT)
             seedBool("wide", K_WIDE_SPLIT, true)
             seedBool("autozoomwide", K_AUTO_ZOOM_WIDE, true)
             seedBool("zoomstartedge", K_ZOOM_START_EDGE, true)
@@ -489,6 +490,19 @@ object Prefs {
         getIntSetting(c, K_SUPER_RES, "superres", SuperRes.DEFAULT_LEVEL)
 
     fun setSuperResLevel(c: Context, v: Int) = setIntSetting(c, K_SUPER_RES, "superres", v)
+
+    /**
+     * R53 / C-05：锐化强度（0~100%，5% 步进）。
+     *
+     * 与档位（[superResLevel]，键 `reader_super_res`）**分键持久化**：档位决定走哪种算法
+     * （锐化 / 增强 / AI），强度只缩放锐化 USM 系数（见 [SuperRes.sharpenStrength]）。
+     * 走书级覆盖层（`sharpenpct`）——同一本书的扫描清晰度是固定的；默认 100%（= 历史行为）。
+     */
+    fun sharpenPct(c: Context): Int =
+        SuperRes.normalizeSharpenPct(getIntSetting(c, K_SHARPEN_PCT, "sharpenpct", SuperRes.SHARPEN_PCT_DEFAULT))
+
+    fun setSharpenPct(c: Context, v: Int) =
+        setIntSetting(c, K_SHARPEN_PCT, "sharpenpct", SuperRes.normalizeSharpenPct(v))
 
     /**
      * 「离线预增强」用哪个后端：`cpu` = 锐化/放大，`color` = AI 上色。
@@ -1252,6 +1266,8 @@ object Prefs {
     private const val OVERRIDE_ENABLED = "override_enabled"
     private const val K_CROP = "reader_crop_borders"
     private const val K_SUPER_RES = "reader_super_res"
+    /** R53 / C-05：锐化强度（0~100%，5% 步进），与档位分键。 */
+    private const val K_SHARPEN_PCT = "reader_sharpen_pct"
     /** 离线预增强后端 id（空 = 未选过，走默认 `cpu`）。 */
     private const val K_ENHANCE_BACKEND = "enhance_backend"
 
@@ -1491,7 +1507,7 @@ object Prefs {
             K_FIT, K_RTL, K_CONT, K_SEAMLESS, K_FIT_NOCROP, K_RES,
             K_VOLKEY, K_VOLKEY_CHAPTER, K_DUAL, K_SLIDE_BRIGHT, K_BRIGHTNESS_OVERRIDE, K_KEEP_SCREEN,
             K_LONGSTRIP_PAD, K_DIRMODE, K_SLICE, K_PRELOAD, K_CROP, K_SUPER_RES,
-            K_GPU_MIN_GAIN, K_TAP_ZONE, K_TAP_INV_H, K_TAP_INV_V, K_DIM, K_EINK,
+            K_SHARPEN_PCT, K_GPU_MIN_GAIN, K_TAP_ZONE, K_TAP_INV_H, K_TAP_INV_V, K_DIM, K_EINK,
             K_DUAL_COVER, K_DUAL_SWAP, K_EINK_GRAY, K_WIDE_SPLIT, K_AUTO_ZOOM_WIDE,
             K_ZOOM_START_EDGE, K_AUTO_SCROLL, K_MENU_AUTOHIDE, K_READER_ORIENT,
             K_AUTO_WEBTOON, K_STATUSBAR, K_INDICATOR,
@@ -1500,7 +1516,7 @@ object Prefs {
         readerScope()?.let { key ->
             listOf(
                 "fit", "rtl", "cont", "seamless", "fitnocrop", "dual", "dirmode", "slice", "crop", "superres",
-                "gpumingain", "wide", "autozoomwide", "zoomstartedge", "tapzone",
+                "sharpenpct", "gpumingain", "wide", "autozoomwide", "zoomstartedge", "tapzone",
                 "dim", "bright", "eink", "gray", "res", "dualcover", "dualswap", OVERRIDE_ENABLED,
             ).forEach { e.remove("bk_${key}_$it") }
         }

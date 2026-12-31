@@ -238,6 +238,36 @@ class ZoomImageView @JvmOverloads constructor(
         }
 
     /**
+     * R53 / C-05：锐化强度（0~100%，5% 步进）。宿主从 Prefs 读；只缩放锐化 USM 系数
+     * （[SuperRes.sharpenStrength]），不影响 AI 超分档本身。改强度会丢弃增强图并按 150ms 去抖重算。
+     */
+    var sharpenPct: Int = SuperRes.SHARPEN_PCT_DEFAULT
+        set(value) {
+            val n = SuperRes.normalizeSharpenPct(value)
+            if (field == n) return
+            field = n
+            // 与档位一致：滑杆连续拖动时走去抖，停手 150ms 后只重算一次
+            enhanceReadyAtMs = android.os.SystemClock.uptimeMillis() + SuperResBudget.SETTLE_MS
+            suppressedStatus = null
+            invalidateEnhanced()
+            publishStatus()
+            invalidate()
+        }
+
+    /**
+     * R53 / C-05：「原图对比」临时旁路增强。
+     *
+     * 为 true 时 [onDraw] 改画未增强的原图、[ensureEnhanced] 不再提交新任务；
+     * 已算好的增强图与缓存**不丢弃**，关掉后立刻恢复。纯会话态（不写 Prefs）。
+     */
+    var compareOriginal: Boolean = false
+        set(value) {
+            if (field == value) return
+            field = value
+            invalidate()
+        }
+
+    /**
      * AI 档触发阈值（A4，见 [SuperRes.GPU_MIN_GAIN_DEFAULT]）。
      * 宿主从 Prefs 读（1.0~1.5 可调，默认 1.2）；其余档忽略。
      */
@@ -455,6 +485,8 @@ class ZoomImageView @JvmOverloads constructor(
             publishStatus(s)
             return
         }
+        // R53 / C-05：原图对比（临时旁路增强）—— 不提交新增强，也不丢已有增强图
+        if (compareOriginal) return
 
         val ratio = if (enhanceScale > 0f) curScale / enhanceScale else 1f
         val resultStillFits = enhanced != null &&
@@ -484,6 +516,7 @@ class ZoomImageView @JvmOverloads constructor(
 
         enhanceGate.markSubmitted()
         val lvl = superResLevel
+        val pct = SuperRes.normalizeSharpenPct(sharpenPct)
         val gain = curScale
         // A3：只在确实放大时裁剪（捏到 2~3× 时屏幕只看得见图的一小块，
         // 整幅放大的 2/3 算力花在屏幕外）
@@ -491,18 +524,19 @@ class ZoomImageView @JvmOverloads constructor(
         pendingCrop = crop
         android.util.Log.i(
             "SuperRes",
-            "提交增强: ${src.width}x${src.height} level=$lvl gain=$gain" +
+            "提交增强: ${src.width}x${src.height} level=$lvl pct=$pct gain=$gain" +
                 if (crop != null) " crop=${crop.width()}x${crop.height()}@${crop.left},${crop.top}" else ""
         )
         SuperResRenderer.submit {
             // 用 applicationContext：增强是异步的，别把 Activity 带进后台线程
             val appCtx = context.applicationContext
             val result = runCatching {
-                SuperResRenderer.enhance(appCtx, src, lvl, gain, visible = crop)
+                SuperResRenderer.enhance(appCtx, src, lvl, gain, visible = crop, sharpenPct = pct)
             }.getOrNull()
             post {
-                val sameLevel = superResLevel == lvl
-                // 只有"档位没变"才记「已尝试」；变了的话新档位还得重新试
+                // R53 / C-05：档位或强度变了都算作废（强度也进缓存键）
+                val sameLevel = superResLevel == lvl && SuperRes.normalizeSharpenPct(sharpenPct) == pct
+                // 只有"档位/强度没变"才记「已尝试」；变了的话新设置还得重新试
                 enhanceGate.markFinished(sameLevel)
                 val r = result?.bitmap
                 val stale = crop != null && !cropStillValid(crop)
@@ -523,7 +557,7 @@ class ZoomImageView @JvmOverloads constructor(
                     enhancedFromCache = false
                     val ns = contentKey
                     if (crop == null && ns != null && lvl != SuperRes.LEVEL_OFF) {
-                        SuperResCache.put(ns, lvl, gain, result)
+                        SuperResCache.put(ns, lvl, gain, result, pct)
                         enhancedFromCache = true
                     }
                     // A1：这一页真的增强了 —— 告诉用户"有超分、几倍"
@@ -560,7 +594,8 @@ class ZoomImageView @JvmOverloads constructor(
         val lvl = superResLevel
         if (lvl == SuperRes.LEVEL_OFF) return false
         if (!SuperRes.shouldApplyForScale(curScale, lvl, gpuMinGain)) return false
-        val hit = SuperResCache.get(ns, lvl, curScale) ?: return false
+        val pct = SuperRes.normalizeSharpenPct(sharpenPct)
+        val hit = SuperResCache.get(ns, lvl, curScale, pct) ?: return false
         if (hit.bitmap === src || hit.bitmap.isRecycled) return false
 
         val old = enhanced
@@ -934,7 +969,8 @@ class ZoomImageView @JvmOverloads constructor(
         // 画质增强：一旦「放大到超过原图分辨率」就按需在后台算一次增强图。
         // 算好之前照常画原图（不卡、不闪），算好后自动换成增强版。
         ensureEnhanced()
-        val draw = enhanced ?: bmp
+        // R53 / C-05：原图对比开启时旁路增强图，直接画原图（增强结果保留，关掉即恢复）
+        val draw = if (compareOriginal) bmp else (enhanced ?: bmp)
 
         // 增强图是「先放大再锐化」的产物，可能比源图大 k 倍。
         // 直接用同一个矩阵画会**放大 k 倍**（画面尺寸跳变），所以要反向补偿。

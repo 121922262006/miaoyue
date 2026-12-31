@@ -231,4 +231,10 @@
     <string name="pairing_removed">已移除第 %1$d 页起的重新配对</string>
     <string name="pairing_restored">已恢复本章默认配对</string>
     <string name="pairing_too_short">本章共 %1$d 页，页数太少，无需调整配页</string>
+    <!-- R53 / C-05：原图对比（临时旁路增强） -->
+    <string name="reader_menu_compare_on">对比原图（临时关闭画质增强）</string>
+    <string name="reader_menu_compare_off">退出原图对比（恢复画质增强）</string>
+    <string name="compare_original_on">原图对比：开（已旁路画质增强）</string>
+    <string name="compare_original_off">原图对比：关（已恢复画质增强）</string>
+    <string name="tune_compare_label">原图对比（临时旁路增强）</string>
 </resources>

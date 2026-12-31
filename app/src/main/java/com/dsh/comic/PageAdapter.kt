@@ -122,6 +122,12 @@ class PageAdapter(
         set(v) { field = v; notifyDataSetChanged() }
 
     /**
+     * R53 / C-05：「原图对比」临时旁路增强（会话态，宿主切换时同步改所有已挂载页面并重绑）。
+     * 新绑定的页面在 [bindPage] 里读取它设给 [ZoomImageView.compareOriginal]。
+     */
+    var compareOriginal: Boolean = false
+
+    /**
      * 每页各自记住「当前看到第几段」（纵切用）。
      * 视图被回收/重绑后如果直接归零，用户刚翻到的第 2、3 段会丢，只能重新点回来。
      */
@@ -291,6 +297,8 @@ class PageAdapter(
         // （`iv.superResLevel` 用的是第一遍的值、落盘查找用的是第二遍的，会打架）。
         val srLevel = Prefs.superResLevel(activity)
         iv.superResLevel = srLevel
+        iv.sharpenPct = Prefs.sharpenPct(activity)
+        iv.compareOriginal = compareOriginal
         iv.gpuMinGain = gpuMinGain()
         // C1：视图会被复用，先复位"离线页"标记；真正的离线页在 loadInto 里再置 true
         iv.enhanceSuppressed = false
@@ -616,6 +624,8 @@ class PageAdapter(
         if (idx < 0 || idx >= pages) return
         val level = Prefs.superResLevel(activity)
         if (level == SuperRes.LEVEL_OFF) return
+        // R53 / C-05：强度也进缓存键与增强入参（与当前页口径一致）
+        val pct = Prefs.sharpenPct(activity)
         val gain = iv.currentScale
         if (!SuperRes.shouldApplyForScale(gain, level, gpuMinGain())) return
         val ns = "$superResNamespace#$chPrefix$idx"
@@ -624,18 +634,20 @@ class PageAdapter(
                 activity, l.comicKey, level, idx, EnhanceBackends.currentId(activity)
             )
         ) return
-        if (SuperResCache.get(ns, level, gain) != null) return   // 已经热过
+        if (SuperResCache.get(ns, level, gain, pct) != null) return   // 已经热过
         val nb = withContext(DECODE_DISPATCHER) {
             runCatching { l.get(idx) }.getOrNull()
         } ?: return
         // 交给超分自己的单线程执行器：与"当前页的增强"串行，当前页永远排在前面
         SuperResRenderer.submit {
             val r = runCatching {
-                SuperResRenderer.enhance(activity.applicationContext, nb, level, gain, visible = null)
+                SuperResRenderer.enhance(
+                    activity.applicationContext, nb, level, gain, visible = null, sharpenPct = pct
+                )
             }.getOrNull() ?: return@submit
             // 只有"真的做了增强"的结果才入缓存（原样返回的不算）
             if (r.bitmap !== nb && r.appliedLevel != SuperRes.LEVEL_OFF && !r.bitmap.isRecycled) {
-                SuperResCache.put(ns, level, gain, r)
+                SuperResCache.put(ns, level, gain, r, pct)
             }
         }
     }
