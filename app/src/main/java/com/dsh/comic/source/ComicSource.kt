@@ -15,6 +15,15 @@ class ComicSource(
     var headers: MutableMap<String, String> = mutableMapOf(),
     var rules: RuleSet = RuleSet(),
 ) {
+    /** R60 / B-03：可选镜像基址（单站多域名 failover）；为空 = 只有主域。 */
+    var mirrors: MutableList<String> = mutableListOf()
+
+    /** R60 / B-03：手动钉住的基址（非空 = 只用它、不再自动切；空 = 自动）。 */
+    var pinnedMirror: String = ""
+
+    /** R60 / B-03：最近一次可用的非主域镜像（快照持久化，重启后仍优先走它）。 */
+    var lastMirror: String = ""
+
     /** 源健康（app 侧回报，随源持久化） ---- */
     /** 最近一次失败原因（成功时清空）。 */
     var lastError: String = ""
@@ -62,6 +71,9 @@ class ComicSource(
         if (locked) m["locked"] = true
         if (weight != 0) m["weight"] = weight
         if (headers.isNotEmpty()) m["headers"] = headers
+        if (mirrors.isNotEmpty()) m["mirrors"] = mirrors.toList()
+        if (pinnedMirror.isNotEmpty()) m["pinnedMirror"] = pinnedMirror
+        if (lastMirror.isNotEmpty()) m["lastMirror"] = lastMirror
         m["rules"] = rules.toJson()
         if (lastError.isNotEmpty()) m["lastError"] = lastError
         if (lastFailedAt != 0L) m["lastFailedAt"] = lastFailedAt
@@ -138,6 +150,14 @@ class ComicSource(
             (j["headers"] as? Map<*, *>)?.forEach { (k, v) ->
                 if (k != null && v != null) s.headers[k.toString()] = v.toString()
             }
+            (j["mirrors"] as? List<*>)?.forEach { v ->
+                if (v is String) {
+                    val n = MirrorFailover.normalizeBase(v)
+                    if (n.isNotEmpty() && n !in s.mirrors) s.mirrors.add(n)
+                }
+            }
+            s.pinnedMirror = MirrorFailover.normalizeBase(j["pinnedMirror"] as? String ?: "")
+            s.lastMirror = MirrorFailover.normalizeBase(j["lastMirror"] as? String ?: "")
             // 源健康（容错：老快照 / 手改 JSON 里可能是错型）
             s.lastError = j["lastError"] as? String ?: ""
             s.locked = (j["locked"] as? Boolean) ?: false
@@ -175,6 +195,9 @@ class ComicSource(
                 "comment" to (j["sourceComment"] ?: j["bookSourceComment"] ?: ""),
                 "enabled" to (j["enabled"] ?: true),
                 "weight" to (j["weight"] ?: 0),
+                "mirrors" to j["mirrors"],
+                "pinnedMirror" to j["pinnedMirror"],
+                "lastMirror" to j["lastMirror"],
             )
             val s = fromJson(head)
             (j["httpUserAgent"] as? String)?.let { if (it.isNotEmpty()) s.headers["User-Agent"] = it }

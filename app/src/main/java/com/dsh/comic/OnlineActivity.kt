@@ -1027,6 +1027,7 @@ class OnlineActivity : AppCompatActivity() {
             "复制这个源到剪贴板",
             "分享这个源",
             "导出全部 ${all.size} 个源…",
+            getString(R.string.source_mirror_menu),
         )
         AlertDialog.Builder(this)
             .setTitle(s.name.ifEmpty { s.id })
@@ -1047,7 +1048,71 @@ class OnlineActivity : AppCompatActivity() {
                     }
                     2 -> shareText("喵阅书源 · ${s.name}", SourceStore.exportJson(this, listOf(s)))
                     3 -> exportAllDialog(all)
+                    4 -> showMirrorDialog(s)
                 }
+            }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
+    /**
+     * R60 / B-03：镜像与钉住。主域不可达时自动按镜像顺序切换；钉住后只用选中的基址、
+     * 不再自动切；设置在源 JSON 快照里持久化，重启保持。
+     */
+    private fun showMirrorDialog(s: ComicSource) {
+        val bases = com.dsh.comic.source.MirrorFailover.knownBases(s.url, s.mirrors)
+        val primary = com.dsh.comic.source.MirrorFailover.normalizeBase(s.url)
+        val items = mutableListOf<String>()
+        val actions = mutableListOf<() -> Unit>()
+        val status = if (s.pinnedMirror.isEmpty()) getString(R.string.source_mirror_status_auto)
+        else getString(R.string.source_mirror_pinned, s.pinnedMirror)
+        items.add(getString(R.string.source_mirror_auto) + " · $status")
+        actions.add {
+            SourceStore.setMirrors(this, s.id, s.mirrors, "")
+            Feedback.ok(this, getString(R.string.source_mirror_saved), 18)
+            showMirrorDialog(s.copyForUi())
+        }
+        for (b in bases) {
+            val label = if (b == primary) getString(R.string.source_mirror_pin_primary, b)
+            else getString(R.string.source_mirror_pin_mirror, b)
+            val mark = if (s.pinnedMirror == b) " ✓" else ""
+            items.add(label + mark)
+            actions.add {
+                SourceStore.setMirrors(this, s.id, s.mirrors, b)
+                Feedback.ok(this, getString(R.string.source_mirror_saved), 18)
+                showMirrorDialog(s.copyForUi())
+            }
+        }
+        items.add(getString(R.string.source_mirror_edit))
+        actions.add { editMirrorsDialog(s) }
+        if (s.mirrors.isEmpty()) items.add(1, getString(R.string.source_mirror_none))
+        if (s.mirrors.isEmpty()) actions.add(1) { editMirrorsDialog(s) }
+        AlertDialog.Builder(this)
+            .setTitle(getString(R.string.source_mirror_title))
+            .setItems(items.toTypedArray()) { _, which -> actions[which]() }
+            .setNegativeButton("关闭", null)
+            .show()
+    }
+
+    /** 重新读一份最新源对象给弹窗刷新用（写入后内存里的 s 是旧对象）。 */
+    private fun ComicSource.copyForUi(): ComicSource =
+        SourceStore.list(this@OnlineActivity).firstOrNull { it.id == id } ?: this
+
+    private fun editMirrorsDialog(s: ComicSource) {
+        val et = EditText(this).apply {
+            hint = getString(R.string.source_mirror_edit_hint)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setText(s.mirrors.joinToString("\n"))
+            minLines = 3
+        }
+        AlertDialog.Builder(this)
+            .setTitle(getString(R.string.source_mirror_edit))
+            .setView(et)
+            .setPositiveButton("保存") { _, _ ->
+                val lines = et.text.toString().split('\n', ',', ' ', '，').map { it.trim() }.filter { it.isNotEmpty() }
+                SourceStore.setMirrors(this, s.id, lines, s.pinnedMirror)
+                Feedback.ok(this, getString(R.string.source_mirror_saved), 18)
+                showMirrorDialog(s.copyForUi())
             }
             .setNegativeButton("取消", null)
             .show()

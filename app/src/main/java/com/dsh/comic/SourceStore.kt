@@ -97,7 +97,7 @@ object SourceStore {
     internal fun sameRuleContent(a: ComicSource, b: ComicSource): Boolean =
         a.id == b.id && a.name == b.name && a.group == b.group && a.icon == b.icon &&
             a.url == b.url && a.comment == b.comment && a.headers == b.headers &&
-            a.rules.toJson() == b.rules.toJson()
+            a.mirrors == b.mirrors && a.rules.toJson() == b.rules.toJson()
 
     /**
      * 覆盖已存在源时保留用户设置与体检状态；`incoming` 作为规则/名称载体被就地并入后返回。
@@ -121,6 +121,10 @@ object SourceStore {
         incoming.healthScore = old.healthScore
         incoming.healthTotal = old.healthTotal
         incoming.healthCheckedAt = old.healthCheckedAt
+        // R60 / B-03：镜像列表随规则更新（新导入没带就保留旧的），钉住与最近可用镜像始终保留本地选择
+        if (incoming.mirrors.isEmpty()) incoming.mirrors = old.mirrors
+        if (old.pinnedMirror.isNotEmpty()) incoming.pinnedMirror = old.pinnedMirror
+        if (old.lastMirror.isNotEmpty()) incoming.lastMirror = old.lastMirror
         return incoming
     }
 
@@ -187,6 +191,33 @@ object SourceStore {
     @Synchronized
     fun setLocked(ctx: Context, id: String, locked: Boolean) {
         save(ctx, list(ctx).map { if (it.id == id) it.apply { this.locked = locked } else it })
+    }
+
+    /** R60 / B-03：写镜像列表与手动钉住（pinned 为空 = 自动）。 */
+    @Synchronized
+    fun setMirrors(ctx: Context, id: String, mirrors: List<String>, pinned: String) {
+        val cleaned = ArrayList<String>()
+        for (m in mirrors) {
+            val n = com.dsh.comic.source.MirrorFailover.normalizeBase(m)
+            if (n.isNotEmpty() && n !in cleaned) cleaned.add(n)
+        }
+        val pin = com.dsh.comic.source.MirrorFailover.normalizeBase(pinned)
+        save(ctx, list(ctx).map {
+            if (it.id == id) it.apply {
+                this.mirrors = cleaned
+                this.pinnedMirror = pin
+                if (pin.isNotEmpty()) this.lastMirror = ""
+            } else it
+        })
+    }
+
+    /** R60 / B-03：记录最近可用的非主域镜像（空 = 主域可用，清掉旧镜像记忆）。 */
+    @Synchronized
+    fun recordLastMirror(ctx: Context, id: String, base: String) {
+        val b = com.dsh.comic.source.MirrorFailover.normalizeBase(base)
+        save(ctx, list(ctx).map {
+            if (it.id == id && it.lastMirror != b) it.apply { lastMirror = b } else it
+        })
     }
 
     /**

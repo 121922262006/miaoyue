@@ -20,6 +20,59 @@ class SourceRuntime(
 ) {
     private val eval = RuleEvaluator()
 
+    /** R60 / B-03：本次运行时最近一次成功的基址（页面 / 图片地址按它 rebase）。 */
+    private var activeBase: String = ""
+
+    private val primaryBase: String get() = MirrorFailover.normalizeBase(source.url)
+
+    /** 候选基址：钉住 → 最近可用镜像 → 主域 → 其余镜像；无 mirror 配置时就是主域一项。 */
+    private fun candidateBases(): List<String> {
+        val mem = MirrorFailover.lastGood(source.id).ifEmpty { source.lastMirror }
+        return MirrorFailover.candidates(source.url, source.mirrors, source.pinnedMirror, mem)
+    }
+
+    /** 按已知站点基址把 [url] 的 origin 换到本次成功的基址（外部图床原样返回）。 */
+    fun rebase(url: String): String {
+        val target = activeBase.ifEmpty { primaryBase }
+        return MirrorFailover.rebase(url, MirrorFailover.knownBases(source.url, source.mirrors), target)
+    }
+
+    /**
+     * R60 / B-03：带镜像 failover 的发送。按候选基址顺序重写 origin 后尝试；
+     * 传输层 / 网关类失败换下一个，成功后记住选择（主域成功清掉最近镜像）。
+     * 4xx（除 408/429）直接抛出，不换镜像。
+     */
+    private suspend fun sendWithFailover(req: SourceRequest): ByteArray {
+        val bases = candidateBases()
+        if (bases.isEmpty()) {
+            activeBase = ""
+            return fetcher.send(req)
+        }
+        val known = MirrorFailover.knownBases(source.url, source.mirrors)
+        var lastErr: Throwable? = null
+        for (base in bases) {
+            val target = MirrorFailover.rebase(req.url, known, base)
+            val outReq = SourceRequest(target, req.method, req.body, req.headers)
+            try {
+                val bytes = fetcher.send(outReq)
+                activeBase = base
+                if (base != primaryBase) {
+                    source.lastMirror = base
+                    MirrorFailover.rememberGood(source.id, base)
+                } else {
+                    source.lastMirror = ""
+                    MirrorFailover.clearGood(source.id)
+                }
+                return bytes
+            } catch (e: Throwable) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                lastErr = e
+                if (!MirrorFailover.isReachableError(e)) throw e
+            }
+        }
+        throw lastErr ?: java.io.IOException("所有镜像都不可达")
+    }
+
     /** 默认 UA：多数漫画站对桌面 UA 直接 403，统一伪装成移动端 Chrome。 */
     val headers: Map<String, String>
         get() {
@@ -200,13 +253,13 @@ class SourceRuntime(
         while (i < maxPages && url.isNotEmpty()) {
             i++
             val req = request(url)
-            val bytes = fetcher.send(req)
+            val bytes = sendWithFailover(req)
             val text = String(bytes, Charsets.UTF_8)
             val doc = parseDoc(text)
             val contentRule = RuleAnalyzer(r.contentUrl).parse()
-            var page = eval.eval(doc, contentRule).map { absUrl(url, it) }
+            var page = eval.eval(doc, contentRule).map { rebase(absUrl(url, it)) }
             if (page.isEmpty() && jsHook != null && looksLikeJs(r.contentUrl)) {
-                page = evalJsImages(r.contentUrl, text, url)
+                page = evalJsImages(r.contentUrl, text, url).map { rebase(it) }
             }
             out.addAll(page)
             if (r.contentUrlNext.isEmpty()) break
@@ -290,7 +343,7 @@ class SourceRuntime(
     }
 
     private suspend fun fetchDoc(req: SourceRequest): Any? {
-        val bytes = fetcher.send(req)
+        val bytes = sendWithFailover(req)
         return parseDoc(String(bytes, Charsets.UTF_8))
     }
 

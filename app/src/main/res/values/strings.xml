@@ -336,4 +336,17 @@
     <string name="export_done">已导出《%1$s》</string>
     <string name="export_share_title">分享《%1$s》</string>
     <string name="export_folder_done">已导出 %1$d 页到文件夹</string>
+
+    <!-- R60 / B-03：单站多域名镜像 failover -->
+    <string name="source_mirror_menu">镜像与钉住…</string>
+    <string name="source_mirror_title">镜像与钉住</string>
+    <string name="source_mirror_auto">自动（主域优先，失败按镜像顺序切换）</string>
+    <string name="source_mirror_pin_primary">钉住主域：%1$s</string>
+    <string name="source_mirror_pin_mirror">钉住镜像：%1$s</string>
+    <string name="source_mirror_edit">编辑镜像列表…</string>
+    <string name="source_mirror_edit_hint">每行一个镜像基址（https://…）</string>
+    <string name="source_mirror_saved">已保存镜像设置</string>
+    <string name="source_mirror_none">未配置镜像（可在「编辑镜像列表」添加）</string>
+    <string name="source_mirror_pinned">当前钉住：%1$s</string>
+    <string name="source_mirror_status_auto">当前：自动</string>
 </resources>

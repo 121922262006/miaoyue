@@ -76,13 +76,16 @@ object SourceEngine {
         if (imgs.isEmpty()) {
             throw IllegalStateException("这一章没抓到图片（源规则可能已失效）")
         }
+        // R60 / B-03：镜像 failover 后 Referer 要与实际取页的基址对齐；最近可用镜像回写源快照
+        val pageRef = rt.rebase(chapter.url)
+        runCatching { SourceStore.recordLastMirror(ctx, src.id, src.lastMirror) }
 
         // 防盗链：规则里 `@Header:{...}` 优先；没写 Referer 时按 规则源习惯带页面地址
         // （规则里显式写 "none" 的会在 imageRequestHeaders 里被剔除，这里不会补回来）。
         // ★ 取图请求必须带上**源自己的**头（UA 等）。之前只用规则里的 @Header:{...} + Referer，
         // 而 OkHttp 默认 UA 是 `okhttp/4.x` —— 站点对图片单独校验 UA 时会 403：
         // 现象是"能搜到、目录也正常，但阅读/下载时图是空的"。快照里 38.8% 的源带自定义 UA/头。
-        val headers = ImageHeaders.merge(rt.headers, rt.imageRequestHeaders, chapter.url)
+        val headers = ImageHeaders.merge(rt.headers, rt.imageRequestHeaders, pageRef)
 
         val id = ComicCache.remoteId(origin)
         val dir = File(ComicCache.dir(ctx), id).apply { mkdirs() }
