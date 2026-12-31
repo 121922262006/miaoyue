@@ -11,16 +11,21 @@ import android.os.Bundle
 import android.text.Layout
 import android.text.SpannableStringBuilder
 import android.text.Spanned
+import android.text.TextUtils
 import android.text.InputType
 import android.text.style.AlignmentSpan
 import android.text.style.BackgroundColorSpan
 import android.text.style.ForegroundColorSpan
 import android.text.style.ImageSpan
 import android.text.style.StyleSpan
+import android.text.style.UnderlineSpan
 import android.util.LruCache
 import android.util.TypedValue
+import android.view.ActionMode
 import android.view.Gravity
 import android.view.KeyEvent
+import android.view.Menu
+import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -40,7 +45,9 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.dsh.comic.novel.ChapterToc
 import com.dsh.comic.novel.Novel
+import com.dsh.comic.novel.NovelAnnotations
 import com.dsh.comic.novel.NovelImages
+import com.dsh.comic.novel.NovelStore.NovelAnnotation
 import com.dsh.comic.novel.NovelStore.NovelBookmark
 import com.dsh.comic.novel.NovelPaging
 import com.dsh.comic.novel.NovelReaderPrefs
@@ -85,6 +92,9 @@ class NovelReaderActivity : AppCompatActivity() {
 
         /** 等布局的最大重试次数（防止视图永远拿不到尺寸时无限 post）。 */
         private const val LAYOUT_RETRY_MAX = 30
+
+        /** 文本选择菜单里「标注」项 id（R57 / D-04）。 */
+        internal const val MENU_ID_ANNOTATE = 1001
 
         /**
          * 段距可选项（dp）。默认值 [NovelReaderPrefs.DEFAULT_PARA_GAP] = 10 必须在列表里：
@@ -186,6 +196,10 @@ class NovelReaderActivity : AppCompatActivity() {
     private var searchDialog: AlertDialog? = null
     private var searchJob: Job? = null
     private var searchToken = 0
+
+    /** 书内标注（R57 / D-04）：当前书的标注列表 + 列表弹窗 */
+    private var annotations: List<NovelAnnotation> = emptyList()
+    private var annotationsDialog: AlertDialog? = null
 
     /** 插图位图 LRU（键 = 路径@最大宽x高），与章节文本缓存分开计 */
     private val illustrationCache = object : LruCache<String, Bitmap>(16 * 1024 * 1024) {
@@ -299,6 +313,7 @@ class NovelReaderActivity : AppCompatActivity() {
     private fun initWithToc() {
         buildCumChars()
         bookmarks = NovelStore.bookmarks(this, novel.id)
+        annotations = NovelStore.annotations(this, novel.id)
 
         val p = NovelStore.progress(this, novel.id)
         curChapter = (p?.ch ?: 0).coerceIn(0, toc.lastIndex)
@@ -376,6 +391,7 @@ class NovelReaderActivity : AppCompatActivity() {
         findViewById<ImageButton>(R.id.novel_btn_settings).setOnClickListener { showSettingsDialog() }
         findViewById<ImageButton>(R.id.novel_btn_images).setOnClickListener { showIllustrations() }
         findViewById<ImageButton>(R.id.novel_btn_search).setOnClickListener { showSearchDialog() }
+        findViewById<ImageButton>(R.id.novel_btn_annotations).setOnClickListener { showAnnotationsDialog() }
 
         seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {}
@@ -470,7 +486,7 @@ class NovelReaderActivity : AppCompatActivity() {
         return maxOf(m, (w - target) / 2)
     }
 
-    private fun pageConfig(): NovelPaging.Config = NovelPaging.Config(
+    private fun pageConfig(marks: List<NovelPaging.AnnotationMark> = emptyList()): NovelPaging.Config = NovelPaging.Config(
         widthPx = pageView.width,
         heightPx = pageView.height,
         paddingPx = marginPx,
@@ -483,7 +499,17 @@ class NovelReaderActivity : AppCompatActivity() {
         collapseBlank = collapseBlank,
         twoColumn = twoColumnNow,
         gutterPx = if (twoColumnNow) dp(20) else 0,
+        marks = marks,
     )
+
+    /** R57 / D-04：把本章标注锚定到正文，产出翻页模式可用的绘制区间（位置待校正的不画）。 */
+    private fun annotationMarks(chapter: Int, raw: String): List<NovelPaging.AnnotationMark> {
+        if (annotations.isEmpty()) return emptyList()
+        val len = raw.length
+        return NovelAnnotations.anchorAll(annotations, chapter, raw)
+            .filter { !it.orphan && it.start < it.end && it.start < len && it.end > 0 }
+            .map { NovelPaging.AnnotationMark(it.start.coerceIn(0, len), it.end.coerceIn(0, len), it.ann.style) }
+    }
 
     /**
      * 装载翻页模式的一章（N3 / v0.13.463 改异步）：
@@ -531,7 +557,7 @@ class NovelReaderActivity : AppCompatActivity() {
     }
 
     private fun applyPageChapter(text: String, offset: Int) {
-        val ok = pageView.loadChapter(text, pageConfig(), offset, colors)
+        val ok = pageView.loadChapter(text, pageConfig(annotationMarks(curChapter, text)), offset, colors)
         if (!ok) return
         curOffset = pageView.currentOffset()
         updatePageInfo()
@@ -585,7 +611,12 @@ class NovelReaderActivity : AppCompatActivity() {
             val body = TextView(ctx).apply {
                 setLineSpacing(0f, lineMult)
                 includeFontPadding = false
-                setTextIsSelectable(false)
+                // R57 / D-04：允许长按选字（自定义选择菜单多出「标注」项）。
+                // 不拿焦点：可选文本默认 focusableInTouchMode，光标会被 bringPointIntoView
+                // 拉回顶部，把滚动模式的章内偏移恢复冲成 0（R8 回归）；长按选字不依赖焦点。
+                setTextIsSelectable(true)
+                isFocusable = false
+                isFocusableInTouchMode = false
             }
             box.addView(title)
             box.addView(body)
@@ -608,6 +639,8 @@ class NovelReaderActivity : AppCompatActivity() {
             holder.body.setTextColor(colors.text)
             holder.body.typeface = bodyTypeface
             holder.title.setOnClickListener { toggleBars() }
+            // R57 / D-04：选中文字后系统选择菜单里追加「标注」
+            holder.body.customSelectionActionModeCallback = annotationSelectionCallback(holder.body, position)
             bindBody(holder, position)
         }
 
@@ -746,14 +779,16 @@ class NovelReaderActivity : AppCompatActivity() {
     private fun bookCacheDir(): File = File(NovelStore.cacheDir(this), novel.id)
 
     /**
-     * 滚动模式正文：[NovelPaging.formatText] 的段落间距文本上，把第 k 个 `[图片]` 占位替换成本章第 k 张插图。
+     * 滚动模式正文：[NovelPaging.formatText] 的段落间距文本上，叠加本章标注 Span
+     * （R57 / D-04：高亮 / 下划线 / 柔光，失配的不画），再把第 k 个 `[图片]` 占位替换成本章第 k 张插图。
      *
      * 只加 Span、不改字符长度，所以阅读进度 / 书签 / 章内偏移口径完全不受影响；
      * 没有插图（TXT / MOBI / 旧导入缓存 / 图片缺失）时退化为原样文本，占位文字照旧显示。
      */
     private fun buildBodyText(text: String, chapter: Int): CharSequence {
         // R55 / D-02：隐藏空行只压行高不改字符下标（buildBodyText 里插图定位仍用原文偏移）
-        val base = NovelPaging.formatText(text, paraGapPx, collapseBlank)
+        // R57 / D-04：叠加本章标注（高亮 / 下划线 / 柔光），失配的不画
+        val base = NovelPaging.formatText(text, paraGapPx, collapseBlank, annotationMarks(chapter, text))
         val images = NovelImages.mapFor(bookCacheDir(), chapter)
         if (images.isEmpty()) return base
         val offsets = NovelText.placeholderOffsets(base)
@@ -1538,6 +1573,203 @@ class NovelReaderActivity : AppCompatActivity() {
         }
     }
 
+    // ------------------------------------------------------------------
+    // 书内标注 / 高亮 + 批注（R57 / D-04）
+    // ------------------------------------------------------------------
+
+    /**
+     * 上下滚动模式正文的选择菜单回调：长按选字后系统菜单里追加「标注」。
+     * 滚动模式正文与章原文逐字符同长（段落间距 / 隐藏空行 / 高亮都只挂 Span 不改字符），
+     * 所以 `selectionStart/End` 可直接当章内偏移存。
+     */
+    private fun annotationSelectionCallback(tv: TextView, chapter: Int): ActionMode.Callback =
+        object : ActionMode.Callback {
+            override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean {
+                menu.add(Menu.NONE, MENU_ID_ANNOTATE, Menu.NONE, R.string.novel_reader_annotation_menu)
+                return true
+            }
+
+            override fun onPrepareActionMode(mode: ActionMode, menu: Menu): Boolean = false
+
+            override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean {
+                if (item.itemId != MENU_ID_ANNOTATE) return false
+                val a = tv.selectionStart
+                val b = tv.selectionEnd
+                val s = minOf(a, b)
+                val e = maxOf(a, b)
+                mode.finish()
+                val raw = chapterCache.get(cacheKey(chapter))
+                if (s >= 0 && e > s && raw != null && e <= raw.length) askAnnotationNote(chapter, s, e)
+                return true
+            }
+
+            override fun onDestroyActionMode(mode: ActionMode) = Unit
+        }
+
+    /**
+     * 新建 / 编辑标注弹窗：摘录预览 + 批注输入框（可留空）。
+     * 新建走 [NovelAnnotations.mergeAdd]（同章重叠标注替换为新的），编辑走 [NovelAnnotations.edit]。
+     */
+    private fun askAnnotationNote(chapter: Int, start: Int, end: Int, existing: NovelAnnotation? = null) {
+        val quote: String
+        val s: Int
+        val e: Int
+        if (existing != null) {
+            quote = existing.quote
+            s = existing.start
+            e = existing.end
+        } else {
+            val raw = chapterCache.get(cacheKey(chapter)) ?: return
+            val len = raw.length
+            s = start.coerceIn(0, len)
+            e = end.coerceIn(s, len)
+            if (e <= s) return
+            quote = raw.substring(s, e)
+        }
+        val preview = TextView(this).apply {
+            text = quote
+            maxLines = 4
+            ellipsize = TextUtils.TruncateAt.END
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setTextColor(UiKit.cValue(this@NovelReaderActivity))
+        }
+        val input = EditText(this).apply {
+            hint = getString(R.string.novel_reader_annotation_note_hint)
+            setText(existing?.note.orEmpty())
+            setTextColor(UiKit.cTitle(this@NovelReaderActivity))
+            setHintTextColor(UiKit.cValue(this@NovelReaderActivity))
+            minLines = 2
+        }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), dp(4))
+        }
+        box.addView(preview)
+        box.addView(input)
+        AlertDialog.Builder(this)
+            .setTitle(
+                if (existing == null) R.string.novel_reader_annotation_add_title
+                else R.string.novel_reader_annotation_edit_title,
+            )
+            .setView(box)
+            .setPositiveButton(R.string.novel_reader_annotation_save) { _, _ ->
+                val note = input.text?.toString().orEmpty().trim()
+                if (existing != null) {
+                    annotations = NovelAnnotations.edit(annotations, existing.id, note)
+                } else {
+                    val now = System.currentTimeMillis()
+                    annotations = NovelAnnotations.mergeAdd(
+                        annotations,
+                        NovelAnnotation(
+                            id = "an_${now}_$s",
+                            ch = chapter,
+                            start = s,
+                            end = e,
+                            quote = quote,
+                            style = NovelAnnotations.STYLE_HIGHLIGHT,
+                            note = note,
+                            createdAt = now,
+                        ),
+                    )
+                }
+                NovelStore.saveAnnotations(this, novel.id, annotations)
+                refreshAfterAnnotationChange()
+            }
+            .setNegativeButton(R.string.novel_reader_cancel, null)
+            .show()
+    }
+
+    /** 标注增删改后的界面刷新：翻页模式重排当前章（保持章内偏移），滚动模式重绑可见章，列表开着则重建。 */
+    private fun refreshAfterAnnotationChange() {
+        if (pageMode) {
+            val raw = chapterCache.get(cacheKey(curChapter))
+            if (raw != null) applyPageChapter(raw, curOffset)
+        } else {
+            scrollAdapter.notifyDataSetChanged()
+        }
+        if (annotationsDialog?.isShowing == true) showAnnotationsDialog()
+    }
+
+    /** 标注列表（与书签并列的独立入口）：按章序排列，每条显示章名（失配加「位置待校正」）、摘录、批注。 */
+    private fun showAnnotationsDialog() {
+        annotationsDialog?.dismiss()
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val sorted = annotations.sortedWith(compareBy({ it.ch }, { it.start }, { it.end }))
+        if (sorted.isEmpty()) {
+            box.addView(TextView(this).apply {
+                text = getString(R.string.novel_reader_annotation_none)
+                setPadding(dp(20), dp(20), dp(20), dp(20))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                setTextColor(UiKit.cValue(this@NovelReaderActivity))
+            })
+        }
+        for (a in sorted) {
+            val chTitle = toc.getOrNull(a.ch)?.title.orEmpty().ifBlank { "#${a.ch + 1}" }
+            val raw = chapterCache.get(cacheKey(a.ch))
+            val orphan = raw != null && NovelAnnotations.anchor(a, raw).orphan
+            val ssb = SpannableStringBuilder()
+            val head = if (orphan) {
+                getString(R.string.novel_reader_annotation_orphan) + " · " + chTitle
+            } else chTitle
+            ssb.append(head)
+            val quoteStart = ssb.length
+            ssb.append("\n").append(a.quote.take(80))
+            ssb.setSpan(ForegroundColorSpan(UiKit.cValue(this@NovelReaderActivity)), quoteStart, ssb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            if (a.note.isNotBlank()) {
+                val noteStart = ssb.length
+                ssb.append("\n").append("✎ ").append(a.note)
+                ssb.setSpan(ForegroundColorSpan(colors.text), noteStart, ssb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+            box.addView(TextView(this).apply {
+                text = ssb
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                setTextColor(androidx.core.content.ContextCompat.getColor(this@NovelReaderActivity, R.color.accent))
+                setLineSpacing(0f, 1.25f)
+                setPadding(dp(20), dp(10), dp(20), dp(10))
+                isClickable = true
+                setOnClickListener { showAnnotationActions(a) }
+            })
+        }
+        val scroll = ScrollView(this).apply { addView(box) }
+        annotationsDialog = AlertDialog.Builder(this)
+            .setTitle(getString(R.string.novel_reader_annotation_dialog_title, sorted.size))
+            .setView(scroll)
+            .setNegativeButton(R.string.novel_reader_close, null)
+            .setOnDismissListener { annotationsDialog = null }
+            .show()
+    }
+
+    /** 单条标注的操作：跳转到此 / 编辑批注 / 删除标注。 */
+    private fun showAnnotationActions(a: NovelAnnotation) {
+        val options = arrayOf(
+            getString(R.string.novel_reader_annotation_goto),
+            getString(R.string.novel_reader_annotation_edit),
+            getString(R.string.novel_reader_annotation_delete),
+        )
+        AlertDialog.Builder(this)
+            .setTitle(a.quote.take(40))
+            .setItems(options) { _, which ->
+                when (which) {
+                    0 -> {
+                        annotationsDialog?.dismiss()
+                        val raw = chapterCache.get(cacheKey(a.ch)) ?: runCatching {
+                            NovelStore.readChapterOrNull(this, novel, a.ch)
+                        }.getOrNull()
+                        val off = raw?.let { NovelAnnotations.anchor(a, it).start } ?: a.start
+                        gotoChapter(a.ch, off.coerceAtLeast(0))
+                    }
+                    1 -> askAnnotationNote(a.ch, a.start, a.end, a)
+                    2 -> {
+                        annotations = NovelAnnotations.remove(annotations, a.id)
+                        NovelStore.saveAnnotations(this, novel.id, annotations)
+                        refreshAfterAnnotationChange()
+                    }
+                }
+            }
+            .setNegativeButton(R.string.novel_reader_cancel, null)
+            .show()
+    }
+
     private fun chooseDialog(title: String, labels: Array<String>, checked: Int, onPick: (Int) -> Unit) {
         choiceDialog?.dismiss()
         choiceDialog = AlertDialog.Builder(this)
@@ -1651,6 +1883,9 @@ class NovelReaderActivity : AppCompatActivity() {
         searchJob = null
         searchDialog?.dismiss()
         searchDialog = null
+        // R57：标注列表弹窗随页面销毁关闭
+        annotationsDialog?.dismiss()
+        annotationsDialog = null
         super.onDestroy()
     }
 

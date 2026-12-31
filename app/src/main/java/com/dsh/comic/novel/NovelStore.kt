@@ -29,6 +29,7 @@ object NovelStore {
 
     private const val K_PROGRESS = "novel_progress_"
     private const val K_BOOKMARKS = "novel_bookmarks_"
+    private const val K_ANNOTATIONS = "novel_annotations_"
     private const val K_OPENED = "novel_opened_at_"
 
     /** 目录级缓存：小说列表小且变动少，但章节绑定会反复读目录（按 id 缓存，删除/导入时失效）。 */
@@ -364,6 +365,7 @@ object NovelStore {
             sp.edit()
                 .remove(K_PROGRESS + novel.id)
                 .remove(K_BOOKMARKS + novel.id)
+                .remove(K_ANNOTATIONS + novel.id)
                 .remove(K_OPENED + novel.id)
                 .apply()
             saveIndex(ctx2, list(ctx2).filter { it.id != novel.id })
@@ -382,6 +384,21 @@ object NovelStore {
         val chapterTitle: String,
         val excerpt: String,
         val createdAt: Long,
+    )
+
+    /**
+     * 书内标注（R57 / D-04）：UTF-16 字符区间 `[start, end)` + 原文快照 [quote]（重排 / 改文后回搜用）
+     * + 样式（见 [NovelAnnotations.STYLE_*]）+ 批注文字。与书签分键：`novel_annotations_<书 id>`。
+     */
+    data class NovelAnnotation(
+        val id: String,
+        val ch: Int,
+        val start: Int,
+        val end: Int,
+        val quote: String,
+        val style: Int = NovelAnnotations.STYLE_HIGHLIGHT,
+        val note: String = "",
+        val createdAt: Long = 0L,
     )
 
     private fun sp(ctx: Context) = ctx.getSharedPreferences(NOVEL_PREFS, Context.MODE_PRIVATE)
@@ -440,6 +457,55 @@ object NovelStore {
             )
         }
         sp(ctx).edit().putString(K_BOOKMARKS + id, arr.toString()).apply()
+    }
+
+    /** 书内标注（R57 / D-04）：与书签分键 `novel_annotations_<书 id>`，坏数据逐条跳过不炸。 */
+    fun annotations(ctx: Context, id: String): List<NovelAnnotation> {
+        val raw = sp(ctx).getString(K_ANNOTATIONS + id, null) ?: return emptyList()
+        val arr = runCatching { JSONArray(raw) }.getOrNull() ?: return emptyList()
+        val out = ArrayList<NovelAnnotation>(arr.length())
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val aid = o.optString("id")
+            val quote = o.optString("quote")
+            if (aid.isEmpty() || quote.isEmpty()) continue
+            val s = o.optInt("start", -1)
+            val e = o.optInt("end", -1)
+            if (s < 0 || e <= s) continue
+            out.add(
+                NovelAnnotation(
+                    id = aid,
+                    ch = o.optInt("ch", 0).coerceAtLeast(0),
+                    start = s,
+                    end = e,
+                    quote = quote,
+                    style = o.optInt("style", NovelAnnotations.STYLE_HIGHLIGHT)
+                        .coerceIn(NovelAnnotations.STYLE_HIGHLIGHT, NovelAnnotations.STYLE_SOFT),
+                    note = o.optString("note"),
+                    createdAt = o.optLong("createdAt", 0L),
+                )
+            )
+        }
+        return out
+    }
+
+    fun saveAnnotations(ctx: Context, id: String, list: List<NovelAnnotation>) {
+        val arr = JSONArray()
+        for (a in list) {
+            arr.put(
+                JSONObject().apply {
+                    put("id", a.id)
+                    put("ch", a.ch)
+                    put("start", a.start)
+                    put("end", a.end)
+                    put("quote", a.quote)
+                    put("style", a.style)
+                    put("note", a.note)
+                    put("createdAt", a.createdAt)
+                }
+            )
+        }
+        sp(ctx).edit().putString(K_ANNOTATIONS + id, arr.toString()).apply()
     }
 
     fun openedAt(ctx: Context, id: String): Long = sp(ctx).getLong(K_OPENED + id, 0L)

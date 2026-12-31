@@ -76,7 +76,8 @@ object Backup {
     internal fun categoryOfPref(key: String): Category = when {
         key.startsWith("last_page_") || key.startsWith("last_pos_") || key.startsWith("opened_at_") ||
             key.startsWith("novel_progress_") || key.startsWith("novel_opened_at_") -> Category.PROGRESS
-        key.startsWith("page_bookmarks_") || key.startsWith("novel_bookmarks_") -> Category.BOOKMARKS
+        key.startsWith("page_bookmarks_") || key.startsWith("novel_bookmarks_") ||
+            key.startsWith("novel_annotations_") -> Category.BOOKMARKS
         key.startsWith("stat_sec_") || key.startsWith("stat_pages_") -> Category.STATS
         key == "rss_sources_v1" || key == "remote_sources_v1" || key == "source_repo_subs_v1" ||
             key == "remote_sort" || key == "source_health_keyword" -> Category.SOURCES

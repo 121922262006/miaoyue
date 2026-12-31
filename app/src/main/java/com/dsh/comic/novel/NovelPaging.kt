@@ -8,7 +8,9 @@ import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.StaticLayout
 import android.text.TextPaint
+import android.text.style.BackgroundColorSpan
 import android.text.style.LineHeightSpan
+import android.text.style.UnderlineSpan
 
 /**
  * 小说分页纯逻辑（左右翻页模式用 `StaticLayout` 切页）+ 阅读配色。
@@ -45,7 +47,12 @@ object NovelPaging {
         val twoColumn: Boolean = false,
         /** 双栏栏间距（px）。 */
         val gutterPx: Int = 0,
+        /** 书内标注样式区间（R57 / D-04）：翻页模式由 [buildLayout] 叠加到底层文本 Span 上。 */
+        val marks: List<AnnotationMark> = emptyList(),
     )
+
+    /** 一条标注在正文里的绘制区间 `[start, end)` + 样式（[NovelAnnotations.STYLE_*]）。 */
+    data class AnnotationMark(val start: Int, val end: Int, val style: Int)
 
     /** 段距：给段落末的换行符加底部间距（只影响该行高度，不改字符内容）。 */
     private class ParaGapSpan(private val extraPx: Int) : LineHeightSpan {
@@ -89,8 +96,13 @@ object NovelPaging {
         return out
     }
 
-    private fun buildText(text: String, paraGapPx: Int, collapseBlank: Boolean = false): CharSequence {
-        if (paraGapPx <= 0 && !collapseBlank) return text
+    private fun buildText(
+        text: String,
+        paraGapPx: Int,
+        collapseBlank: Boolean = false,
+        marks: List<AnnotationMark> = emptyList(),
+    ): CharSequence {
+        if (paraGapPx <= 0 && !collapseBlank && marks.isEmpty()) return text
         val paras = text.split('\n')
         val ssb = SpannableStringBuilder()
         for (i in paras.indices) {
@@ -112,12 +124,31 @@ object NovelPaging {
                 if (i < ssb.length) ssb.setSpan(BlankLineSpan(), i, i + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             }
         }
+        // R57 / D-04：书内标注（只挂 Span 不改字符；越界区间夹回，空区间跳过）
+        for (m in marks) {
+            val s = m.start.coerceIn(0, ssb.length)
+            val e = m.end.coerceIn(s, ssb.length)
+            if (e <= s) continue
+            when (m.style) {
+                NovelAnnotations.STYLE_UNDERLINE ->
+                    ssb.setSpan(UnderlineSpan(), s, e, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                NovelAnnotations.STYLE_SOFT -> {
+                    ssb.setSpan(BackgroundColorSpan(NovelAnnotations.SOFT_COLOR), s, e, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    ssb.setSpan(UnderlineSpan(), s, e, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                }
+                else -> ssb.setSpan(BackgroundColorSpan(NovelAnnotations.HIGHLIGHT_COLOR), s, e, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+        }
         return ssb
     }
 
     /** 滚动模式 TextView 也走同一套段落间距（把 [paraGapPx] 加到段末换行行高）。 */
-    fun formatText(text: String, paraGapPx: Int, collapseBlank: Boolean = false): CharSequence =
-        buildText(text, paraGapPx, collapseBlank)
+    fun formatText(
+        text: String,
+        paraGapPx: Int,
+        collapseBlank: Boolean = false,
+        marks: List<AnnotationMark> = emptyList(),
+    ): CharSequence = buildText(text, paraGapPx, collapseBlank, marks)
 
     /** 横向内边距：显式给了 [Config.paddingHPx] 就用它，否则沿用 [Config.paddingPx]。 */
     fun horizontalPadding(cfg: Config): Int = if (cfg.paddingHPx >= 0) cfg.paddingHPx else cfg.paddingPx
@@ -143,7 +174,7 @@ object NovelPaging {
     @SuppressLint("WrongConstant") // 值 1 与 LineBreaker.BREAK_STRATEGY_SIMPLE 相同；后者 API 29+ 不能直接引用
     fun buildLayout(text: String, cfg: Config): StaticLayout {
         val contentWidth = columnWidth(cfg)
-        val cs = buildText(text, cfg.paraGapPx, cfg.collapseBlank)
+        val cs = buildText(text, cfg.paraGapPx, cfg.collapseBlank, cfg.marks)
         return StaticLayout.Builder.obtain(cs, 0, cs.length, paintOf(cfg), contentWidth)
             .setAlignment(Layout.Alignment.ALIGN_NORMAL)
             .setLineSpacing(0f, cfg.lineSpacingMultiplier.coerceAtLeast(0.5f))

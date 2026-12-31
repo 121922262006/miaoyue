@@ -200,4 +200,12 @@ class BackupNovelTest {
         assertTrue("全局键清单应登记 15 个小说设置键", Backup.ALL_GLOBAL_PREFS_KEYS.containsAll(novelKeys))
         assertTrue("小说设置键不应进保留白名单", Backup.SNAPSHOT_RETAIN_KEYS.intersect(novelKeys).isEmpty())
     }
+
+    @Test
+    fun novelAnnotationsPrefsFallIntoBookmarksCategory() {
+        // R57 / D-04：`novel_annotations_<书 id>` 与书签同归「书签与摘录」分类，随备份导出 / 恢复
+        assertEquals(Backup.Category.BOOKMARKS, Backup.categoryOfPref("novel_annotations_abc123"))
+        assertEquals(Backup.Category.BOOKMARKS, Backup.categoryOfPref("novel_bookmarks_abc123"))
+        assertFalse(Backup.ALL_GLOBAL_PREFS_KEYS.any { it.startsWith("novel_annotations_") })
+    }
 }

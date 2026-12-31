@@ -139,6 +139,18 @@
     <string name="novel_reader_search_count">共 %1$d 处</string>
     <string name="novel_reader_search_truncated">结果较多，仅显示前 %1$d 处</string>
     <string name="novel_reader_search_group">%1$s · %2$d 处</string>
+    <string name="novel_reader_annotations">标注</string>
+    <string name="novel_reader_annotation_dialog_title">标注（%1$d 条）</string>
+    <string name="novel_reader_annotation_menu">标注</string>
+    <string name="novel_reader_annotation_add_title">添加标注</string>
+    <string name="novel_reader_annotation_note_hint">批注（可选）</string>
+    <string name="novel_reader_annotation_save">保存</string>
+    <string name="novel_reader_annotation_edit_title">编辑批注</string>
+    <string name="novel_reader_annotation_edit">编辑批注</string>
+    <string name="novel_reader_annotation_delete">删除标注</string>
+    <string name="novel_reader_annotation_goto">跳转到此</string>
+    <string name="novel_reader_annotation_orphan">位置待校正</string>
+    <string name="novel_reader_annotation_none">暂无标注，在上下滚动模式长按选中文字即可添加</string>
     <string name="novel_reader_mode_scroll">上下滚动</string>
     <string name="novel_reader_mode_page">左右翻页</string>
     <!-- R15 / v0.13.480：书架筛选/多选条、收到文件页、网络来源页剩余硬编码文案资源化（R13-5 后续） -->
