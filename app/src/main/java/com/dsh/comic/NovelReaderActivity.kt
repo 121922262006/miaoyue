@@ -11,8 +11,12 @@ import android.os.Bundle
 import android.text.Layout
 import android.text.SpannableStringBuilder
 import android.text.Spanned
+import android.text.InputType
 import android.text.style.AlignmentSpan
+import android.text.style.BackgroundColorSpan
+import android.text.style.ForegroundColorSpan
 import android.text.style.ImageSpan
+import android.text.style.StyleSpan
 import android.util.LruCache
 import android.util.TypedValue
 import android.view.Gravity
@@ -21,8 +25,11 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.Button
+import android.widget.EditText
 import android.widget.ImageButton
 import android.widget.LinearLayout
+import android.widget.RadioButton
+import android.widget.RadioGroup
 import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TextView
@@ -38,9 +45,11 @@ import com.dsh.comic.novel.NovelStore.NovelBookmark
 import com.dsh.comic.novel.NovelPaging
 import com.dsh.comic.novel.NovelReaderPrefs
 import com.dsh.comic.novel.NovelReaderStyle
+import com.dsh.comic.novel.NovelSearch
 import com.dsh.comic.novel.NovelStore
 import com.dsh.comic.novel.NovelText
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -172,6 +181,11 @@ class NovelReaderActivity : AppCompatActivity() {
 
     /** 插图画廊（R54 / D-01）：全屏 Dialog，独立于进度 / 导航 */
     private var imagesDialog: Dialog? = null
+
+    /** 书内搜索（R56 / D-03）：弹窗 + 后台搜索任务 + 取消令牌 */
+    private var searchDialog: AlertDialog? = null
+    private var searchJob: Job? = null
+    private var searchToken = 0
 
     /** 插图位图 LRU（键 = 路径@最大宽x高），与章节文本缓存分开计 */
     private val illustrationCache = object : LruCache<String, Bitmap>(16 * 1024 * 1024) {
@@ -361,6 +375,7 @@ class NovelReaderActivity : AppCompatActivity() {
         bookmarkBtn.setOnClickListener { showBookmarksDialog() }
         findViewById<ImageButton>(R.id.novel_btn_settings).setOnClickListener { showSettingsDialog() }
         findViewById<ImageButton>(R.id.novel_btn_images).setOnClickListener { showIllustrations() }
+        findViewById<ImageButton>(R.id.novel_btn_search).setOnClickListener { showSearchDialog() }
 
         seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {}
@@ -1368,6 +1383,161 @@ class NovelReaderActivity : AppCompatActivity() {
         }
     }
 
+    // ------------------------------------------------------------------
+    // 书内搜索（R56 / D-03）
+    // ------------------------------------------------------------------
+
+    /**
+     * 书内搜索弹窗：输入关键词 + 范围（本卷 / 全书）；后台分章搜索，结果按章聚合，
+     * 片段命中高亮；点结果用现有 `gotoChapter(章, 偏移)` 定位。关闭弹窗即取消未完成的搜索。
+     */
+    private fun showSearchDialog() {
+        searchDialog?.dismiss()
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), dp(4))
+        }
+        val input = EditText(this).apply {
+            hint = getString(R.string.novel_reader_search_hint)
+            setSingleLine()
+            inputType = InputType.TYPE_CLASS_TEXT
+            setTextColor(UiKit.cTitle(this@NovelReaderActivity))
+            setHintTextColor(UiKit.cValue(this@NovelReaderActivity))
+        }
+        box.addView(input)
+        val scopeGroup = RadioGroup(this).apply { orientation = RadioGroup.HORIZONTAL }
+        val rbChapter = RadioButton(this).apply {
+            id = View.generateViewId()
+            text = getString(R.string.novel_reader_search_scope_chapter)
+        }
+        val rbBook = RadioButton(this).apply {
+            id = View.generateViewId()
+            text = getString(R.string.novel_reader_search_scope_book)
+        }
+        scopeGroup.addView(rbChapter)
+        scopeGroup.addView(rbBook)
+        rbBook.isChecked = true
+        box.addView(scopeGroup)
+        val statusRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val statusTv = TextView(this).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setTextColor(UiKit.cValue(this@NovelReaderActivity))
+        }
+        statusRow.addView(statusTv, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        val searchBtn = Button(this).apply { text = getString(R.string.novel_reader_search_action) }
+        statusRow.addView(searchBtn)
+        box.addView(statusRow)
+        val resultBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val scroll = ScrollView(this).apply { addView(resultBox) }
+        box.addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(300)))
+
+        searchBtn.setOnClickListener {
+            val q = NovelSearch.normalizeQuery(input.text?.toString())
+            if (q.isEmpty()) {
+                statusTv.text = getString(R.string.novel_reader_search_empty)
+                return@setOnClickListener
+            }
+            val wholeBook = scopeGroup.checkedRadioButtonId == rbBook.id
+            val start = if (wholeBook) 0 else curChapter.coerceIn(0, maxOf(0, toc.size - 1))
+            val count = if (wholeBook) toc.size else 1
+            searchJob?.cancel()
+            val token = ++searchToken
+            searchBtn.isEnabled = false
+            statusTv.text = getString(R.string.novel_reader_search_running)
+            resultBox.removeAllViews()
+            searchJob = lifecycleScope.launch {
+                val res = withContext(Dispatchers.IO) {
+                    val raw = NovelSearch.searchBook(
+                        chapterCount = count,
+                        loader = { rel -> chapterTextForSearch(start + rel) },
+                        query = q,
+                        isCancelled = { token != searchToken },
+                    )
+                    NovelSearch.shiftChapters(raw, start)
+                }
+                if (token != searchToken || isFinishing || isDestroyed) return@launch
+                searchBtn.isEnabled = true
+                statusTv.text = when {
+                    res.shown == 0 -> getString(R.string.novel_reader_search_none)
+                    res.truncated -> getString(R.string.novel_reader_search_truncated, res.shown)
+                    else -> getString(R.string.novel_reader_search_count, res.shown)
+                }
+                renderSearchResults(resultBox, res)
+            }
+        }
+
+        searchDialog = AlertDialog.Builder(this)
+            .setTitle(R.string.novel_reader_search)
+            .setView(box)
+            .setNegativeButton(R.string.novel_reader_close, null)
+            .setOnDismissListener {
+                // 关闭弹窗 = 取消未完成搜索，丢弃过期回调
+                searchToken++
+                searchJob?.cancel()
+                searchJob = null
+                searchDialog = null
+            }
+            .show()
+    }
+
+    /** 搜索用读章：先命中内存 LRU，否则磁盘读；占位文案不是正文，返回 null 跳过。 */
+    private fun chapterTextForSearch(ch: Int): String? {
+        if (ch !in toc.indices) return null
+        val cached = chapterCache.get(cacheKey(ch)) ?: runCatching {
+            NovelStore.readChapterOrNull(this, novel, ch)
+        }.getOrNull() ?: return null
+        if (cached.isBlank() || cached == TEXT_EMPTY || cached == TEXT_LOADING ||
+            cached == TEXT_FAILED || cached == TEXT_FAILED_PAGE
+        ) return null
+        return cached
+    }
+
+    /** 渲染搜索结果：按章标题分组，片段命中用强调色底 + 白字 + 加粗高亮（跨行片段已在纯函数里压成单空格）。 */
+    private fun renderSearchResults(box: LinearLayout, res: NovelSearch.Result) {
+        val accent = androidx.core.content.ContextCompat.getColor(this, R.color.accent)
+        box.removeAllViews()
+        for (g in res.groups) {
+            val title = toc.getOrNull(g.chapter)?.title.orEmpty().ifBlank { "#${g.chapter + 1}" }
+            box.addView(TextView(this).apply {
+                text = getString(R.string.novel_reader_search_group, title, g.hits.size)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                setTextColor(accent)
+                setTypeface(typeface, Typeface.BOLD)
+                setPadding(0, dp(10), 0, dp(4))
+            })
+            for (h in g.hits) {
+                val sn = h.snippet
+                val ssb = SpannableStringBuilder()
+                if (sn.prefixEllipsis) ssb.append("…")
+                val base = ssb.length
+                ssb.append(sn.text)
+                if (sn.suffixEllipsis) ssb.append("…")
+                val hs = (base + sn.hlStart).coerceIn(base, ssb.length)
+                val he = (base + sn.hlEnd).coerceIn(hs, ssb.length)
+                if (he > hs) {
+                    ssb.setSpan(BackgroundColorSpan(accent), hs, he, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    ssb.setSpan(ForegroundColorSpan(0xFFFFFFFF.toInt()), hs, he, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    ssb.setSpan(StyleSpan(Typeface.BOLD), hs, he, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                }
+                box.addView(TextView(this).apply {
+                    text = ssb
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                    setTextColor(colors.text)
+                    setLineSpacing(0f, 1.25f)
+                    setPadding(0, dp(8), 0, dp(8))
+                    isClickable = true
+                    setOnClickListener {
+                        gotoChapter(h.chapter, h.offset)
+                        searchDialog?.dismiss()
+                    }
+                })
+            }
+        }
+    }
+
     private fun chooseDialog(title: String, labels: Array<String>, checked: Int, onPick: (Int) -> Unit) {
         choiceDialog?.dismiss()
         choiceDialog = AlertDialog.Builder(this)
@@ -1475,6 +1645,12 @@ class NovelReaderActivity : AppCompatActivity() {
         choiceDialog = null
         imagesDialog?.dismiss()
         imagesDialog = null
+        // R56：搜索弹窗与后台搜索任务随页面销毁一起停
+        searchToken++
+        searchJob?.cancel()
+        searchJob = null
+        searchDialog?.dismiss()
+        searchDialog = null
         super.onDestroy()
     }
 

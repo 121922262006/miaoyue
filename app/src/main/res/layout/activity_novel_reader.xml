@@ -60,6 +60,15 @@
             android:textSize="@dimen/text_body" />
 
         <ImageButton
+            android:id="@+id/novel_btn_search"
+            android:layout_width="@dimen/touch_min"
+            android:layout_height="@dimen/touch_min"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/novel_reader_search"
+            android:src="@android:drawable/ic_menu_search"
+            app:tint="@color/reader_bar_text" />
+
+        <ImageButton
             android:id="@+id/novel_btn_toc"
             android:layout_width="@dimen/touch_min"
             android:layout_height="@dimen/touch_min"

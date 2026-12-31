@@ -127,6 +127,18 @@
     <string name="novel_reader_setting_keep_on">屏幕常亮</string>
     <string name="novel_reader_bg_custom">自定义</string>
     <string name="novel_reader_setting_theme_custom">自定义配色</string>
+    <!-- R56 / v0.14.20（D-03 书内全文搜索）：入口 / 输入 / 范围 / 状态 / 分组文案 -->
+    <string name="novel_reader_search">搜索</string>
+    <string name="novel_reader_search_hint">搜索书内文字</string>
+    <string name="novel_reader_search_scope_chapter">本卷（当前章）</string>
+    <string name="novel_reader_search_scope_book">全书</string>
+    <string name="novel_reader_search_action">搜索</string>
+    <string name="novel_reader_search_running">搜索中…</string>
+    <string name="novel_reader_search_empty">请输入要查找的内容</string>
+    <string name="novel_reader_search_none">没有找到相关内容</string>
+    <string name="novel_reader_search_count">共 %1$d 处</string>
+    <string name="novel_reader_search_truncated">结果较多，仅显示前 %1$d 处</string>
+    <string name="novel_reader_search_group">%1$s · %2$d 处</string>
     <string name="novel_reader_mode_scroll">上下滚动</string>
     <string name="novel_reader_mode_page">左右翻页</string>
     <!-- R15 / v0.13.480：书架筛选/多选条、收到文件页、网络来源页剩余硬编码文案资源化（R13-5 后续） -->
