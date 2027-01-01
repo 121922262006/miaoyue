@@ -63,6 +63,7 @@ class ReaderSettingsResetTest {
         Prefs.setReaderOrientation(ctx, OrientationLock.LANDSCAPE)
         Prefs.setSeamlessScroll(ctx, false)
         Prefs.setAutoWebtoon(ctx, false)
+        Prefs.setAutoPageTurnLevel(ctx, 3)
         Prefs.setResolution(ctx, 3)
         Prefs.setDarkMode(ctx, 1)
     }
@@ -96,6 +97,8 @@ class ReaderSettingsResetTest {
         // 条漫相关
         assertEquals(0, Prefs.longStripPadDp(ctx))
         assertTrue(Prefs.autoWebtoon(ctx))
+        // R104：自动翻页间隔恢复默认关闭
+        assertEquals(0, Prefs.autoPageTurnLevel(ctx))
     }
 
     @Test

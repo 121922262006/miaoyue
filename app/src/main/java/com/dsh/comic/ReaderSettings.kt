@@ -155,6 +155,16 @@ object ReaderSettings {
                 box.addView(rowSwitch(ctx, "自动滚动到章末后进入下一章", Prefs.autoScrollNextChapter(ctx)) { v ->
                     Prefs.setAutoScrollNextChapter(ctx, v); notify()
                 })
+                // R104：分页模式定时自动翻页间隔（参考 Tachiyomi 系阅读器定时翻页；默认关，在阅读器长按菜单开关）
+                box.addView(rowChoice(ctx, "自动翻页间隔（左右翻页）", AutoPageTurn.labelOf(Prefs.autoPageTurnLevel(ctx)), AutoPageTurn.LABELS) { idx ->
+                    Prefs.setAutoPageTurnLevel(ctx, idx); notify()
+                })
+                box.addView(TextView(ctx).apply {
+                    text = "在阅读器长按页面菜单里开启/关闭，到本章最后一页自动停止（连续滚动请用上方的自动滚动）"
+                    setTextColor(UiKit.cValue(ctx))
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                    setPadding(dp(ctx, 18), 0, dp(ctx, 18), dp(ctx, 8))
+                })
                 grp("双页")
                 // R77 / C-06：布局维度与阅读模式解耦（单页 / 双页并排 / 自动按屏宽），随本书覆盖生效
                 box.addView(rowChoice(ctx, "双页布局", PageLayout.label(Prefs.pageLayout(ctx)), PageLayout.LABELS) { idx ->

@@ -130,6 +130,7 @@ ROOT_FILE_AREA = {
     "VolumeKeyAction": "reader",
     "OrientationLock": "reader",
     "AutoScroll": "reader",
+    "AutoPageTurn": "reader",
     "WebtoonAuto": "reader",
     "WebtoonDetector": "reader",
     "ChapterListModel": "reader",
@@ -323,6 +324,7 @@ TEST_FILE_AREA = {
 "PagePercentTest": "core",
 "PageHapticTest": "core",
 "AutoScrollAdvanceTest": "core",
+"AutoPageTurnTest": "reader",
 "NovelShelfFilterTest": "library",
     # R102：TXT 分章标题容错 + 前言书名/作者提取
     "NovelTxtStructureTest": "library",

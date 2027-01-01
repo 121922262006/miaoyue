@@ -671,6 +671,7 @@ class ReaderActivity : AppCompatActivity() {
             pickFromMenu(btnMode, arrayOf("翻页", "滚动"), if (continuous) 1 else 0) { pick ->
                 // 切模式必须先停自动滚动：连续滚动停了之后它还在给一个不可见的列表发滚动指令
                 stopAutoScroll(null)
+                if (pick == 1) stopAutoTurn(null)
                 continuous = pick == 1
                 Prefs.setContinuous(this, continuous)
                 // R77 / C-06：连续网格才可能有双页并排；切回来要按布局重算并重排
@@ -1417,6 +1418,63 @@ class ReaderActivity : AppCompatActivity() {
         if (reason != null) Feedback.info(this, "自动滚动已停止：$reason", 50)
     }
 
+    // ================= 自动翻页（左右翻页定时翻页）=================
+
+    private var autoTurnOn = false
+
+    private val autoTurnTick = object : Runnable {
+        override fun run() {
+            if (!autoTurnOn) return
+            if (!AutoPageTurn.shouldKeepRunning(true, Prefs.autoPageTurnLevel(this@ReaderActivity), continuous)) {
+                stopAutoTurn("当前模式不支持自动翻页")
+                return
+            }
+            val target = AutoPageTurn.nextTarget(current, viewportPages())
+            if (target < 0) {
+                stopAutoTurn("已到本章末页")
+                return
+            }
+            goTo(target)
+            // goTo 会回调 onPositionChanged 重新计时；这里兜底一次，避免页号没变时停摆
+            if (autoTurnOn) scheduleAutoTurn()
+        }
+    }
+
+    private fun scheduleAutoTurn() {
+        pager.removeCallbacks(autoTurnTick)
+        if (!autoTurnOn) return
+        val ms = AutoPageTurn.intervalMs(Prefs.autoPageTurnLevel(this))
+        if (ms <= 0L) {
+            stopAutoTurn(null)
+            return
+        }
+        pager.postDelayed(autoTurnTick, ms)
+    }
+
+    private fun toggleAutoPageTurn() {
+        if (autoTurnOn) {
+            stopAutoTurn(null)
+            Feedback.info(this, "自动翻页已关闭", 40)
+            return
+        }
+        val level = Prefs.autoPageTurnLevel(this)
+        val reason = AutoPageTurn.blockReason(level, continuous, viewportPages(), current)
+        if (reason != null) {
+            Feedback.info(this, reason, 60)
+            return
+        }
+        autoTurnOn = true
+        scheduleAutoTurn()
+        Feedback.info(this, "自动翻页：${AutoPageTurn.labelOf(level)}（长按页面菜单可关闭）", 55)
+    }
+
+    private fun stopAutoTurn(reason: String?) {
+        if (!autoTurnOn) return
+        autoTurnOn = false
+        pager.removeCallbacks(autoTurnTick)
+        if (reason != null) Feedback.info(this, "自动翻页已停止：$reason", 50)
+    }
+
     /**
      * 「阅读调节」浮层（长按底栏「自动」）：**自动滚动速度 + 夜间调光**两个滑杆，
      * 拖动即时生效（不用点确定）。
@@ -1606,6 +1664,8 @@ class ReaderActivity : AppCompatActivity() {
         syncTranslateFailure()
         val changed = current != lastCountedPage
         lastCountedPage = current
+        // R104：翻页后重置自动翻页倒计时（手动翻页也从头计时，不会刚翻完立刻又被自动翻走）
+        if (autoTurnOn && changed && !continuous) scheduleAutoTurn()
         // R92：翻页触感反馈（开关开启且页号真的变化时轻震一次，首帧不震）
         if (PageHaptic.shouldFire(lastHapticPage, current, Prefs.readerPageHaptic(this))) {
             findViewById<android.view.View>(android.R.id.content).performHapticFeedback(
@@ -3759,6 +3819,10 @@ class ReaderActivity : AppCompatActivity() {
         // R53 / C-05：设置页里改了锐化强度 / 原图对比等，整表重绑时按最新值刷新
         adapter.compareOriginal = compareOriginal
         adapter.notifyDataSetChanged()
+        // R104：设置页把间隔改回关闭 / 自动识别条漫切进连续滚动时，停掉正在跑的自动翻页
+        if (autoTurnOn && !AutoPageTurn.shouldKeepRunning(true, Prefs.autoPageTurnLevel(this), continuous)) {
+            stopAutoTurn(null)
+        }
     }
 
     /**
@@ -3922,6 +3986,9 @@ class ReaderActivity : AppCompatActivity() {
             // （原话是"4~5 秒"，那是桌面 CPU 的数字；真机 20~30 秒。）
             items += "AI 上色预览（这一页）" to { previewColorize() }
             items += "跳到第 N 页（共 $total 页）" to { askJumpToPage(total) }
+            // R104：自动翻页（左右翻页定时翻页；间隔在「阅读设置 → 自动翻页间隔」里选）
+            items += (if (autoTurnOn) "关闭自动翻页" else
+                "自动翻页（${AutoPageTurn.labelOf(Prefs.autoPageTurnLevel(this@ReaderActivity))}）") to { toggleAutoPageTurn() }
             // R53 / C-05：原图对比（临时旁路画质增强，纯会话态；再点一次恢复）
             items += getString(
                 if (compareOriginal) R.string.reader_menu_compare_off else R.string.reader_menu_compare_on
@@ -4794,6 +4861,7 @@ class ReaderActivity : AppCompatActivity() {
         flushReading()
         readSinceAt = 0L
         stopAutoScroll(null)
+        stopAutoTurn(null)
         // 自动收起计时不留到后台（回前台时若仍显示工具栏，用户操作会重新触发刷新）
         window.decorView.removeCallbacks(autoHideBars)
         // 翻页即"最后阅读时间"：跨设备同步按这个时间戳比谁新，
@@ -4851,6 +4919,7 @@ class ReaderActivity : AppCompatActivity() {
         // 进度节流的延迟补写：Activity 都销毁了就别再往 SharedPreferences 写了
         uiHandler.removeCallbacks(flushPendingRunnable)
         uiHandler.removeCallbacks(infoTicker)
+        pager.removeCallbacks(autoTurnTick)
         // 退出阅读器还原全局作用域，否则「本书覆盖」会污染下一次打开的书
         Prefs.setReaderScope(null)
         runCatching { session?.close() }
