@@ -157,11 +157,9 @@ object EpubNovelParser : NovelParser {
             val dir = if (nav.href.contains('/')) nav.href.substringBeforeLast('/') else ""
             runCatching {
                 val doc = org.jsoup.Jsoup.parse(NovelXml.decode(bytes))
-                for (a in doc.select("nav a[href]")) {
-                    val href = a.attr("href"); val label = a.text().trim()
-                    if (href.isNotEmpty() && label.isNotEmpty()) {
-                        out[NovelXml.resolvePath(dir, href)] = label
-                    }
+                // R106：只取目录型 <nav>（优先 epub:type=toc），避免 landmarks 等辅助导航覆盖章节标题
+                for ((href, label) in EpubToc.links(doc)) {
+                    out[NovelXml.resolvePath(dir, href)] = label
                 }
             }
         }

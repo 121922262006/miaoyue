@@ -898,6 +898,78 @@ $binary
     }
 
     @Test
+    fun epubHrefWithLiteralPlusResolvesMatchingZipEntry() {
+        // R106：OPF/nav href 里的字面 '+' 不能被当表单空格解码，否则 OEBPS/text/ch+1.xhtml 找不到
+        val container = """<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"""
+        val opf = """<?xml version="1.0" encoding="utf-8"?>
+            <package xmlns="http://www.idpf.org/2007/opf" version="3.0">
+            <metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>加号书</dc:title></metadata>
+            <manifest>
+              <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+              <item id="c1" href="text/ch+1.xhtml" media-type="application/xhtml+xml"/>
+            </manifest>
+            <spine><itemref idref="c1"/></spine></package>"""
+        val nav = """<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body>
+            <nav epub:type="toc"><ol><li><a href="text/ch+1.xhtml">第一章 加号</a></li></ol></nav>
+            </body></html>"""
+        val ch = """<html xmlns="http://www.w3.org/1999/xhtml"><body><h1>内嵌标题</h1><p>加号章节正文</p></body></html>"""
+        val f = write(
+            "plus.epub",
+            zipOf(
+                listOf(
+                    "mimetype" to "application/epub+zip".toByteArray(),
+                    "META-INF/container.xml" to container.toByteArray(),
+                    "OEBPS/content.opf" to opf.toByteArray(),
+                    "OEBPS/nav.xhtml" to nav.toByteArray(),
+                    "OEBPS/text/ch+1.xhtml" to ch.toByteArray(),
+                ),
+                stored = setOf("mimetype"),
+            ),
+        )
+        val sink = CaptureSink()
+        val r = EpubNovelParser.parse(f, sink)
+        assertEquals(1, r.chapters.size)
+        assertEquals("第一章 加号", r.chapters[0].title)
+        assertEquals(ChapterRef.ZipEntry("OEBPS/text/ch+1.xhtml"), r.chapters[0].ref)
+        assertTrue(sink.chapters[0]!!.contains("加号章节正文"))
+    }
+
+    @Test
+    fun epub3NavIgnoresLandmarksWhenTocNavPresent() {
+        // R106：landmarks 辅助导航指向同一章时不得覆盖 toc 的章节标题
+        val container = """<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"""
+        val opf = """<?xml version="1.0" encoding="utf-8"?>
+            <package xmlns="http://www.idpf.org/2007/opf" version="3.0">
+            <metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>导航书</dc:title></metadata>
+            <manifest>
+              <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+              <item id="c1" href="text/ch1.xhtml" media-type="application/xhtml+xml"/>
+            </manifest>
+            <spine><itemref idref="c1"/></spine></package>"""
+        val nav = """<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body>
+            <nav epub:type="toc"><ol><li><a href="text/ch1.xhtml">第一章 正题</a></li></ol></nav>
+            <nav epub:type="landmarks"><ol><li><a href="text/ch1.xhtml#start">正文开始</a></li></ol></nav>
+            </body></html>"""
+        val ch = """<html xmlns="http://www.w3.org/1999/xhtml"><body><h1>章节小标题</h1><p>正文一</p></body></html>"""
+        val f = write(
+            "nav-landmarks.epub",
+            zipOf(
+                listOf(
+                    "mimetype" to "application/epub+zip".toByteArray(),
+                    "META-INF/container.xml" to container.toByteArray(),
+                    "OEBPS/content.opf" to opf.toByteArray(),
+                    "OEBPS/nav.xhtml" to nav.toByteArray(),
+                    "OEBPS/text/ch1.xhtml" to ch.toByteArray(),
+                ),
+                stored = setOf("mimetype"),
+            ),
+        )
+        val r = EpubNovelParser.parse(f, CaptureSink())
+        assertEquals(1, r.chapters.size)
+        assertEquals("第一章 正题", r.chapters[0].title)
+    }
+
+    @Test
     fun txtConsecutiveHeadingsDoNotCreateEmptyChapters() {
         val f = write("empty-heading.txt", "第一章 空标题\n第二章 有内容\n正文内容。\n".toByteArray())
         val r = TxtNovelParser.parse(f, CaptureSink())

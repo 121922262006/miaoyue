@@ -329,6 +329,8 @@ TEST_FILE_AREA = {
 "NovelShelfFilterTest": "library",
     # R102：TXT 分章标题容错 + 前言书名/作者提取
     "NovelTxtStructureTest": "library",
+    # R106：EPUB 资源路径解析 + EPUB3 目录 nav 挑选纯逻辑
+    "EpubStructureTest": "library",
 "ProofreadReviewTest": "translate",
 "TranslateStepTimingTest": "translate",
 "BookOverrideKeysTest": "core",

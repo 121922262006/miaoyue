@@ -67,23 +67,9 @@ internal object NovelXml {
         return root.allElements.firstOrNull { it !== root && local(it) == low }
     }
 
-    /** 解析 zip 内相对路径（处理 `./` `../`、URL 编码、`#frag`），返回不带前导 `/` 的条目路径。 */
-    fun resolvePath(baseDir: String, href: String): String {
-        val h0 = href.substringBefore('#').substringBefore('?')
-        val h = runCatching { java.net.URLDecoder.decode(h0, "UTF-8") }.getOrDefault(h0)
-        val raw = when {
-            h.startsWith("/") -> h.trimStart('/')
-            baseDir.isEmpty() -> h
-            else -> "$baseDir/$h"
-        }
-        val parts = ArrayList<String>()
-        for (seg in raw.split('/')) {
-            when (seg) {
-                "", "." -> {}
-                ".." -> if (parts.isNotEmpty()) parts.removeAt(parts.size - 1)
-                else -> parts.add(seg)
-            }
-        }
-        return parts.joinToString("/")
-    }
+    /**
+     * 解析 zip 内相对路径（处理 `./` `../`、URL 编码、`#frag`），返回不带前导 `/` 的条目路径。
+     * R106：实现移到 [EpubPath.resolve]（纯逻辑可单测）—— 修正字面 `+` 被 URLDecoder 误转空格。
+     */
+    fun resolvePath(baseDir: String, href: String): String = EpubPath.resolve(baseDir, href)
 }
