@@ -197,6 +197,8 @@ class NovelReaderActivity : AppCompatActivity() {
 
     private var barsVisible = true
     private var suppressSeek = false
+    /** R111：阅读页窗口是否持有焦点（弹窗 / 菜单弹出时为 false，按键一律让给弹窗）。 */
+    private var windowHasFocus = true
 
     /** R73 / D-11：专注模式上下遮罩（代码插入在内容之上、顶/底栏之下；关时 GONE 不拦截任何触摸）。 */
     private var focusMask: NovelFocusMaskView? = null
@@ -2610,18 +2612,44 @@ class NovelReaderActivity : AppCompatActivity() {
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
-        if (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN || keyCode == KeyEvent.KEYCODE_VOLUME_UP) {
-            if (::novel.isInitialized && toc.isNotEmpty() && NovelReaderPrefs.volKey(this) && !ttsPlaying) {
-                // R58 / D-05：朗读进行中音量键让位给系统音量（不翻页），避免与朗读冲突
-                // 长按只认第一次按下：系统重复事件不过滤会连翻十几页（与漫画阅读器同口径）
-                if ((event?.repeatCount ?: 0) == 0) {
-                    turnPage(forward = keyCode == KeyEvent.KEYCODE_VOLUME_DOWN)
-                    scheduleHideBars()
-                }
+        // R111：按键判定全在 NovelKeyNav（纯逻辑、有单测）——
+        // 音量键沿用旧口径（下翻上回，正文就绪 + 开关开启 + 非朗读中），
+        // 外接键盘 / DPad / 翻页器与漫画阅读器（R69）共用 VolumeKeyAction 映射。
+        val act = NovelKeyNav.resolve(
+            keyCode = keyCode,
+            repeat = (event?.repeatCount ?: 0) > 0,
+            modalOpen = !windowHasFocus,
+            novelReady = ::novel.isInitialized && toc.isNotEmpty(),
+            volKeyEnabled = NovelReaderPrefs.volKey(this),
+            ttsPlaying = ttsPlaying,
+        )
+        when (act) {
+            NovelKeyNav.Act.PREV_PAGE, NovelKeyNav.Act.NEXT_PAGE -> {
+                turnPage(forward = act == NovelKeyNav.Act.NEXT_PAGE)
+                scheduleHideBars()
+                return true
+            }
+            NovelKeyNav.Act.CONSUME -> return true
+            NovelKeyNav.Act.PASS -> Unit
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+
+    override fun onKeyUp(keyCode: Int, event: KeyEvent?): Boolean {
+        // 与 onKeyDown 对称：被接管为翻页的音量键抬起也要吞掉，避免系统再调一次音量
+        if (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
+            if (windowHasFocus && ::novel.isInitialized && toc.isNotEmpty() &&
+                NovelReaderPrefs.volKey(this) && !ttsPlaying
+            ) {
                 return true
             }
         }
-        return super.onKeyDown(keyCode, event)
+        return super.onKeyUp(keyCode, event)
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        windowHasFocus = hasFocus
     }
 
     private fun turnPage(forward: Boolean) {

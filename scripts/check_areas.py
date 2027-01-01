@@ -155,6 +155,7 @@ ROOT_FILE_AREA = {
     # 小说模式（v0.13.461）：独立小说阅读页 + 左右翻页视图
     "NovelReaderActivity": "reader",
     "NovelPageView": "reader",
+    "NovelKeyNav": "reader",
 
     # --- library：书架与本地书库 ---
     "LibraryActivity": "library",
@@ -437,6 +438,8 @@ TEST_FILE_AREA = {
     "DualPairDirectionTest": "reader",
     # R110：双页落单页半行补白与阅读起点对齐
     "DualPairLonePadTest": "reader",
+    # R111：小说阅读器音量键 / 外接键盘 / DPad 按键行为判定
+    "NovelKeyNavTest": "reader",
     "SuperResSharpenTest": "reader",
     "ChapterCompletionPolicyTest": "reader",
     "MihonDownloadTest": "mihon",
