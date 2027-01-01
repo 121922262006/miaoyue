@@ -254,6 +254,10 @@ class ZoomImageView @JvmOverloads constructor(
      * R53 / C-05：锐化强度（0~100%，5% 步进）。宿主从 Prefs 读；只缩放锐化 USM 系数
      * （[SuperRes.sharpenStrength]），不影响 AI 超分档本身。改强度会丢弃增强图并按 150ms 去抖重算。
      */
+    /** R87：双击放大倍率（由宿主按 Prefs.doubleTapZoom 传入；默认 2.5× 与旧版一致）。 */
+    var doubleTapZoom: Float = 2.5f
+        set(value) { field = value.coerceIn(1.2f, 4f) }
+
     var sharpenPct: Int = SuperRes.SHARPEN_PCT_DEFAULT
         set(value) {
             val n = SuperRes.normalizeSharpenPct(value)
@@ -702,7 +706,7 @@ class ZoomImageView @JvmOverloads constructor(
                     pendingZoomSnap = null
                     resetToFit()
                 } else {
-                    zoomTo(2.5f, e.x, e.y)
+                    zoomTo(doubleTapZoom, e.x, e.y)
                 }
                 syncZoomSnapshot()
                 return true

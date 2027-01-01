@@ -82,6 +82,7 @@ ROOT_FILE_AREA = {
     "Hex": "core",
     "NaturalOrder": "core",
     "HanziFold": "core",
+    "ZoomTaps": "core",
     "CacheMigration": "core",
     "ZhTw2s": "core",
     "ZhDictStore": "core",
@@ -304,6 +305,7 @@ INFRA_PREFIXES = (
 # 归类依据是被测对象的职责；跨多个功能域、只钉住一条通用不变量的回归测试归 qa。
 TEST_FILE_AREA = {
     "CacheMigrationTest": "core",
+    "ZoomTapsTest": "core",
     "ZhTw2sTest": "core",
     "ZhDictStoreTest": "core",
     # enhance

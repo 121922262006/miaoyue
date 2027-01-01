@@ -122,6 +122,8 @@ class PageAdapter(
      * 关时每页回适配视图（老行为）。连续滚动不传开——那里没有"翻页"。
      */
     private val keepZoomOnPaging: () -> Boolean = { false },
+    /** R87：双击缩放倍率（宿主传 Prefs.doubleTapZoom）。 */
+    private val doubleTapZoom: () -> Float = { 2.5f },
 ) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
 
     var pageCount: Int = 0
@@ -293,6 +295,7 @@ class PageAdapter(
         val iv = holder.iv
         iv.bitmap = null
         iv.fitMode = fitMode()
+        iv.doubleTapZoom = doubleTapZoom()
         // 适宽"不裁内容"：溢出时退为完整显示（见 ZoomImageView.fitWidthNoCrop）
         iv.fitWidthNoCrop = Prefs.fitWidthNoCrop(activity)
         iv.edgeDragEnabled = edgeDragEnabled()

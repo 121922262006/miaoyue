@@ -509,6 +509,8 @@ class ReaderActivity : AppCompatActivity() {
             { pairingRestartsNow() },
             // R76 / C-11：翻页保持缩放（默认关；连续滚动没有"翻页"，强制关）
             { Prefs.keepZoomOnPaging(this) && !continuous },
+            // R87：双击缩放倍率
+            { Prefs.doubleTapZoom(this) },
         )
         pager.adapter = adapter
         vscroll.layoutManager = if (dualPage) GridLayoutManager(this, 2) else LinearLayoutManager(this)

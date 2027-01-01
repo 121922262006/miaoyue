@@ -1105,6 +1105,11 @@ object Prefs {
     fun keepZoomOnPaging(c: Context): Boolean = sp(c).getBoolean(K_KEEP_ZOOM_PAGE, false)
     fun setKeepZoomOnPaging(c: Context, v: Boolean) { sp(c).edit().putBoolean(K_KEEP_ZOOM_PAGE, v).apply() }
 
+    /** R87：双击缩放倍率百分数（150/200/250/300，默认 250 与旧版 2.5× 一致）。 */
+    fun doubleTapZoomPct(c: Context): Int = ZoomTaps.normalizePct(sp(c).getInt(K_DOUBLE_TAP_ZOOM, ZoomTaps.DEFAULT_PCT))
+    fun setDoubleTapZoomPct(c: Context, v: Int) { sp(c).edit().putInt(K_DOUBLE_TAP_ZOOM, ZoomTaps.normalizePct(v)).apply() }
+    fun doubleTapZoom(c: Context): Float = ZoomTaps.factor(doubleTapZoomPct(c))
+
     /** 自动滚动档位（0=关闭，1~5 由慢到快） */
     fun autoScrollLevel(c: Context): Int = sp(c).getInt(K_AUTO_SCROLL, 0)
     fun setAutoScrollLevel(c: Context, v: Int) { sp(c).edit().putInt(K_AUTO_SCROLL, v).apply() }
@@ -1571,6 +1576,7 @@ object Prefs {
      * 只对横向翻页生效；连续滚动没有"翻页"，宿主传 false。
      */
     private const val K_KEEP_ZOOM_PAGE = "reader_keep_zoom_page"
+    private const val K_DOUBLE_TAP_ZOOM = "reader_double_tap_zoom"
     private const val K_AUTO_SCROLL = "auto_scroll_level"
     private const val K_MENU_AUTOHIDE = "reader_menu_autohide"
     private const val K_READER_ORIENT = "reader_orientation"
@@ -1769,7 +1775,7 @@ object Prefs {
             K_LONGSTRIP_PAD, K_DIRMODE, K_SLICE, K_PRELOAD, K_CROP, K_SUPER_RES,
             K_SHARPEN_PCT, K_GPU_MIN_GAIN, K_TAP_ZONE, K_TAP_INV_H, K_TAP_INV_V, K_DIM, K_EINK,
             K_DUAL_COVER, K_DUAL_SWAP, K_EINK_GRAY, K_WIDE_SPLIT, K_AUTO_ZOOM_WIDE,
-            K_ZOOM_START_EDGE, K_KEEP_ZOOM_PAGE, K_AUTO_SCROLL, K_MENU_AUTOHIDE, K_READER_ORIENT,
+            K_ZOOM_START_EDGE, K_KEEP_ZOOM_PAGE, K_DOUBLE_TAP_ZOOM, K_AUTO_SCROLL, K_MENU_AUTOHIDE, K_READER_ORIENT,
             K_AUTO_WEBTOON, K_STATUSBAR, K_INDICATOR,
             K_IMG_RETRIES, K_IMG_TIMEOUT,
         ).forEach { e.remove(it) }

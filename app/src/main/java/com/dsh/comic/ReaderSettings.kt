@@ -214,6 +214,12 @@ object ReaderSettings {
                 box.addView(rowSwitch(ctx, "翻页保持缩放（放大后翻页沿用倍率）", Prefs.keepZoomOnPaging(ctx)) { v ->
                     Prefs.setKeepZoomOnPaging(ctx, v); notify()
                 })
+                // R87：双击缩放倍率（参考 tachiyomiJ2K / Mihon 档位设置）
+                box.addView(rowChoice(ctx, "双击缩放倍率", ZoomTaps.label(Prefs.doubleTapZoomPct(ctx)), arrayOf(
+                    "1.5×", "2.0×", "2.5×", "3.0×"
+                )) { idx ->
+                    Prefs.setDoubleTapZoomPct(ctx, ZoomTaps.STEPS[idx]); notify()
+                })
                 box.addView(rowSwitch(ctx, "自动裁边（白边/黑边）", Prefs.cropBorders(ctx)) { v ->
                     Prefs.setCropBorders(ctx, v); notify()
                 })
