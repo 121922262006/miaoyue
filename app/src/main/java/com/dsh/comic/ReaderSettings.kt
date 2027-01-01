@@ -177,6 +177,10 @@ object ReaderSettings {
                 box.addView(rowSwitch(ctx, "放大从阅读起点开始（而非居中）", Prefs.zoomStartEdge(ctx)) { v ->
                     Prefs.setZoomStartEdge(ctx, v); notify()
                 })
+                // R76 / C-11 翻页保持缩放：放大后翻页沿用倍率与大致焦点；关掉每页回适配（老行为）。
+                box.addView(rowSwitch(ctx, "翻页保持缩放（放大后翻页沿用倍率）", Prefs.keepZoomOnPaging(ctx)) { v ->
+                    Prefs.setKeepZoomOnPaging(ctx, v); notify()
+                })
                 box.addView(rowSwitch(ctx, "自动裁边（白边/黑边）", Prefs.cropBorders(ctx)) { v ->
                     Prefs.setCropBorders(ctx, v); notify()
                 })

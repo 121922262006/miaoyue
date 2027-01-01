@@ -498,6 +498,8 @@ class ReaderActivity : AppCompatActivity() {
             { slot -> translatedFileAt(slot) },
             // R52 / C-01：按 书 key + 章 key 取当前章的双页配对边界（未配置 → 空表）
             { pairingRestartsNow() },
+            // R76 / C-11：翻页保持缩放（默认关；连续滚动没有"翻页"，强制关）
+            { Prefs.keepZoomOnPaging(this) && !continuous },
         )
         pager.adapter = adapter
         vscroll.layoutManager = if (dualPage) GridLayoutManager(this, 2) else LinearLayoutManager(this)

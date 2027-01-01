@@ -1019,6 +1019,13 @@ object Prefs {
     fun zoomStartEdge(c: Context): Boolean = getBoolSetting(c, K_ZOOM_START_EDGE, "zoomstartedge", true)
     fun setZoomStartEdge(c: Context, v: Boolean) = setBoolSetting(c, K_ZOOM_START_EDGE, "zoomstartedge", v)
 
+    /**
+     * R76 / C-11 翻页保持缩放：放大后翻到下一页仍保持倍率与大致焦点（见 [ZoomKeep]）。
+     * 默认**关**——默认每页回适配视图（老行为），需要的用户自己开。
+     */
+    fun keepZoomOnPaging(c: Context): Boolean = sp(c).getBoolean(K_KEEP_ZOOM_PAGE, false)
+    fun setKeepZoomOnPaging(c: Context, v: Boolean) { sp(c).edit().putBoolean(K_KEEP_ZOOM_PAGE, v).apply() }
+
     /** 自动滚动档位（0=关闭，1~5 由慢到快） */
     fun autoScrollLevel(c: Context): Int = sp(c).getInt(K_AUTO_SCROLL, 0)
     fun setAutoScrollLevel(c: Context, v: Int) { sp(c).edit().putInt(K_AUTO_SCROLL, v).apply() }
@@ -1404,6 +1411,13 @@ object Prefs {
     private const val K_WIDE_SPLIT = "reader_wide_split"
     private const val K_AUTO_ZOOM_WIDE = "reader_auto_zoom_wide"
     private const val K_ZOOM_START_EDGE = "reader_zoom_start_edge"
+
+    /**
+     * R76 / C-11 翻页保持缩放（可选开关，默认关）。
+     * 全局习惯而非书的属性 → 不用书级覆盖（同 [K_MENU_AUTOHIDE]）。
+     * 只对横向翻页生效；连续滚动没有"翻页"，宿主传 false。
+     */
+    private const val K_KEEP_ZOOM_PAGE = "reader_keep_zoom_page"
     private const val K_AUTO_SCROLL = "auto_scroll_level"
     private const val K_MENU_AUTOHIDE = "reader_menu_autohide"
     private const val K_READER_ORIENT = "reader_orientation"
@@ -1598,7 +1612,7 @@ object Prefs {
             K_LONGSTRIP_PAD, K_DIRMODE, K_SLICE, K_PRELOAD, K_CROP, K_SUPER_RES,
             K_SHARPEN_PCT, K_GPU_MIN_GAIN, K_TAP_ZONE, K_TAP_INV_H, K_TAP_INV_V, K_DIM, K_EINK,
             K_DUAL_COVER, K_DUAL_SWAP, K_EINK_GRAY, K_WIDE_SPLIT, K_AUTO_ZOOM_WIDE,
-            K_ZOOM_START_EDGE, K_AUTO_SCROLL, K_MENU_AUTOHIDE, K_READER_ORIENT,
+            K_ZOOM_START_EDGE, K_KEEP_ZOOM_PAGE, K_AUTO_SCROLL, K_MENU_AUTOHIDE, K_READER_ORIENT,
             K_AUTO_WEBTOON, K_STATUSBAR, K_INDICATOR,
             K_IMG_RETRIES, K_IMG_TIMEOUT,
         ).forEach { e.remove(it) }

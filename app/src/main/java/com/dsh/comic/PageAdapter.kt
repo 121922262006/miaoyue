@@ -116,6 +116,12 @@ class PageAdapter(
      * 双页并排时由宿主按 书 key + 章 key 从 Prefs 读；没配置 / 单页 / 非双页返回空表（默认配对）。
      */
     private val pairingRestarts: () -> List<Int> = { emptyList() },
+    /**
+     * R76 / C-11：翻页保持缩放开关（宿主传 `Prefs.keepZoomOnPaging && !continuous`）。
+     * 开时把会话内最近一次缩放快照（倍率 + 焦点，见 [ZoomKeep]）带给下一张绑定的页；
+     * 关时每页回适配视图（老行为）。连续滚动不传开——那里没有"翻页"。
+     */
+    private val keepZoomOnPaging: () -> Boolean = { false },
 ) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
 
     var pageCount: Int = 0
@@ -132,6 +138,12 @@ class PageAdapter(
      * 视图被回收/重绑后如果直接归零，用户刚翻到的第 2、3 段会丢，只能重新点回来。
      */
     private val slicePos = HashMap<Int, Int>()
+
+    /**
+     * C-11：会话内最近一次缩放的快照（倍率 + 焦点）。翻页时交给新绑定的页还原；
+     * 未放大 / 关开关 / 切段页时为 null。
+     */
+    private var zoomSnap: ZoomKeep.Snap? = null
 
     /**
      * B1：本阅读会话在超分结果缓存里的**命名空间**（见 [SuperResCache.newNamespace]）。
@@ -180,6 +192,10 @@ class PageAdapter(
             val w = if (h.iv.width > 0) h.iv.width.toFloat() else 1f
             val ht = if (h.iv.height > 0) h.iv.height.toFloat() else 1f
             onTap(x / w, y / ht)
+        }
+        // R76 / C-11：手势后的缩放快照写回会话态（关开关 / 连续滚动时不记，避免翻页带过去）
+        h.iv.onZoomStateChanged = { snap ->
+            zoomSnap = if (keepZoomOnPaging()) snap else null
         }
         return h
     }
@@ -306,6 +322,11 @@ class PageAdapter(
         // 否则 F2 的预览图会被当成"这一页"提交超分并写进缓存（缓存里存了一张糊图，翻回来更差）。
         // A1：这一页增强/回落时通知宿主（Feedback toast），让"有没有超分"看得见
         iv.onEnhanceStatus = onEnhanceStatus
+        // R76 / C-11：翻页保持缩放 —— 关开关清空会话快照；开则把最近一次快照交给本页。
+        // 必须在 restoreSlice（内部调 resetToFit）之前设好，否则首帧就按适配画了。
+        val keepZoom = keepZoomOnPaging()
+        if (!keepZoom) zoomSnap = null
+        iv.pendingZoomSnap = if (keepZoom) zoomSnap else null
         // 恢复该页上次停留的段位（视图回收后不能丢）
         iv.restoreSlice(sliceIndexOf(position))
         // ⚠ 只有这个回调与页号有关，必须每次 bind 重设（其余三个已在 onCreateViewHolder 装好）

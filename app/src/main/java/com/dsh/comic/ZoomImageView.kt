@@ -183,6 +183,19 @@ class ZoomImageView @JvmOverloads constructor(
     /** 是否启用边缘纵向滑动手势（缩放状态下不触发，避免和拖动冲突） */
     var edgeDragEnabled: Boolean = true
 
+    /**
+     * C-11 翻页保持缩放：本页绑定时要套用的缩放快照（null = 回适配视图）。
+     * 宿主（PageAdapter）在 bind 时设好；[resetToFit] 把适配矩阵算完后会立即套用，
+     * 因此图还没解码完（bitmap == null）时设置也不会丢，等图到位后自然生效。
+     */
+    var pendingZoomSnap: ZoomKeep.Snap? = null
+
+    /**
+     * C-11：用户手势改变缩放/平移后的回调（参数为当前快照；未放大 / 切段页 / 动画页为 null）。
+     * 适配矩阵自身变化（resetToFit）**不**触发，避免把刚清空的状态又写回去。
+     */
+    var onZoomStateChanged: ((ZoomKeep.Snap?) -> Unit)? = null
+
     private var downX = 0f
     private var downY = 0f
     private var edgeSide = 0
@@ -630,7 +643,7 @@ class ZoomImageView @JvmOverloads constructor(
             // 复用 scratch 数组（见 [valsM]）：这个方法每个 MotionEvent 会被调 1~2 次
             matrix.getValues(valsM)
             fitMatrix.getValues(valsFit)
-            return valsM[Matrix.MSCALE_X] > valsFit[Matrix.MSCALE_X] * 1.02f
+            return valsM[Matrix.MSCALE_X] > valsFit[Matrix.MSCALE_X] * ZoomKeep.ZOOM_EPS
         }
 
     private val scaleDetector = ScaleGestureDetector(context,
@@ -658,6 +671,8 @@ class ZoomImageView @JvmOverloads constructor(
              */
             override fun onScaleEnd(d: ScaleGestureDetector) {
                 invalidate()
+                // C-11：捏合结束才记快照（手势进行中每帧回调宿主太吵）
+                syncZoomSnapshot()
             }
         })
 
@@ -681,8 +696,15 @@ class ZoomImageView @JvmOverloads constructor(
             }
 
             override fun onDoubleTap(e: MotionEvent): Boolean {
-                if (isZoomed) resetToFit()
-                else zoomTo(2.5f, e.x, e.y)
+                if (isZoomed) {
+                    // 双击还原 = 主动回适配：必须清掉待套快照，否则 resetToFit 会把刚导出的
+                    // 放大快照又套回去，双击就「还原不了」了。
+                    pendingZoomSnap = null
+                    resetToFit()
+                } else {
+                    zoomTo(2.5f, e.x, e.y)
+                }
+                syncZoomSnapshot()
                 return true
             }
 
@@ -708,6 +730,8 @@ class ZoomImageView @JvmOverloads constructor(
                 matrix.postTranslate(-dx, -dy)
                 clamp()
                 invalidate()
+                // C-11：拖动改变的是焦点 —— 放大态下同步快照（未放大时导出为 null）
+                if (isZoomed) syncZoomSnapshot()
                 return true
             }
         })
@@ -851,6 +875,9 @@ class ZoomImageView @JvmOverloads constructor(
         clipX = if (autoWide) (width - segLeft) / 2f else 0f
         clipY = if (autoWide) 0f else (height - segTop) / 2f
         invalidate()
+        // C-11：适配算好后若本页带缩放快照，立即套上（翻页保持倍率与大致焦点）。
+        // 切段 / 动画页由 applyZoomSnap 自己跳过（段坐标与整页坐标不可对齐）。
+        pendingZoomSnap?.let { applyZoomSnap(it) }
     }
 
     /** 当前页总段数（>1 时有效），供宿主判断是否要保留自己的翻页逻辑 */
@@ -862,6 +889,64 @@ class ZoomImageView @JvmOverloads constructor(
         val clamped = index.coerceIn(0, (sliceSegments - 1).coerceAtLeast(0))
         sliceIndex = clamped
         resetToFit()
+    }
+
+    /**
+     * C-11：导出当前缩放快照；未放大 / 切段页 / 动画页 / 无图 / 尺寸未知 → null。
+     * 切段页不导出：一屏只有整图的 1/N，视口中心对应的「整页坐标」并不是用户以为的焦点，
+     * 套到下一页（可能是未切段的普通页）会停在奇怪的角落。
+     */
+    fun exportZoomSnap(): ZoomKeep.Snap? {
+        val bmp = bitmap ?: return null
+        if (width == 0 || height == 0) return null
+        if (sliceSegments > 1) return null
+        matrix.getValues(valsM)
+        fitMatrix.getValues(valsFit)
+        return ZoomKeep.snapshot(
+            scale = valsM[Matrix.MSCALE_X],
+            tx = valsM[Matrix.MTRANS_X],
+            ty = valsM[Matrix.MTRANS_Y],
+            fitScale = valsFit[Matrix.MSCALE_X],
+            srcW = bmp.width,
+            srcH = bmp.height,
+            viewW = width,
+            viewH = height,
+        )
+    }
+
+    /**
+     * C-11：把手势后的缩放状态同步给宿主并回写 [pendingZoomSnap]。
+     * 回写是为了让后续的 resetToFit（改设置、尺寸变化、重绑）保持当前倍率而不是退到绑定时那一刻。
+     */
+    private fun syncZoomSnapshot() {
+        val snap = exportZoomSnap()
+        pendingZoomSnap = snap
+        onZoomStateChanged?.invoke(snap)
+    }
+
+    /** C-11：在刚算好的 fitMatrix 上套用快照（倍率 + 焦点）；不可套（切段/动画/非法）时保持适配。 */
+    private fun applyZoomSnap(snap: ZoomKeep.Snap) {
+        val bmp = bitmap ?: return
+        if (animated != null || width == 0 || height == 0) return
+        if (sliceSegments > 1) return
+        fitMatrix.getValues(valsFit)
+        val m = ZoomKeep.restoreMatrix(
+            snap = snap,
+            fitScale = valsFit[Matrix.MSCALE_X],
+            fitTx = valsFit[Matrix.MTRANS_X],
+            fitTy = valsFit[Matrix.MTRANS_Y],
+            maxAbsScale = maxScale,
+            srcW = bmp.width,
+            srcH = bmp.height,
+            viewW = width,
+            viewH = height,
+        ) ?: return
+        matrix.set(fitMatrix)
+        matrix.postScale(m[0], m[0])
+        matrix.postTranslate(m[1], m[2])
+        clamp()
+        curScale = currentScale()
+        invalidate()
     }
 
     /** 切到下一段；返回 true 表示还在本页内（宿主不要翻页） */

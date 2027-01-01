@@ -112,6 +112,7 @@ ROOT_FILE_AREA = {
     "PageSizing": "reader",
     "PageSlicing": "reader",
     "ZoomImageView": "reader",
+    "ZoomKeep": "reader",
     "WideZoom": "reader",
     "TapCooldown": "reader",
     "TapZones": "reader",
@@ -330,6 +331,8 @@ TEST_FILE_AREA = {
     "ShelfMetaRobolectricTest": "library",
     # R75 / E-01：书架「有更新」独立筛选纯判定（ShelfUpdates）
     "ShelfUpdatesTest": "library",
+    # R76 / C-11：翻页保持缩放快照（ZoomKeep）纯计算
+    "ZoomKeepTest": "reader",
     "PrivateShelfFilterTest": "library",
     # v0.13.460 UI P0：书架底部导航装配 + 头图高度/inset 策略（被测对象在 LibraryActivity）
     "ShelfNavHeaderTest": "library",
