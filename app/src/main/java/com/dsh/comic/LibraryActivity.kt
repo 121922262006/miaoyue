@@ -518,9 +518,7 @@ class LibraryActivity : AppCompatActivity() {
                 contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
             }
             if (single != null) exportFolderOne(single, uri)
-            else if (list.isNotEmpty()) {
-                if (fmt == ComicExport.Format.FOLDER) exportFolderBatch(list, uri) else exportCbzBatch(list, uri, fmt)
-            }
+            else if (list.isNotEmpty()) chooseBatchExistingMode(list, uri, fmt)
         }
     }
 
@@ -2174,8 +2172,84 @@ class LibraryActivity : AppCompatActivity() {
         return written
     }
 
-    /** 批量导出单文件包（CBZ / ZIP 共用）：用户已选好目录，逐本写一个包（单本失败不中断，最后汇总） */
-    private fun exportCbzBatch(comics: List<Comic>, tree: Uri, format: ComicExport.Format = ComicExport.Format.CBZ) {
+    /** R94：批量导出前查目标目录同名项；有同名时让用户选「跳过已存在」或「加序号全部导出」，不静默覆盖。 */
+    private fun chooseBatchExistingMode(comics: List<Comic>, tree: Uri, format: ComicExport.Format) {
+        lifecycleScope.launch {
+            val dir = withContext(Dispatchers.IO) {
+                runCatching { androidx.documentfile.provider.DocumentFile.fromTreeUri(this@LibraryActivity, tree) }.getOrNull()
+            }
+            if (dir == null) {
+                toastErr("打不开目标文件夹")
+                return@launch
+            }
+            val bases = comics.map { ComicExport.fileName(it.title, format) }
+            val conflicts = withContext(Dispatchers.IO) {
+                val existing = runCatching { dir.listFiles().mapNotNull { it.name } }.getOrDefault(emptyList())
+                ExportBatchPlan.conflictCount(bases, existing)
+            }
+            if (conflicts == 0 || isFinishing || isDestroyed) {
+                runBatchExport(comics, tree, format, skipExisting = false)
+                return@launch
+            }
+            androidx.appcompat.app.AlertDialog.Builder(this@LibraryActivity)
+                .setTitle("目标目录已有 $conflicts 本同名导出")
+                .setMessage("跳过已存在的项可只补导缺少的；选择全部导出则同名项自动加 (2) 序号，不覆盖旧文件。")
+                .setPositiveButton("跳过已存在") { _, _ ->
+                    runBatchExport(comics, tree, format, skipExisting = true)
+                }
+                .setNeutralButton("全部导出（加序号）") { _, _ ->
+                    runBatchExport(comics, tree, format, skipExisting = false)
+                }
+                .setNegativeButton("取消", null)
+                .show()
+        }
+    }
+
+    private fun runBatchExport(comics: List<Comic>, tree: Uri, format: ComicExport.Format, skipExisting: Boolean) {
+        if (format == ComicExport.Format.FOLDER) exportFolderBatch(comics, tree, skipExisting)
+        else exportCbzBatch(comics, tree, format, skipExisting)
+    }
+
+    /** 批量导出结果汇总：无失败给 toast；有失败给可「一键重试失败项」的结果框（复用已选目录，无需重选）。 */
+    private fun showBatchExportResult(
+        format: ComicExport.Format,
+        ok: Int,
+        skipped: Int,
+        failed: List<String>,
+        failedComics: List<Comic>,
+        tree: Uri,
+    ) {
+        val parts = ArrayList<String>()
+        if (ok > 0) parts.add("已导出 $ok 本")
+        if (skipped > 0) parts.add("跳过已存在 $skipped 本")
+        if (failed.isNotEmpty()) parts.add("失败 ${failed.size} 本")
+        val summary = parts.joinToString("；").ifEmpty { "没有可导出的书" }
+        if (failed.isEmpty()) {
+            if (ok > 0) toastOk(summary) else warn78(summary)
+            return
+        }
+        if (isFinishing || isDestroyed) {
+            warn78("$summary：" + failed.take(3).joinToString("、"))
+            return
+        }
+        val detail = summary + "\n\n" + failed.take(4).joinToString("\n") + (if (failed.size > 4) "\n…" else "")
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("批量导出结果")
+            .setMessage(detail)
+            .setPositiveButton("重试失败 ${failedComics.size} 本") { _, _ ->
+                runBatchExport(failedComics, tree, format, skipExisting = false)
+            }
+            .setNegativeButton("关闭", null)
+            .show()
+    }
+
+    /** 批量导出单文件包（CBZ / ZIP 共用）：同名自动加序号或按 skipExisting 跳过（单本失败不中断，最后可重试失败项） */
+    private fun exportCbzBatch(
+        comics: List<Comic>,
+        tree: Uri,
+        format: ComicExport.Format = ComicExport.Format.CBZ,
+        skipExisting: Boolean = false,
+    ) {
         val dir = androidx.documentfile.provider.DocumentFile.fromTreeUri(this, tree)
         if (dir == null) {
             toastErr("打不开目标文件夹")
@@ -2183,20 +2257,33 @@ class LibraryActivity : AppCompatActivity() {
         }
         val loader = Feedback.loading(this, "正在导出 0/${comics.size}…")
         lifecycleScope.launch {
+            val plan = withContext(Dispatchers.IO) {
+                val existing = runCatching { dir.listFiles().mapNotNull { it.name } }.getOrDefault(emptyList())
+                ExportBatchPlan.plan(
+                    bases = comics.map { ComicExport.fileName(it.title, format) },
+                    existingNames = existing,
+                    skipExisting = skipExisting,
+                    extSuffix = if (format.ext.isEmpty()) "" else ".${format.ext}",
+                    maxLength = CbzExport.TITLE_SAFE_MAX + 4,
+                )
+            }
+            val tasks = comics.zip(plan.targets).mapNotNull { (c, name) -> name?.let { c to it } }
             var ok = 0
             val failed = ArrayList<String>()
-            for ((i, c) in comics.withIndex()) {
-                loader.setText("正在导出 ${i + 1}/${comics.size}：${c.title.take(16)}")
+            val failedComics = ArrayList<Comic>()
+            for ((i, entry) in tasks.withIndex()) {
+                val (c, targetName) = entry
+                loader.setText("正在导出 ${i + 1}/${tasks.size}：${c.title.take(16)}")
                 var docUri: Uri? = null
                 val err = withContext(Dispatchers.IO) {
                     runCatching {
-                        val doc = dir.createFile(format.mime, ComicExport.fileName(c.title, format))
+                        val doc = dir.createFile(format.mime, targetName)
                             ?: throw java.io.IOException("在目标目录建文件失败")
                         docUri = doc.uri
                         // R6：每本内部也报页级进度（大书才看得出在动）
                         writeArchive(c, doc.uri) { done, total ->
                             runOnUiThread {
-                                loader.setText("正在导出 ${i + 1}/${comics.size}：${c.title.take(16)} $done/$total 页")
+                                loader.setText("正在导出 ${i + 1}/${tasks.size}：${c.title.take(16)} $done/$total 页")
                             }
                         }
                     }.exceptionOrNull()
@@ -2204,6 +2291,7 @@ class LibraryActivity : AppCompatActivity() {
                 // R59 / A-08：失败只清本次建的半成品文件，删不掉给路径提示
                 if (err == null) ok++
                 else {
+                    failedComics.add(c)
                     val u = docUri
                     val cleanup = ComicExport.cleanupOnFailure(u?.toString()) { u == null || contentResolver.delete(u, null, null) > 0 }
                     val base = "${c.title}（${err.message?.take(24) ?: "文件不可读"}）"
@@ -2211,17 +2299,13 @@ class LibraryActivity : AppCompatActivity() {
                 }
             }
             loader.dismiss()
-            when {
-                ok > 0 && failed.isEmpty() -> toastOk("已导出 $ok 本 ${format.ext.uppercase()}")
-                ok > 0 -> warn78("已导出 $ok 本；${failed.size} 本失败：" + failed.take(3).joinToString("、"))
-                else -> toastErr("导出失败：" + failed.take(3).joinToString("、"))
-            }
+            showBatchExportResult(format, ok, plan.skippedCount, failed, failedComics, tree)
             exitSelect()
         }
     }
 
-    /** 批量导出原图文件夹：每本在目标目录下建同名子目录，逐页写原始图片字节（单本失败不中断） */
-    private fun exportFolderBatch(comics: List<Comic>, tree: Uri) {
+    /** 批量导出原图文件夹：每本建子目录（同名加序号或跳过已存在），逐页写原始图片字节 */
+    private fun exportFolderBatch(comics: List<Comic>, tree: Uri, skipExisting: Boolean = false) {
         val dir = androidx.documentfile.provider.DocumentFile.fromTreeUri(this, tree)
         if (dir == null) {
             toastErr("打不开目标文件夹")
@@ -2229,21 +2313,34 @@ class LibraryActivity : AppCompatActivity() {
         }
         val loader = Feedback.loading(this, "正在导出 0/${comics.size}…")
         lifecycleScope.launch {
+            val plan = withContext(Dispatchers.IO) {
+                val existing = runCatching { dir.listFiles().mapNotNull { it.name } }.getOrDefault(emptyList())
+                ExportBatchPlan.plan(
+                    bases = comics.map { ComicExport.fileName(it.title, ComicExport.Format.FOLDER) },
+                    existingNames = existing,
+                    skipExisting = skipExisting,
+                    extSuffix = "",
+                    maxLength = CbzExport.TITLE_SAFE_MAX,
+                )
+            }
+            val tasks = comics.zip(plan.targets).mapNotNull { (c, name) -> name?.let { c to it } }
             var ok = 0
             val failed = ArrayList<String>()
-            for ((i, c) in comics.withIndex()) {
-                loader.setText("正在导出 ${i + 1}/${comics.size}：${c.title.take(16)}")
+            val failedComics = ArrayList<Comic>()
+            for ((i, entry) in tasks.withIndex()) {
+                val (c, targetName) = entry
+                loader.setText("正在导出 ${i + 1}/${tasks.size}：${c.title.take(16)}")
                 var sub: androidx.documentfile.provider.DocumentFile? = null
                 val err = withContext(Dispatchers.IO) {
                     runCatching {
                         ComicExport.withLease(c.key) {
                             ComicSession.open(this@LibraryActivity, c).use { session ->
-                                val d = dir.createDirectory(ComicExport.fileName(c.title, ComicExport.Format.FOLDER))
+                                val d = dir.createDirectory(targetName)
                                     ?: throw java.io.IOException("在目标目录建文件夹失败")
                                 sub = d
                                 writeFolderPages(session, d) { done, total ->
                                     runOnUiThread {
-                                        loader.setText("正在导出 ${i + 1}/${comics.size}：${c.title.take(16)} $done/$total 页")
+                                        loader.setText("正在导出 ${i + 1}/${tasks.size}：${c.title.take(16)} $done/$total 页")
                                     }
                                 }
                             }
@@ -2252,6 +2349,7 @@ class LibraryActivity : AppCompatActivity() {
                 }
                 if (err == null) ok++
                 else {
+                    failedComics.add(c)
                     val d = sub
                     val cleanup = ComicExport.cleanupOnFailure(d?.uri?.toString()) { d == null || d.delete() }
                     val base = "${c.title}（${err.message?.take(24) ?: "文件不可读"}）"
@@ -2259,11 +2357,7 @@ class LibraryActivity : AppCompatActivity() {
                 }
             }
             loader.dismiss()
-            when {
-                ok > 0 && failed.isEmpty() -> toastOk("已导出 $ok 本原图文件夹")
-                ok > 0 -> warn78("已导出 $ok 本；${failed.size} 本失败：" + failed.take(3).joinToString("、"))
-                else -> toastErr("导出失败：" + failed.take(3).joinToString("、"))
-            }
+            showBatchExportResult(ComicExport.Format.FOLDER, ok, plan.skippedCount, failed, failedComics, tree)
             exitSelect()
         }
     }

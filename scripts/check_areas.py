@@ -202,6 +202,8 @@ ROOT_FILE_AREA = {
     "AutoBackupWorker": "library",
     "CbzExport": "library",
     "ComicExport": "library",
+    # R94：批量导出落点规划（同名加序号 / 跳过已存在，纯逻辑）
+    "ExportBatchPlan": "library",
     "ZipArchive": "library",
     "RarArchive": "library",
     "OpenFileActivity": "library",
