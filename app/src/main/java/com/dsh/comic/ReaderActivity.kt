@@ -402,6 +402,8 @@ class ReaderActivity : AppCompatActivity() {
     private var flashView: View? = null
     private var pagesSinceFlash = 0
     private var lastCountedPage = -1
+    /** R92：上一次触发过触感反馈的页号；< 0 表示尚未记录（首次进入不震）。 */
+    private var lastHapticPage = -1
     /** 上一次真正 setText 过的页码文字；用来挡掉每帧重复 setText（见 onPositionChanged） */
     private var lastPageLabel: String? = null
     /** R89：正在拖动进度条（只预览页码，松手才跳页）。 */
@@ -1561,6 +1563,13 @@ class ReaderActivity : AppCompatActivity() {
         syncTranslateFailure()
         val changed = current != lastCountedPage
         lastCountedPage = current
+        // R92：翻页触感反馈（开关开启且页号真的变化时轻震一次，首帧不震）
+        if (PageHaptic.shouldFire(lastHapticPage, current, Prefs.readerPageHaptic(this))) {
+            findViewById<android.view.View>(android.R.id.content).performHapticFeedback(
+                android.view.HapticFeedbackConstants.CLOCK_TICK
+            )
+        }
+        lastHapticPage = current
         // 页码分母：窗口模式下要用**视口所在章**的页数，否则跨章后显示 "6/12"（其实是 6/6）
         val displayTotal = chapterPagesOf().let { if (it > 0) it else pageCount }
         // 只在页码文字**真的变了**才 setText。

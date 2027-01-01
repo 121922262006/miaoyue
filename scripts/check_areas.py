@@ -84,6 +84,7 @@ ROOT_FILE_AREA = {
     "HanziFold": "core",
     "ZoomTaps": "core",
 "PagePercent": "core",
+"PageHaptic": "core",
     "CacheMigration": "core",
     "ZhTw2s": "core",
     "ZhDictStore": "core",
@@ -308,6 +309,7 @@ TEST_FILE_AREA = {
     "CacheMigrationTest": "core",
     "ZoomTapsTest": "core",
 "PagePercentTest": "core",
+"PageHapticTest": "core",
     "ZhTw2sTest": "core",
     "ZhDictStoreTest": "core",
     # enhance

@@ -228,6 +228,10 @@ object ReaderSettings {
                 box.addView(rowSwitch(ctx, "页码显示百分比", Prefs.readerPagePercent(ctx)) { v ->
                     Prefs.setReaderPagePercent(ctx, v); notify()
                 })
+                // R92：翻页震动反馈（参考 TachiyomiSY / Yokai 阅读器开关清单）
+                box.addView(rowSwitch(ctx, "翻页震动反馈（轻触感）", Prefs.readerPageHaptic(ctx)) { v ->
+                    Prefs.setReaderPageHaptic(ctx, v); notify()
+                })
                 box.addView(rowSwitch(ctx, "自动裁边（白边/黑边）", Prefs.cropBorders(ctx)) { v ->
                     Prefs.setCropBorders(ctx, v); notify()
                 })
