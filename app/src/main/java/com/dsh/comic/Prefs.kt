@@ -273,6 +273,8 @@ object Prefs {
             seedBool("rtl", K_RTL, false)
             seedBool("cont", K_CONT, false)
             seedBool("dual", K_DUAL, false)
+            // 播种 -1（未设置哨兵）：本书以后读 pageLayout 仍回落到旧 dual 布尔，不会把老的「横向连续」书变成单页
+            seedInt("pagelayout", K_PAGE_LAYOUT, -1)
             seedInt("dirmode", K_DIRMODE, 0)
             seedInt("slice", K_SLICE, 0)
             seedBool("crop", K_CROP, false)
@@ -383,6 +385,18 @@ object Prefs {
     /** 双页模式（横屏/平板并排两页） */
     fun dualPage(c: Context): Boolean = getBoolSetting(c, K_DUAL, "dual", false)
     fun setDualPage(c: Context, v: Boolean) = setBoolSetting(c, K_DUAL, "dual", v)
+    /**
+     * R77 / C-06 页面布局（[PageLayout.SINGLE] / [PageLayout.DOUBLE] / [PageLayout.AUTO]）：
+     * 布局维度与阅读模式正交，走书级覆盖（同 [dualPage]）。
+     * 旧版没有该键 → 按旧 `dual` 布尔迁移（旧「横向连续」= 双页开），不丢老用户的设置。
+     */
+    fun pageLayout(c: Context): Int {
+        val v = getIntSetting(c, K_PAGE_LAYOUT, "pagelayout", -1)
+        if (v >= 0) return PageLayout.sanitize(v)
+        return if (dualPage(c)) PageLayout.DOUBLE else PageLayout.SINGLE
+    }
+
+    fun setPageLayout(c: Context, v: Int) = setIntSetting(c, K_PAGE_LAYOUT, "pagelayout", PageLayout.sanitize(v))
 
     /** 左缘上下滑调亮度是否启用 */
     fun slideBrightness(c: Context): Boolean = sp(c).getBoolean(K_SLIDE_BRIGHT, true)
@@ -1331,6 +1345,7 @@ object Prefs {
     private const val K_VOLKEY = "reader_volkey_page"
     private const val K_VOLKEY_CHAPTER = "reader_volkey_chapter"
     private const val K_DUAL = "reader_dual_page"
+    private const val K_PAGE_LAYOUT = "reader_page_layout"
     private const val K_SLIDE_BRIGHT = "reader_slide_brightness"
     /** 手动亮度覆盖：-1 = 跟随系统；0..100 = 覆盖亮度百分比（见 [ReaderBrightness]） */
     private const val K_BRIGHTNESS_OVERRIDE = "reader_brightness_override"
@@ -1608,7 +1623,7 @@ object Prefs {
         val e = sp(c).edit()
         listOf(
             K_FIT, K_RTL, K_CONT, K_SEAMLESS, K_FIT_NOCROP, K_RES,
-            K_VOLKEY, K_VOLKEY_CHAPTER, K_DUAL, K_SLIDE_BRIGHT, K_BRIGHTNESS_OVERRIDE, K_KEEP_SCREEN,
+            K_VOLKEY, K_VOLKEY_CHAPTER, K_DUAL, K_PAGE_LAYOUT, K_SLIDE_BRIGHT, K_BRIGHTNESS_OVERRIDE, K_KEEP_SCREEN,
             K_LONGSTRIP_PAD, K_DIRMODE, K_SLICE, K_PRELOAD, K_CROP, K_SUPER_RES,
             K_SHARPEN_PCT, K_GPU_MIN_GAIN, K_TAP_ZONE, K_TAP_INV_H, K_TAP_INV_V, K_DIM, K_EINK,
             K_DUAL_COVER, K_DUAL_SWAP, K_EINK_GRAY, K_WIDE_SPLIT, K_AUTO_ZOOM_WIDE,
@@ -1619,7 +1634,7 @@ object Prefs {
         // 书级覆盖层：名字集合 = setBookOverride 播种的那批 + 覆盖开关（见其注释）
         readerScope()?.let { key ->
             listOf(
-                "fit", "rtl", "cont", "seamless", "fitnocrop", "dual", "dirmode", "slice", "crop", "superres",
+                "fit", "rtl", "cont", "seamless", "fitnocrop", "dual", "pagelayout", "dirmode", "slice", "crop", "superres",
                 "sharpenpct", "gpumingain", "wide", "autozoomwide", "zoomstartedge", "tapzone",
                 "dim", "bright", "eink", "gray", "res", "dualcover", "dualswap", OVERRIDE_ENABLED,
             ).forEach { e.remove("bk_${key}_$it") }

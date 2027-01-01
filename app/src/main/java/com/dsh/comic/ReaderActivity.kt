@@ -460,7 +460,7 @@ class ReaderActivity : AppCompatActivity() {
         rtl = Prefs.rtl(this)
         continuous = Prefs.continuous(this)
         volKeyPage = Prefs.volKeyPage(this)
-        dualPage = Prefs.dualPage(this)
+        dualPage = resolveDualPage()
         slideBrightness = Prefs.slideBrightness(this)
 
         adapter = PageAdapter(
@@ -625,7 +625,10 @@ class ReaderActivity : AppCompatActivity() {
                 stopAutoScroll(null)
                 continuous = pick == 1
                 Prefs.setContinuous(this, continuous)
+                // R77 / C-06：连续网格才可能有双页并排；切回来要按布局重算并重排
+                dualPage = resolveDualPage()
                 applyMode()
+                applyDual()
             }
         }
         // 「目录」：多章书的一级入口（原「单页/双页」的位置）。单章书保持隐藏。
@@ -773,6 +776,9 @@ class ReaderActivity : AppCompatActivity() {
                     // 开本书覆盖后所有读写都落到 bk_<key>_*，而且"本书单独设置"是用户可见、可关的。
                     Prefs.setBookOverride(this@ReaderActivity, true)
                     Prefs.setContinuous(this@ReaderActivity, true)
+                    // R77 / C-06：条漫按单页连续看（清掉可能残留的双页布局，本书范围）
+                    Prefs.setDualPage(this@ReaderActivity, false)
+                    Prefs.setPageLayout(this@ReaderActivity, PageLayout.SINGLE)
                     Prefs.setFitMode(this@ReaderActivity, ZoomImageView.FitMode.FIT_WIDTH.ordinal)
                     Prefs.setWebtoonAutoApplied(this@ReaderActivity, s.comic.key, true)
                     continuous = true
@@ -3300,6 +3306,13 @@ class ReaderActivity : AppCompatActivity() {
     }
 
     /**
+     * R77 / C-06：当前是否双页并排 —— 由页面布局（单页 / 双页 / 自动）在当前阅读模式与屏宽下判定。
+     * 翻页模式恒单页；AUTO 用当前屏宽（旋转 / 折叠屏展开时由 [onConfigurationChanged] 重新判定）。
+     */
+    private fun resolveDualPage(): Boolean =
+        PageLayout.dualInMode(Prefs.pageLayout(this), continuous, resources.configuration.screenWidthDp)
+
+    /**
      * 双页模式：横向翻页时一屏并排两页（GridLayoutManager span=2）。
      * 用 ViewPager2 的 offscreenPageLimit 兼顾预加载；页数为奇数时最后一页单独显示。
      */
@@ -3340,7 +3353,8 @@ class ReaderActivity : AppCompatActivity() {
      */
     private fun applyReaderSettings() {
         continuous = Prefs.continuous(this)
-        dualPage = Prefs.dualPage(this)
+        // R77 / C-06：并排由「页面布局（单页 / 双页 / 自动）」在当前模式下判定
+        dualPage = resolveDualPage()
         rtl = if (Prefs.dirMode(this) == 0) Prefs.rtl(this) else Prefs.dirMode(this) == 2
         volKeyPage = Prefs.volKeyPage(this)
         slideBrightness = Prefs.slideBrightness(this)
@@ -4359,6 +4373,24 @@ class ReaderActivity : AppCompatActivity() {
         val hideSec = Prefs.menuAutoHideSec(this)
         if (barsShown && hideSec > 0) {
             window.decorView.postDelayed(autoHideBars, hideSec * 1000L)
+        }
+    }
+
+    /**
+     * R77 / C-06：阅读页在 manifest 里自处理 orientation|screenSize（旋转不重建 Activity）。
+     * AUTO 布局按屏宽判定 —— 旋转 / 折叠屏展开后屏宽跨过（或跌回）阈值时要重算并排并重排，
+     * 否则会停在旧布局上（该双不双 / 该单不单）。用户锁了方向时该回调也会按新配置触发。
+     */
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        val want = PageLayout.dualInMode(
+            Prefs.pageLayout(this), continuous, newConfig.screenWidthDp
+        )
+        if (want != dualPage) {
+            dualPage = want
+            applyDual()
+            syncWindow()
+            adapter.notifyDataSetChanged()
         }
     }
 

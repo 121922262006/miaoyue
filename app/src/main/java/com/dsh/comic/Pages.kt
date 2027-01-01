@@ -177,6 +177,8 @@ object Pages {
             }
             Prefs.setContinuous(a, next != 0)
             Prefs.setDualPage(a, next == 2)
+            // R77 / C-06：布局维度同步（横向连续 = 双页并排；其余落回单页）
+            Prefs.setPageLayout(a, if (next == 2) PageLayout.DOUBLE else PageLayout.SINGLE)
             buildSettings(a, box); a.flash("阅读方式：" + ReaderSettings.modeLabel(a))
         })
         box.addView(UiKit.rowValue(a, R.drawable.ic_slice, "纵切",

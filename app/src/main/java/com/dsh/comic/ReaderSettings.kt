@@ -105,8 +105,9 @@ object ReaderSettings {
                     "左右翻页", "纵向连续", "横向连续"
                 )) { idx ->
                     Prefs.setContinuous(ctx, idx != MODE_PAGE)
-                    // 横向连续 = 连续 + 双页并排
+                    // 横向连续 = 连续 + 双页并排（R77 / C-06：布局维度同时落到 pageLayout 并保持旧 dual 同步）
                     Prefs.setDualPage(ctx, idx == MODE_HSCROLL)
+                    Prefs.setPageLayout(ctx, if (idx == MODE_HSCROLL) PageLayout.DOUBLE else PageLayout.SINGLE)
                     notify()
                 })
                 box.addView(rowChoice(ctx, "翻页方向", dirLabel(ctx), arrayOf(
@@ -136,6 +137,23 @@ object ReaderSettings {
                     Prefs.setAutoScrollLevel(ctx, idx); notify()
                 })
                 grp("双页")
+                // R77 / C-06：布局维度与阅读模式解耦（单页 / 双页并排 / 自动按屏宽），随本书覆盖生效
+                box.addView(rowChoice(ctx, "双页布局", PageLayout.label(Prefs.pageLayout(ctx)), PageLayout.LABELS) { idx ->
+                    Prefs.setPageLayout(ctx, idx)
+                    // 旧 dual 布尔同步（预设匹配 / 快捷循环仍读它）；AUTO 时以新键为准
+                    Prefs.setDualPage(ctx, idx == PageLayout.DOUBLE)
+                    notify()
+                })
+                box.addView(TextView(ctx).apply {
+                    val layout = Prefs.pageLayout(ctx)
+                    val widthDp = ctx.resources.configuration.screenWidthDp
+                    val dual = PageLayout.dualInMode(layout, Prefs.continuous(ctx), widthDp)
+                    text = PageLayout.hint(layout, Prefs.continuous(ctx)) +
+                        "（当前屏宽 ${widthDp}dp → ${if (dual) "并排两页" else "单页"}）"
+                    setTextColor(UiKit.cValue(ctx))
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                    setPadding(dp(ctx, 18), 0, dp(ctx, 18), dp(ctx, 8))
+                })
                 box.addView(rowSwitch(ctx, "双页时封面独占一页", Prefs.dualCoverAlone(ctx)) { v ->
                     Prefs.setDualCoverAlone(ctx, v); notify()
                 })
@@ -364,7 +382,10 @@ object ReaderSettings {
 
     fun modeLabel(ctx: Activity): String = when {
         !Prefs.continuous(ctx) -> "左右翻页"
-        Prefs.dualPage(ctx) -> "横向连续"
+        // R77 / C-06：并排由「页面布局（单页 / 双页 / 自动）」决定，旧 dual 布尔只在未设新键时兜底
+        PageLayout.dualInMode(
+            Prefs.pageLayout(ctx), true, ctx.resources.configuration.screenWidthDp
+        ) -> "横向连续"
         else -> "纵向连续"
     }
 
