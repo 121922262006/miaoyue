@@ -404,6 +404,8 @@ class ReaderActivity : AppCompatActivity() {
     private var lastCountedPage = -1
     /** 上一次真正 setText 过的页码文字；用来挡掉每帧重复 setText（见 onPositionChanged） */
     private var lastPageLabel: String? = null
+    /** R89：正在拖动进度条（只预览页码，松手才跳页）。 */
+    private var seekingBar = false
     private var statsTick: Job? = null
     /** 本段阅读开始时刻（见 [ReadingClock]）；<= 0 = 当前没在计时 */
     private var readSinceAt = 0L
@@ -577,12 +579,31 @@ class ReaderActivity : AppCompatActivity() {
             }
         })
 
+        // R89：拖动进度条时先只预览页码，松手才真正跳页（避免每格都 goTo 触发重载/抖动）。
         seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(sb: SeekBar, progress: Int, fromUser: Boolean) {
-                if (fromUser && pageCount > 0) goTo(progress)
+                if (!fromUser || pageCount <= 0) return
+                if (seekingBar) {
+                    val total = chapterPagesOf().let { if (it > 0) it else pageCount }
+                    val label = DualPair.pageLabel(
+                        progress, total, coverAlone = Prefs.dualCoverAlone(this@ReaderActivity),
+                        dual = continuous && dualPage, restarts = pairingRestartsNow(),
+                    )
+                    pageInfo.text = label
+                    pageOverlay.text = label
+                } else {
+                    goTo(progress)
+                }
             }
-            override fun onStartTrackingTouch(sb: SeekBar) {}
-            override fun onStopTrackingTouch(sb: SeekBar) {}
+            override fun onStartTrackingTouch(sb: SeekBar) { seekingBar = true }
+            override fun onStopTrackingTouch(sb: SeekBar) {
+                seekingBar = false
+                if (pageCount > 0) {
+                    goTo(sb.progress)
+                    lastPageLabel = null
+                    onPositionChanged()
+                }
+            }
         })
 
         btnAuto.setOnClickListener { toggleAutoScroll() }
