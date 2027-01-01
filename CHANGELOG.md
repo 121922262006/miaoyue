@@ -2,6 +2,14 @@
 
 本文件记录喵阅面向用户的变更（从 v0.13.343 起）。面向新用户的下载与上手说明见 [Release 说明模板](.github/RELEASE_NOTES.md)。
 
+## [v0.14.47] - 2027-01-01
+
+### DoH DNS 兜底设计评估（R83 · 三参考仓清单 P2 B-06）
+
+- 按清单「先只设计评估」：通读现有网络栈（`HttpFetcher` 进程级 OkHttp 单例 / 分档超时客户端、`ProxyConfig` 代理与绕过列表、`NetErrors` / `DownloadQueue` / `MirrorFailover` 对 `UnknownHostException` 的归类），形成 DoH 接入点、优先级顺序、国内可用性与隐私取舍、将来验收清单
+- 结论：暂不落地运行时 DoH（待出现 DNS 污染 / 解析失败反馈再做）；将来以默认关闭的 `off / fallback / always` 三态接入 `HttpFetcher.buildFor`，DoH 端点自身用独立客户端 + 系统 DNS 防递归，代理开启时仅直连绕过主机走 DoH，WebDAV / 元数据 / 局域网客户端不接
+- 仅新增评估文档 `docs/评估_DoH_DNS兜底_v0.14.47.md`，不改业务代码与偏好键
+
 ## [v0.14.46] - 2027-01-01
 
 ### 首次进书自动快照基线（R82 · 三参考仓清单 P2 C-14，可选开关）
