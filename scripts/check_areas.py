@@ -201,6 +201,8 @@ ROOT_FILE_AREA = {
     "Backup": "library",
     # R101：备份顶层分节写出/应用口径（纯逻辑）
     "BackupSections": "library",
+    # R103：备份 novels 嵌套 novelSchema 版本守卫（纯逻辑）
+    "BackupNovelSchema": "library",
     "AutoBackup": "library",
     "AutoBackupWorker": "library",
     "CbzExport": "library",
@@ -256,6 +258,8 @@ ROOT_FILE_AREA = {
     "UpdateCalendar": "source",
     "UpdateChecker": "source",
     "UpdateDownloader": "source",
+    # R103：更新包下载断点续传/换源判定（纯逻辑）
+    "UpdateResumePlan": "source",
     "SyncEngine": "source",
     "WebDav": "source",
     "ProgressSync": "source",
@@ -351,6 +355,8 @@ TEST_FILE_AREA = {
     "BackupValuesTest": "library",
     # R101：备份分节省略与 sources 处置口径
     "BackupSectionsTest": "library",
+    # R103：备份 novels 嵌套 novelSchema 版本守卫
+    "BackupNovelSchemaTest": "library",
     # R64：章节多选 / 整本全选下载纯逻辑单测
     "ChapterSelectTest": "library",
     # R66：发现页书源变化签名 / 引导文案单测

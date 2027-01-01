@@ -30,7 +30,7 @@ object Backup {
     /** 备份文件结构 schema 版本（顶层字段 `schemaVersion`；旧备份缺省按 0 读取）。R45 / A-09。 */
     const val SCHEMA = 1
     /** 备份里 `novels` 数组的 schema 版本（顶层可选字段 `novels` + `novelSchema`）。 */
-    const val NOVEL_SCHEMA = 1
+    const val NOVEL_SCHEMA = BackupNovelSchema.CURRENT
 
     /**
      * R45 / A-09：**不随备份导出、也不随恢复写回**的凭据类偏好键。
@@ -790,16 +790,27 @@ object Backup {
         }
 
         // 4.5) 小说索引（独立于 comicIndex；旧备份没有 novels 字段就跳过，不动本机小说）
+        // R103：嵌套 `novelSchema` 版本守卫——高于当前支持的版本整段跳过并保留本机小说，
+        // 不按旧字段口径把未来结构误读进索引。
         var nNovels = 0
         var nNovelMissing = 0
-        root.optJSONArray("novels")?.let { arr ->
-            val (incoming, miss) = parseNovelEntries(arr, NovelStore.booksDir(ctx))
-            nNovelMissing = miss
-            if (incoming.isNotEmpty()) {
-                // R7：读-合并-写放进 NovelStore 索引锁内，避免与并发导入/删除互相覆盖
-                if (NovelStore.merge(ctx, incoming)) nNovels = incoming.size
-                NovelStore.clearMemory()
+        var novelNote = ""
+        val novelArr = root.optJSONArray("novels")
+        val novelSchema = root.optInt("novelSchema", 0)
+        when (BackupNovelSchema.action(novelArr != null, novelSchema)) {
+            BackupNovelSchema.Action.APPLY -> {
+                val (incoming, miss) = parseNovelEntries(novelArr!!, NovelStore.booksDir(ctx))
+                nNovelMissing = miss
+                if (incoming.isNotEmpty()) {
+                    // R7：读-合并-写放进 NovelStore 索引锁内，避免与并发导入/删除互相覆盖
+                    if (NovelStore.merge(ctx, incoming)) nNovels = incoming.size
+                    NovelStore.clearMemory()
+                }
             }
+            BackupNovelSchema.Action.SKIP_TOO_NEW -> {
+                novelNote = BackupNovelSchema.tooNewNote(novelSchema)
+            }
+            BackupNovelSchema.Action.SKIP_ABSENT -> Unit
         }
 
         // 5) 偏好（进度、阅读设置、RSS 源都在这里）
@@ -836,6 +847,10 @@ object Backup {
         // R45 / A-09：恢复完显式重载进程内单例/缓存（逐项容错，互不影响）
         val reloaded = reloadAfterRestore(ctx)
 
+        val notes = buildList {
+            if (novelNote.isNotEmpty()) add(novelNote)
+            if (reloaded > 0) add("已重载 $reloaded 项内存缓存")
+        }
         return Result(
             nSources, nSubs, nIndex, nPrefs,
             missing = nMissing + nNovelMissing,
@@ -843,7 +858,7 @@ object Backup {
             novels = nNovels,
             novelMissing = nNovelMissing,
             schemaVersion = schema,
-        ).let { it.copy(note = if (reloaded > 0) "已重载 $reloaded 项内存缓存" else it.note) }
+        ).let { it.copy(note = notes.joinToString("；")) }
     }
 
     /**

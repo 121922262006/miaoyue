@@ -141,6 +141,38 @@ class BackupNovelTest {
     }
 
     @Test
+    fun futureNovelSchemaSkipsNovelsAndKeepsLocal() {
+        // R103：嵌套 novelSchema 高于当前支持版本 → 整段跳过并保本机小说，结果带说明
+        assertTrue(NovelStore.saveIndex(ctx, listOf(sampleNovel("local", "local.txt"))))
+        putBook("n1.txt")
+        val backup = JSONObject().apply {
+            put("version", Backup.VERSION)
+            put("novels", JSONArray().apply { put(novelJson("n1", "n1.txt")) })
+            put("novelSchema", Backup.NOVEL_SCHEMA + 1)
+            put("prefs", JSONObject())
+        }
+        val res = Backup.importJson(ctx, backup.toString())
+        assertEquals(0, res.novels)
+        assertEquals(0, res.novelMissing)
+        assertEquals(listOf("local"), NovelStore.list(ctx).map { it.id })
+        assertTrue(res.note.contains("novelSchema ${Backup.NOVEL_SCHEMA + 1}"))
+    }
+
+    @Test
+    fun legacyNovelsWithoutSchemaFieldStillApplies() {
+        // R103：旧备份无 novelSchema 字段按 v0 读取，照常应用
+        putBook("n1.txt")
+        val backup = JSONObject().apply {
+            put("version", Backup.VERSION)
+            put("novels", JSONArray().apply { put(novelJson("n1", "n1.txt")) })
+            put("prefs", JSONObject())
+        }
+        val res = Backup.importJson(ctx, backup.toString())
+        assertEquals(1, res.novels)
+        assertEquals(setOf("n1"), NovelStore.list(ctx).map { it.id }.toSet())
+    }
+
+    @Test
     fun parseNovelEntriesSkipsDirtyEntriesAndCountsOnlyMissingFiles() {
         putBook("ok.txt")
         val arr = JSONArray().apply {

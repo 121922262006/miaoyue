@@ -139,7 +139,7 @@ object UpdateDownloader {
         }
     }
 
-    /** 把响应体写入 .part（续传语义同 LlmModelManager：206 接着写，200 清掉重写）。 */
+    /** 把响应体写入 .part（续传判定见 [UpdateResumePlan]：206 且 Content-Range 起点与半截长度一致才接着写）。 */
     private suspend fun streamToFile(
         conn: HttpURLConnection,
         part: File,
@@ -147,9 +147,15 @@ object UpdateDownloader {
         asset: UpdateChecker.Apk,
         onProgress: (Long, Long) -> Unit,
     ): Result {
-        val resuming = hasCandidate && conn.responseCode == 206
+        val plan = UpdateResumePlan.plan(
+            hasPartial = hasCandidate,
+            partialLength = if (hasCandidate) part.length() else 0L,
+            responseCode = conn.responseCode,
+            contentRangeStart = UpdateResumePlan.parseContentRangeStart(conn.getHeaderField("Content-Range")),
+        )
+        val resuming = plan.action == UpdateResumePlan.Action.APPEND
         if (hasCandidate && !resuming) runCatching { part.delete() }
-        val resumeFrom = if (resuming) part.length() else 0L
+        val resumeFrom = plan.resumeFrom
 
         val reported = conn.contentLengthLong
         val total = when {
