@@ -296,6 +296,9 @@ class ReaderActivity : AppCompatActivity() {
     /** 会话池：容量按设备内存档位（低内存 2，普通 3）。 */
     private var chapterPool: ChapterSessionPool? = null
 
+    /** R84 / C-10：正在按需重载（回翻到已释放会话的旧槽位）的章，防并发重复加载。 */
+    private val reloadingChapters = HashSet<Int>()
+
     /**
      * 视口当前落在**哪一章**（窗口模式下会随滚动变化；非窗口模式恒等于 [chIndex]）。
      * 页码分母与进度写入都按它走 —— 用 [chIndex] 会把别章的页号写进本章进度。
@@ -543,6 +546,13 @@ class ReaderActivity : AppCompatActivity() {
                     chList.getOrNull(loc.chIndex)?.let { titleView.text = it.title }
                     currentChapter = loc.chIndex
                     current = if (loc.pageIndex == ChapterWindow.HEADER) 0 else loc.pageIndex
+                    // R84 / C-10：槽位只增不减，远章 session 已按半径释放；回翻到旧槽位就按需重载，
+                    // 槽位/滚动位置保持不动，只重新绑定该章的 session 与 loader。
+                    if (chapterSessions[currentChapter] == null) {
+                        reloadWindowChapter(currentChapter)
+                    } else {
+                        evictChapters()
+                    }
                 } else {
                     currentChapter = chIndex
                     current = slot
@@ -1100,7 +1110,6 @@ class ReaderActivity : AppCompatActivity() {
      */
     private suspend fun attachChapter(entry: ComicCache.Entry, idx: Int, forward: Boolean) {
         val w = pageWindow ?: return
-        if (w.contains(idx)) return
         // R71 / C-08：新章接通 → 自动续章暂停与失败冷却一并复位（恢复连续滚动自动预取）
         clearPrefetchPause()
         val c = ComicCache.toComic(this, entry)
@@ -1113,26 +1122,42 @@ class ReaderActivity : AppCompatActivity() {
             Prefs.resolutionScale(this), Prefs.cropBorders(this),
             lowRam = UiKit.isLowRam(this),
         )
-        val seg = ChapterWindow.Seg(idx, s.comic.key, s.pageCount)
+        val existing = w.segments().firstOrNull { it.chIndex == idx }
+        val seg: ChapterWindow.Seg
         val rangeStart: Int
-        if (forward) {
-            val old = w.totalSlots()
-            w.append(seg)
-            adapter.notifyItemRangeInserted(old, seg.slots)
-            rangeStart = old
+        if (existing != null) {
+            // R84 / C-10：回翻重载 —— 槽位已存在，不增不删，只换绑 session/loader 并刷新该段
+            seg = existing
+            rangeStart = w.startOf(idx)
+            chapterSessions.put(idx, s)?.let { old -> if (old !== s) runCatching { old.close() } }
+            chapterLoaders.put(idx, l)?.let { old -> runCatching { old.evictAll() } }
+            chapterPool?.markOpen(idx)
+            if (rangeStart >= 0) adapter.notifyItemRangeChanged(rangeStart, seg.slots)
+            android.util.Log.i(
+                "ChapterWindow",
+                "reload bind ch=$idx pages=${s.pageCount} slot=$rangeStart total=${w.totalSlots()}"
+            )
         } else {
-            // 前插：所有旧槽位整体后移，必须让列表补偿（否则画面跳走）
-            val n = w.prepend(seg)
-            adapter.notifyItemRangeInserted(0, n)
-            rangeStart = 0
+            seg = ChapterWindow.Seg(idx, s.comic.key, s.pageCount)
+            if (forward) {
+                val old = w.totalSlots()
+                w.append(seg)
+                adapter.notifyItemRangeInserted(old, seg.slots)
+                rangeStart = old
+            } else {
+                // 前插：所有旧槽位整体后移，必须让列表补偿（否则画面跳走）
+                val n = w.prepend(seg)
+                adapter.notifyItemRangeInserted(0, n)
+                rangeStart = 0
+            }
+            chapterSessions[idx] = s
+            chapterLoaders[idx] = l
+            chapterPool?.markOpen(idx)
+            android.util.Log.i(
+                "ChapterWindow",
+                "attach ch=$idx pages=${s.pageCount} forward=$forward total=${w.totalSlots()}"
+            )
         }
-        chapterSessions[idx] = s
-        chapterLoaders[idx] = l
-        chapterPool?.markOpen(idx)
-        android.util.Log.i(
-            "ChapterWindow",
-            "attach ch=$idx pages=${s.pageCount} forward=$forward total=${w.totalSlots()}"
-        )
         evictChapters()
         // 黑幕修复③：新章尺寸整章预热。跨章滚动进来的页若尺寸未知，item 同样退回
         // 整屏黑底占位，而新章没有任何既有预热路径覆盖（开书那轮只管当前章）。
@@ -1151,15 +1176,62 @@ class ReaderActivity : AppCompatActivity() {
     /** 关掉窗口里"用不到"的章（**只关 session，不删槽位**）。 */
     private fun evictChapters() {
         val w = pageWindow ?: return
-        val keep = ChapterPrefetch.keepSet(
-            chIndex,
-            w.nextCh(chIndex) != null,
-            w.prevCh(chIndex) != null,
-        )
+        val lowRam = UiKit.isLowRam(this)
+        val keep = ReaderWindowPolicy.keepSet(currentChapter, w.segments(), lowRam)
         chapterPool?.evict(keep)?.forEach { victim ->
             chapterLoaders.remove(victim)?.evictAll()
             chapterSessions.remove(victim)?.let { runCatching { it.close() } }
             android.util.Log.i("ChapterWindow", "evict ch=$victim（槽位保留）")
+        }
+    }
+
+    /**
+     * R84 / C-10：回翻到已释放 session 的旧槽位时按需重载该章（槽位不动，不触发列表增删）。
+     * 先查离线缓存（ComicCache），没有再走书源抓取；失败只记日志，不打断当前阅读。
+     */
+    private fun reloadWindowChapter(idx: Int) {
+        val w = pageWindow ?: return
+        if (!w.contains(idx) || chapterSessions.containsKey(idx)) return
+        if (!reloadingChapters.add(idx)) return
+        lifecycleScope.launch {
+            try {
+                val target = chList.getOrNull(idx) ?: return@launch
+                val src = chSourceId?.let { id ->
+                    withContext(Dispatchers.IO) {
+                        SourceStore.list(this@ReaderActivity).firstOrNull { it.id == id }
+                    }
+                } ?: return@launch
+                val cached = withContext(Dispatchers.IO) {
+                    runCatching {
+                        ComicCache.list(this@ReaderActivity).firstOrNull {
+                            it.originUri == SourceEngine.originOf(src, target.url)
+                        }
+                    }.getOrNull()
+                }
+                if (cached != null) {
+                    attachChapter(cached, idx, true)
+                    return@launch
+                }
+                val r = runCatching {
+                    withContext(Dispatchers.IO) {
+                        SourceEngine.fetchChapter(
+                            this@ReaderActivity, src, chBookName,
+                            com.dsh.comic.source.Chapter(title = target.title, url = target.url)
+                        ) { _ -> }
+                    }
+                }
+                val entry = r.getOrNull()
+                if (entry == null) {
+                    android.util.Log.w(
+                        "ChapterWindow",
+                        "reload fail ch=$idx: ${r.exceptionOrNull()?.message}"
+                    )
+                    return@launch
+                }
+                attachChapter(entry, idx, true)
+            } finally {
+                reloadingChapters.remove(idx)
+            }
         }
     }
 

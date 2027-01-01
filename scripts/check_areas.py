@@ -132,6 +132,7 @@ ROOT_FILE_AREA = {
     "ChapterSessionPool": "reader",
     "ChapterSkip": "reader",
     "ChapterWindow": "reader",
+    "ReaderWindowPolicy": "reader",
     "ReadingClock": "reader",
     "ReadingPos": "reader",
     "ReadProgress": "reader",
@@ -341,6 +342,7 @@ TEST_FILE_AREA = {
     # R76 / C-11：翻页保持缩放快照（ZoomKeep）纯计算
     # R81 / C-12：阅读信息浮层配置模型 + 浮层视图
     "ReaderInfoSettingsTest": "reader",
+        "ReaderWindowPolicyTest": "reader",
     "ReaderInfoOverlayTest": "reader",
     "ZoomKeepTest": "reader",
     # R77 / C-06：页面布局维度（单页 / 双页 / 自动）纯判定 + 键迁移
