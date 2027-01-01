@@ -144,6 +144,36 @@ object DualPair {
         spanFor(position, pageCount, coverAlone, restarts) == 2
 
     /**
+     * R110：双页网格里「独占一行的落单页」（封面独占第 0 页 / 各段奇数尾页）的左右补白（px）。
+     *
+     * GridLayoutManager 给落单页 span=2（独占整行，下一段才能从新行重新配对）；若直接让它铺满整行：
+     * - 画面会比成对页宽近一倍，与相邻行对不齐；
+     * - 连续滚动 + 页间贴合时，item 高度仍按「半行宽 × 高宽比」占位，铺满整行会被竖向裁掉一半。
+     * 因此落单页内容只占半行宽，另一半补成空白，并**贴近阅读起点边缘**（左→右贴左，右→左贴右）。
+     * 非落单页 / 非法入参 / 宽度 ≤ 0 返回 `(0, 0)`。
+     *
+     * @param viewWidth 整行（屏幕）宽度 px
+     * @param position 槽位（= 页号）
+     * @return `Pair(左补白 px, 右补白 px)`；两值之和 = 整行宽 − 半行宽（奇数宽多出的 1px 落在补白侧），
+     *        使内容宽度恒等于成对页的一列宽（`viewWidth / 2`）。
+     */
+    fun loneRowPadding(
+        viewWidth: Int,
+        position: Int,
+        pageCount: Int,
+        coverAlone: Boolean,
+        restarts: List<Int> = emptyList(),
+        rtl: Boolean = false,
+    ): Pair<Int, Int> {
+        if (viewWidth <= 0) return 0 to 0
+        if (spanFor(position, pageCount, coverAlone, restarts) != 2) return 0 to 0
+        val half = viewWidth / 2
+        val gap = viewWidth - half
+        if (gap <= 0) return 0 to 0
+        return if (rtl) gap to 0 else 0 to gap
+    }
+
+    /**
      * 该页所属"对"的起点（0-based）。封面独占的第 0 页或非法入参返回 -1（没有对）。
      */
     fun pairBase(position: Int, pageCount: Int, coverAlone: Boolean, restarts: List<Int>): Int {

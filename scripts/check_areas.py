@@ -435,6 +435,8 @@ TEST_FILE_AREA = {
     "DualPairRestartTest": "reader",
     # R108：双页配对与阅读方向（RTL 默认互换 + 用户交换反转）
     "DualPairDirectionTest": "reader",
+    # R110：双页落单页半行补白与阅读起点对齐
+    "DualPairLonePadTest": "reader",
     "SuperResSharpenTest": "reader",
     "ChapterCompletionPolicyTest": "reader",
     "MihonDownloadTest": "mihon",

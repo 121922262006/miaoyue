@@ -357,7 +357,7 @@ class PageAdapter(
         //
         // 长条两侧留白：连续滚动时给 item 加左右内边距，
         // ZoomImageView 是 match_parent 子 view，拿到的就是"扣掉留白后的宽"。
-        applyItemHeight(holder, l, shown)
+        applyItemHeight(holder, position, l, shown)
 
         // 译文覆盖：放在尺寸计算**之后**，两种模式都安全（连续滚动靠 item 高度撑开）。
         // 只换位图，fit/分片/缩放/手势全部沿用上面刚设好的那套逻辑。
@@ -379,12 +379,27 @@ class PageAdapter(
      *
      * 两个调用点必须用同一套口径（可用宽度/适宽判定/贴合开关），
      * 抽成一个函数就是防止两处各写一遍最后写歪（PageSizing 的单测只钉得住纯逻辑那半）。
+     *
+     * [position] 是槽位（双页落单页补白按槽位判定，见 DualPair.loneRowPadding）；[shown] 是实际显示的页号
+     * （两者在双页交换时可能不同，但落单页不参与交换，所以尺寸与补白仍对得上）。
      */
-    private fun applyItemHeight(holder: VH, l: PageLoader, shown: Int) {
+    private fun applyItemHeight(holder: VH, position: Int, l: PageLoader, shown: Int) {
         val iv = holder.iv
         val pad = if (continuous()) longStripPadPx() else 0
-        if (holder.itemView.paddingLeft != pad || holder.itemView.paddingRight != pad) {
-            holder.itemView.setPadding(pad, 0, pad, 0)
+        // R110：双页网格里落单页（封面独占 / 奇数尾页）被 GridLayoutManager 给了 span=2 独占整行；
+        // 只让内容占半行宽并靠阅读起点对齐（见 DualPair.loneRowPadding），否则它会比成对页宽近一倍、
+        // 而在连续 + 页间贴合下占位高度仍按半行宽算，画面被竖向裁掉一半。
+        val lone = if (continuous() && columns() >= 2) {
+            DualPair.loneRowPadding(
+                activity.resources.displayMetrics.widthPixels,
+                position, pageCount, coverAloneInDual(),
+                pairingRestarts(), rtlReading(),
+            )
+        } else 0 to 0
+        val padL = pad + lone.first
+        val padR = pad + lone.second
+        if (holder.itemView.paddingLeft != padL || holder.itemView.paddingRight != padR) {
+            holder.itemView.setPadding(padL, 0, padR, 0)
         }
         val avail = PageSizing.availWidth(
             activity.resources.displayMetrics.widthPixels,
@@ -472,7 +487,7 @@ class PageAdapter(
                 iv.contentKey = null
                 iv.enhanceSuppressed = true
                 iv.animated = d
-                applyItemHeight(holder, l, shown)
+                applyItemHeight(holder, position, l, shown)
             }
             holder.decodeJob = job
             return
@@ -496,7 +511,7 @@ class PageAdapter(
                 holder.error.visibility = View.GONE
                 iv.contentKey = "$superResNamespace#$chPrefix$shown"
                 iv.bitmap = cached
-                applyItemHeight(holder, l, shown)
+                applyItemHeight(holder, position, l, shown)
                 // 预取/邻页预热仍异步：挂在本站位名下，重绑/回收时随之取消（F1 语义不变）
                 holder.decodeJob = activity.lifecycleScope.launch {
                     launch(DECODE_DISPATCHER) {
@@ -536,7 +551,7 @@ class PageAdapter(
                     iv.contentKey = null        // 译文页不参与在线超分缓存
                     iv.enhanceSuppressed = true // 别再增强一次（会把中文盖掉）
                     iv.bitmap = tb
-                    applyItemHeight(holder, l, shown)
+                    applyItemHeight(holder, position, l, shown)
                     return@launch
                 }
                 // 译文图坏了（写一半/被清理）→ 落到原图路径，不能卡住这一页
@@ -560,7 +575,7 @@ class PageAdapter(
                     iv.contentKey = null        // 已是增强结果：不参与在线超分缓存
                     iv.enhanceSuppressed = true // 别再实时增强一次
                     iv.bitmap = ob
-                    applyItemHeight(holder, l, shown)   // 落盘图也可作为尺寸来源（自愈）
+                    applyItemHeight(holder, position, l, shown)   // 落盘图也可作为尺寸来源（自愈）
                     android.util.Log.i(
                         "SuperRes",
                         "离线预增强页: key=${l.comicKey} level=$lvl index=$shown"
@@ -589,7 +604,7 @@ class PageAdapter(
                     iv.bitmap = pv
                     // 自愈（黑幕修复）：尺寸可能是解码时才学到的 —— 预览一到就按真实
                     // 高宽比把整屏占位收成图高，滚动途中黑幕当场消失，不等全清。
-                    applyItemHeight(holder, l, shown)
+                    applyItemHeight(holder, position, l, shown)
                 }
             }
             // 预览本身要花时间；回来时如果用户已经划走（本站位过期），
@@ -611,7 +626,7 @@ class PageAdapter(
             iv.bitmap = bmp
             // 自愈（黑幕修复）：bind 时尺寸还没读到、只能整屏占位的页，
             // 全清一到（decode 已把真实尺寸登记进缓存）立即按图高收敛，页间黑幕消失。
-            applyItemHeight(holder, l, shown)
+            applyItemHeight(holder, position, l, shown)
             // 顺带预取**内容**的相邻页（不是槽位的）：交换后槽位±1 可能是同屏另一页，
             // 看着"下一屏"其实还没解码。跨度覆盖到下一对的开头（默认 2），
             // 低内存设备由宿主收窄到 1（R8）。
