@@ -316,6 +316,7 @@ TEST_FILE_AREA = {
 "PageHapticTest": "core",
 "AutoScrollAdvanceTest": "core",
 "NovelShelfFilterTest": "library",
+"ProofreadReviewTest": "translate",
     "ZhTw2sTest": "core",
     "ZhDictStoreTest": "core",
     # enhance

@@ -36,6 +36,7 @@ import androidx.recyclerview.widget.RecyclerView
 import androidx.viewpager2.widget.ViewPager2
 import com.dsh.comic.translate.Bubble
 import com.dsh.comic.translate.BubbleRenderer
+import com.dsh.comic.translate.ProofreadReview
 import com.dsh.comic.translate.GlossaryStore
 import com.dsh.comic.translate.ManifestIo
 import com.dsh.comic.translate.TermExtractor
@@ -2293,73 +2294,142 @@ class ReaderActivity : AppCompatActivity() {
                 }
             })
         }
-        val missed = pairs.count { it.second.isEmpty() }
-        // 用可变副本，编辑后当场更新这一行，不用关掉对话框重开。
+        // R97：参考 BallonsTranslator 校对流程（只借交互思路）——
+        // 未译出 / 待复核（疑似残留假名、与原文相同、异常偏长）分开提示；
+        // 编辑保存后实时刷新标题计数与行状态，支持「存并跳下一条」连续校对不来回开关弹窗。
         val editable = pairs.toMutableList()
-        for ((pos, pair) in editable.withIndex()) {
-            val ja = pair.first
-            var zh = pair.second
+        val canEdit = storeKey != null && pageIndex >= 0
+        val hintView = TextView(this).apply {
+            text = ProofreadReview.hintText(editable)
+            setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTextColor(color(R.color.accent))
+            setPadding(0, 0, 0, UiKit.dp(this@ReaderActivity, 10))
+        }
+        box.addView(hintView)
+
+        var dlg: android.app.AlertDialog? = null
+        val rowViews = ArrayList<Triple<TextView, TextView, Int>>() // Triple(zhView, reasonView, pos)
+        lateinit var showEdit: (Int) -> Unit
+
+        fun refreshRows() {
+            hintView.text = ProofreadReview.hintText(editable)
+            dlg?.setTitle(ProofreadReview.titleText(editable))
+            for ((zhView, reasonView, pos) in rowViews) {
+                val (ja, zh) = editable[pos]
+                val st = ProofreadReview.statusOf(ja, zh)
+                zhView.text = zh.ifEmpty { "（没译出来）" }
+                zhView.setTextColor(color(if (st != ProofreadReview.STATUS_OK) R.color.warn else R.color.text_title))
+                val rs = ProofreadReview.reasons(ja, zh)
+                if (st == ProofreadReview.STATUS_OK) {
+                    reasonView.visibility = android.view.View.GONE
+                } else {
+                    reasonView.text = rs.joinToString("、") + if (canEdit) " · 点击修改" else ""
+                    reasonView.visibility = android.view.View.VISIBLE
+                }
+            }
+        }
+
+        showEdit = editLoop@{ pos ->
+            if (pos !in editable.indices) return@editLoop
+            val ja = editable[pos].first
+            val zhNow = editable[pos].second
+            val input = android.widget.EditText(this@ReaderActivity).apply {
+                setText(zhNow)
+                setSelection(text.length)
+                setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 16f)
+            }
+            val builder = android.app.AlertDialog.Builder(this@ReaderActivity)
+                .setTitle("改译文（${pos + 1}/${editable.size}）")
+                .setMessage(ja)
+                .setView(input)
+                .setPositiveButton("保存", null) // 用按钮的 OnClick 拦下自动关闭
+                .setNegativeButton("取消", null)
+            if (canEdit && editable.size > 1) builder.setNeutralButton("存并跳下一条", null)
+            val editDlg = builder.show()
+            fun submitAndMaybeNext(goNext: Boolean) {
+                val raw = input.text.toString()
+                if (raw.isBlank()) {
+                    input.error = "译文不能为空"
+                    return
+                }
+                val target = if (goNext) {
+                    ProofreadReview.nextReviewIndex(editable, pos).takeIf { it >= 0 }
+                        ?: ProofreadReview.nextIndex(editable.size, pos)
+                } else -1
+                editDlg.dismiss()
+                if (ProofreadReview.isUnchanged(zhNow, raw)) {
+                    // 未改动不落盘、不删渲染图、不重渲，直接跳下一条（若有）
+                    if (goNext) showEdit(target) else Feedback.ok(this@ReaderActivity, "译文未修改", 18)
+                    return
+                }
+                applyManualTranslation(
+                    storeKey!!, pageIndex, editable, pos, raw, bubbles
+                ) { saved ->
+                    refreshRows()
+                    if (goNext) showEdit(target)
+                }
+            }
+            editDlg.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                submitAndMaybeNext(false)
+            }
+            editDlg.getButton(android.app.AlertDialog.BUTTON_NEUTRAL)?.setOnClickListener {
+                submitAndMaybeNext(true)
+            }
+        }
+
+        if (canEdit && editable.isNotEmpty()) {
+            box.addView(MaterialButton(this).apply {
+                text = "从首个待校对条开始连续校对"
+                textSize = 13f
+                minWidth = 0
+                minimumWidth = 0
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, UiKit.dp(this@ReaderActivity, 38)
+                ).apply { bottomMargin = UiKit.dp(this@ReaderActivity, 10) }
+                setOnClickListener {
+                    val first = ProofreadReview.firstReviewIndex(editable)
+                    if (first >= 0) showEdit(first)
+                }
+            })
+        }
+
+        for (pos in editable.indices) {
+            val ja = editable[pos].first
             box.addView(TextView(this).apply {
                 text = ja
                 setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12f)
                 setTextColor(color(R.color.text_value))
             })
             val zhView = TextView(this)
+            val reasonView = TextView(this).apply {
+                setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12f)
+                setTextColor(color(R.color.warn))
+                visibility = android.view.View.GONE
+            }
             zhView.apply {
-                text = zh.ifEmpty { "（没译出来）" }
                 setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 15f)
-                // 缺译用 warn（要用户注意到），正常译文用 text_title（正文色）
-                setTextColor(color(if (zh.isEmpty()) R.color.warn else R.color.text_title))
-                setPadding(0, 0, 0, UiKit.dp(this@ReaderActivity, 12))
-                // 有落盘 key 时才能编辑
-                if (storeKey != null && pageIndex >= 0) {
-                    setOnClickListener {
-                        val input = android.widget.EditText(this@ReaderActivity).apply {
-                            setText(zh)
-                            setSelection(text.length)
-                            setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 16f)
-                        }
-                        android.app.AlertDialog.Builder(this@ReaderActivity)
-                            .setTitle("改译文")
-                            .setMessage(ja)
-                            .setView(input)
-                            .setPositiveButton("保存", null) // 用按钮的 OnClick 拦下自动关闭
-                            .setNegativeButton("取消", null)
-                            .show().apply {
-                                getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                                    val value = input.text.toString()
-                                    if (value.isBlank()) {
-                                        input.error = "译文不能为空"
-                                        return@setOnClickListener
-                                    }
-                                    dismiss()
-                                    applyManualTranslation(
-                                        storeKey, pageIndex, editable, pos, value, bubbles
-                                    ) { saved ->
-                                        zh = saved
-                                        zhView.text = saved
-                                        zhView.setTextColor(color(R.color.text_title))
-                                    }
-                                }
-                            }
-                    }
-                }
+                setPadding(0, 0, 0, UiKit.dp(this@ReaderActivity, 2))
+                if (canEdit) setOnClickListener { showEdit(pos) }
                 // 长按复制是既有功能，保留
                 setOnLongClickListener {
                     val cm = getSystemService(android.content.Context.CLIPBOARD_SERVICE)
                         as android.content.ClipboardManager
-                    cm.setPrimaryClip(android.content.ClipData.newPlainText("译文", zh))
+                    cm.setPrimaryClip(android.content.ClipData.newPlainText("译文", editable[pos].second))
                     Feedback.ok(this@ReaderActivity, "已复制译文", 24); true
                 }
             }
             box.addView(zhView)
+            reasonView.setPadding(0, 0, 0, UiKit.dp(this@ReaderActivity, 10))
+            box.addView(reasonView)
+            rowViews.add(Triple(zhView, reasonView, pos))
         }
         scroll.addView(box)
-        android.app.AlertDialog.Builder(this)
-            .setTitle("本页译文 · ${pairs.size} 条" + if (missed > 0) "（$missed 条没译出）" else "")
+        dlg = android.app.AlertDialog.Builder(this)
+            .setTitle(ProofreadReview.titleText(editable))
             .setView(scroll)
             .setPositiveButton(android.R.string.ok, null)
             .show()
+        refreshRows()
     }
 
     /**
