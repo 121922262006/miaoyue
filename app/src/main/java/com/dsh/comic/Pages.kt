@@ -254,6 +254,25 @@ object Pages {
             buildSettings(a, box)
             a.flash("搜索并发：$n（越大越快，也越容易被源站限流）")
         })
+        // R79 / B-07：元数据 / 标签远程接口节流调度器（并发上限 + 相邻请求最小间隔；失败按域名退避 15 分钟，连续 3 次失败熔断 15 分钟）
+        box.addView(UiKit.rowValue(a, R.drawable.ic_concurrent, "元数据并发",
+            "${Prefs.metaThrottleConcurrency(a)} 个请求同时（刮削 / 封面）") {
+            val opts = MetaThrottle.CONCURRENCY_CHOICES
+            val cur = opts.indexOfFirst { it == Prefs.metaThrottleConcurrency(a) }.coerceAtLeast(0)
+            val n = opts[(cur + 1) % opts.size]
+            Prefs.setMetaThrottleConcurrency(a, n)
+            buildSettings(a, box)
+            a.flash("元数据并发：$n（刮削与封面抓取共用）")
+        })
+        box.addView(UiKit.rowValue(a, R.drawable.ic_concurrent, "元数据请求间隔",
+            Prefs.metaThrottleIntervalMs(a).let { if (it == 0L) "不限" else "$it ms" }) {
+            val opts = MetaThrottle.INTERVAL_CHOICES
+            val cur = opts.indexOfFirst { it == Prefs.metaThrottleIntervalMs(a) }.coerceAtLeast(0)
+            val ms = opts[(cur + 1) % opts.size]
+            Prefs.setMetaThrottleIntervalMs(a, ms)
+            buildSettings(a, box)
+            a.flash(if (ms == 0L) "元数据请求间隔：不限" else "元数据请求间隔：$ms ms（越大越不容易被限流）")
+        })
         box.addView(UiKit.rowSwitch(a, R.drawable.ic_cross_page, "跨页上下文（翻译）", Prefs.crossPageContext(a)) { on ->
             Prefs.setCrossPageContext(a, on)
             a.flash(if (on) "翻译带上一页末两句：更连贯，但更耗 prefill" else "跨页上下文已关")

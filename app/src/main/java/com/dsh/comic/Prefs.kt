@@ -855,6 +855,24 @@ object Prefs {
         sp(c).edit().putInt(K_SEARCH_CONCURRENCY, n.coerceIn(1, 12)).apply()
     }
 
+    /** 元数据刮削节流并发（B-07）：1..4，默认 2（同时最多几个元数据/封面请求）。 */
+    fun metaThrottleConcurrency(c: Context): Int =
+        MetaThrottle.sanitizeConcurrency(sp(c).getInt(K_META_THROTTLE_CONCURRENCY, MetaThrottle.DEFAULT_CONCURRENCY))
+
+    fun setMetaThrottleConcurrency(c: Context, n: Int) {
+        sp(c).edit().putInt(K_META_THROTTLE_CONCURRENCY, MetaThrottle.sanitizeConcurrency(n)).apply()
+        Scraper.configureThrottle(metaThrottleConcurrency(c), metaThrottleIntervalMs(c))
+    }
+
+    /** 元数据相邻请求最小间隔（毫秒，B-07）：0..5000，默认 600；0 = 不限。 */
+    fun metaThrottleIntervalMs(c: Context): Long =
+        MetaThrottle.sanitizeIntervalMs(sp(c).getLong(K_META_THROTTLE_INTERVAL_MS, MetaThrottle.DEFAULT_INTERVAL_MS))
+
+    fun setMetaThrottleIntervalMs(c: Context, ms: Long) {
+        sp(c).edit().putLong(K_META_THROTTLE_INTERVAL_MS, MetaThrottle.sanitizeIntervalMs(ms)).apply()
+        Scraper.configureThrottle(metaThrottleConcurrency(c), metaThrottleIntervalMs(c))
+    }
+
     /** 跨页上下文：把上一页末两句「原文→译文」喂给本地模型；默认关。 */
     fun crossPageContext(c: Context): Boolean = sp(c).getBoolean(K_CROSS_PAGE_CONTEXT, false)
     fun setCrossPageContext(c: Context, v: Boolean) {
@@ -1410,6 +1428,10 @@ object Prefs {
 
     /** 跨源搜索并发度（3/6/9 档，默认 6）。 */
     private const val K_SEARCH_CONCURRENCY = "search_concurrency"
+
+    /** 元数据刮削节流（R79 / B-07）：并发上限与相邻请求最小间隔。 */
+    private const val K_META_THROTTLE_CONCURRENCY = "meta_throttle_concurrency"
+    private const val K_META_THROTTLE_INTERVAL_MS = "meta_throttle_interval_ms"
     /** 跨页上下文：翻译时带上一页末两句（默认关，便于 A/B 衡量 prefill 代价）。 */
     private const val K_CROSS_PAGE_CONTEXT = "cross_page_context"
     /** AI 超分档的触发倍率阈值，按「十分之一」存整数（12 = 1.2）。见 SuperRes.GPU_MIN_GAIN_* */

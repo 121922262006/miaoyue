@@ -170,6 +170,7 @@ ROOT_FILE_AREA = {
     "ContinueRead": "library",
     "HotStats": "library",
     "SearchHighlight": "library",
+    "MetaThrottle": "library",
     "Scrape": "library",
     "ScrapeController": "library",
     "Scraper": "library",
@@ -341,6 +342,9 @@ TEST_FILE_AREA = {
     "PageLayoutPrefsTest": "reader",
     # R78 / A-10：存储分域口径（配额只算漫画离线副本 / 可清理域集合）
     "StorageDomainsTest": "library",
+    # R79 / B-07：元数据节流调度器（并发/间隔/退避/熔断）
+    "MetaThrottleTest": "library",
+    "MetaThrottlePrefsTest": "library",
     "PrivateShelfFilterTest": "library",
     # v0.13.460 UI P0：书架底部导航装配 + 头图高度/inset 策略（被测对象在 LibraryActivity）
     "ShelfNavHeaderTest": "library",

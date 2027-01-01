@@ -44,8 +44,11 @@ class ScrapeController(
         /** 自动匹配的接受阈值：低于它宁可让用户手动挑，也别写错元数据 */
         private const val ACCEPT = 70
 
-        /**
-         * 从某一变体的**全部命中**里挑相似度最高且达 [ACCEPT] 的候选；并列取先出现者。
+        /** 节流被拦时的统一提示尾注（对话框正文用）。 */
+        private fun throttleHint(): String =
+            "已暂停自动请求（约 15 分钟后自动恢复），也可以点「强制重试」立即清除退避/熔断再试一次。"
+
+        /** 从某一变体的**全部命中**里挑相似度最高且达 [ACCEPT] 的候选；并列取先出现者。
          * 纯函数，不碰网络/UI。外层「变体依次尝试、某变体有达标即停」仍在 [bestMatch]。
          */
         internal fun pickBest(query: String, hits: List<Metadata.Candidate>): Metadata.Candidate? {
@@ -81,36 +84,50 @@ class ScrapeController(
             scrapeOne(targets.first())
             return
         }
+        syncThrottle()
         val loader = Feedback.loading(ctx, "正在刮削 ${targets.size} 本…")
         scope.launch {
             var done = 0
             var ok = 0
-            val unsure = ArrayList<String>()
+            val unsure = ArrayList<Comic>()
             for (c in targets) {
                 loader.setText("(${done + 1}/${targets.size})  ${c.title.take(18)}")
                 val cand = withContext(Dispatchers.IO) { bestMatch(c) }
                 if (cand == null) {
-                    unsure.add(c.title)
+                    unsure.add(c)
                 } else {
                     // Scrape.apply 自带 Dispatchers.IO，这里不必再包 withContext
                     val applied = runCatching { Scrape.apply(ctx, c, cand) }.getOrNull()
-                    if (applied != null) ok++ else unsure.add(c.title)
+                    if (applied != null) ok++ else unsure.add(c)
                 }
                 done++
             }
             loader.dismiss()
             host.mergeLibrary()
             host.refreshShelf()
-            AlertDialog.Builder(ctx)
+            val blocked = Scraper.throttle.isBlocked()
+            val dlg = AlertDialog.Builder(ctx)
                 .setTitle("刮削完成")
                 .setMessage(
                     "已写入 $ok / ${targets.size} 本。" +
                         if (unsure.isEmpty()) "" else "\n\n这些没找到或没把握（可以逐本手动挑）：\n" +
-                        unsure.take(12).joinToString("\n") { "　• $it" }
+                        unsure.take(12).joinToString("\n") { "　• ${it.title}" } +
+                        if (blocked) "\n\n元数据接口被节流：\n" + Scraper.throttle.blockedSummary() + "\n" + throttleHint() else ""
                 )
                 .setPositiveButton("知道了", null)
-                .show()
+            if (blocked && unsure.isNotEmpty()) {
+                dlg.setNeutralButton("强制重试") { _, _ ->
+                    Scraper.throttle.reset()
+                    scrapeComics(unsure.map { it.key })
+                }
+            }
+            dlg.show()
         }
+    }
+
+    /** 把设置页的「元数据并发 / 请求间隔」同步给节流调度器（每次刮削入口兜底调用一次）。 */
+    private fun syncThrottle() {
+        Scraper.configureThrottle(Prefs.metaThrottleConcurrency(ctx), Prefs.metaThrottleIntervalMs(ctx))
     }
 
     /** 多选时的自动匹配：按变体依次搜，取全部命中里相似度最高且达标的候选 */
@@ -124,6 +141,7 @@ class ScrapeController(
 
     /** 单选：搜出候选让用户挑（带年份/评分/作者，便于判断） */
     fun scrapeOne(c: Comic) {
+        syncThrottle()
         val loader = Feedback.loading(ctx, "正在搜索…")
         scope.launch {
             val variants = Metadata.queryVariants(c.title)
@@ -139,7 +157,19 @@ class ScrapeController(
             }
             loader.dismiss()
             if (hits.isEmpty()) {
-                Feedback.err(ctx, "没搜到「${Metadata.cleanTitle(c.title)}」", 24)
+                if (Scraper.throttle.isBlocked()) {
+                    AlertDialog.Builder(ctx)
+                        .setTitle("元数据接口被节流")
+                        .setMessage(Scraper.throttle.blockedSummary() + "\n\n" + throttleHint())
+                        .setPositiveButton("强制重试") { _, _ ->
+                            Scraper.throttle.reset()
+                            scrapeOne(c)
+                        }
+                        .setNegativeButton("知道了", null)
+                        .show()
+                } else {
+                    Feedback.err(ctx, "没搜到「${Metadata.cleanTitle(c.title)}」", 24)
+                }
                 return@launch
             }
             val labels = hits.map { cand ->
@@ -198,6 +228,7 @@ class ScrapeController(
     private fun scrapeByKeyword(c: Comic, keyword: String) {
         val q = keyword.trim()
         if (q.isEmpty()) return
+        syncThrottle()
         val loader = Feedback.loading(ctx, "正在搜索…")
         scope.launch {
             val hits = withContext(Dispatchers.IO) {
@@ -205,7 +236,19 @@ class ScrapeController(
             }
             loader.dismiss()
             if (hits.isEmpty()) {
-                Feedback.err(ctx, "「$q」没搜到结果", 22)
+                if (Scraper.throttle.isBlocked()) {
+                    AlertDialog.Builder(ctx)
+                        .setTitle("元数据接口被节流")
+                        .setMessage(Scraper.throttle.blockedSummary() + "\n\n" + throttleHint())
+                        .setPositiveButton("强制重试") { _, _ ->
+                            Scraper.throttle.reset()
+                            scrapeByKeyword(c, keyword)
+                        }
+                        .setNegativeButton("知道了", null)
+                        .show()
+                } else {
+                    Feedback.err(ctx, "「$q」没搜到结果", 22)
+                }
                 return@launch
             }
             val labels = hits.map { it.title + if (it.year > 0) "（${it.year}）" else "" }.toTypedArray()
