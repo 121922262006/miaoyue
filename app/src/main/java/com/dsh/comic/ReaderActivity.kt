@@ -663,7 +663,6 @@ class ReaderActivity : AppCompatActivity() {
                 // 只改 rtl 的话这里点了画面完全不动 —— 按钮像坏的。
                 Prefs.setDirMode(this, if (pick == 0) 2 else 1)
                 Prefs.setRtl(this, pick == 0)
-                rtl = pick == 0
                 applyDirection()
             }
         }
@@ -3480,8 +3479,15 @@ class ReaderActivity : AppCompatActivity() {
         }
         pager.layoutDirection = layout
         // rtl 是给 PageAdapter 用的实参（是否右起），必须和 dirMode 派生的结论一致
-        rtl = isRtlNow()
+        val nowRtl = isRtlNow()
+        val dirChanged = nowRtl != rtl
+        rtl = nowRtl
         btnDir.text = if (rtl) "右→左" else "左→右"
+        // R108：连续双页的行内左右由 rtl 参与配对映射（DualPair.effectiveSwap），方向变了要重绑当前可见页；
+        // 翻页模式由 pager.layoutDirection 自行重排，无需重绑。
+        if (dirChanged && continuous && dualPage && ::adapter.isInitialized) {
+            adapter.notifyDataSetChanged()
+        }
     }
 
     /** 现在实际是不是「右→左」：dirMode 定死时以它为准，跟随系统才看 rtl。 */

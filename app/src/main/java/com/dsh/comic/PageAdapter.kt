@@ -228,7 +228,12 @@ class PageAdapter(
      */
     private fun shownPage(position: Int): Int =
         if (columns() < 2) position
-        else DualPair.pageAt(position, pageCount, coverAloneInDual(), dualSwap(), pairingRestarts())
+        // R108：双页内容映射要按阅读方向决定行内左右（RTL 默认互换整对，用户「交换左右」再反转一次）
+        else DualPair.pageAt(
+            position, pageCount, coverAloneInDual(),
+            DualPair.effectiveSwap(dualSwap(), rtlReading()),
+            pairingRestarts(),
+        )
 
     override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
         if (holder is HeaderVH) {

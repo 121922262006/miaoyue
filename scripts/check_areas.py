@@ -431,6 +431,8 @@ TEST_FILE_AREA = {
     # v0.14.13 R49 双页页码显示区间（C-07）
     "DualPairLabelTest": "reader",
     "DualPairRestartTest": "reader",
+    # R108：双页配对与阅读方向（RTL 默认互换 + 用户交换反转）
+    "DualPairDirectionTest": "reader",
     "SuperResSharpenTest": "reader",
     "ChapterCompletionPolicyTest": "reader",
     "MihonDownloadTest": "mihon",

@@ -26,6 +26,16 @@ package com.dsh.comic
 object DualPair {
 
     /**
+     * R108：双页模式下实际用于 [pageAt] 的「交换」开关 = 用户「双页时交换左右」与阅读方向（rtl）异或。
+     *
+     * 连续双页网格按默认行向（槽位 0 在左、1 在右）摆放；右→左阅读时先读的一页应在右侧，
+     * 因此 RTL 默认要把整对内容互换（`pageAt(..., swap = true)`）才能让页序从右往左。
+     * 用户的「双页时交换左右」是相对当前阅读方向的反转开关：同时开启/同时关闭时两次反转抵消，
+     * 画面回到从左往右（`userSwap == rtl` 时为 false）。只影响画面内容映射，不动槽位/页号语义。
+     */
+    fun effectiveSwap(userSwap: Boolean, rtl: Boolean): Boolean = userSwap != rtl
+
+    /**
      * [position] 槽位该显示的页号（0-based）。
      *
      * 参数非法（越界 / 负页数）时原样返回 [position]，绝不产生越界下标——
