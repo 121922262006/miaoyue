@@ -1113,6 +1113,9 @@ object Prefs {
     /** R90：左右翻页淡入+轻微位移过渡（默认关，关时保持默认滑动）。 */
     fun readerPageFade(c: Context): Boolean = sp(c).getBoolean(K_READER_PAGE_FADE, false)
     fun setReaderPageFade(c: Context, v: Boolean) { sp(c).edit().putBoolean(K_READER_PAGE_FADE, v).apply() }
+    /** R91：页码是否追加百分比（默认关，全局键，不进书级播种）。 */
+    fun readerPagePercent(c: Context): Boolean = sp(c).getBoolean(K_READER_PAGE_PERCENT, false)
+    fun setReaderPagePercent(c: Context, v: Boolean) { sp(c).edit().putBoolean(K_READER_PAGE_PERCENT, v).apply() }
 
     /** 自动滚动档位（0=关闭，1~5 由慢到快） */
     fun autoScrollLevel(c: Context): Int = sp(c).getInt(K_AUTO_SCROLL, 0)
@@ -1582,6 +1585,7 @@ object Prefs {
     private const val K_KEEP_ZOOM_PAGE = "reader_keep_zoom_page"
     private const val K_DOUBLE_TAP_ZOOM = "reader_double_tap_zoom"
     private const val K_READER_PAGE_FADE = "reader_page_fade"
+    private const val K_READER_PAGE_PERCENT = "reader_page_percent"
     private const val K_AUTO_SCROLL = "auto_scroll_level"
     private const val K_MENU_AUTOHIDE = "reader_menu_autohide"
     private const val K_READER_ORIENT = "reader_orientation"
@@ -1780,7 +1784,7 @@ object Prefs {
             K_LONGSTRIP_PAD, K_DIRMODE, K_SLICE, K_PRELOAD, K_CROP, K_SUPER_RES,
             K_SHARPEN_PCT, K_GPU_MIN_GAIN, K_TAP_ZONE, K_TAP_INV_H, K_TAP_INV_V, K_DIM, K_EINK,
             K_DUAL_COVER, K_DUAL_SWAP, K_EINK_GRAY, K_WIDE_SPLIT, K_AUTO_ZOOM_WIDE,
-            K_ZOOM_START_EDGE, K_KEEP_ZOOM_PAGE, K_DOUBLE_TAP_ZOOM, K_READER_PAGE_FADE, K_AUTO_SCROLL, K_MENU_AUTOHIDE, K_READER_ORIENT,
+            K_ZOOM_START_EDGE, K_KEEP_ZOOM_PAGE, K_DOUBLE_TAP_ZOOM, K_READER_PAGE_FADE, K_READER_PAGE_PERCENT, K_AUTO_SCROLL, K_MENU_AUTOHIDE, K_READER_ORIENT,
             K_AUTO_WEBTOON, K_STATUSBAR, K_INDICATOR,
             K_IMG_RETRIES, K_IMG_TIMEOUT,
         ).forEach { e.remove(it) }

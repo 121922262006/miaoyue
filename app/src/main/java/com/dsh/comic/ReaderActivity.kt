@@ -585,9 +585,12 @@ class ReaderActivity : AppCompatActivity() {
                 if (!fromUser || pageCount <= 0) return
                 if (seekingBar) {
                     val total = chapterPagesOf().let { if (it > 0) it else pageCount }
-                    val label = DualPair.pageLabel(
+                    val baseLabel = DualPair.pageLabel(
                         progress, total, coverAlone = Prefs.dualCoverAlone(this@ReaderActivity),
                         dual = continuous && dualPage, restarts = pairingRestartsNow(),
+                    )
+                    val label = PagePercent.decorate(
+                        baseLabel, progress + 1, total, Prefs.readerPagePercent(this@ReaderActivity),
                     )
                     pageInfo.text = label
                     pageOverlay.text = label
@@ -1566,9 +1569,12 @@ class ReaderActivity : AppCompatActivity() {
         // 每帧让它全屏重绘纯属浪费。下面 `subtitle` 早就是这个写法，这里补齐。
         // R49 / C-07：双页并排时显示「3–4 / 51」区间；单页 / 封面独占 / 落单页仍「当前页 / 总页数」
         // R52 / C-01：按本章自定义配对边界分组（落单页 / 封面仍单页显示）
-        val pageLabel = DualPair.pageLabel(
+        val basePageLabel = DualPair.pageLabel(
             current, displayTotal, coverAlone = Prefs.dualCoverAlone(this),
             dual = continuous && dualPage, restarts = pairingRestartsNow(),
+        )
+        val pageLabel = PagePercent.decorate(
+            basePageLabel, current + 1, displayTotal, Prefs.readerPagePercent(this),
         )
         if (pageLabel != lastPageLabel) {
             lastPageLabel = pageLabel

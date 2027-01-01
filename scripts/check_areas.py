@@ -83,6 +83,7 @@ ROOT_FILE_AREA = {
     "NaturalOrder": "core",
     "HanziFold": "core",
     "ZoomTaps": "core",
+"PagePercent": "core",
     "CacheMigration": "core",
     "ZhTw2s": "core",
     "ZhDictStore": "core",
@@ -306,6 +307,7 @@ INFRA_PREFIXES = (
 TEST_FILE_AREA = {
     "CacheMigrationTest": "core",
     "ZoomTapsTest": "core",
+"PagePercentTest": "core",
     "ZhTw2sTest": "core",
     "ZhDictStoreTest": "core",
     # enhance

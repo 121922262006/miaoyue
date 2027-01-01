@@ -224,6 +224,10 @@ object ReaderSettings {
                 box.addView(rowSwitch(ctx, "翻页淡入动画（左右翻页）", Prefs.readerPageFade(ctx)) { v ->
                     Prefs.setReaderPageFade(ctx, v); notify()
                 })
+                // R91：页码显示百分比（参考 Mihon / tachiyomiJ2K 阅读百分比）
+                box.addView(rowSwitch(ctx, "页码显示百分比", Prefs.readerPagePercent(ctx)) { v ->
+                    Prefs.setReaderPagePercent(ctx, v); notify()
+                })
                 box.addView(rowSwitch(ctx, "自动裁边（白边/黑边）", Prefs.cropBorders(ctx)) { v ->
                     Prefs.setCropBorders(ctx, v); notify()
                 })
