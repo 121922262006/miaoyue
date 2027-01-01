@@ -547,6 +547,7 @@ object NovelReaderPrefs {
     const val K_MODE = "novel_reader_mode"
     const val K_VOLKEY = "novel_reader_volkey"
     const val K_SHELF_SORT = "novel_shelf_sort"
+    const val K_SHELF_FILTER = "novel_shelf_filter"
 
     const val FONT_MIN = 14
     const val FONT_MAX = 30
@@ -601,6 +602,13 @@ object NovelReaderPrefs {
 
     fun shelfSort(c: Context): Int = sp(c).getInt(K_SHELF_SORT, SORT_ADDED).coerceIn(0, 3)
     fun setShelfSort(c: Context, v: Int) = sp(c).edit().putInt(K_SHELF_SORT, v.coerceIn(0, 3)).apply()
+
+    /** 书架阅读状态筛选（默认 0 全部，与 [NovelShelfFilter] 档位一致）。 */
+    fun shelfFilter(c: Context): Int =
+        NovelShelfFilter.coerceFilter(sp(c).getInt(K_SHELF_FILTER, NovelShelfFilter.FILTER_ALL))
+
+    fun setShelfFilter(c: Context, v: Int) =
+        sp(c).edit().putInt(K_SHELF_FILTER, NovelShelfFilter.coerceFilter(v)).apply()
 
     // ---- R55 / D-02 排版增强（字体族 / 字重 / 内容宽度 / 隐藏空行 / 分栏 / 常亮 / 自定义配色） ----
 

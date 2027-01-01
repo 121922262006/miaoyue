@@ -179,7 +179,7 @@ object Backup {
         // 这里只登记全局的阅读设置与书架排序（被管理键，不进保留白名单）。
         "novel_reader_font_size", "novel_reader_line_gap", "novel_reader_para_gap",
         "novel_reader_margin", "novel_reader_bg", "novel_reader_mode", "novel_reader_volkey",
-        "novel_shelf_sort",
+        "novel_shelf_sort", "novel_shelf_filter",
         // R55 / D-02 小说排版增强：字体族 / 字重 / 内容宽度 / 隐藏空行 / 分栏 / 常亮 / 自定义配色
         "novel_reader_font_family", "novel_reader_font_weight", "novel_reader_content_width",
         "novel_reader_hide_blank", "novel_reader_columns", "novel_reader_keep_screen_on",

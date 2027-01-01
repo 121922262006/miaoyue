@@ -38,6 +38,15 @@
                 android:textStyle="bold" />
 
             <ImageButton
+                android:id="@+id/btn_novel_filter"
+                android:layout_width="@dimen/touch_min"
+                android:layout_height="@dimen/touch_min"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/novel_shelf_filter"
+                android:src="@drawable/ic_filter"
+                app:tint="@color/on_media" />
+
+            <ImageButton
                 android:id="@+id/btn_novel_sort"
                 android:layout_width="@dimen/touch_min"
                 android:layout_height="@dimen/touch_min"

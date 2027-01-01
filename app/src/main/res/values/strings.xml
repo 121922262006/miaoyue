@@ -39,6 +39,14 @@
     <string name="novel_sort_by_title">按书名</string>
     <string name="novel_sort_by_recent">按最近阅读</string>
     <string name="novel_sort_by_progress">按阅读进度</string>
+    <string name="novel_shelf_filter">状态筛选</string>
+    <string name="novel_shelf_filter_title">按阅读状态筛选</string>
+    <string name="novel_filter_all">全部状态</string>
+    <string name="novel_filter_unread">未读</string>
+    <string name="novel_filter_reading">在读</string>
+    <string name="novel_filter_finished">已读完</string>
+    <string name="novel_shelf_subtitle_filtered">显示 %1$d / 共 %2$d 本</string>
+    <string name="novel_shelf_subtitle_status">%1$s · 显示 %2$d / 共 %3$d 本</string>
     <string name="novel_delete_title">删除 %1$d 本小说？</string>
     <string name="novel_delete_message">会同时删除应用内的副本、封面、目录与阅读进度；不会影响你的原始文件。</string>
     <string name="novel_delete_empty">先选要删除的小说</string>

@@ -26,6 +26,7 @@ import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.dsh.comic.novel.Novel
 import com.dsh.comic.novel.NovelReaderPrefs
+import com.dsh.comic.novel.NovelShelfFilter
 import com.dsh.comic.novel.NovelStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -48,6 +49,7 @@ class NovelShelfActivity : AppCompatActivity() {
     private lateinit var emptyTitle: TextView
     private lateinit var emptyHint: TextView
     private lateinit var btnEmptyImport: TextView
+    private lateinit var btnFilter: ImageButton
     private lateinit var batchBar: LinearLayout
     private lateinit var batchCount: TextView
     private lateinit var adapter: NovelShelfAdapter
@@ -70,6 +72,7 @@ class NovelShelfActivity : AppCompatActivity() {
 
     /** R10：弹窗统一持有，重建前先关旧窗，Activity 销毁时兜底关闭防 WindowLeaked。 */
     private var sortDialog: AlertDialog? = null
+    private var filterDialog: AlertDialog? = null
     private var deleteDialog: AlertDialog? = null
 
     private val importLauncher = registerForActivityResult(
@@ -92,6 +95,7 @@ class NovelShelfActivity : AppCompatActivity() {
         emptyTitle = findViewById(R.id.novel_empty_title)
         emptyHint = findViewById(R.id.novel_empty_hint)
         btnEmptyImport = findViewById(R.id.btn_novel_empty_import)
+        btnFilter = findViewById(R.id.btn_novel_filter)
         batchBar = findViewById(R.id.novel_batch_bar)
         batchCount = findViewById(R.id.novel_batch_count)
 
@@ -117,8 +121,10 @@ class NovelShelfActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         runCatching { sortDialog?.dismiss() }
+        runCatching { filterDialog?.dismiss() }
         runCatching { deleteDialog?.dismiss() }
         sortDialog = null
+        filterDialog = null
         deleteDialog = null
         super.onDestroy()
     }
@@ -188,6 +194,7 @@ class NovelShelfActivity : AppCompatActivity() {
         findViewById<ImageButton>(R.id.btn_novel_import).setOnClickListener { openPicker() }
         btnEmptyImport.setOnClickListener { openPicker() }
         findViewById<ImageButton>(R.id.btn_novel_sort).setOnClickListener { showSortDialog() }
+        btnFilter.setOnClickListener { showFilterDialog() }
 
         findViewById<TextView>(R.id.novel_batch_all).setOnClickListener {
             adapter.toggleAll()
@@ -222,6 +229,28 @@ class NovelShelfActivity : AppCompatActivity() {
         sortDialog = dlg
     }
 
+
+    private fun showFilterDialog() {
+        val labels = arrayOf(
+            getString(R.string.novel_filter_all),
+            getString(R.string.novel_filter_unread),
+            getString(R.string.novel_filter_reading),
+            getString(R.string.novel_filter_finished),
+        )
+        val cur = NovelReaderPrefs.shelfFilter(this)
+        runCatching { filterDialog?.dismiss() }
+        val dlg = AlertDialog.Builder(this)
+            .setTitle(R.string.novel_shelf_filter_title)
+            .setSingleChoiceItems(labels, cur) { d, which ->
+                NovelReaderPrefs.setShelfFilter(this, which)
+                d.dismiss()
+                applyFilter()
+            }
+            .setNegativeButton(R.string.novel_shelf_batch_cancel, null)
+            .show()
+        filterDialog = dlg
+    }
+
     /** 重新读索引与进度（IO），回主线程刷新；只采纳最新一次请求的回包。 */
     private fun reload() {
         reloadCount++
@@ -247,20 +276,33 @@ class NovelShelfActivity : AppCompatActivity() {
     }
 
     private fun applyFilter() {
-        val q = search.text?.toString()?.trim()?.lowercase().orEmpty()
-        val filtered = if (q.isEmpty()) all else all.filter {
-            it.title.lowercase().contains(q) || it.author.lowercase().contains(q)
-        }
-        val sorted = when (NovelReaderPrefs.shelfSort(this)) {
-            NovelReaderPrefs.SORT_TITLE -> filtered.sortedBy { it.title.lowercase() }
-            NovelReaderPrefs.SORT_RECENT -> filtered.sortedByDescending { progressMap[it.id]?.second ?: 0L }
-            NovelReaderPrefs.SORT_PROGRESS -> filtered.sortedByDescending { progressMap[it.id]?.first ?: 0 }
-            else -> filtered.sortedByDescending { it.addedAt }
-        }
+        val q = search.text?.toString().orEmpty()
+        val filter = NovelReaderPrefs.shelfFilter(this)
+        val sorted = NovelShelfFilter.filterAndSort(
+            items = all,
+            progressOf = { id -> progressMap[id]?.first ?: 0 },
+            openedAtOf = { id -> progressMap[id]?.second ?: 0L },
+            query = q,
+            filter = filter,
+            sortMode = NovelReaderPrefs.shelfSort(this),
+        )
         adapter.progressOf = { id -> progressMap[id]?.first ?: 0 }
         adapter.submit(sorted)
-        subtitle.text = getString(R.string.novel_shelf_subtitle, all.size)
-        syncEmpty(filtered.size, q.isNotEmpty())
+        subtitle.text = when {
+            filter == NovelShelfFilter.FILTER_ALL && q.trim().isEmpty() ->
+                getString(R.string.novel_shelf_subtitle, all.size)
+            filter != NovelShelfFilter.FILTER_ALL -> {
+                val labelRes = when (filter) {
+                    NovelShelfFilter.FILTER_UNREAD -> R.string.novel_filter_unread
+                    NovelShelfFilter.FILTER_READING -> R.string.novel_filter_reading
+                    else -> R.string.novel_filter_finished
+                }
+                getString(R.string.novel_shelf_subtitle_status, getString(labelRes), sorted.size, all.size)
+            }
+            else -> getString(R.string.novel_shelf_subtitle_filtered, sorted.size, all.size)
+        }
+        btnFilter.alpha = if (filter == NovelShelfFilter.FILTER_ALL) 1f else 0.62f
+        syncEmpty(sorted.size, q.trim().isNotEmpty())
     }
 
     private fun syncEmpty(shown: Int, searching: Boolean) {

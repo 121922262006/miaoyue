@@ -191,7 +191,7 @@ class BackupNovelTest {
         val novelKeys = setOf(
             "novel_reader_font_size", "novel_reader_line_gap", "novel_reader_para_gap",
             "novel_reader_margin", "novel_reader_bg", "novel_reader_mode", "novel_reader_volkey",
-            "novel_shelf_sort",
+            "novel_shelf_sort", "novel_shelf_filter",
             // R55 / D-02 排版增强（字体族 / 字重 / 内容宽度 / 隐藏空行 / 分栏 / 常亮 / 自定义配色）
             "novel_reader_font_family", "novel_reader_font_weight", "novel_reader_content_width",
             "novel_reader_hide_blank", "novel_reader_columns", "novel_reader_keep_screen_on",
@@ -201,7 +201,7 @@ class BackupNovelTest {
             // R62 / D-06 对白样式（开关 + 引号集）
             "novel_dialogue_style", "novel_dialogue_quotes",
         )
-        assertTrue("全局键清单应登记 20 个小说设置键", Backup.ALL_GLOBAL_PREFS_KEYS.containsAll(novelKeys))
+        assertTrue("全局键清单应登记全部小说设置键", Backup.ALL_GLOBAL_PREFS_KEYS.containsAll(novelKeys))
         assertTrue("小说设置键不应进保留白名单", Backup.SNAPSHOT_RETAIN_KEYS.intersect(novelKeys).isEmpty())
     }
 
