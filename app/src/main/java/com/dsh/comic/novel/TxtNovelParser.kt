@@ -70,6 +70,8 @@ object TxtNovelParser : NovelParser {
         val nlLen = if (isUtf16(encoding)) 2L else 1L
 
         val chapters = ArrayList<ChapterToc>()
+        // R102 / v0.14.65：只收集第一个章节标题前的前言区有限行，供提取「书名 / 作者」标注
+        val preambleLines = ArrayList<String>()
         var preambleChars = 0
         var curTitle: String? = null
         var curChars = 0
@@ -105,6 +107,7 @@ object TxtNovelParser : NovelParser {
                 curHasText = false
                 curStart = minOf(lineEnd + nlLen, len)
             } else {
+                if (curTitle == null && preambleLines.size < TxtHeaderMeta.MAX_SCAN_LINES) preambleLines.add(text)
                 val c = NovelText.countChars(text)
                 if (text.isNotBlank()) curHasText = true
                 if (curTitle == null) preambleChars += c else curChars += c
@@ -134,10 +137,11 @@ object TxtNovelParser : NovelParser {
         if (chapters.isEmpty()) throw NovelParseException("文件为空或没有可读文本")
 
         val total = chapters.sumOf { it.charCount }
+        val header = TxtHeaderMeta.parse(preambleLines)
         return NovelParseResult(
             meta = NovelMeta(
-                title = "",
-                author = "",
+                title = header.title,
+                author = header.author,
                 format = NovelFormat.TXT,
                 sizeBytes = len,
                 chapterCount = chapters.size,

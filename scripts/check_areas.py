@@ -320,6 +320,8 @@ TEST_FILE_AREA = {
 "PageHapticTest": "core",
 "AutoScrollAdvanceTest": "core",
 "NovelShelfFilterTest": "library",
+    # R102：TXT 分章标题容错 + 前言书名/作者提取
+    "NovelTxtStructureTest": "library",
 "ProofreadReviewTest": "translate",
 "TranslateStepTimingTest": "translate",
 "BookOverrideKeysTest": "core",

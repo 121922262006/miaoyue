@@ -308,24 +308,6 @@ object NovelText {
     }
 }
 
-/**
- * 章节标题行判定（TXT / MOBI 纯文本共用）。
- * 只认行首关键词且整行长度 ≤ [MAX_TITLE_LEN]，防正文中出现「第三章」误判。
- */
-internal object ChapterTitleRule {
-    const val MAX_TITLE_LEN = 40
-    private val PREFIX = Regex(
-        "^(第[0-9零一二三四五六七八九十百千万两]+[章回节卷]|chapter\\s+\\d+|序章|楔子|引子|前言|后记|尾声|番外)",
-        RegexOption.IGNORE_CASE,
-    )
-
-    fun isTitle(line: String): Boolean {
-        val t = line.trim()
-        if (t.isEmpty() || t.length > MAX_TITLE_LEN) return false
-        return PREFIX.containsMatchIn(t)
-    }
-}
-
 /** 章节切分辅助（FB2 / DOCX / MOBI 等把正文按标题切成章）。 */
 internal object ChapterSplit {
     /**
