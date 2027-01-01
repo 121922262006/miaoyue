@@ -210,6 +210,7 @@ ROOT_FILE_AREA = {
     "ComicExport": "library",
     # R94：批量导出落点规划（同名加序号 / 跳过已存在，纯逻辑）
     "ExportBatchPlan": "library",
+    "ExportNameTemplate": "library",
     # R95：本地归档文件头魔数识别与扩展名纠偏（纯逻辑）
     "ArchiveSniff": "library",
     "ZipArchive": "library",

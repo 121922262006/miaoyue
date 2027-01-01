@@ -1978,6 +1978,30 @@ class LibraryActivity : AppCompatActivity() {
 
     // ================= 导出（CBZ / ZIP / 原图文件夹 / 分享） =================
 
+    /** R105：导出命名用日期戳（仅依赖当天，按本地时区）。 */
+    private fun exportDateStamp(): String =
+        java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.US).format(java.util.Date())
+
+    /** R105：按当前导出命名模板拼单本目标名（默认 `{title}` 与旧版一致）。 */
+    private fun exportName(comic: Comic, format: ComicExport.Format): String =
+        ComicExport.fileName(
+            title = comic.title,
+            format = format,
+            template = Prefs.exportNameTemplate(this),
+            author = ShelfMeta.get(this, comic.key).author,
+            date = exportDateStamp(),
+        )
+
+    /** R105：批量导出命名：一次读取模板/日期/元数据表，避免每本重复读盘。 */
+    private fun exportNames(comics: List<Comic>, format: ComicExport.Format): List<String> {
+        val template = Prefs.exportNameTemplate(this)
+        val date = exportDateStamp()
+        val metas = ShelfMeta.all(this)
+        return comics.map {
+            ComicExport.fileName(it.title, format, template, metas[it.key]?.author.orEmpty(), date)
+        }
+    }
+
     /** 单本导出入口：先选目标（分享 / CBZ 文件 / ZIP 文件 / 原图文件夹）；PDF 没有原始页字节，直接拒绝 */
     private fun startExportCbz(comic: Comic) {
         if (comic.kind == Comic.Kind.PDF) {
@@ -1998,11 +2022,11 @@ class LibraryActivity : AppCompatActivity() {
                     1 -> {
                         pendingCbzComic = comic
                         pendingExportFormat = ComicExport.Format.CBZ
-                        createCbz.launch(ComicExport.fileName(comic.title, ComicExport.Format.CBZ))
+                        createCbz.launch(exportName(comic, ComicExport.Format.CBZ))
                     }
                     2 -> {
                         pendingCbzComic = comic
-                        createZip.launch(ComicExport.fileName(comic.title, ComicExport.Format.ZIP))
+                        createZip.launch(exportName(comic, ComicExport.Format.ZIP))
                     }
                     else -> {
                         pendingFolderComic = comic
@@ -2066,7 +2090,7 @@ class LibraryActivity : AppCompatActivity() {
             val uri = withContext(Dispatchers.IO) {
                 runCatching {
                     val dir = File(cacheDir, ComicExport.SHARE_DIR).apply { mkdirs() }
-                    val f = File(dir, ComicExport.fileName(comic.title, ComicExport.Format.CBZ))
+                    val f = File(dir, exportName(comic, ComicExport.Format.CBZ))
                     tmp = f
                     ComicExport.withLease(comic.key) {
                         ComicSession.open(this@LibraryActivity, comic).use { session ->
@@ -2132,7 +2156,7 @@ class LibraryActivity : AppCompatActivity() {
                 runCatching {
                     ComicExport.withLease(comic.key) {
                         ComicSession.open(this@LibraryActivity, comic).use { session ->
-                            val dir = parent.createDirectory(ComicExport.fileName(comic.title, ComicExport.Format.FOLDER))
+                            val dir = parent.createDirectory(exportName(comic, ComicExport.Format.FOLDER))
                                 ?: throw java.io.IOException(getString(R.string.export_target_unavailable))
                             sub = dir
                             writeFolderPages(session, dir) { done, total ->
@@ -2182,10 +2206,9 @@ class LibraryActivity : AppCompatActivity() {
                 toastErr("打不开目标文件夹")
                 return@launch
             }
-            val bases = comics.map { ComicExport.fileName(it.title, format) }
             val conflicts = withContext(Dispatchers.IO) {
                 val existing = runCatching { dir.listFiles().mapNotNull { it.name } }.getOrDefault(emptyList())
-                ExportBatchPlan.conflictCount(bases, existing)
+                ExportBatchPlan.conflictCount(exportNames(comics, format), existing)
             }
             if (conflicts == 0 || isFinishing || isDestroyed) {
                 runBatchExport(comics, tree, format, skipExisting = false)
@@ -2260,7 +2283,7 @@ class LibraryActivity : AppCompatActivity() {
             val plan = withContext(Dispatchers.IO) {
                 val existing = runCatching { dir.listFiles().mapNotNull { it.name } }.getOrDefault(emptyList())
                 ExportBatchPlan.plan(
-                    bases = comics.map { ComicExport.fileName(it.title, format) },
+                    bases = exportNames(comics, format),
                     existingNames = existing,
                     skipExisting = skipExisting,
                     extSuffix = if (format.ext.isEmpty()) "" else ".${format.ext}",
@@ -2316,7 +2339,7 @@ class LibraryActivity : AppCompatActivity() {
             val plan = withContext(Dispatchers.IO) {
                 val existing = runCatching { dir.listFiles().mapNotNull { it.name } }.getOrDefault(emptyList())
                 ExportBatchPlan.plan(
-                    bases = comics.map { ComicExport.fileName(it.title, ComicExport.Format.FOLDER) },
+                    bases = exportNames(comics, ComicExport.Format.FOLDER),
                     existingNames = existing,
                     skipExisting = skipExisting,
                     extSuffix = "",

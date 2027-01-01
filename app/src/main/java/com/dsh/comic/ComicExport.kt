@@ -79,9 +79,24 @@ object ComicExport {
         }
     }
 
-    /** 导出目标文件名：CBZ → `书名.cbz`、ZIP → `书名.zip`、FOLDER → `书名`（目录名）。 */
-    fun fileName(title: String, format: Format): String {
-        val base = CbzExport.fileName(title).removeSuffix(".cbz")
+    /**
+     * 导出目标文件名：CBZ → `书名.cbz`、ZIP → `书名.zip`、FOLDER → `书名`（目录名）。
+     *
+     * R105：支持命名模板（[ExportNameTemplate]）；[template] 为空时等价于默认 `{title}`，
+     * 与旧版命名完全一致。
+     */
+    fun fileName(
+        title: String,
+        format: Format,
+        template: String = "",
+        author: String = "",
+        date: String = "",
+    ): String {
+        val base = ExportNameTemplate.render(
+            template,
+            ExportNameTemplate.Context(title = title, author = author, date = date),
+            CbzExport.TITLE_SAFE_MAX,
+        )
         return when (format) {
             Format.ZIP -> "$base.zip"
             Format.FOLDER -> base

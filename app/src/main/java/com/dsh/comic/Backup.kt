@@ -153,7 +153,7 @@ object Backup {
         "reader_dir_mode", "reader_slice_count", "reader_preload_pages", "reader_crop_borders",
         "reader_super_res", "enhance_backend", "server_colorize_url", "server_colorize_quality",
         "llm_model_id", "glossary_ab_off", "cloud_llm_on", "cloud_ocr_url", "cloud_ocr_lan",
-        "cloud_ocr_wan", "cloud_ocr_fallback_local", "llm_style_suffix", "search_concurrency", "meta_throttle_concurrency", "meta_throttle_interval_ms",
+        "cloud_ocr_wan", "cloud_ocr_fallback_local", "llm_style_suffix", "export_name_template", "search_concurrency", "meta_throttle_concurrency", "meta_throttle_interval_ms",
         "cross_page_context", "reader_gpu_min_gain", "reader_tap_zone", "reader_tap_invert_h",
         "reader_tap_invert_v", "reader_dim_level", "reader_eink_refresh",
         "reader_dual_cover_alone", "reader_dual_swap", "reader_eink_gray", "reader_wide_split",

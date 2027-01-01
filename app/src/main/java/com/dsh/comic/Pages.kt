@@ -376,6 +376,38 @@ object Pages {
         box.addView(UiKit.rowChevron(a, R.drawable.ic_duplicate, "查找重复书", "按首图指纹比对") {
             a.findDuplicates()
         })
+        // R105：导出命名模板（参考 lanyeeee/copymanga-downloader 的命名模板思路，独立实现）
+        box.addView(UiKit.rowValue(a, R.drawable.ic_folder, "导出命名模板",
+            Prefs.exportNameTemplate(a).ifEmpty { "默认：{title}" }) {
+            val et = EditText(a).apply {
+                hint = "{title}-{author}"
+                setText(Prefs.exportNameTemplate(a))
+                setSingleLine()
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            }
+            val wrap = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(a, 20), dp(a, 8), dp(a, 20), 0) }
+            wrap.addView(et)
+            wrap.addView(TextView(a).apply {
+                text = "可用变量：{title} 书名、{author} 作者、{date} 日期（如 20270102）。\n" +
+                    "留空恢复默认（{title}）；未知变量原样保留。\n" +
+                    "非法字符自动换成 _，过长自动截断；批量导出同名仍自动加 (2) 序号。"
+                textSize = 11f
+                setPadding(0, dp(a, 8), 0, 0)
+                setTextColor(androidx.core.content.ContextCompat.getColor(a, R.color.text_value))
+            })
+            android.app.AlertDialog.Builder(a)
+                .setTitle("导出命名模板")
+                .setView(wrap)
+                .setPositiveButton("保存") { _, _ ->
+                    val raw = et.text.toString().trim()
+                    val cleaned = ExportNameTemplate.normalizeTemplate(raw)
+                    Prefs.setExportNameTemplate(a, cleaned)
+                    buildSettings(a, box)
+                    a.flash(if (cleaned.isEmpty()) "已恢复默认导出命名" else "已保存导出模板：$cleaned")
+                }
+                .setNegativeButton(android.R.string.cancel, null)
+                .show()
+        })
         box.addView(UiKit.rowChevron(a, R.drawable.ic_download, "跨设备进度同步",
             if (!SyncEngine.configured(a)) "未配置"
             else Prefs.syncLastSummary(a).ifEmpty { "${Prefs.syncDir(a)} · ${Prefs.syncUser(a)}" }) {

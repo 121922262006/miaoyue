@@ -785,6 +785,17 @@ object Prefs {
         sp(c).edit().putString(K_LLM_STYLE_SUFFIX, v?.trim().orEmpty()).apply()
 
     /**
+     * 导出文件名模板（R105）：空串 = 默认 `{title}`（与旧版导出命名一致）。
+     * 支持 `{title}` / `{author}` / `{date}`，详见 [ExportNameTemplate]。
+     * 属导出偏好而非阅读设置：不进 `resetReadingSettings`，已登记 `Backup.ALL_GLOBAL_PREFS_KEYS`。
+     */
+    fun exportNameTemplate(c: Context): String =
+        sp(c).getString(K_EXPORT_NAME_TEMPLATE, "").orEmpty().trim()
+
+    fun setExportNameTemplate(c: Context, v: String?) =
+        sp(c).edit().putString(K_EXPORT_NAME_TEMPLATE, ExportNameTemplate.normalizeTemplate(v)).apply()
+
+    /**
      * 云端 **OCR** 服务地址（PC 上的 comic-text-detector + manga-ocr），空 = 只用本机 ML Kit。
      *
      * 为什么不从翻译端点推导：两者常常**不同端口**（本机实测：翻译 Ollama 11434、
@@ -1546,6 +1557,7 @@ object Prefs {
     private const val K_CLOUD_LLM_MODEL = "cloud_llm_model"
     /** 自定义翻译风格后缀，追加到 system prompt 末尾；空 = 用默认。 */
     private const val K_LLM_STYLE_SUFFIX = "llm_style_suffix"
+    private const val K_EXPORT_NAME_TEMPLATE = "export_name_template"
 
     /** 没填模型名时的默认值（Sakura 系端点的常用别名）。 */
     const val DEFAULT_CLOUD_LLM_MODEL = "sakura"
