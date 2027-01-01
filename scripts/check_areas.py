@@ -437,6 +437,8 @@ TEST_FILE_AREA = {
     "PageTranslatorCacheVariantTest": "translate",
     # core
     "PrefsRobolectricTest": "core",
+    # R82 / C-14：首次进书自动快照基线（Prefs.maybeSeedBaseline）
+    "BookBaselineTest": "core",
     "SecretEnvelopeTest": "core",
     "UiKitPadBottomTest": "core",
     # v0.13.462 UI P1：空态折叠/描边次级按钮/设置行高与分组标题（被测对象在 UiKit）

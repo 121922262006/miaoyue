@@ -261,41 +261,88 @@ object Prefs {
             // 播种规则：本书还没有这个键时，从**全局键**的当前值起步。
             // 覆盖关闭时"生效值"就等于全局值，所以这正是"从现在的样子开始"；
             // 而已有休眠值的键会被 `contains` 挡住，重新打开时原样恢复。
-            fun seedInt(name: String, globalKey: String, def: Int) {
-                val bk = "bk_${key}_$name"
-                if (!sp(c).contains(bk)) e.putInt(bk, sp(c).getInt(globalKey, def))
-            }
-            fun seedBool(name: String, globalKey: String, def: Boolean) {
-                val bk = "bk_${key}_$name"
-                if (!sp(c).contains(bk)) e.putBoolean(bk, sp(c).getBoolean(globalKey, def))
-            }
-            seedInt("fit", K_FIT, ZoomImageView.FitMode.FIT_SCREEN.ordinal)
-            seedBool("rtl", K_RTL, false)
-            seedBool("cont", K_CONT, false)
-            seedBool("dual", K_DUAL, false)
-            // 播种 -1（未设置哨兵）：本书以后读 pageLayout 仍回落到旧 dual 布尔，不会把老的「横向连续」书变成单页
-            seedInt("pagelayout", K_PAGE_LAYOUT, -1)
-            seedInt("dirmode", K_DIRMODE, 0)
-            seedInt("slice", K_SLICE, 0)
-            seedBool("crop", K_CROP, false)
-            seedInt("superres", K_SUPER_RES, SuperRes.DEFAULT_LEVEL)
-            seedInt("gpumingain", K_GPU_MIN_GAIN, (SuperRes.GPU_MIN_GAIN_DEFAULT * 10).toInt())
-            seedInt("sharpenpct", K_SHARPEN_PCT, SuperRes.SHARPEN_PCT_DEFAULT)
-            seedBool("wide", K_WIDE_SPLIT, true)
-            seedBool("autozoomwide", K_AUTO_ZOOM_WIDE, true)
-            seedBool("zoomstartedge", K_ZOOM_START_EDGE, true)
-            seedInt("tapzone", K_TAP_ZONE, TAP_ZONE_DEFAULT)
-            seedInt("dim", K_DIM, 0)
-            seedInt("eink", K_EINK, 0)
-            seedBool("gray", K_EINK_GRAY, false)
-            seedInt("res", K_RES, 1)
-            seedBool("dualcover", K_DUAL_COVER, true)
-            seedBool("dualswap", K_DUAL_SWAP, false)
+            seedBookSettings(c, key, e)
         }
         // 关闭时不删任何 bk_* —— 见上面 ① 的说明。
         e.apply()
         // 这次写入就是权威答案：开关缓存同步掉，下次 getter 不必再读一遍 SP。
         scope.on = on
+    }
+
+    /**
+     * R82 / C-14：把全局阅读设置的当前值播种到本书作用域（`bk_<key>_*`）。
+     * 只补缺失键：已存在（休眠值 / 已调过的本书值）一律不覆盖。
+     */
+    private fun seedBookSettings(c: Context, key: String, e: android.content.SharedPreferences.Editor) {
+        val p = sp(c)
+        fun seedInt(name: String, globalKey: String, def: Int) {
+            val bk = "bk_${key}_$name"
+            if (!p.contains(bk)) e.putInt(bk, p.getInt(globalKey, def))
+        }
+        fun seedBool(name: String, globalKey: String, def: Boolean) {
+            val bk = "bk_${key}_$name"
+            if (!p.contains(bk)) e.putBoolean(bk, p.getBoolean(globalKey, def))
+        }
+        seedInt("fit", K_FIT, ZoomImageView.FitMode.FIT_SCREEN.ordinal)
+        seedBool("rtl", K_RTL, false)
+        seedBool("cont", K_CONT, false)
+        seedBool("dual", K_DUAL, false)
+        // 播种 -1（未设置哨兵）：本书以后读 pageLayout 仍回落到旧 dual 布尔，不会把老的「横向连续」书变成单页
+        seedInt("pagelayout", K_PAGE_LAYOUT, -1)
+        seedInt("dirmode", K_DIRMODE, 0)
+        seedInt("slice", K_SLICE, 0)
+        seedBool("crop", K_CROP, false)
+        seedInt("superres", K_SUPER_RES, SuperRes.DEFAULT_LEVEL)
+        seedInt("gpumingain", K_GPU_MIN_GAIN, (SuperRes.GPU_MIN_GAIN_DEFAULT * 10).toInt())
+        seedInt("sharpenpct", K_SHARPEN_PCT, SuperRes.SHARPEN_PCT_DEFAULT)
+        seedBool("wide", K_WIDE_SPLIT, true)
+        seedBool("autozoomwide", K_AUTO_ZOOM_WIDE, true)
+        seedBool("zoomstartedge", K_ZOOM_START_EDGE, true)
+        seedInt("tapzone", K_TAP_ZONE, TAP_ZONE_DEFAULT)
+        seedInt("dim", K_DIM, 0)
+        seedInt("eink", K_EINK, 0)
+        seedBool("gray", K_EINK_GRAY, false)
+        seedInt("res", K_RES, 1)
+        seedBool("dualcover", K_DUAL_COVER, true)
+        seedBool("dualswap", K_DUAL_SWAP, false)
+    }
+
+    /** R82 / C-14：首次进书自动快照基线开关（默认关；关时行为与旧版完全一致）。 */
+    private const val K_BASELINE_ON_OPEN = "reader_baseline_on_open"
+    private const val BASELINE_FLAG = "baseline"
+
+    fun baselineOnOpen(c: Context): Boolean = sp(c).getBoolean(K_BASELINE_ON_OPEN, false)
+    fun setBaselineOnOpen(c: Context, v: Boolean) { sp(c).edit().putBoolean(K_BASELINE_ON_OPEN, v).apply() }
+
+    /**
+     * R82 / C-14：「首次进书即快照基线」播种模型。
+     *
+     * 在阅读器打开书、[setReaderScope] 切到本书之后调用：
+     * - 开关关（默认）→ 什么都不做；
+     * - 开关开 → 本书还没有 `baseline` 基线标记且没有休眠的 `bk_*` 值时，把当前全局阅读设置
+     *   播种进 `bk_<key>_*` 并自动开启本书覆盖；已有基线 / 已有休眠值（例如用户上次手动关掉了覆盖）
+     *   只补标记、不改覆盖状态。之后全局设置再改也不会回溯影响这本书；
+     * - 「恢复默认阅读设置」会清掉基线标记与 `bk_*`，下次进书重新按当时全局值快照。
+     */
+    fun maybeSeedBaseline(c: Context) {
+        val s = scope
+        val key = s.key ?: return
+        val p = sp(c)
+        if (!p.getBoolean(K_BASELINE_ON_OPEN, false)) return
+        val prefix = "bk_${key}_"
+        val flagKey = prefix + BASELINE_FLAG
+        if (p.getBoolean(flagKey, false)) return
+        val enabledKey = prefix + OVERRIDE_ENABLED
+        val alreadyOn = p.getBoolean(enabledKey, false)
+        val hasDormant = p.all.keys.any { it.startsWith(prefix) && it != enabledKey && it != flagKey }
+        val e = p.edit()
+        e.putBoolean(flagKey, true)
+        if (!alreadyOn && !hasDormant) {
+            seedBookSettings(c, key, e)
+            e.putBoolean(enabledKey, true)
+            s.on = true
+        }
+        e.apply()
     }
 
     private fun getIntSetting(c: Context, globalKey: String, name: String, def: Int): Int {
@@ -1727,7 +1774,7 @@ object Prefs {
             listOf(
                 "fit", "rtl", "cont", "seamless", "fitnocrop", "dual", "pagelayout", "dirmode", "slice", "crop", "superres",
                 "sharpenpct", "gpumingain", "wide", "autozoomwide", "zoomstartedge", "tapzone",
-                "dim", "bright", "eink", "gray", "res", "dualcover", "dualswap", OVERRIDE_ENABLED,
+                "dim", "bright", "eink", "gray", "res", "dualcover", "dualswap", OVERRIDE_ENABLED, BASELINE_FLAG,
             ).forEach { e.remove("bk_${key}_$it") }
         }
         e.apply()

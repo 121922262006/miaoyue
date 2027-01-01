@@ -71,6 +71,21 @@ object ReaderSettings {
             Prefs.setBookOverride(ctx, v)
             rerender()
         })
+        // R82 / C-14：可选「首次进书即快照基线」开关（默认关，不改变既有跟随全局的行为）
+        col.addView(rowSwitch(ctx, "首次进书自动快照全局设置", Prefs.baselineOnOpen(ctx)) { v ->
+            Prefs.setBaselineOnOpen(ctx, v)
+            rerender()
+        })
+        col.addView(TextView(ctx).apply {
+            text = if (Prefs.baselineOnOpen(ctx)) {
+                "开启：每本书第一次打开时固化当时的全局阅读设置，之后改全局不会回溯影响已快照的书；「恢复默认阅读设置」后重新快照"
+            } else {
+                "关闭（默认）：所有书跟随全局，可随时手动开启「本书单独设置」"
+            }
+            setTextColor(UiKit.cValue(ctx))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setPadding(dp(ctx, 18), 0, dp(ctx, 18), dp(ctx, 6))
+        })
         col.addView(TextView(ctx).apply {
             text = if (Prefs.bookOverrideOn(ctx)) {
                 "现在改任何设置，都只记在当前这本书上"

@@ -707,6 +707,8 @@ class ReaderActivity : AppCompatActivity() {
             // 书籍级设置覆盖：先把作用域切到这本书，再读任何阅读设置
             // （必须在构造 loader / applyReaderSettings 之前，否则读到的还是全局值）
             Prefs.setReaderScope(s.comic.key)
+            // R82 / C-14：开关开启时首次进书按全局值快照本书基线（默认关 = 旧行为）
+            Prefs.maybeSeedBaseline(this@ReaderActivity)
             loader = PageLoader(
                 s,
                 resources.displayMetrics.widthPixels,
