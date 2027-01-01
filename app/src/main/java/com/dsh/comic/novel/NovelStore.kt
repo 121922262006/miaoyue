@@ -652,6 +652,11 @@ object NovelReaderPrefs {
     fun hideBlank(c: Context): Boolean = sp(c).getBoolean(K_HIDE_BLANK, false)
     fun setHideBlank(c: Context, v: Boolean) = sp(c).edit().putBoolean(K_HIDE_BLANK, v).apply()
 
+    /** R85 / D-12：繁体正文转简体显示（只影响显示层，默认关；不改原文缓存 / 搜索 / 进度下标）。 */
+    const val K_ZH_CONVERT = "novel_reader_zh_convert"
+    fun zhConvert(c: Context): Boolean = sp(c).getBoolean(K_ZH_CONVERT, false)
+    fun setZhConvert(c: Context, v: Boolean) = sp(c).edit().putBoolean(K_ZH_CONVERT, v).apply()
+
     fun columns(c: Context): Int = normalizeColumns(sp(c).getInt(K_COLUMNS, COL_AUTO))
     fun setColumns(c: Context, v: Int) =
         sp(c).edit().putInt(K_COLUMNS, normalizeColumns(v)).apply()

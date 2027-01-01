@@ -13,6 +13,9 @@ package com.dsh.comic
  */
 object HanziFold {
 
+    /** R85 / D-12：暴露同一份繁简对照表给显示层转换复用（搜索折叠行为不变）。 */
+    internal val foldPairs: String get() = PAIRS
+
     private val MAP: Map<Char, Char> by lazy {
         val m = HashMap<Char, Char>(256)
         for (pair in PAIRS.split(' ')) {

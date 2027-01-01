@@ -184,6 +184,7 @@ object Backup {
         "novel_reader_font_family", "novel_reader_font_weight", "novel_reader_content_width",
         "novel_reader_hide_blank", "novel_reader_columns", "novel_reader_keep_screen_on",
         "novel_reader_theme_custom",
+        "novel_reader_zh_convert",
         // R58 / D-05 小说朗读：语速 / 自动续读 / 睡眠定时档位
         "novel_tts_speed", "novel_tts_auto_continue", "novel_tts_sleep",
         "novel_dialogue_style", "novel_dialogue_quotes",

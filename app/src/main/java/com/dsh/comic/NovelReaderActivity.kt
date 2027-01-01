@@ -647,7 +647,9 @@ class NovelReaderActivity : AppCompatActivity() {
     }
 
     private fun applyPageChapter(text: String, offset: Int) {
-        val ok = pageView.loadChapter(text, pageConfig(annotationMarks(curChapter, text)), offset, colors)
+        // R85 / D-12：显示层繁转简（等长替换，字符偏移 / 标注区间不变；原文缓存不动）
+        val shown = if (NovelReaderPrefs.zhConvert(this)) ZhTw2s.convert(text) else text
+        val ok = pageView.loadChapter(shown, pageConfig(annotationMarks(curChapter, text)), offset, colors)
         if (!ok) return
         curOffset = pageView.currentOffset()
         updatePageInfo()
@@ -950,10 +952,12 @@ class NovelReaderActivity : AppCompatActivity() {
      * 没有插图（TXT / MOBI / 旧导入缓存 / 图片缺失）时退化为原样文本，占位文字照旧显示。
      */
     private fun buildBodyText(text: String, chapter: Int): CharSequence {
+        // R85 / D-12：显示层繁转简（等长替换，不改变字符下标 / 标注 / 插图占位位置）
+        val shown = if (NovelReaderPrefs.zhConvert(this)) ZhTw2s.convert(text) else text
         // R55 / D-02：隐藏空行只压行高不改字符下标（buildBodyText 里插图定位仍用原文偏移）
         // R57 / D-04：叠加本章标注（高亮 / 下划线 / 柔光），失配的不画
         val base = NovelPaging.formatText(
-            text, paraGapPx, collapseBlank, annotationMarks(chapter, text),
+            shown, paraGapPx, collapseBlank, annotationMarks(chapter, text),
             dialogue = dialogueOn, dialogueQuotes = dialogueQuotes,
             textColor = colors.text,
         )
@@ -1114,6 +1118,10 @@ class NovelReaderActivity : AppCompatActivity() {
         val key = cacheKey(index)
         chapterCache.get(key)?.let { return it }
         val raw = withContext(Dispatchers.IO) {
+            // R85 / D-12：首次读章时后台加载可选外部词典（损坏自动回退内置表）
+            if (!ZhTw2s.dictLoaded()) {
+                ZhTw2s.loadDictionaryFrom(java.io.File(filesDir, ZhDictStore.DIR_NAME))
+            }
             runCatching { NovelStore.readChapterOrNull(this@NovelReaderActivity, novel, index) }.getOrNull()
         }
         if (raw == null) return null
@@ -1696,6 +1704,15 @@ class NovelReaderActivity : AppCompatActivity() {
             showSettingsDialog()
         }
 
+        // R85 / D-12：繁体正文转简体显示（默认关；显示层等长转换）
+        addSettingRow(
+            box, getString(R.string.novel_reader_setting_zh_convert),
+            getString(if (NovelReaderPrefs.zhConvert(this)) R.string.novel_reader_setting_on else R.string.novel_reader_setting_off),
+        ) {
+            NovelReaderPrefs.setZhConvert(this, !NovelReaderPrefs.zhConvert(this))
+            applySettings()
+            showSettingsDialog()
+        }
         settingsDialog = AlertDialog.Builder(this)
             .setTitle(R.string.novel_reader_settings)
             .setView(scroll)

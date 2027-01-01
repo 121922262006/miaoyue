@@ -358,6 +358,7 @@
 
     <!-- R62 / D-06：对白样式 -->
     <string name="novel_reader_setting_dialogue">对白引号高亮</string>
+    <string name="novel_reader_setting_zh_convert">繁体转简体显示</string>
     <string name="novel_reader_setting_dialogue_quotes">对白引号集</string>
     <string name="novel_reader_dialogue_quotes_hint">两两一组：开引号闭引号（默认「」『』“”）</string>
 

@@ -131,7 +131,8 @@ class NovelReaderCopyTest {
         // R62 / D-06：再增 对白引号高亮 / 对白引号集（共 16 行）
         // R73 / D-11：再增 专注模式（上下遮罩）/ 上遮罩高度 / 下遮罩高度（共 19 行）
         // R80 / D-10：最上方新增「AI 章节总结」入口（共 20 行，其后各行索引顺延 +1）
-        assertEquals(20, rows.size)
+        // R85 / D-12：末尾新增「繁体转简体显示」开关（共 21 行）
+        assertEquals(21, rows.size)
         val minPx = (48 * act.resources.displayMetrics.density).toInt()
         for (row in rows) {
             assertTrue("设置行高度需 ≥48dp", row.layoutParams.height >= minPx)
@@ -158,6 +159,7 @@ class NovelReaderCopyTest {
         assertTrue(rows[17].contentDescription.toString().startsWith("屏幕常亮，"))
         assertTrue(rows[18].contentDescription.toString().startsWith("本章插图，"))
         assertTrue(rows[19].contentDescription.toString().startsWith("音量键翻页，"))
+        assertTrue(rows[20].contentDescription.toString().startsWith("繁体转简体显示，"))
     }
 
     @Suppress("UNCHECKED_CAST")
