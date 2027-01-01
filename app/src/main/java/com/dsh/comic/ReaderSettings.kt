@@ -220,6 +220,10 @@ object ReaderSettings {
                 )) { idx ->
                     Prefs.setDoubleTapZoomPct(ctx, ZoomTaps.STEPS[idx]); notify()
                 })
+                // R90：翻页淡入动画（参考 tachiyomiJ2K 章节切换过渡）
+                box.addView(rowSwitch(ctx, "翻页淡入动画（左右翻页）", Prefs.readerPageFade(ctx)) { v ->
+                    Prefs.setReaderPageFade(ctx, v); notify()
+                })
                 box.addView(rowSwitch(ctx, "自动裁边（白边/黑边）", Prefs.cropBorders(ctx)) { v ->
                     Prefs.setCropBorders(ctx, v); notify()
                 })

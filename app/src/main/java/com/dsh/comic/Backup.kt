@@ -158,7 +158,7 @@ object Backup {
         "reader_tap_invert_v", "reader_dim_level", "reader_eink_refresh",
         "reader_dual_cover_alone", "reader_dual_swap", "reader_eink_gray", "reader_wide_split",
         "reader_pairing_restarts_v1", "reader_sharpen_pct",
-        "reader_auto_zoom_wide", "reader_zoom_start_edge", "reader_keep_zoom_page", "reader_double_tap_zoom", "auto_scroll_level",
+        "reader_auto_zoom_wide", "reader_zoom_start_edge", "reader_keep_zoom_page", "reader_double_tap_zoom", "reader_page_fade", "auto_scroll_level",
         "reader_menu_autohide", "reader_orientation", "auto_webtoon", "sync_auto",
         // R70 / C-13 图片加载（重试次数 / 请求超时秒数）
         "reader_image_retries", "reader_image_timeout_sec",

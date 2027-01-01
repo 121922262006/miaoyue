@@ -668,6 +668,7 @@ class ReaderActivity : AppCompatActivity() {
                 dualPage = resolveDualPage()
                 applyMode()
                 applyDual()
+        applyPageFade()
             }
         }
         // 「目录」：多章书的一级入口（原「单页/双页」的位置）。单章书保持隐藏。
@@ -1471,6 +1472,20 @@ class ReaderActivity : AppCompatActivity() {
      * 用户选的「整页/适高」在连续模式下本来就做不到"无黑边"，此时以贴合优先。
      * 其余情况照旧用用户选的适配（翻页模式完全不受影响）。
      */
+    /** R90：左右翻页可选淡入+轻微位移过渡；连续滚动或关闭时恢复默认滑动。 */
+    private fun applyPageFade() {
+        if (!::pager.isInitialized) return
+        if (continuous || !Prefs.readerPageFade(this)) {
+            pager.setPageTransformer(null)
+            return
+        }
+        pager.setPageTransformer { page, position ->
+            val p = kotlin.math.abs(position).coerceIn(0f, 1f)
+            page.alpha = 1f - p
+            page.translationX = page.width * -position * 0.10f
+        }
+    }
+
     private fun renderFitMode(): ZoomImageView.FitMode {
         if (continuous && Prefs.seamlessScroll(this)) return ZoomImageView.FitMode.FIT_WIDTH
         return fitModes[Prefs.fitMode(this).coerceIn(0, fitModes.size - 1)]
