@@ -419,6 +419,9 @@ TEST_FILE_AREA = {
     "SyncEngineTotalTest": "source",
     # translate
     "CloudLlmAssemblyTest": "translate",
+    # R80 / D-10：AI 章节总结（纯逻辑 + 独立缓存）
+    "ChapterSummaryTest": "translate",
+    "ChapterSummaryCacheTest": "translate",
     "CloudLlmProbeTest": "translate",
     "LlmRowRefreshTest": "translate",
     # v0.13.460 UI P0：本地翻译模型弹窗行格式化（状态徽标/尺寸列/无障碍描述）

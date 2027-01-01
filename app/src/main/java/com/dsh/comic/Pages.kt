@@ -3615,6 +3615,28 @@ object Pages {
             })
         }
 
+        // R80 / D-10：AI 章节总结缓存（独立目录 filesDir/summaries；独立计数、单独清空，不进离线配额也不与译文缓存混用）
+        run {
+            val st = com.dsh.comic.llm.ChapterSummary.cacheStats(a)
+            box.addView(UiKit.rowAction(a, R.drawable.ic_translate, "AI 章节总结缓存",
+                if (st.first == 0) "暂无缓存" else "${st.first} 篇 · ${StorageDomains.human(st.second)}") {
+                if (st.first == 0) {
+                    Feedback.info(a, "还没有生成过章节总结", 20)
+                    return@rowAction
+                }
+                confirmClear(
+                    a, "清空 AI 章节总结缓存？",
+                    "将删除 ${st.first} 篇（${StorageDomains.human(st.second)}）已生成的章节总结；\n" +
+                        "不影响译文缓存、漫画离线副本与小说正文，需要时可以重新生成。",
+                    "清空"
+                ) {
+                    val n = com.dsh.comic.llm.ChapterSummary.clearCache(a)
+                    buildCache(a, box)
+                    a.flash("已清空 $n 篇 AI 章节总结缓存")
+                }
+            })
+        }
+
         // - ----- ---- 漫画离线缓存 - ----- ----
         box.addView(UiKit.groupTitle(a, "漫画离线缓存"))
         // - ----- ---- 压缩离线副本（转 WebP，省空间） ----- -----

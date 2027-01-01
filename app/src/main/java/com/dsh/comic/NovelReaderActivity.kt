@@ -48,6 +48,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import com.dsh.comic.llm.ChapterSummary
 import com.dsh.comic.novel.ChapterToc
 import com.dsh.comic.novel.Novel
 import com.dsh.comic.novel.NovelAnnotations
@@ -225,6 +226,12 @@ class NovelReaderActivity : AppCompatActivity() {
     /** 书内标注（R57 / D-04）：当前书的标注列表 + 列表弹窗 */
     private var annotations: List<NovelAnnotation> = emptyList()
     private var annotationsDialog: AlertDialog? = null
+
+    /** R80 / D-10：AI 章节总结弹窗 + 生成任务 + 当前预设 / 自定义要求（会话内保留） */
+    private var summaryDialog: AlertDialog? = null
+    private var summaryJob: Job? = null
+    private var summaryPreset: ChapterSummary.Preset = ChapterSummary.Preset.PLOT
+    private var summaryCustom: String = ""
 
     /** 朗读（R58 / D-05）：控制器 / 当前章片段 / 片段游标 / 播放状态 / 弹窗与睡眠定时 */
     private var tts: NovelTtsController? = null
@@ -1414,6 +1421,11 @@ class NovelReaderActivity : AppCompatActivity() {
         }
         val scroll = ScrollView(this).apply { addView(box) }
 
+        // R80 / D-10：AI 章节总结入口（复用 设置 → 翻译 → 云端 LLM 通道；结果按书+章+模型+预设缓存）
+        addSettingRow(box, "AI 章节总结", "剧情梗概 / 人物关系 / 一句话") {
+            settingsDialog?.dismiss()
+            showSummaryDialog()
+        }
         addSettingRow(
             box, getString(R.string.novel_reader_setting_font),
             getString(R.string.novel_reader_unit_sp, NovelReaderPrefs.fontSp(this)),
@@ -2136,6 +2148,153 @@ class NovelReaderActivity : AppCompatActivity() {
     }
 
     /** 打开朗读控制条：播放/暂停、上一段/下一段、语速、自动续读、睡眠定时。 */
+    /**
+     * R80 / D-10：AI 章节总结。
+     *
+     * 入口在阅读设置列表第一行；复用「设置 → 翻译 → 云端 LLM」的同一套通道与模型（不建第二套 Provider 配置），
+     * 多端点保底与熔断沿用翻译通道的 CloudFailover 口径（见 [ChapterSummary]）。
+     * 预设：剧情梗概 / 人物关系 / 一句话 / 自定义；结果按书 + 章 + 模型 + 预设缓存（命中不请求）。
+     * 弹窗内统一标注「AI 生成」，支持切换预设后自动重生、强制重新生成、复制；生成中的任务随弹窗关闭 / 页面销毁取消。
+     */
+    private fun showSummaryDialog() {
+        summaryDialog?.dismiss()
+        val ch = curChapter
+        if (ch !in toc.indices) {
+            Feedback.info(this, "当前没有可总结的章节", 18)
+            return
+        }
+        val chTitle = toc.getOrNull(ch)?.title ?: "第 ${ch + 1} 章"
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), dp(4))
+        }
+        val presetBtn = Button(this).apply { isAllCaps = false }
+        val statusTv = TextView(this).apply {
+            textSize = 12.5f
+            setTextColor(colors.link)
+            setPadding(0, dp(6), 0, dp(4))
+        }
+        val resultTv = TextView(this).apply {
+            textSize = 15f
+            setTextColor(colors.text)
+            setTextIsSelectable(true)
+            setPadding(0, dp(4), 0, dp(8))
+        }
+        val scroll = ScrollView(this).apply {
+            addView(resultTv)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(280)
+            )
+        }
+        box.addView(presetBtn)
+        box.addView(statusTv)
+        box.addView(scroll)
+
+        fun refreshPresetLabel() {
+            val suffix = if (summaryPreset == ChapterSummary.Preset.CUSTOM && summaryCustom.isNotBlank()) {
+                "（${summaryCustom.take(12)}）"
+            } else {
+                ""
+            }
+            presetBtn.text = "预设：${summaryPreset.title}$suffix"
+        }
+
+        fun start(force: Boolean) {
+            summaryJob?.cancel()
+            val preset = summaryPreset
+            val custom = summaryCustom
+            statusTv.text = "正在生成（${preset.title}）…"
+            resultTv.text = ""
+            summaryJob = lifecycleScope.launch {
+                val text = loadChapterText(ch)
+                if (isFinishing || isDestroyed) return@launch
+                if (text.isNullOrBlank() || text == TEXT_EMPTY) {
+                    statusTv.text = "本章正文还没加载出来，稍后再试"
+                    return@launch
+                }
+                val outcome = ChapterSummary.summarize(
+                    this@NovelReaderActivity, novel.id, ch, chTitle, text,
+                    preset = preset, custom = custom, force = force,
+                )
+                if (isFinishing || isDestroyed) return@launch
+                when (outcome) {
+                    is ChapterSummary.Outcome.Ok -> {
+                        statusTv.text = if (outcome.fromCache) {
+                            "AI 生成 · ${preset.title} · 缓存命中（不重复请求）"
+                        } else {
+                            "AI 生成 · ${preset.title} · ${outcome.model}"
+                        }
+                        resultTv.text = outcome.summary
+                    }
+                    is ChapterSummary.Outcome.NeedsConfig -> statusTv.text = outcome.message
+                    is ChapterSummary.Outcome.Failed -> statusTv.text = outcome.message
+                }
+            }
+        }
+
+        presetBtn.setOnClickListener {
+            val labels = ChapterSummary.PRESETS.map { it.title }.toTypedArray()
+            val cur = ChapterSummary.PRESETS.indexOf(summaryPreset).coerceAtLeast(0)
+            chooseDialog("总结预设", labels, cur) { idx ->
+                val p = ChapterSummary.PRESETS.getOrNull(idx) ?: ChapterSummary.Preset.PLOT
+                if (p == ChapterSummary.Preset.CUSTOM) {
+                    val input = EditText(this).apply {
+                        hint = "例如：只列出本章的伏笔与回收"
+                        setText(summaryCustom)
+                        minLines = 2
+                    }
+                    AlertDialog.Builder(this)
+                        .setTitle("自定义总结要求")
+                        .setView(input)
+                        .setPositiveButton("确定") { _, _ ->
+                            summaryCustom = input.text.toString().trim()
+                            if (summaryCustom.isEmpty()) {
+                                Feedback.info(this, "自定义要求不能为空", 18)
+                            } else {
+                                summaryPreset = ChapterSummary.Preset.CUSTOM
+                                refreshPresetLabel()
+                                start(force = false)
+                            }
+                        }
+                        .setNegativeButton("取消", null)
+                        .show()
+                } else {
+                    summaryPreset = p
+                    refreshPresetLabel()
+                    start(force = false)
+                }
+            }
+        }
+
+        refreshPresetLabel()
+        summaryDialog = AlertDialog.Builder(this)
+            .setTitle("AI 章节总结 · 第 ${ch + 1} 章 ${chTitle.take(16)}")
+            .setView(box)
+            .setPositiveButton("复制", null)
+            .setNeutralButton("重新生成") { _, _ -> start(force = true) }
+            .setNegativeButton("关闭", null)
+            .create()
+        summaryDialog?.setOnShowListener {
+            summaryDialog?.getButton(AlertDialog.BUTTON_POSITIVE)?.setOnClickListener {
+                val s = resultTv.text?.toString().orEmpty()
+                if (s.isBlank()) {
+                    Feedback.info(this, "还没有生成内容", 16)
+                } else {
+                    val cm = getSystemService(android.content.ClipboardManager::class.java)
+                    cm?.setPrimaryClip(android.content.ClipData.newPlainText("章节总结", "【AI 生成】$s"))
+                    Feedback.ok(this, "已复制总结", 16)
+                }
+            }
+        }
+        summaryDialog?.setOnDismissListener {
+            summaryJob?.cancel()
+            summaryJob = null
+            summaryDialog = null
+        }
+        summaryDialog?.show()
+        start(force = false)
+    }
+
     private fun showTtsDialog() {
         ttsDialog?.dismiss()
         val box = LinearLayout(this).apply {
@@ -2490,6 +2649,11 @@ class NovelReaderActivity : AppCompatActivity() {
         // R57：标注列表弹窗随页面销毁关闭
         annotationsDialog?.dismiss()
         annotationsDialog = null
+        // R80 / D-10：章节总结弹窗与生成任务随页面销毁
+        summaryJob?.cancel()
+        summaryJob = null
+        summaryDialog?.dismiss()
+        summaryDialog = null
         // R58：朗读随页面销毁停止并释放 TTS 引擎
         ttsPlaying = false
         ttsSleepUntil = 0L
