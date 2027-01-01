@@ -183,6 +183,8 @@ ROOT_FILE_AREA = {
     "CacheTrim": "library",
     "OfflineTrim": "library",
     "StorageAudit": "library",
+    "StorageDomains": "library",
+    "StorageOverview": "library",
     "DemoComic": "library",
     "Backup": "library",
     "AutoBackup": "library",
@@ -337,6 +339,8 @@ TEST_FILE_AREA = {
     # R77 / C-06：页面布局维度（单页 / 双页 / 自动）纯判定 + 键迁移
     "PageLayoutTest": "reader",
     "PageLayoutPrefsTest": "reader",
+    # R78 / A-10：存储分域口径（配额只算漫画离线副本 / 可清理域集合）
+    "StorageDomainsTest": "library",
     "PrivateShelfFilterTest": "library",
     # v0.13.460 UI P0：书架底部导航装配 + 头图高度/inset 策略（被测对象在 LibraryActivity）
     "ShelfNavHeaderTest": "library",

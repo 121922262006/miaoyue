@@ -3541,6 +3541,61 @@ object Pages {
         // 页头：理由同 buildSettings。
         box.addView(UiKit.pageHeader(a, "缓存"))
 
+        // - ----- ---- 存储分域（R78 / A-10） ----- ----
+        // 用户数据（漫画副本 / 小说 / 译文 / 备份）与可再生成缓存（封面 / 分享临时包 / 临时缓存）分域展示：
+        // 配额只统计「漫画离线副本」；可再生成域各自带一键清理；其它域点一下只解释"为什么不在这清"。
+        // 扫描在后台（filesDir + cacheDir 各顶层目录逐文件累计），回来后填充占位容器。
+        box.addView(UiKit.groupTitle(a, "存储分域"))
+        val domainHolder = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL }
+        box.addView(domainHolder)
+        a.lifecycleScope.launch {
+            val slices = StorageOverview.scan(a)
+            if (a.isFinishing || a.isDestroyed || domainHolder.parent !== box) return@launch
+            domainHolder.removeAllViews()
+            for (s in slices) {
+                if (s.bytes <= 0 && s.files <= 0) continue
+                val icon = when (s.zone) {
+                    StorageDomains.Zone.COMIC_COPIES -> R.drawable.ic_shelf
+                    StorageDomains.Zone.NOVELS -> R.drawable.ic_book
+                    StorageDomains.Zone.TRANSLATIONS -> R.drawable.ic_swap
+                    StorageDomains.Zone.COVERS -> R.drawable.ic_view
+                    StorageDomains.Zone.TEMP -> R.drawable.ic_cache
+                    else -> R.drawable.ic_archive
+                }
+                val sub = StorageDomains.subtitle(s)
+                if (s.zone.cleanable) {
+                    domainHolder.addView(UiKit.rowAction(a, icon, "${s.zone.title} · 可清理", sub) {
+                        confirmClear(
+                            a, "清空${s.zone.title}？",
+                            "将删除 ${s.files} 项（${StorageDomains.human(s.bytes)}）可再生成缓存；\n" +
+                                "不影响你的漫画离线副本、小说正文、译文与设置。",
+                            "清空"
+                        ) {
+                            a.lifecycleScope.launch {
+                                val freed = if (s.zone == StorageDomains.Zone.COVERS) {
+                                    withContext(Dispatchers.IO) { runCatching { CoverLoader.clear(a) } }
+                                    s.bytes
+                                } else {
+                                    StorageOverview.clearZone(a, s.zone)
+                                }
+                                if (a.isFinishing || a.isDestroyed) return@launch
+                                buildCache(a, box)
+                                a.flash("已清空${s.zone.title}，释放 ${StorageDomains.human(freed)}")
+                            }
+                        }
+                    })
+                } else {
+                    domainHolder.addView(UiKit.rowAction(a, icon, s.zone.title, sub) {
+                        // 非清理行：点一下说明这一域的边界（为什么不出现在自动清理里）
+                        Feedback.info(a, s.zone.note, 26)
+                    })
+                }
+            }
+            domainHolder.addView(UiKit.text(a, StorageDomains.quotaNote(), 12f, UiKit.cValue(a)).apply {
+                setPadding(UiKit.dp(a, 18), UiKit.dp(a, 4), UiKit.dp(a, 18), UiKit.dp(a, 6))
+            })
+        }
+
         // - ----- ---- 漫画离线缓存 - ----- ----
         box.addView(UiKit.groupTitle(a, "漫画离线缓存"))
         // - ----- ---- 压缩离线副本（转 WebP，省空间） ----- -----
