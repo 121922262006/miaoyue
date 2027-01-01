@@ -335,22 +335,46 @@ object DownloadQueue {
     fun pausedCount(): Int =
         tasks.values.count { it.state == State.PAUSED || it.state == State.WAITING_FOR_WIFI }
 
-    /** 入队若干章；已在队列里的（同源同章节）不会重复排。 */
+    /**
+     * 入队若干章；已在队列里的（同源同章节在途）不会重复排；
+     * R99：已失败（FAILED）的同名任务不再挡住入队，原地复活重排且不新增第二条记录。
+     */
     @Synchronized
     fun enqueue(source: ComicSource, bookTitle: String, chapters: List<Chapter>): Int {
-        var added = 0
+        if (chapters.isEmpty()) return 0
+        val incomingByKey = LinkedHashMap<String, Chapter>()
         for (ch in chapters) {
             val key = "${source.id}|${ch.url}"
-            if (tasks.values.any { "${it.source.id}|${it.chapter.url}" == key && it.state != State.DONE && it.state != State.CANCELED }) continue
+            if (!incomingByKey.containsKey(key)) incomingByKey[key] = ch
+        }
+        val plan = buildEnqueuePlan(incomingByKey.keys)
+        val byId = tasks.values.associateBy { it.id }
+        for (rid in plan.reviveIds) {
+            byId[rid]?.let { requeueFailedLocked(it) }
+        }
+        for (key in plan.newKeys) {
+            val ch = incomingByKey[key] ?: continue
             val id = "dq-${seq.incrementAndGet()}"
             // 顺带算出这一章下载后的书架 key（口径见 Task.comicKey 注释）
             val comicKey = ComicCache.remoteId(SourceEngine.originOf(source, ch.url))
             tasks[id] = Task(id, source, bookTitle, ch, comicKey = comicKey)
-            added++
         }
         pump()
         persist()
-        return added
+        return plan.reviveIds.size + plan.newKeys.size
+    }
+
+    /** 基于当前 tasks 构建入队规划（调用方须已持有对象锁）。 */
+    private fun buildEnqueuePlan(incomingKeys: Collection<String>): DownloadEnqueuePlan.Plan {
+        val existing = tasks.values.map {
+            DownloadEnqueuePlan.Existing(
+                it.id,
+                "${it.source.id}|${it.chapter.url}",
+                it.isPending,
+                it.state == State.FAILED,
+            )
+        }
+        return DownloadEnqueuePlan.plan(existing, incomingKeys.toList())
     }
 
     /**
@@ -371,15 +395,20 @@ object DownloadQueue {
         val sourceId = "mihon://${source.id}"
         val synthSource = ComicSource(id = sourceId, name = source.name.ifBlank { "Mihon" })
         val title = bookTitle.ifBlank { "Mihon 漫画" }
-        var added = 0
+        val incomingByKey = LinkedHashMap<String, eu.kanade.tachiyomi.source.model.SChapter>()
         for (ch in chapters) {
             val chapterUrl = "${manga.url}\n${ch.url}"
             val key = "$sourceId|$chapterUrl"
-            if (tasks.values.any {
-                    "${it.source.id}|${it.chapter.url}" == key &&
-                        it.state != State.DONE && it.state != State.CANCELED
-                }
-            ) continue
+            if (!incomingByKey.containsKey(key)) incomingByKey[key] = ch
+        }
+        val plan = buildEnqueuePlan(incomingByKey.keys)
+        val byId = tasks.values.associateBy { it.id }
+        for (rid in plan.reviveIds) {
+            byId[rid]?.let { requeueFailedLocked(it) }
+        }
+        for (key in plan.newKeys) {
+            val ch = incomingByKey[key] ?: continue
+            val chapterUrl = "${manga.url}\n${ch.url}"
             val id = "dq-${seq.incrementAndGet()}"
             val chapter = Chapter(title = ch.name, url = chapterUrl)
             val origin = "mihon://${source.id}/${manga.url}/${ch.url}"
@@ -392,11 +421,10 @@ object DownloadQueue {
                 comicKey = comicKey,
                 mihon = MihonJob(source, manga, ch),
             )
-            added++
         }
         pump()
         persist()
-        return added
+        return plan.reviveIds.size + plan.newKeys.size
     }
 
     @Synchronized
@@ -546,6 +574,37 @@ object DownloadQueue {
             pump()
             persist()
         }
+    }
+
+    /** 把 FAILED 任务原地复位为 QUEUED 并清空失败/退避状态（调用方须已持有对象锁）。 */
+    private fun requeueFailedLocked(t: Task) {
+        t.state = State.QUEUED
+        t.error = ""
+        t.note = "排队中…"
+        t.autoRetries = 0
+        t.nextRetryAt = 0L
+    }
+
+    /**
+     * R99：一键重试全部 [State.FAILED] 任务（不动 DONE / CANCELED / 在途任务）：
+     * 清零错误、自动重试次数与退避时间，并解除相关源的风控冷却。返回重新排队条数。
+     */
+    @Synchronized
+    fun retryFailed(): Int {
+        val sourceIds = HashSet<String>()
+        var n = 0
+        for (t in tasks.values) {
+            if (t.state != State.FAILED) continue
+            requeueFailedLocked(t)
+            sourceIds.add(t.source.id)
+            n++
+        }
+        if (n > 0) {
+            for (sid in sourceIds) RiskControl.clear(sid)
+            pump()
+            persist()
+        }
+        return n
     }
 
     @Synchronized

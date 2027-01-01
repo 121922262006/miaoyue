@@ -1457,8 +1457,13 @@ class OnlineActivity : AppCompatActivity() {
         DownloadQueue.attach(this)
         val n = DownloadQueue.enqueue(s, book.name, chapters)
         CommonSourceStore.hit(this, s.id, 1)
-        status.text = "已加入下载队列 $n 章"
-        Feedback.ok(this, "已加入下载队列 $n 章，可在「缓存」页查看进度", 24)
+        if (n > 0) {
+            status.text = "已加入下载队列 $n 章"
+            Feedback.ok(this, "已加入下载队列 $n 章，可在「缓存」页查看进度", 24)
+        } else {
+            status.text = "所选章节均已在下载队列中"
+            Feedback.info(this, "所选章节均已在下载队列中", 20)
+        }
     }
 
     /**

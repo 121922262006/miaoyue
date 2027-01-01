@@ -241,6 +241,7 @@ ROOT_FILE_AREA = {
     "OnlineBooks": "source",
     "OnlineUpdateWorker": "source",
     "DownloadQueue": "source",
+    "DownloadEnqueuePlan": "source",
     "RssParser": "source",
     "RssSources": "source",
     "OpmlParser": "source",

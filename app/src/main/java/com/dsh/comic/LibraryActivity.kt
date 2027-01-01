@@ -3029,31 +3029,34 @@ class LibraryActivity : AppCompatActivity() {
         } else {
             getString(R.string.proxy_direct)
         }
-        val items = arrayOf(
-            getString(R.string.dq_cancel_all),
-            getString(if (wifiOnly) R.string.dq_wifi_only_on else R.string.dq_wifi_only_off),
-            getString(R.string.dq_concurrency, conc),
-            getString(R.string.dq_limit, limitLabel),
-            getString(R.string.dq_proxy, proxyLabel),
-        )
+        val labels = ArrayList<String>()
+        val actions = ArrayList<() -> Unit>()
+        val failedCount = DownloadQueue.counts()[DownloadQueue.State.FAILED.ordinal]
+        if (failedCount > 0) {
+            labels.add("重试全部失败（$failedCount）")
+            actions.add {
+                val n = DownloadQueue.retryFailed()
+                Feedback.ok(this@LibraryActivity, "已重新排队 $n 项失败任务", 20)
+                showDownloadQueue()
+            }
+        }
+        labels.add(getString(R.string.dq_cancel_all))
+        actions.add { DownloadQueue.cancelAll(); showDownloadQueue() }
+        labels.add(getString(if (wifiOnly) R.string.dq_wifi_only_on else R.string.dq_wifi_only_off))
+        actions.add {
+            Prefs.setDownloadWifiOnly(this, !wifiOnly)
+            DownloadQueue.onNetworkChanged()
+            showDownloadQueue()
+        }
+        labels.add(getString(R.string.dq_concurrency, conc))
+        actions.add { showDownloadConcurrencyDialog() }
+        labels.add(getString(R.string.dq_limit, limitLabel))
+        actions.add { showDownloadLimitDialog() }
+        labels.add(getString(R.string.dq_proxy, proxyLabel))
+        actions.add { showProxyDialog() }
         android.app.AlertDialog.Builder(this)
             .setTitle(R.string.dq_more)
-            .setItems(items) { _, which ->
-                when (which) {
-                    0 -> {
-                        DownloadQueue.cancelAll()
-                        showDownloadQueue()
-                    }
-                    1 -> {
-                        Prefs.setDownloadWifiOnly(this, !wifiOnly)
-                        DownloadQueue.onNetworkChanged()
-                        showDownloadQueue()
-                    }
-                    2 -> showDownloadConcurrencyDialog()
-                    3 -> showDownloadLimitDialog()
-                    4 -> showProxyDialog()
-                }
-            }
+            .setItems(labels.toTypedArray()) { _, which -> actions[which]() }
             .setNegativeButton("关闭", null)
             .show()
     }
