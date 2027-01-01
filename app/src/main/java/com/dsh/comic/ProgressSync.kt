@@ -191,6 +191,13 @@ object ProgressSync {
                     }
                     else -> {
                         localKept++
+                        // R107：本地较新时页码/时间以本地为准，但本机缺失的元信息（标题 / 总页数）
+                        // 仍从远端补齐 —— 否则「一边有总量、一边只读过」合并后总量永远回不来
+                        val merged = cur.copy(
+                            title = cur.title.ifEmpty { r.title },
+                            total = if (cur.total > 0) cur.total else r.total,
+                        )
+                        if (merged != cur) byKey[r.key] = merged
                         if (r.page != cur.page) conflicts.add(
                             Conflict(r.key, cur.title.ifEmpty { r.title }, cur.page, cur.at, r.page, r.at, false)
                         )

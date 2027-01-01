@@ -282,6 +282,7 @@ class NovelParsersTest {
         withNav3: Boolean = false,
         linearNoCover: Boolean = false,
         linearNoAll: Boolean = false,
+        guideCover: ByteArray? = null,
     ): ByteArray {
         val linear = if (linearNoAll) " linear=\"no\"" else ""
         val opf = buildString {
@@ -297,11 +298,15 @@ class NovelParsersTest {
             append("""<item id="c2" href="text/ch2.xhtml" media-type="application/xhtml+xml"/>""")
             if (linearNoCover) append("""<item id="cov" href="text/cover.xhtml" media-type="application/xhtml+xml"/>""")
             if (cover != null) append("""<item id="cover-img" href="images/cover.jpg" media-type="image/jpeg"/>""")
+            if (guideCover != null) append("""<item id="p1" href="images/p001.jpg" media-type="image/jpeg"/>""")
             append("</manifest><spine")
             if (!withNav3) append(" toc=\"ncx\"")
             append(">")
             if (linearNoCover) append("""<itemref idref="cov" linear="no"/>""")
-            append("""<itemref idref="c1"$linear/><itemref idref="c2"$linear/></spine></package>""")
+            append("""<itemref idref="c1"$linear/><itemref idref="c2"$linear/></spine>""")
+            // R107：只有 EPUB2 <guide><reference type="cover">（无 cover-image / meta cover / 文件名含 cover）
+            if (guideCover != null) append("""<guide><reference type="cover" href="text/guide-cover.xhtml"/></guide>""")
+            append("</package>")
         }
         val container = """<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"""
         val ncx = """<?xml version="1.0"?><ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1"><navMap>
@@ -328,6 +333,13 @@ class NovelParsersTest {
             )
         }
         if (cover != null) entries.add("OEBPS/images/cover.jpg" to cover)
+        if (guideCover != null) {
+            entries.add(
+                "OEBPS/text/guide-cover.xhtml" to
+                    """<html xmlns="http://www.w3.org/1999/xhtml"><body><svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><image xlink:href="../images/p001.jpg"/></svg></body></html>""".toByteArray()
+            )
+            entries.add("OEBPS/images/p001.jpg" to guideCover)
+        }
         entries.addAll(extraEntries)
         return zipOf(entries, stored = setOf("mimetype"))
     }
@@ -350,6 +362,18 @@ class NovelParsersTest {
         assertTrue(sink.chapters[0]!!.contains("[图片]"))
         assertTrue(sink.chapters[1]!!.contains("正文二"))
         assertEquals(r.chapters.sumOf { it.charCount }, r.meta.totalChars)
+    }
+
+    @Test
+    fun epubGuideCoverPageFallbackWhenNoCoverPropertyMetaOrCoverName() {
+        // R107：EPUB2 只写 <guide type="cover"> + cover.xhtml，图片流水名 images/p001.jpg
+        // 旧实现三级回退全部落空 → coverBytes=null；新实现应通过封面页拿到图片
+        val cover = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte(), 9, 8, 7, 6)
+        val f = write("guide-cover.epub", epubBytes(guideCover = cover))
+        val r = EpubNovelParser.parse(f, CaptureSink())
+        assertNotNull("guide 封面页里的图片应被识别为封面", r.coverBytes)
+        assertArrayEquals(cover, r.coverBytes)
+        assertEquals(listOf("第一章 起", "第二章 承"), r.chapters.map { it.title })
     }
 
     @Test

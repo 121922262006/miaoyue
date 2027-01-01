@@ -5,7 +5,8 @@ import java.io.File
 /**
  * EPUB 解析器：`META-INF/container.xml` → OPF（metadata / manifest / spine）→
  * 按 spine 顺序逐章解压 XHTML，用 jsoup 提取纯文本（`<img>` → `[图片]` 占位），
- * 封面按 `properties="cover-image"` → `<meta name="cover">` → 文件名含 cover 的图片 三级回退。
+ * 封面按 `properties="cover-image"` → `<meta name="cover">` → `<guide><reference type="cover">`
+ * （直指图片项，或指 XHTML 封面页时取页内首张本地图）→ 文件名含 cover 的图片 回退。
  */
 object EpubNovelParser : NovelParser {
 
@@ -19,8 +20,6 @@ object EpubNovelParser : NovelParser {
         return head.size >= 4 && head[0] == 'P'.code.toByte() && head[1] == 'K'.code.toByte() &&
             head[2] == 3.toByte() && head[3] == 4.toByte()
     }
-
-    private data class Item(val id: String, val href: String, val mediaType: String, val properties: String)
 
     override fun parse(file: File, sink: ChapterSink): NovelParseResult {
         val zip = try {
@@ -43,11 +42,11 @@ object EpubNovelParser : NovelParser {
             // R65 / D-08：系列元数据（calibre / EPUB3）
             val seriesMeta = NovelSeries.parseEpub(opf)
 
-            val items = HashMap<String, Item>()
+            val items = HashMap<String, EpubCover.Item>()
             for (el in NovelXml.allByLocal(opf, "item")) {
                 val id = NovelXml.attr(el, "id") ?: continue
                 val href = NovelXml.attr(el, "href") ?: continue
-                items[id] = Item(
+                items[id] = EpubCover.Item(
                     id = id,
                     href = NovelXml.resolvePath(opfDir, href),
                     mediaType = NovelXml.attr(el, "media-type").orEmpty(),
@@ -64,6 +63,12 @@ object EpubNovelParser : NovelParser {
             val manifestCoverId = NovelXml.allByLocal(opf, "meta")
                 .firstOrNull { NovelXml.attr(it, "name")?.equals("cover", ignoreCase = true) == true }
                 ?.let { NovelXml.attr(it, "content") }
+            // R107：EPUB2 <guide><reference type="cover" href="..."/></guide>（相对 OPF 目录解析）
+            val guideCoverHref = NovelXml.allByLocal(opf, "reference")
+                .firstOrNull { NovelXml.attr(it, "type")?.equals("cover", ignoreCase = true) == true }
+                ?.let { NovelXml.attr(it, "href") }
+                ?.let { NovelXml.resolvePath(opfDir, it) }
+                ?.takeIf { it.isNotEmpty() }
 
             val chapters = ArrayList<ChapterToc>()
             for (idref in spine) {
@@ -98,7 +103,7 @@ object EpubNovelParser : NovelParser {
             }
             if (chapters.isEmpty()) throw NovelParseException(FAIL_EMPTY)
 
-            val coverBytes = findCover(z, items, manifestCoverId)
+            val coverBytes = findCover(z, items, manifestCoverId, guideCoverHref)
             val total = chapters.sumOf { it.charCount }
             return NovelParseResult(
                 meta = NovelMeta(
@@ -149,7 +154,7 @@ object EpubNovelParser : NovelParser {
         }
     }
 
-    private fun parseTocLabels(z: NovelZip, items: Map<String, Item>, opfDir: String): Map<String, String> {
+    private fun parseTocLabels(z: NovelZip, items: Map<String, EpubCover.Item>, opfDir: String): Map<String, String> {
         val out = HashMap<String, String>()
         // EPUB3：properties 含 nav 的 XHTML
         items.values.firstOrNull { it.properties.split(' ').contains("nav") }?.let { nav ->
@@ -179,14 +184,32 @@ object EpubNovelParser : NovelParser {
         return out
     }
 
-    private fun findCover(z: NovelZip, items: Map<String, Item>, manifestCoverId: String?): ByteArray? {
-        val byProp = items.values.firstOrNull { it.properties.split(' ').contains("cover-image") }
-        val byMeta = manifestCoverId?.let { items[it] }
-        val byName = items.values.firstOrNull {
-            it.mediaType.startsWith("image/") && it.href.substringAfterLast('/').contains("cover", ignoreCase = true)
+    private fun findCover(
+        z: NovelZip,
+        items: Map<String, EpubCover.Item>,
+        manifestCoverId: String?,
+        guideHref: String?,
+    ): ByteArray? {
+        val list = items.values
+        // 1) 清单直指图片：cover-image property → meta name=cover → guide 指向图片项（R107）
+        for (href in EpubCover.directCandidates(list, manifestCoverId, guideHref)) {
+            val b = z.read(href)
+            if (b != null && b.isNotEmpty()) return b
         }
-        for (candidate in listOfNotNull(byProp, byMeta, byName)) {
-            val b = z.read(candidate.href)
+        // 2) R107：guide 指向 XHTML 封面页 → 取页内首张本地图（旧实现直接落入文件名回退）
+        if (!guideHref.isNullOrEmpty() && !EpubCover.isGuideImage(list, guideHref)) {
+            val html = z.read(guideHref)?.let { NovelXml.decode(it) }
+            if (html != null) {
+                val img = EpubCover.pageImageHref(guideHref, html)
+                if (img != null) {
+                    val b = z.read(img)
+                    if (b != null && b.isNotEmpty()) return b
+                }
+            }
+        }
+        // 3) 文件名含 cover 的图片（旧回退）
+        for (href in EpubCover.nameCandidates(list)) {
+            val b = z.read(href)
             if (b != null && b.isNotEmpty()) return b
         }
         return null

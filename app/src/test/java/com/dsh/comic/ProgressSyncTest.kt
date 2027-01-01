@@ -128,6 +128,53 @@ class ProgressSyncTest {
     }
 
     @Test
+    fun localNewestKeepsProgressButFillsMissingTitleAndTotal() {
+        // R107：本地较新（页码/时间以本地为准），但本机没标题/没总量时从较旧的远端补齐元信息
+        val local = listOf(ProgressSync.BookProgress("a", "", 40, 0, 5000L))
+        val remote = ProgressSync.Snapshot("d2", "B", listOf(p("a", 30, 2000L, total = 88, title = "卷X")))
+        val r = ProgressSync.merge(local, listOf(remote))
+        val b = r.books.single()
+        assertEquals("页码仍以本地为准", 40, b.page)
+        assertEquals(5000L, b.at)
+        assertEquals("卷X", b.title)
+        assertEquals(88, b.total)
+        assertEquals(1, r.localKept)
+        assertEquals(0, r.remoteWon)
+    }
+
+    @Test
+    fun localNewestKeepsOwnTotalAndTitleWhenPresent() {
+        val local = listOf(ProgressSync.BookProgress("a", "本地名", 40, 30, 5000L))
+        val remote = ProgressSync.Snapshot("d2", "B", listOf(p("a", 30, 2000L, total = 120, title = "远端名")))
+        val r = ProgressSync.merge(local, listOf(remote))
+        val b = r.books.single()
+        assertEquals(40, b.page)
+        assertEquals("本地名", b.title)
+        assertEquals("本机已有总量不被远端旧值覆盖", 30, b.total)
+    }
+
+    @Test
+    fun equalTimestampsKeepLocalPageButFillMissingMetadata() {
+        val local = listOf(ProgressSync.BookProgress("a", "", 5, 0, 777L))
+        val remote = ProgressSync.Snapshot("d2", "B", listOf(p("a", 99, 777L, total = 66, title = "同名书")))
+        val r = ProgressSync.merge(local, listOf(remote))
+        val b = r.books.single()
+        assertEquals("同时间戳页码不抖动", 5, b.page)
+        assertEquals(66, b.total)
+        assertEquals("同名书", b.title)
+        assertEquals(1, r.localKept)
+    }
+
+    @Test
+    fun localNewestWithRemoteMissingTotalStaysUnknown() {
+        val local = listOf(ProgressSync.BookProgress("a", "", 40, 0, 5000L))
+        val remote = ProgressSync.Snapshot("d2", "B", listOf(p("a", 30, 2000L)))
+        val r = ProgressSync.merge(local, listOf(remote))
+        assertEquals(0, r.books.single().total)
+        assertEquals(40, r.books.single().page)
+    }
+
+    @Test
     fun emptyInputsAreSafe() {
         val r = ProgressSync.merge(emptyList(), emptyList())
         assertTrue(r.books.isEmpty())

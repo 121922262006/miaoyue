@@ -331,6 +331,8 @@ TEST_FILE_AREA = {
     "NovelTxtStructureTest": "library",
     # R106：EPUB 资源路径解析 + EPUB3 目录 nav 挑选纯逻辑
     "EpubStructureTest": "library",
+    # R107：EPUB 封面候选挑选 + guide 封面页取图纯逻辑
+    "EpubCoverTest": "library",
 "ProofreadReviewTest": "translate",
 "TranslateStepTimingTest": "translate",
 "BookOverrideKeysTest": "core",

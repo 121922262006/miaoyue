@@ -120,6 +120,43 @@ class SyncEngineTotalTest {
     }
 
     @Test
+    fun applyLocalBackfillsTotalForLocalKeptEntryWithoutTouchingProgress() {
+        // R107：合并时本地进度更新，但本机缺总量、远端总量有效 → 只补 total_pages_，页码/时间不动
+        val key = "k.cbz"
+        sp().edit()
+            .putInt("last_page_$key", 5)
+            .putLong("opened_at_$key", 2000L)
+            .commit()
+
+        SyncEngine.applyLocal(
+            ctx,
+            listOf(ProgressSync.BookProgress(key = key, page = 5, total = 68, at = 2000L)),
+        )
+
+        val out = sp()
+        assertEquals(68, out.getInt("total_pages_$key", 0))
+        assertEquals(5, out.getInt("last_page_$key", 0))
+        assertEquals(2000L, out.getLong("opened_at_$key", 0L))
+    }
+
+    @Test
+    fun applyLocalBackfillDoesNotOverwriteExistingTotal() {
+        val key = "k2.cbz"
+        sp().edit()
+            .putInt("last_page_$key", 5)
+            .putLong("opened_at_$key", 2000L)
+            .putInt("total_pages_$key", 30)
+            .commit()
+
+        SyncEngine.applyLocal(
+            ctx,
+            listOf(ProgressSync.BookProgress(key = key, page = 5, total = 68, at = 2000L)),
+        )
+
+        assertEquals("本机已有总量不被同时间回填补写覆盖", 30, sp().getInt("total_pages_$key", 0))
+    }
+
+    @Test
     fun unknownTotalIsOmittedFromEncodedSnapshot() {
         val key = "k.cbz"
         sp().edit().putInt("last_page_$key", 1).putLong("opened_at_$key", 1000L).commit()

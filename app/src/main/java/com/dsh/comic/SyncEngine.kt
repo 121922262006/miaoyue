@@ -215,6 +215,9 @@ object SyncEngine {
      * 并且 `opened_at_` 也要一起写——它是下次合并的比较依据，漏写会导致进度反复横跳。
      *
      * `total` 只在有有效值（>0）时写回；未知（0）保留本机已有总量，不写成 0 覆盖。
+     *
+     * R107：本地进度较新（或同时间）时不动页码 / 时间戳，但本机该条总量未知（缺失或 0）
+     * 而合并结果已从远端补齐有效总量时，只补写 `total_pages_<key>`（补元信息不改进度）。
      */
     fun applyLocal(ctx: Context, books: List<ProgressSync.BookProgress>) {
         val sp = ctx.getSharedPreferences("comic_reader", Context.MODE_PRIVATE)
@@ -230,6 +233,10 @@ object SyncEngine {
                 if (b.total > 0) {
                     edit.putInt(TOTAL_PREFIX + b.key, b.total.coerceIn(0, ProgressSync.MAX_PAGE))
                 }
+                changed++
+            } else if (b.total > 0 && sp.getInt(TOTAL_PREFIX + b.key, 0) <= 0) {
+                // R107：本机只缺总量（localKept 合并已补齐）→ 只补总量，页码 / 时间戳保持本机
+                edit.putInt(TOTAL_PREFIX + b.key, b.total.coerceIn(0, ProgressSync.MAX_PAGE))
                 changed++
             }
         }
