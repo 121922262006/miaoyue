@@ -310,6 +310,7 @@ TEST_FILE_AREA = {
     "ZoomTapsTest": "core",
 "PagePercentTest": "core",
 "PageHapticTest": "core",
+"AutoScrollAdvanceTest": "core",
     "ZhTw2sTest": "core",
     "ZhDictStoreTest": "core",
     # enhance

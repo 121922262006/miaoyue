@@ -70,6 +70,9 @@ class ReaderActivity : AppCompatActivity() {
         const val EXTRA_SOURCE_ID = "ch_source_id"
         const val EXTRA_BOOK_NAME = "ch_book_name"
 
+    // R93：自动滚动到章末续章后，新章载入完成自动恢复滚动
+    const val EXTRA_AUTO_SCROLL_RESUME = "auto_scroll_resume"
+
         /** Bundle 键：进程重建时临时保存的阅读器现场（不落盘）。 */
         private const val KEY_SCENE = "reader_scene"
 
@@ -781,6 +784,11 @@ class ReaderActivity : AppCompatActivity() {
             }
             goTo(resume, resumeOffset)
             onPositionChanged()
+            // R93：自动滚动续章 → 新章载入后等尺寸预热再恢复自动滚动
+            if (intent.getBooleanExtra(EXTRA_AUTO_SCROLL_RESUME, false)) {
+                autoResumeLeft = 20
+                vscroll.postDelayed(autoResumeTick, 400)
+            }
             // 进入时短暂显示当前阅读模式/方向。
             // Feedback 条 2.2s 自消、且同一时刻只有一条（不会跟后面的"识别为条漫"提示叠成一堆）。
             // 用户已经碰过屏幕就别显摆 —— 他在自己滑，别打扰。
@@ -1319,6 +1327,12 @@ class ReaderActivity : AppCompatActivity() {
 
     private var autoScrollOn = false
 
+    /** R93：续章后恢复自动滚动的剩余重试次数（0 = 不恢复）。 */
+    private var autoResumeLeft = 0
+
+    /** R93：当前 Activity 是否因自动续章而打开（传给下一章）。 */
+    private var intendAutoScrollResume = false
+
     /** 打开后用户是否已经碰过屏幕（决定"尺寸预热完还能不能替他重新定位"） */
     private var userTouched = false
 
@@ -1335,7 +1349,16 @@ class ReaderActivity : AppCompatActivity() {
             )
             if (px > 0) vscroll.scrollBy(0, px)
             if (!vscroll.canScrollVertically(1)) {
-                stopAutoScroll("已到底部")
+                // R93：开关开启且确有下一章 → 自动进入下一章，并在新章恢复滚动
+                val hasNext = ChapterNav.nav(chList, navIdxNow()).next != null
+                if (AutoScroll.shouldAdvanceOnBottom(true, Prefs.autoScrollNextChapter(this@ReaderActivity), hasNext)) {
+                    intendAutoScrollResume = true
+                    stopAutoScroll(null)
+                    Feedback.info(this@ReaderActivity, "自动滚动：进入下一章", 50)
+                    goChapter(true)
+                } else {
+                    stopAutoScroll("已到底部")
+                }
                 return
             }
             vscroll.postDelayed(this, TICK_MS)
@@ -1344,13 +1367,31 @@ class ReaderActivity : AppCompatActivity() {
 
     private fun toggleAutoScroll() {
         if (autoScrollOn) { stopAutoScroll(null); return }
+        startAutoScroll()
+    }
+
+    /** R93：续章后等页面尺寸预热完再恢复自动滚动（最多 20 次 × 250ms）。 */
+    private val autoResumeTick = object : Runnable {
+        override fun run() {
+            if (autoScrollOn || autoResumeLeft <= 0) return
+            autoResumeLeft--
+            if (continuous && vscroll.canScrollVertically(1) && startAutoScroll()) {
+                autoResumeLeft = 0
+                return
+            }
+            vscroll.postDelayed(this, 250)
+        }
+    }
+
+    /** R93：真正启动自动滚动；前置条件不满足时给提示并返回 false。 */
+    private fun startAutoScroll(): Boolean {
         if (!continuous) {
             Feedback.info(this, "自动滚动只在「连续滚动」模式下可用（点下面的「翻页/连续」切换）", 60)
-            return
+            return false
         }
-        if (AutoScroll.dpPerSec(Prefs.autoScrollLevel(this)) <= 0) {
+        if (AutoScroll.dpPerSec(Prefs.autoScrollLevel(this@ReaderActivity)) <= 0) {
             Feedback.info(this, "先在「设置 → 自动滚动速度」里选一个速度", 60)
-            return
+            return false
         }
         autoScrollOn = true
         lastTickMs = 0L          // 必须重置：否则第一帧会把"暂停的这段时间"也算进去，画面猛跳一段
@@ -1362,6 +1403,7 @@ class ReaderActivity : AppCompatActivity() {
             Prefs.autoScrollLevel(this), resources.displayMetrics.heightPixels, resources.displayMetrics.density
         )
         Feedback.info(this, "自动滚动：${AutoScroll.labelOf(Prefs.autoScrollLevel(this))}（约 $secs 秒一屏，点屏幕暂停）", 62)
+        return true
     }
 
     private fun stopAutoScroll(reason: String?) {
@@ -3286,6 +3328,7 @@ class ReaderActivity : AppCompatActivity() {
             putExtra(EXTRA_CH_INDEX, index)
             putExtra(EXTRA_SOURCE_ID, chSourceId)
             putExtra(EXTRA_BOOK_NAME, chBookName)
+            putExtra(EXTRA_AUTO_SCROLL_RESUME, intendAutoScrollResume)
         })
         finish()
     }

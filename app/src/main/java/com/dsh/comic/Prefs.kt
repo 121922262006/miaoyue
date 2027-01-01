@@ -1123,6 +1123,9 @@ object Prefs {
     /** 自动滚动档位（0=关闭，1~5 由慢到快） */
     fun autoScrollLevel(c: Context): Int = sp(c).getInt(K_AUTO_SCROLL, 0)
     fun setAutoScrollLevel(c: Context, v: Int) { sp(c).edit().putInt(K_AUTO_SCROLL, v).apply() }
+    /** R93：自动滚动到章末后是否自动进入下一章（默认关，全局键）。 */
+    fun autoScrollNextChapter(c: Context): Boolean = sp(c).getBoolean(K_AUTO_SCROLL_NEXT, false)
+    fun setAutoScrollNextChapter(c: Context, v: Boolean) { sp(c).edit().putBoolean(K_AUTO_SCROLL_NEXT, v).apply() }
 
     /**
      * 菜单自动收起秒数（残余）：显示工具栏后多少秒自动隐藏。
@@ -1591,6 +1594,7 @@ object Prefs {
     private const val K_READER_PAGE_PERCENT = "reader_page_percent"
     private const val K_READER_PAGE_HAPTIC = "reader_page_haptic"
     private const val K_AUTO_SCROLL = "auto_scroll_level"
+    private const val K_AUTO_SCROLL_NEXT = "auto_scroll_next_chapter"
     private const val K_MENU_AUTOHIDE = "reader_menu_autohide"
     private const val K_READER_ORIENT = "reader_orientation"
     private const val K_AUTO_WEBTOON = "auto_webtoon"
@@ -1788,7 +1792,7 @@ object Prefs {
             K_LONGSTRIP_PAD, K_DIRMODE, K_SLICE, K_PRELOAD, K_CROP, K_SUPER_RES,
             K_SHARPEN_PCT, K_GPU_MIN_GAIN, K_TAP_ZONE, K_TAP_INV_H, K_TAP_INV_V, K_DIM, K_EINK,
             K_DUAL_COVER, K_DUAL_SWAP, K_EINK_GRAY, K_WIDE_SPLIT, K_AUTO_ZOOM_WIDE,
-            K_ZOOM_START_EDGE, K_KEEP_ZOOM_PAGE, K_DOUBLE_TAP_ZOOM, K_READER_PAGE_FADE, K_READER_PAGE_PERCENT, K_READER_PAGE_HAPTIC, K_AUTO_SCROLL, K_MENU_AUTOHIDE, K_READER_ORIENT,
+            K_ZOOM_START_EDGE, K_KEEP_ZOOM_PAGE, K_DOUBLE_TAP_ZOOM, K_READER_PAGE_FADE, K_READER_PAGE_PERCENT, K_READER_PAGE_HAPTIC, K_AUTO_SCROLL, K_AUTO_SCROLL_NEXT, K_MENU_AUTOHIDE, K_READER_ORIENT,
             K_AUTO_WEBTOON, K_STATUSBAR, K_INDICATOR,
             K_IMG_RETRIES, K_IMG_TIMEOUT,
         ).forEach { e.remove(it) }

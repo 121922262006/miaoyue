@@ -151,6 +151,10 @@ object ReaderSettings {
                 box.addView(rowChoice(ctx, "自动滚动速度", AutoScroll.labelOf(Prefs.autoScrollLevel(ctx)), AutoScroll.LABELS) { idx ->
                     Prefs.setAutoScrollLevel(ctx, idx); notify()
                 })
+                // R93：自动滚动到章末后自动进入下一章（长条连续阅读少打断）
+                box.addView(rowSwitch(ctx, "自动滚动到章末后进入下一章", Prefs.autoScrollNextChapter(ctx)) { v ->
+                    Prefs.setAutoScrollNextChapter(ctx, v); notify()
+                })
                 grp("双页")
                 // R77 / C-06：布局维度与阅读模式解耦（单页 / 双页并排 / 自动按屏宽），随本书覆盖生效
                 box.addView(rowChoice(ctx, "双页布局", PageLayout.label(Prefs.pageLayout(ctx)), PageLayout.LABELS) { idx ->

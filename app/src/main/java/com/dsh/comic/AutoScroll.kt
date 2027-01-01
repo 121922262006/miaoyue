@@ -20,6 +20,10 @@ object AutoScroll {
 
     val LABELS = arrayOf("关闭", "很慢", "慢", "中", "快", "很快")
 
+    /** R93：自动滚动到底部时是否自动进入下一章（纯逻辑：到底 + 开关开 + 确有下一章）。 */
+    fun shouldAdvanceOnBottom(atBottom: Boolean, enabled: Boolean, hasNext: Boolean): Boolean =
+        atBottom && enabled && hasNext
+
     fun isValidLevel(level: Int) = level in 1 until SPEEDS_DP_PER_SEC.size
 
     fun labelOf(level: Int): String = LABELS.getOrElse(level) { LABELS[0] }
