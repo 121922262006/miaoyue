@@ -168,6 +168,9 @@ object Backup {
         "update_auto_check", "stat_sec_total", "stat_pages_total",
     "stat_novel_sec_total", "stat_novel_chars_total", "reader_show_statusbar",
         "reader_show_indicator", "rss_sources_v1", "shelf_saved_searches_v1",
+        // R81 / C-12 阅读信息浮层（开关 / 四项 / 字号 / 描边 / 颜色 / 边距 / 位置）
+        "reader_info_enabled", "reader_info_clock", "reader_info_battery", "reader_info_chapter", "reader_info_page",
+        "reader_info_font_sp", "reader_info_stroke_dp", "reader_info_color", "reader_info_margin_dp", "reader_info_corner",
         "ch_skip_read_v1", "ch_skip_dup_v1", "ch_filter_keywords_v1", "remote_sources_v1",
         "remote_sort", "source_repo_subs_v1",
         // 小说模式全局键（v0.13.461）：进度/书签/最近打开是按书前缀键，不在本清单；

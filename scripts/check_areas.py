@@ -104,6 +104,9 @@ ROOT_FILE_AREA = {
     "ReaderPresets": "reader",
     "ReaderScene": "reader",
     "ReaderSettings": "reader",
+    # R81 / C-12：阅读信息浮层（纯配置模型 + 展示视图）
+    "ReaderInfoSettings": "reader",
+    "ReaderInfoOverlayView": "reader",
     "PageAdapter": "reader",
     "PageBookmarks": "reader",
     "PageLoader": "reader",
@@ -336,6 +339,9 @@ TEST_FILE_AREA = {
     # R75 / E-01：书架「有更新」独立筛选纯判定（ShelfUpdates）
     "ShelfUpdatesTest": "library",
     # R76 / C-11：翻页保持缩放快照（ZoomKeep）纯计算
+    # R81 / C-12：阅读信息浮层配置模型 + 浮层视图
+    "ReaderInfoSettingsTest": "reader",
+    "ReaderInfoOverlayTest": "reader",
     "ZoomKeepTest": "reader",
     # R77 / C-06：页面布局维度（单页 / 双页 / 自动）纯判定 + 键迁移
     "PageLayoutTest": "reader",

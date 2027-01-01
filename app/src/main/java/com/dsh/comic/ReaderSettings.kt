@@ -305,6 +305,45 @@ object ReaderSettings {
                 box.addView(rowSwitch(ctx, "显示指示栏", Prefs.showIndicator(ctx)) { v ->
                     Prefs.setShowIndicator(ctx, v); notify()
                 })
+                grp("阅读信息浮层（沉浸阅读时屏幕一角常驻）")
+                box.addView(rowSwitch(ctx, "阅读信息浮层", Prefs.readerInfoEnabled(ctx)) { v ->
+                    Prefs.setReaderInfoEnabled(ctx, v); notify()
+                })
+                box.addView(rowSwitch(ctx, "浮层显示时钟", Prefs.readerInfoClock(ctx)) { v ->
+                    Prefs.setReaderInfoClock(ctx, v); notify()
+                })
+                box.addView(rowSwitch(ctx, "浮层显示电量", Prefs.readerInfoBattery(ctx)) { v ->
+                    Prefs.setReaderInfoBattery(ctx, v); notify()
+                })
+                box.addView(rowSwitch(ctx, "浮层显示章节名", Prefs.readerInfoChapter(ctx)) { v ->
+                    Prefs.setReaderInfoChapter(ctx, v); notify()
+                })
+                box.addView(rowSwitch(ctx, "浮层显示页码", Prefs.readerInfoPage(ctx)) { v ->
+                    Prefs.setReaderInfoPage(ctx, v); notify()
+                })
+                box.addView(rowChoice(
+                    ctx, "浮层位置", ReaderInfoSettings.cornerLabel(Prefs.readerInfoCorner(ctx)),
+                    ReaderInfoSettings.CORNER_NAMES
+                ) { idx -> Prefs.setReaderInfoCorner(ctx, idx); notify() })
+                box.addView(rowChoice(
+                    ctx, "浮层字号", ReaderInfoSettings.fontLabel(Prefs.readerInfoFontSp(ctx)), INFO_FONTS
+                ) { idx ->
+                    Prefs.setReaderInfoFontSp(ctx, ReaderInfoSettings.FONT_CHOICES[idx]); notify()
+                })
+                box.addView(rowChoice(
+                    ctx, "浮层描边", ReaderInfoSettings.strokeLabel(Prefs.readerInfoStrokeDp(ctx)), INFO_STROKES
+                ) { idx ->
+                    Prefs.setReaderInfoStrokeDp(ctx, ReaderInfoSettings.STROKE_CHOICES[idx]); notify()
+                })
+                box.addView(rowChoice(
+                    ctx, "浮层颜色", ReaderInfoSettings.colorLabel(Prefs.readerInfoColor(ctx)),
+                    ReaderInfoSettings.COLOR_NAMES
+                ) { idx -> Prefs.setReaderInfoColor(ctx, idx); notify() })
+                box.addView(rowChoice(
+                    ctx, "浮层边距", ReaderInfoSettings.marginLabel(Prefs.readerInfoMarginDp(ctx)), INFO_MARGINS
+                ) { idx ->
+                    Prefs.setReaderInfoMarginDp(ctx, ReaderInfoSettings.MARGIN_CHOICES[idx]); notify()
+                })
                 // 原来是 rowSwitch —— 开关只有开/关，**丢掉「跟随系统」(-1) 态**：
                 // 读端 `darkMode(ctx) == 1` 在 -1 时显示为「关」，用户一拨就写成 0（强制浅色），
                 // 静默把「跟随系统」改掉了；而且这里普遍不调 setDefaultNightMode，界面也不立刻变。
@@ -362,6 +401,11 @@ object ReaderSettings {
     )
 
     fun tapZoneLabel(ctx: Activity) = TAP_ZONES.getOrElse(Prefs.tapZone(ctx)) { TAP_ZONES[0] }
+
+    // R81 / C-12：阅读信息浮层可选项文案（取值与 ReaderInfoSettings 的档位一一对应）
+    private val INFO_FONTS = ReaderInfoSettings.FONT_CHOICES.map { "${it}sp" }.toTypedArray()
+    private val INFO_STROKES = ReaderInfoSettings.STROKE_CHOICES.map { if (it == 0) "无" else "${it}dp" }.toTypedArray()
+    private val INFO_MARGINS = ReaderInfoSettings.MARGIN_CHOICES.map { "${it}dp" }.toTypedArray()
 
     /** 屏幕方向选项（索引即 [OrientationLock] 的取值）。 */
     private val ORIENTS = arrayOf(

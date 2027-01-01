@@ -5,6 +5,10 @@ import android.graphics.Bitmap
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.BatteryManager
+import java.util.Calendar
 import android.view.ViewTreeObserver
 import android.widget.Toast
 import android.os.SystemClock
@@ -227,6 +231,8 @@ class ReaderActivity : AppCompatActivity() {
     private lateinit var pageInfo: TextView
     /** 常驻页码浮层：工具栏收起时也能看见页码（带底衬）。 */
     private lateinit var pageOverlay: TextView
+    /** R81 / C-12：阅读信息浮层（时钟 / 电量 / 章节名 / 页码，纯展示不拦截触摸） */
+    private var infoOverlay: ReaderInfoOverlayView? = null
     // 底栏三个「状态胶囊」：点开 PopupMenu 改选。原来是循环点击
     // （整页→适宽→适高→原始），回到起点要连点三次，中途还得路过两个不想要的模式，
     // 也看不出总共有几个选项、现在在第几个。所以加了下拉箭头 + 菜单。
@@ -1459,6 +1465,7 @@ class ReaderActivity : AppCompatActivity() {
             seek.progress = current
             pageInfo.text = pageLabel
             pageOverlay.text = pageLabel
+            updateReaderInfoContent()
         }
         // 顶栏副行：跨章滚动时顶栏标题会换成章名，光看标题已经不知道"这是第几话"了。
         // 连续滚动下本函数每帧都会跑，所以只在「章」或「页数」真变了才重排文字。
@@ -1472,6 +1479,7 @@ class ReaderActivity : AppCompatActivity() {
                 append("共 ").append(displayTotal).append(" 页")
             }
             subtitle.visibility = View.VISIBLE
+            updateReaderInfoContent()
         }
         updateBookmarkLabel()
         // 翻页即"最后阅读时间"：跨设备同步按这个时间戳比谁新，
@@ -2410,6 +2418,97 @@ class ReaderActivity : AppCompatActivity() {
                 android.view.ViewGroup.LayoutParams.MATCH_PARENT
             )
         )
+        setupReaderInfoOverlay()
+    }
+
+    /** R81 / C-12：创建阅读信息浮层并挂到内容根上（默认隐藏，由 applyReaderInfo 控制）。 */
+    private fun setupReaderInfoOverlay() {
+        if (infoOverlay != null) return
+        val root = findViewById<android.view.ViewGroup>(android.R.id.content) ?: return
+        val ov = ReaderInfoOverlayView(this)
+        ov.visibility = View.GONE
+        root.addView(
+            ov,
+            android.widget.FrameLayout.LayoutParams(
+                android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
+                android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        )
+        infoOverlay = ov
+    }
+
+    /**
+     * R81 / C-12：按当前偏好应用阅读信息浮层（位置 / 边距 / 字号 / 描边 / 颜色 / 行内容）。
+     * 总开关关、四项全关或工具栏展开时隐藏；工具栏收起时浮层常驻。
+     */
+    private fun applyReaderInfo() {
+        val ov = infoOverlay ?: return
+        val cfg = Prefs.readerInfoConfig(this)
+        val m = (cfg.marginDp * resources.displayMetrics.density).toInt()
+        val lp = (ov.layoutParams as? android.widget.FrameLayout.LayoutParams)
+            ?: android.widget.FrameLayout.LayoutParams(
+                android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
+                android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        lp.gravity = when (cfg.corner) {
+            0 -> Gravity.TOP or Gravity.START
+            1 -> Gravity.TOP or Gravity.END
+            2 -> Gravity.BOTTOM or Gravity.START
+            else -> Gravity.BOTTOM or Gravity.END
+        }
+        lp.setMargins(m, m, m, m)
+        ov.layoutParams = lp
+        updateReaderInfoContent()
+    }
+
+    /** R81 / C-12：刷新浮层文案与显隐（页码 / 章名变化与定时刷新共用）。 */
+    private fun updateReaderInfoContent() {
+        val ov = infoOverlay ?: return
+        val cfg = Prefs.readerInfoConfig(this)
+        if (!cfg.active() || barsShown) {
+            ov.visibility = View.GONE
+            return
+        }
+        val now = System.currentTimeMillis()
+        val clock = if (cfg.clock) ReaderInfoSettings.clockText(now) else ""
+        val battery = if (cfg.battery) ReaderInfoSettings.batteryText(batteryPercentNow()) else ""
+        val chTitle = if (currentChapter in chList.indices) chList[currentChapter].title else titleView.text?.toString().orEmpty()
+        val chapter = if (cfg.chapter) {
+            ReaderInfoSettings.chapterLine(currentChapter, chList.size, chTitle)
+        } else ""
+        val page = if (cfg.page) {
+            ReaderInfoSettings.pageLine(lastPageLabel ?: pageOverlay?.text?.toString())
+        } else ""
+        val lines = ReaderInfoSettings.lines(cfg, clock, battery, chapter, page)
+        if (lines.isEmpty()) {
+            ov.visibility = View.GONE
+            return
+        }
+        ov.bind(cfg, lines, resources.displayMetrics.density)
+        ov.visibility = View.VISIBLE
+    }
+
+    /** 当前电量百分比；读不到返回 -1（浮层跳过电量行）。 */
+    private fun batteryPercentNow(): Int {
+        val i = runCatching { registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) }.getOrNull()
+            ?: return -1
+        val level = i.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+        val scale = i.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
+        if (level < 0 || scale <= 0) return -1
+        return (level * 100 + scale / 2) / scale
+    }
+
+    /** R81 / C-12：定时刷新时钟 / 电量（20 秒一次；无时钟项也刷新以便电量变化）。 */
+    private val infoTicker = object : Runnable {
+        override fun run() {
+            updateReaderInfoContent()
+            scheduleInfoTick()
+        }
+    }
+
+    private fun scheduleInfoTick() {
+        uiHandler.removeCallbacks(infoTicker)
+        if (Prefs.readerInfoConfig(this).active()) uiHandler.postDelayed(infoTicker, INFO_TICK_MS)
     }
 
     // ================= 章节过渡卡=================
@@ -3401,6 +3500,7 @@ class ReaderActivity : AppCompatActivity() {
         val indicator = if (Prefs.showIndicator(this)) View.VISIBLE else View.GONE
         seek.visibility = indicator
         pageInfo.visibility = indicator
+        applyReaderInfo()
 
         // 屏幕常亮：设置里刚改的话立刻生效
         applyKeepScreenOn()
@@ -4338,8 +4438,11 @@ class ReaderActivity : AppCompatActivity() {
         bottomBar.visibility = if (barsShown) View.VISIBLE else View.GONE
         // 常驻页码：只在工具栏收起时显示（工具栏在时底部已有 page_info，避免重复出现）。
         // 仍然受「显示指示栏」开关约束——不想看页码的用户可以关掉。
+        // R81 / C-12：开启阅读信息浮层且含页码时由浮层统一显示，隐藏旧的常驻页码避免重复
+        val infoActive = Prefs.readerInfoConfig(this).active()
         pageOverlay.visibility =
-            if (!barsShown && Prefs.showIndicator(this)) View.VISIBLE else View.GONE
+            if (!barsShown && Prefs.showIndicator(this) && !infoActive) View.VISIBLE else View.GONE
+        updateReaderInfoContent()
         val ctrl = WindowInsetsControllerCompat(window, window.decorView)
         // 「显示状态栏」开启时，即使沉浸阅读也保留系统状态栏
         val wantStatusBar = barsShown || Prefs.showStatusBar(this)
@@ -4398,6 +4501,8 @@ class ReaderActivity : AppCompatActivity() {
         super.onResume()
         // 回到前台开始计阅读时长（配合 onPause 结算，精确到秒）
         markReadingStart()
+        updateReaderInfoContent()
+        scheduleInfoTick()
         // 从设置页回来：页面里只落 Prefs，这里统一重新应用（未改动时零开销）
         if (ReaderPrefsActivity.consumeDirty()) applyReaderSettings()
         val s = session ?: return
@@ -4437,6 +4542,7 @@ class ReaderActivity : AppCompatActivity() {
 
     override fun onPause() {
         super.onPause()
+        uiHandler.removeCallbacks(infoTicker)
         // 离开前台先把本段阅读时长结算掉（不足 10 秒的碎段不再丢）
         flushReading()
         readSinceAt = 0L
@@ -4497,6 +4603,7 @@ class ReaderActivity : AppCompatActivity() {
         statsTick = null
         // 进度节流的延迟补写：Activity 都销毁了就别再往 SharedPreferences 写了
         uiHandler.removeCallbacks(flushPendingRunnable)
+        uiHandler.removeCallbacks(infoTicker)
         // 退出阅读器还原全局作用域，否则「本书覆盖」会污染下一次打开的书
         Prefs.setReaderScope(null)
         runCatching { session?.close() }
@@ -4550,3 +4657,6 @@ internal object ReaderBarInsets {
         return Paddings(top, bottom)
     }
 }
+
+/** R81 / C-12：阅读信息浮层时钟 / 电量刷新间隔（毫秒）。 */
+private const val INFO_TICK_MS = 20_000L

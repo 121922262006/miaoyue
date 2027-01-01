@@ -1360,6 +1360,75 @@ object Prefs {
     fun showIndicator(c: Context): Boolean = sp(c).getBoolean(K_INDICATOR, true)
     fun setShowIndicator(c: Context, v: Boolean) { sp(c).edit().putBoolean(K_INDICATOR, v).apply() }
 
+    // ---- R81 / C-12：阅读信息浮层（时钟 / 电量 / 章节名 / 页码 + 样式） ----
+    private const val K_INFO_ENABLED = "reader_info_enabled"
+    private const val K_INFO_CLOCK = "reader_info_clock"
+    private const val K_INFO_BATTERY = "reader_info_battery"
+    private const val K_INFO_CHAPTER = "reader_info_chapter"
+    private const val K_INFO_PAGE = "reader_info_page"
+    private const val K_INFO_FONT = "reader_info_font_sp"
+    private const val K_INFO_STROKE = "reader_info_stroke_dp"
+    private const val K_INFO_COLOR = "reader_info_color"
+    private const val K_INFO_MARGIN = "reader_info_margin_dp"
+    private const val K_INFO_CORNER = "reader_info_corner"
+
+    /** 读取整组阅读信息浮层配置（越界值自动钳回合法范围）。 */
+    fun readerInfoConfig(c: Context): ReaderInfoConfig {
+        val p = sp(c)
+        return ReaderInfoConfig(
+            enabled = p.getBoolean(K_INFO_ENABLED, false),
+            clock = p.getBoolean(K_INFO_CLOCK, true),
+            battery = p.getBoolean(K_INFO_BATTERY, true),
+            chapter = p.getBoolean(K_INFO_CHAPTER, true),
+            page = p.getBoolean(K_INFO_PAGE, true),
+            fontSizeSp = p.getInt(K_INFO_FONT, ReaderInfoSettings.DEFAULT_FONT_SP),
+            strokeDp = p.getInt(K_INFO_STROKE, ReaderInfoSettings.DEFAULT_STROKE_DP),
+            colorIndex = p.getInt(K_INFO_COLOR, ReaderInfoSettings.DEFAULT_COLOR_INDEX),
+            marginDp = p.getInt(K_INFO_MARGIN, ReaderInfoSettings.DEFAULT_MARGIN_DP),
+            corner = p.getInt(K_INFO_CORNER, ReaderInfoSettings.DEFAULT_CORNER),
+        ).normalized()
+    }
+
+    fun readerInfoEnabled(c: Context): Boolean = sp(c).getBoolean(K_INFO_ENABLED, false)
+    fun setReaderInfoEnabled(c: Context, v: Boolean) { sp(c).edit().putBoolean(K_INFO_ENABLED, v).apply() }
+    fun readerInfoClock(c: Context): Boolean = sp(c).getBoolean(K_INFO_CLOCK, true)
+    fun setReaderInfoClock(c: Context, v: Boolean) { sp(c).edit().putBoolean(K_INFO_CLOCK, v).apply() }
+    fun readerInfoBattery(c: Context): Boolean = sp(c).getBoolean(K_INFO_BATTERY, true)
+    fun setReaderInfoBattery(c: Context, v: Boolean) { sp(c).edit().putBoolean(K_INFO_BATTERY, v).apply() }
+    fun readerInfoChapter(c: Context): Boolean = sp(c).getBoolean(K_INFO_CHAPTER, true)
+    fun setReaderInfoChapter(c: Context, v: Boolean) { sp(c).edit().putBoolean(K_INFO_CHAPTER, v).apply() }
+    fun readerInfoPage(c: Context): Boolean = sp(c).getBoolean(K_INFO_PAGE, true)
+    fun setReaderInfoPage(c: Context, v: Boolean) { sp(c).edit().putBoolean(K_INFO_PAGE, v).apply() }
+    fun readerInfoFontSp(c: Context): Int = ReaderInfoSettings.normalizeFontSp(
+        sp(c).getInt(K_INFO_FONT, ReaderInfoSettings.DEFAULT_FONT_SP)
+    )
+    fun setReaderInfoFontSp(c: Context, v: Int) {
+        sp(c).edit().putInt(K_INFO_FONT, ReaderInfoSettings.normalizeFontSp(v)).apply()
+    }
+    fun readerInfoStrokeDp(c: Context): Int = ReaderInfoSettings.normalizeStrokeDp(
+        sp(c).getInt(K_INFO_STROKE, ReaderInfoSettings.DEFAULT_STROKE_DP)
+    )
+    fun setReaderInfoStrokeDp(c: Context, v: Int) {
+        sp(c).edit().putInt(K_INFO_STROKE, ReaderInfoSettings.normalizeStrokeDp(v)).apply()
+    }
+    fun readerInfoColor(c: Context): Int = ReaderInfoSettings.normalizeColorIndex(
+        sp(c).getInt(K_INFO_COLOR, ReaderInfoSettings.DEFAULT_COLOR_INDEX)
+    )
+    fun setReaderInfoColor(c: Context, v: Int) {
+        sp(c).edit().putInt(K_INFO_COLOR, ReaderInfoSettings.normalizeColorIndex(v)).apply()
+    }
+    fun readerInfoMarginDp(c: Context): Int = ReaderInfoSettings.normalizeMarginDp(
+        sp(c).getInt(K_INFO_MARGIN, ReaderInfoSettings.DEFAULT_MARGIN_DP)
+    )
+    fun setReaderInfoMarginDp(c: Context, v: Int) {
+        sp(c).edit().putInt(K_INFO_MARGIN, ReaderInfoSettings.normalizeMarginDp(v)).apply()
+    }
+    fun readerInfoCorner(c: Context): Int = ReaderInfoSettings.normalizeCorner(
+        sp(c).getInt(K_INFO_CORNER, ReaderInfoSettings.DEFAULT_CORNER)
+    )
+    fun setReaderInfoCorner(c: Context, v: Int) {
+        sp(c).edit().putInt(K_INFO_CORNER, ReaderInfoSettings.normalizeCorner(v)).apply()
+    }
     private const val K_VOLKEY = "reader_volkey_page"
     private const val K_VOLKEY_CHAPTER = "reader_volkey_chapter"
     private const val K_DUAL = "reader_dual_page"
