@@ -85,6 +85,7 @@ ROOT_FILE_AREA = {
     "ZoomTaps": "core",
 "PagePercent": "core",
 "PageHaptic": "core",
+"BookOverrideKeys": "core",
     "CacheMigration": "core",
     "ZhTw2s": "core",
     "ZhDictStore": "core",
@@ -317,6 +318,7 @@ TEST_FILE_AREA = {
 "AutoScrollAdvanceTest": "core",
 "NovelShelfFilterTest": "library",
 "ProofreadReviewTest": "translate",
+"BookOverrideKeysTest": "core",
     "ZhTw2sTest": "core",
     "ZhDictStoreTest": "core",
     # enhance

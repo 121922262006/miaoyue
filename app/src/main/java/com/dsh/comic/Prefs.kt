@@ -275,36 +275,23 @@ object Prefs {
      */
     private fun seedBookSettings(c: Context, key: String, e: android.content.SharedPreferences.Editor) {
         val p = sp(c)
-        fun seedInt(name: String, globalKey: String, def: Int) {
-            val bk = "bk_${key}_$name"
-            if (!p.contains(bk)) e.putInt(bk, p.getInt(globalKey, def))
+        val symbolic = BookOverrideKeys.SymbolicDefaults(
+            fitOrdinal = ZoomImageView.FitMode.FIT_SCREEN.ordinal,
+            superResLevel = SuperRes.DEFAULT_LEVEL,
+            gpuMinGainTenths = (SuperRes.GPU_MIN_GAIN_DEFAULT * 10).toInt(),
+            sharpenPct = SuperRes.SHARPEN_PCT_DEFAULT,
+            tapZone = TAP_ZONE_DEFAULT,
+        )
+        // R98：播种短名表与书级重置短名表同源（BookOverrideKeys），补上原先漏播种的 seamless / fitnocrop
+        for (entry in BookOverrideKeys.seedEntries(symbolic)) {
+            val bk = "bk_${key}_${entry.name}"
+            if (p.contains(bk)) continue
+            if (entry.isBool) {
+                e.putBoolean(bk, p.getBoolean(entry.globalKey, entry.defaultValue != 0))
+            } else {
+                e.putInt(bk, p.getInt(entry.globalKey, entry.defaultValue))
+            }
         }
-        fun seedBool(name: String, globalKey: String, def: Boolean) {
-            val bk = "bk_${key}_$name"
-            if (!p.contains(bk)) e.putBoolean(bk, p.getBoolean(globalKey, def))
-        }
-        seedInt("fit", K_FIT, ZoomImageView.FitMode.FIT_SCREEN.ordinal)
-        seedBool("rtl", K_RTL, false)
-        seedBool("cont", K_CONT, false)
-        seedBool("dual", K_DUAL, false)
-        // 播种 -1（未设置哨兵）：本书以后读 pageLayout 仍回落到旧 dual 布尔，不会把老的「横向连续」书变成单页
-        seedInt("pagelayout", K_PAGE_LAYOUT, -1)
-        seedInt("dirmode", K_DIRMODE, 0)
-        seedInt("slice", K_SLICE, 0)
-        seedBool("crop", K_CROP, false)
-        seedInt("superres", K_SUPER_RES, SuperRes.DEFAULT_LEVEL)
-        seedInt("gpumingain", K_GPU_MIN_GAIN, (SuperRes.GPU_MIN_GAIN_DEFAULT * 10).toInt())
-        seedInt("sharpenpct", K_SHARPEN_PCT, SuperRes.SHARPEN_PCT_DEFAULT)
-        seedBool("wide", K_WIDE_SPLIT, true)
-        seedBool("autozoomwide", K_AUTO_ZOOM_WIDE, true)
-        seedBool("zoomstartedge", K_ZOOM_START_EDGE, true)
-        seedInt("tapzone", K_TAP_ZONE, TAP_ZONE_DEFAULT)
-        seedInt("dim", K_DIM, 0)
-        seedInt("eink", K_EINK, 0)
-        seedBool("gray", K_EINK_GRAY, false)
-        seedInt("res", K_RES, 1)
-        seedBool("dualcover", K_DUAL_COVER, true)
-        seedBool("dualswap", K_DUAL_SWAP, false)
     }
 
     /** R82 / C-14：首次进书自动快照基线开关（默认关；关时行为与旧版完全一致）。 */
@@ -1796,13 +1783,10 @@ object Prefs {
             K_AUTO_WEBTOON, K_STATUSBAR, K_INDICATOR,
             K_IMG_RETRIES, K_IMG_TIMEOUT,
         ).forEach { e.remove(it) }
-        // 书级覆盖层：名字集合 = setBookOverride 播种的那批 + 覆盖开关（见其注释）
+        // 书级覆盖层：与 seedBookSettings 同源的播种短名 + 历史亮度键 bright + 覆盖开关/基线标记
         readerScope()?.let { key ->
-            listOf(
-                "fit", "rtl", "cont", "seamless", "fitnocrop", "dual", "pagelayout", "dirmode", "slice", "crop", "superres",
-                "sharpenpct", "gpumingain", "wide", "autozoomwide", "zoomstartedge", "tapzone",
-                "dim", "bright", "eink", "gray", "res", "dualcover", "dualswap", OVERRIDE_ENABLED, BASELINE_FLAG,
-            ).forEach { e.remove("bk_${key}_$it") }
+            (BookOverrideKeys.resetBookShortNames() + OVERRIDE_ENABLED + BASELINE_FLAG)
+                .forEach { e.remove("bk_${key}_$it") }
         }
         e.apply()
         // 覆盖开关本身也被删掉了 → 缓存必须跟着变成"关"，否则本次会话里
