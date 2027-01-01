@@ -4074,6 +4074,23 @@ object Pages {
                 buildCache(a, box)
                 a.flash(if (next <= 0) "已改为不限制" else "上限已设为 ${next} MB")
             })
+        box.addView(
+            UiKit.rowAction(a, R.drawable.ic_cache, "缓存存储位置",
+                if (Prefs.cacheRootMode(a) == 1) "应用外置存储（点一下迁回私有）" else "应用私有存储（点一下迁到外置）") {
+                val toExt = Prefs.cacheRootMode(a) != 1
+                a.flash("正在迁移缓存，请稍候…")
+                Thread {
+                    val r = ComicCache.migrateRoot(a.applicationContext, toExt)
+                    a.runOnUiThread {
+                        if (r.ok) {
+                            a.flash("缓存已迁到" + (if (toExt) "应用外置存储" else "应用私有存储"))
+                            buildCache(a, box)
+                        } else {
+                            a.flash("迁移失败：" + r.error)
+                        }
+                    }
+                }.start()
+            })
         if (over) {
             val plan = CacheTrim.plan(
                 ComicCache.trimItems(a, PrivateShelf.visibleEntries(a)), limitBytes, System.currentTimeMillis(), graceMs = 0

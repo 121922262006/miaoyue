@@ -146,7 +146,7 @@ object Backup {
         // 全局阅读 / 外观 / 书架偏好（被管理键，不应进白名单）
         "fit_mode", "rtl", "continuous", "seamless_scroll", "fit_width_no_crop",
         "sort_mode", "span_count", "dark_mode", "waterfall", "header_cover", "resolution",
-        "auto_clean", "cache_limit_mb", "cache_auto_trim", "source_health_keyword",
+        "auto_clean", "cache_limit_mb", "cache_auto_trim", "cache_root_mode", "source_health_keyword",
         "translate_diag", "shelf_auto_pin_recent", "shelf_tab", "reader_volkey_page", "reader_volkey_chapter",
         "reader_dual_page", "reader_page_layout", "reader_slide_brightness", "reader_brightness_override", "reader_keep_screen_on",
         "auto_backup_on", "offline_enhance_on", "translate_night_on", "reader_longstrip_pad",

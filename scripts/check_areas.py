@@ -82,6 +82,7 @@ ROOT_FILE_AREA = {
     "Hex": "core",
     "NaturalOrder": "core",
     "HanziFold": "core",
+    "CacheMigration": "core",
     "ZhTw2s": "core",
     "ZhDictStore": "core",
     "DualPair": "core",
@@ -302,6 +303,7 @@ INFRA_PREFIXES = (
 # 测试文件显式归属：测试类名不与主类同名时，在这里写死它服务的区域。
 # 归类依据是被测对象的职责；跨多个功能域、只钉住一条通用不变量的回归测试归 qa。
 TEST_FILE_AREA = {
+    "CacheMigrationTest": "core",
     "ZhTw2sTest": "core",
     "ZhDictStoreTest": "core",
     # enhance

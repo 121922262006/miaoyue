@@ -67,7 +67,24 @@ object ComicCache {
         val bookTitle: String = ""
     )
 
-    fun dir(ctx: Context): File = File(ctx.filesDir, "comics").apply { if (!exists()) mkdirs() }
+    fun dir(ctx: Context): File = dirFor(ctx, Prefs.cacheRootMode(ctx))
+    private fun dirFor(ctx: Context, mode: Int): File {
+        val base = if (mode == 1) (ctx.getExternalFilesDir(null) ?: ctx.filesDir) else ctx.filesDir
+        return File(base, "comics").apply { if (!exists()) mkdirs() }
+    }
+    /** R86 / A-11：把当前缓存目录迁移到目标存储档位（复制 → 逐本校验 → 切换偏好 → 清理旧目录）。 */
+    fun migrateRoot(ctx: Context, toExternal: Boolean): CacheMigration.Result {
+        val fromMode = Prefs.cacheRootMode(ctx)
+        val toMode = if (toExternal) 1 else 0
+        if (fromMode == toMode) return CacheMigration.Result(true, CacheMigration.Phase.DONE)
+        val source = File(if (fromMode == 1) (ctx.getExternalFilesDir(null) ?: ctx.filesDir) else ctx.filesDir, "comics")
+        val target = File(if (toMode == 1) (ctx.getExternalFilesDir(null) ?: ctx.filesDir) else ctx.filesDir, "comics")
+        val r = CacheMigration.migrate(source, target, cleanSource = false)
+        if (!r.ok) return r
+        Prefs.setCacheRootMode(ctx, toMode)
+        val cleaned = runCatching { if (source.exists() && source.canonicalPath != target.canonicalPath) source.deleteRecursively() else true }.getOrDefault(false)
+        return if (cleaned) r else r.copy(error = "旧目录可手动清理")
+    }
     private fun indexFile(ctx: Context) = File(dir(ctx), INDEX)
 
     fun idOf(comic: Comic): String = Hex.md5(comic.uri.toString())

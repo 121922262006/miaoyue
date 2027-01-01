@@ -1709,6 +1709,10 @@ object Prefs {
     fun autoTrimCache(c: Context): Boolean = sp(c).getBoolean(K_AUTO_TRIM, false)
     fun setAutoTrimCache(c: Context, v: Boolean) { sp(c).edit().putBoolean(K_AUTO_TRIM, v).apply() }
 
+    /** R86 / A-11：离线缓存根目录 0=应用私有 filesDir/comics 1=应用外置存储 getExternalFilesDir/comics */
+    fun cacheRootMode(c: Context): Int = sp(c).getInt("cache_root_mode", 0).coerceIn(0, 1)
+    fun setCacheRootMode(c: Context, v: Int) { sp(c).edit().putInt("cache_root_mode", v.coerceIn(0, 1)).apply() }
+
     /** 是否看过首启引导 */
     fun onboarded(c: Context): Boolean = sp(c).getBoolean(K_ONBOARD, false)
     fun setOnboarded(c: Context, v: Boolean) { sp(c).edit().putBoolean(K_ONBOARD, v).apply() }
