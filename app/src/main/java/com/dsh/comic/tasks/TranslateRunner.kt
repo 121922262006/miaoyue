@@ -159,6 +159,13 @@ class TranslateRunner(
     /** run 执行期间持有，用于外部作用域取消时协作检查（见 run 的 KDoc）。 */
     @Volatile private var job: Job? = null
 
+    /**
+     * 本轮分步耗时（取图 / 识别翻译 / 重绘 / 落盘），[run] 开始时清零。
+     * 进度框与完成提示在回调里实时读取 [TranslateStepTiming.summary]；
+     * 只在 [run] 的 IO 线程写入；UI 线程在回调（经主线程 Handler 投递）里读取展示，有 happens-before。
+     */
+    val timing = TranslateStepTiming()
+
     /** 请求暂停：当前页处理完即暂停并落盘，线程不空转（轮询 delay 等待）。 */
     fun pause() { paused = true }
 
@@ -187,6 +194,7 @@ class TranslateRunner(
      */
     suspend fun run(task: TranslateTask, listener: ProgressListener? = null): TranslateTask =
         withContext(Dispatchers.IO) {
+            timing.reset()
             job = coroutineContext[Job]
             val progress = TranslateProgress(task)
             try {
@@ -322,7 +330,9 @@ class TranslateRunner(
         try {
             // 高清取图（getForOcr）：屏幕预算会把假名压到 ML Kit 的识别下限以下，
             // 整章翻译的输入质量与「翻译本页」保持一致
+            val tLoad = System.nanoTime()
             val bmp = loader.getForOcr(index).also { hiRes = it } ?: loader.get(index)
+            timing.record(TranslateStepTiming.Step.LOAD, sinceMs(tLoad))
             if (bmp == null) {
                 // 章内页号从 0 计，报给用户按 1 计更自然
                 fail(progress, index, "第 ${index + 1} 页读取失败")
@@ -341,6 +351,7 @@ class TranslateRunner(
                 //
                 // 这里补一次页内重试，把那个人工动作吃掉。代价只有多一次 OCR 调用，
                 // 而且只在**本来就要算失败/跳过**的页上发生。
+                val tOcr = System.nanoTime()
                 var res = PageTranslator.translateBubbles(ctx, bmp, glossaryBookKey, history, index)
                 var attempts = 1
                 // 本机路径的「0 气泡」不再无脑重试：ML Kit 认不到字，基本就是这页真的
@@ -367,6 +378,8 @@ class TranslateRunner(
                         else -> res
                     }
                 }
+                // 识别翻译阶段含页内空结果重试，整段计入同一阶段，口径稳定
+                timing.record(TranslateStepTiming.Step.OCR, sinceMs(tOcr))
                 // 只读快照：下面的 when 分支依赖智能转换，而 `res` 是可变局部量，转不了
                 val ocr = res
                 // （整本翻译「跑完仍是生肉」排查）：每页落一行诊断。
@@ -399,7 +412,9 @@ class TranslateRunner(
                     ocr.first.isEmpty() -> {
                         // 没日文是正常结果。落一条空记录：断点快进靠 store 判"已处理"，
                         // 不落的话 task.json 一丢这页就得重 OCR 一遍
+                        val tSave = System.nanoTime()
                         TranslateStore.savePage(ctx, storeKey, index, emptyList(), emptyMap())
+                        timing.record(TranslateStepTiming.Step.SAVE, sinceMs(tSave))
                         progress.onPageSkipped()
                     }
 
@@ -407,7 +422,9 @@ class TranslateRunner(
                         val (bubbles, zh) = ocr
                         // 渲染只是锦上添花：失败/无可渲染内容都返回 null，文本照样落盘，
                         // 之后想重渲可从 manifest 的 bubbles + zh 重来
+                        val tRender = System.nanoTime()
                         val rendered = BubbleRenderer.renderPage(bmp, bubbles, zh)
+                        timing.record(TranslateStepTiming.Step.RENDER, sinceMs(tRender))
                         // 渲染失败不算页失败（文本已落盘，功能没丢），但要留痕：
                         // 「近 24 小时 · 渲染 3」就是用户知道"这几页读的时候没画出译文"的唯一渠道。
                         if (rendered == null && bubbles.isNotEmpty()) {
@@ -416,7 +433,9 @@ class TranslateRunner(
                                 "重绘失败，本页只落文本（${bubbles.size} 个气泡）", index,
                             )
                         }
+                        val tSave = System.nanoTime()
                         TranslateStore.savePage(ctx, storeKey, index, bubbles, zh, rendered)
+                        timing.record(TranslateStepTiming.Step.SAVE, sinceMs(tSave))
                         // 「一句都没翻出来」不是「跳过」。
                         //
                         // 原来这里判 `zh.values.all { it.isBlank }` 就记 skipped。
@@ -448,6 +467,8 @@ class TranslateRunner(
         } finally {
             // 只回收 getForOcr 自己新建的那张；缓存位图（get 路径）由 LruCache 管，碰不得
             hiRes?.recycle()
+            // 页数口径 = 尝试处理的页（含读图失败/跳过），与进度框「正在处理第 N 页」一致
+            timing.finishPage()
         }
         return nextHistory
     }
@@ -465,6 +486,9 @@ class TranslateRunner(
         progress.onPageFailed(msg)
         FailureLog.record(ctx, "translate", msg, index)
     }
+
+    /** 单调时钟毫秒差：用 nanoTime 不受系统改时间影响；负值由 [TranslateStepTiming.record] 归零。 */
+    private fun sinceMs(startNanos: Long): Long = (System.nanoTime() - startNanos) / 1_000_000L
 
     /** 断点档原子落盘。写失败不炸任务：断点只是优化，最坏多翻一轮。 */
     private fun persist(t: TranslateTask) {

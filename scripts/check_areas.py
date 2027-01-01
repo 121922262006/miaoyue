@@ -319,6 +319,7 @@ TEST_FILE_AREA = {
 "AutoScrollAdvanceTest": "core",
 "NovelShelfFilterTest": "library",
 "ProofreadReviewTest": "translate",
+"TranslateStepTimingTest": "translate",
 "BookOverrideKeysTest": "core",
     "ZhTw2sTest": "core",
     "ZhDictStoreTest": "core",

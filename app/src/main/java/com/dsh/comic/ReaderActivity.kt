@@ -2078,9 +2078,12 @@ class ReaderActivity : AppCompatActivity() {
                     val now = if (t.status == TaskStatus.RUNNING && t.cursor <= t.end) {
                         "正在翻译第 ${t.cursor + 1} 页…\n"
                     } else ""
+                    // R100：分步均耗（取图/识别翻译/重绘/落盘），随进度回调实时刷新
+                    val stepLine = runner.timing.summary()
                     val line = now +
                         "已完成 ${TranslateQueueRunner.queueDoneFor(t)}/${t.total}\n" +
-                        "成功 ${t.done} · 跳过 ${t.skipped} · 失败 ${t.failed}"
+                        "成功 ${t.done} · 跳过 ${t.skipped} · 失败 ${t.failed}" +
+                        if (stepLine.isEmpty()) "" else "\n$stepLine"
                     runOnUiThread {
                         if (!isFinishing && !isDestroyed) tv.text = line
                     }
@@ -2097,6 +2100,7 @@ class ReaderActivity : AppCompatActivity() {
                     return@launch
                 }
                 dlg.dismiss()
+                val timingLine = runner.timing.summary()
                 if (done.status == TaskStatus.CANCELLED) {
                     Feedback.ok(
                         this@ReaderActivity,
@@ -2105,7 +2109,8 @@ class ReaderActivity : AppCompatActivity() {
                 } else if (failures.isEmpty()) {
                     Feedback.ok(
                         this@ReaderActivity,
-                        "整章翻译完成：成功 ${done.done} · 跳过 ${done.skipped} · 失败 ${done.failed}", 30
+                        "整章翻译完成：成功 ${done.done} · 跳过 ${done.skipped} · 失败 ${done.failed}" +
+                            if (timingLine.isEmpty()) "" else "\n$timingLine", 30
                     )
                 } else {
                     // 有失败页时不能只弹 toast：用户需要知道**哪几页**没成、为什么，
@@ -2116,7 +2121,9 @@ class ReaderActivity : AppCompatActivity() {
                     android.app.AlertDialog.Builder(this@ReaderActivity)
                         .setTitle("整章翻译完成（${failures.size} 页失败）")
                         .setMessage(
-                            "成功 ${done.done} · 跳过 ${done.skipped} · 失败 ${done.failed}\n\n$detail\n\n" +
+                            "成功 ${done.done} · 跳过 ${done.skipped} · 失败 ${done.failed}\n" +
+                                (if (timingLine.isEmpty()) "" else "$timingLine\n") +
+                                "\n$detail\n\n" +
                                 "失败页可以单独重试（点「翻译本页」）；整章再跑一次会跳过已完成的页。"
                         )
                         .setPositiveButton("跳到第一页失败处") { _, _ ->
