@@ -156,6 +156,8 @@ ROOT_FILE_AREA = {
     "NovelReaderActivity": "reader",
     "NovelPageView": "reader",
     "NovelKeyNav": "reader",
+    # R112：小说翻页模式邻章预读窗口（纯逻辑）
+    "NovelChapterPrefetch": "reader",
 
     # --- library：书架与本地书库 ---
     "LibraryActivity": "library",
@@ -440,6 +442,8 @@ TEST_FILE_AREA = {
     "DualPairLonePadTest": "reader",
     # R111：小说阅读器音量键 / 外接键盘 / DPad 按键行为判定
     "NovelKeyNavTest": "reader",
+    # R112：小说翻页模式邻章预读窗口
+    "NovelChapterPrefetchTest": "reader",
     "SuperResSharpenTest": "reader",
     "ChapterCompletionPolicyTest": "reader",
     "MihonDownloadTest": "mihon",

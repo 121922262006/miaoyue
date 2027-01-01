@@ -280,6 +280,12 @@ class NovelReaderActivity : AppCompatActivity() {
     /** 读取失败过的章节（不写进 LRU；用户点按重试时清除）。 */
     private val failedChapters = HashSet<Int>()
 
+    /** R112：已发起过预读的邻章（失败也不进 [failedChapters]，本页会话内不再重复预读同一章）。 */
+    private val prefetchTried = HashSet<Int>()
+
+    /** R112：正在加载的章里是否已有「真正要显示」的请求（预读先发、用户随后翻到该章时补记）。 */
+    private val strictLoads = HashSet<Int>()
+
     /** 滚动模式待恢复的章内偏移：章节还在异步加载时先记下，加载完成后再定位。 */
     private var pendingScroll: Pair<Int, Int>? = null
 
@@ -428,6 +434,8 @@ class NovelReaderActivity : AppCompatActivity() {
                 // R63 / D-07：翻页模式按当前页的章内可见区间记字数（当日去重）
                 val (s, e) = pageView.currentPageRange()
                 if (e > s) recordNovelChars(curChapter, s, e)
+                // R112：接近章首 / 章末时后台预读相邻章，翻过去时尽量直接命中缓存
+                maybePrefetchAdjacent()
             }
         }
         pageView.onCenterTap = {
@@ -1088,10 +1096,11 @@ class NovelReaderActivity : AppCompatActivity() {
      * `NovelStore.readChapterOrNull`，回主线程回调（`null` = 失败）。
      *
      * - 同一章被多处同时请求（滚动绑定 + 翻页）只读一次，回调挂在 [chapterWaiters] 上一起通知；
-     * - 失败不写 LRU，记进 [failedChapters]，由 UI 显示「点按重试」；
-     * - 空章缓存成 [TEXT_EMPTY]，下次直接命中。
+     * - 失败不写 LRU，真实请求记进 [failedChapters]，由 UI 显示「点按重试」；
+     * - 空章缓存成 [TEXT_EMPTY]，下次直接命中；
+     * - R112 预读请求（`prefetch = true`）失败只留在 [prefetchTried]，不把该章标成失败。
      */
-    private fun requestChapter(index: Int, onLoaded: (String?) -> Unit) {
+    private fun requestChapter(index: Int, prefetch: Boolean = false, onLoaded: (String?) -> Unit) {
         if (index !in toc.indices) {
             onLoaded(null)
             return
@@ -1104,16 +1113,53 @@ class NovelReaderActivity : AppCompatActivity() {
             onLoaded(null)
             return
         }
+        if (prefetch) prefetchTried.add(index) else strictLoads.add(index)
         val waiters = chapterWaiters.getOrPut(index) { ArrayList() }
         waiters.add(onLoaded)
         if (waiters.size > 1) return // 已在加载中：挂上等待者即可
         lifecycleScope.launch {
             val text = loadChapterText(index)
             val list = chapterWaiters.remove(index) ?: emptyList()
-            if (text == null) failedChapters.add(index) else failedChapters.remove(index)
+            val strict = strictLoads.remove(index)
+            // R112：只有「预读」发起（无真实请求）时读取失败不标 failedChapters ——
+            // 用户真正翻到那一章会再正常读一次，不会因为一次预读抖动就停在失败占位
+            if (text == null) {
+                if (strict) failedChapters.add(index)
+            } else {
+                failedChapters.remove(index)
+            }
             if (isFinishing || isDestroyed) return@launch
             for (w in list) w(text)
         }
+    }
+
+    /**
+     * R112：翻页模式邻章预读（参考 Tachiyomi 系「预加载窗口」思路）。
+     *
+     * 由 `pageView.onPageChanged` 触发（翻页 / 换章装载完成后都会回调）；判定在
+     * [NovelChapterPrefetch.decide]。已缓存 / 正在加载 / 失败过 / 本会话试过的目标不再发起；
+     * 预读只负责把正文预热进 [chapterCache]，不做任何 UI 与进度写入。
+     */
+    private fun maybePrefetchAdjacent() {
+        if (!pageMode || !::novel.isInitialized) return
+        val cur = curChapter
+        fun ready(i: Int): Boolean =
+            i !in toc.indices || chapterCache.get(cacheKey(i)) != null ||
+                chapterWaiters.containsKey(i) || failedChapters.contains(i) ||
+                prefetchTried.contains(i)
+        val idx = when (NovelChapterPrefetch.decide(
+            pageIndex = pageView.currentPage(),
+            pageCount = pageView.pageCount(),
+            hasNext = cur + 1 in toc.indices,
+            hasPrev = cur - 1 in toc.indices,
+            nextReady = ready(cur + 1),
+            prevReady = ready(cur - 1),
+        )) {
+            NovelChapterPrefetch.Target.NEXT -> cur + 1
+            NovelChapterPrefetch.Target.PREV -> cur - 1
+            else -> return
+        }
+        requestChapter(idx, prefetch = true) { /* 只预热缓存；翻到该章时由缓存 / 等待者命中 */ }
     }
 
     private suspend fun loadChapterText(index: Int): String? {
