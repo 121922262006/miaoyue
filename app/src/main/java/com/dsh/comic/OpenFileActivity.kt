@@ -47,16 +47,21 @@ class OpenFileActivity : AppCompatActivity() {
         actions = findViewById(R.id.actions)
 
         items = collectUris(intent).mapNotNull { u ->
-            val name = displayName(u)
-            val kind = name?.let { LibraryScanner.kindOf(it) }
+            val name = displayName(u) ?: u.lastPathSegment?.substringAfterLast('/') ?: "未命名"
+            val extKind = LibraryScanner.kindOf(name)
+            // 网盘 / 下载器常给无扩展名或 .bin 的通用文件名，补一次文件头魔数识别（只读前 16 字节）
+            val head = runCatching {
+                contentResolver.openInputStream(u)?.use { ArchiveSniff.readHead(it) }
+            }.getOrNull()
+            val kind = ArchiveSniff.resolve(head, extKind)
             H.log("uri=$u name=$name kind=$kind")
-            if (name == null || kind == null) null else Triple(u, name, kind)
+            if (kind == null) null else Triple(u, name, kind)
         }
 
         if (items.isEmpty()) {
             showProblem(
                 "这个文件喵阅读不了",
-                "只支持 .cbz / .zip / .pdf。收到的可能是别的类型，或者没拿到文件名。"
+                "支持 .cbz / .zip / .cbr / .rar / .pdf（也按文件内容识别）。收到的可能是别的类型，或者没有读取权限。"
             )
             return
         }
@@ -97,7 +102,7 @@ class OpenFileActivity : AppCompatActivity() {
                 val (uri, name, kind) = item
                 title.text = "正在收进书架"
                 message.text = "${i + 1}/${items.size}  $name"
-                val c = Comic(uri, name.substringBeforeLast('.'), kind, 0, 0)
+                val c = Comic(uri, name.substringBeforeLast('.').ifBlank { name }, kind, 0, 0)
                 val res = withContext(Dispatchers.IO) {
                     runCatching { ComicCache.import(this@OpenFileActivity, c) }
                 }

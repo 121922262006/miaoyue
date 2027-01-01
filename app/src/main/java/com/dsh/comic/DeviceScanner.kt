@@ -168,6 +168,9 @@ object DeviceScanner {
         return false
     }
 
+    private fun headOf(f: File): ByteArray? =
+        runCatching { f.inputStream().use { ArchiveSniff.readHead(it) } }.getOrNull()
+
     private fun walk(
         dir: File, depth: Int, maxDepth: Int,
         out: MutableList<Found>, seen: HashSet<String>,
@@ -187,8 +190,12 @@ object DeviceScanner {
                 subDirs.add(f)
                 continue
             }
-            // 「章节目录 + 无扩展名页」的结构单独处理，避免误判
-            when (LibraryScanner.kindOf(name)) {
+            // 「章节目录 + 无扩展名页」的结构单独处理，避免误判。
+            // 扩展名属于归档/PDF 时再读前 16 字节魔数纠偏（图片不读，零额外开销）：
+            // 下载站常把 RAR 直接改名 .zip/.cbz（或反过来），按真实内容选解析器才不会误跳过。
+            val extKind = LibraryScanner.kindOf(name)
+            val kind = if (extKind != null) ArchiveSniff.resolve(headOf(f), extKind) else null
+            when (kind) {
                 Comic.Kind.ZIP -> {
                     // **必须验内容**，不能只看扩展名。
                     // 实测 `N2-小说打包.zip`（90.7 MB 纯 txt）就是这样被误收的。

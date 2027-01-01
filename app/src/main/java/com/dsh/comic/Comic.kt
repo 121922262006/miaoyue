@@ -31,7 +31,7 @@ object LibraryScanner {
 
     /** 从 DocumentFile 猜类型；不认识的返回 null */
     fun kindOf(name: String): Comic.Kind? {
-        val ext = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
+        val ext = name.substringAfterLast('.', "").trim().lowercase(Locale.ROOT)
         return when {
             ext in ARCHIVE_EXT -> Comic.Kind.ZIP
             ext in RAR_EXT -> Comic.Kind.RAR
