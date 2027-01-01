@@ -407,6 +407,36 @@ class NovelParsersTest {
     }
 
     @Test
+    fun epubMultipleRootfilesPickExistingPackagePath() {
+        // R109：首个 rootfile 指向不存在的 OPF（旧实现直接判损坏），应跳到实际存在的 OPF
+        val container = """<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles>
+            <rootfile full-path="OEBPS/missing.opf" media-type="application/oebps-package+xml"/>
+            <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
+            </rootfiles></container>"""
+        val opf = """<?xml version="1.0" encoding="utf-8"?>
+            <package xmlns="http://www.idpf.org/2007/opf" version="3.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+            <dc:title>多包 EPUB</dc:title></metadata><manifest>
+            <item id="c1" href="text/ch1.xhtml" media-type="application/xhtml+xml"/></manifest>
+            <spine><itemref idref="c1"/></spine></package>"""
+        val ch1 = """<html xmlns="http://www.w3.org/1999/xhtml"><body><h1>唯一章</h1><p>正文内容</p></body></html>"""
+        val f = write(
+            "multi-root.epub",
+            zipOf(
+                listOf(
+                    "mimetype" to "application/epub+zip".toByteArray(),
+                    "META-INF/container.xml" to container.toByteArray(),
+                    "OEBPS/content.opf" to opf.toByteArray(),
+                    "OEBPS/text/ch1.xhtml" to ch1.toByteArray(),
+                ),
+                stored = setOf("mimetype"),
+            ),
+        )
+        val r = EpubNovelParser.parse(f, CaptureSink())
+        assertEquals("多包 EPUB", r.meta.title)
+        assertEquals(listOf("唯一章"), r.chapters.map { it.title })
+    }
+
+    @Test
     fun epubWithoutSpineFailsEmpty() {
         val container = """<container><rootfiles><rootfile full-path="a.opf"/></rootfiles></container>"""
         val opf = """<package version="3.0"><metadata><title>空书</title></metadata><manifest><item id="a" href="a.xhtml" media-type="application/xhtml+xml"/></manifest><spine></spine></package>"""

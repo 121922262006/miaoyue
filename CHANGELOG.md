@@ -2,6 +2,14 @@
 
 本文件记录喵阅面向用户的变更（从 v0.13.343 起）。面向新用户的下载与上手说明见 [Release 说明模板](.github/RELEASE_NOTES.md)。
 
+## [v0.14.72] - 2027-01-02
+
+### 外部打开文件分流与 EPUB 多 rootfile 选包（R109 · 开源参考清单）
+
+- 参考 `Ciallo-Reader`（MIT，只借本地多格式识别与外部打开/分享导入思路）：外部「其他应用打开 / 分享到喵阅」现统一由纯逻辑 `IncomingFileRoute` 判定去向——小说格式（`.txt/.epub/.fb2/.docx/.mobi/.azw3` 等，含与 ZIP 魔数重叠的 `.epub/.docx/.fb2.zip`）优先收进小说书架并可直接打开，旧 `.doc` 提示另存为 `.docx`，漫画归档 / PDF 继续按文件头魔数纠偏；清单补齐对应 MIME，空态文案补小说格式
+- EPUB `container.xml` 含多个 `rootfile` 时不再盲取第一个：新增 `EpubPackage` 优先选 `application/oebps-package+xml` 且归档内实际存在的包，其次任一存在候选，都不存在才回退首个
+- 新增 `IncomingFileRouteTest` 8 项、`EpubStructureTest` 6 项、`NovelParsersTest` 1 项纯 JVM 单测；不新增偏好键、不引入依赖
+
 ## [v0.14.71] - 2027-01-02
 
 ### 双页阅读方向与左右交换联动（R108 · 开源参考清单）

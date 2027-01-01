@@ -31,8 +31,9 @@ object EpubNovelParser : NovelParser {
             if (z.find("META-INF/encryption.xml") != null) throw NovelParseException(FAIL_BROKEN)
             val container = z.read("META-INF/container.xml") ?: throw NovelParseException(FAIL_BROKEN)
             val cdoc = NovelXml.parse(NovelXml.decode(container))
-            val rootfile = NovelXml.firstByLocal(cdoc, "rootfile") ?: throw NovelParseException(FAIL_BROKEN)
-            val opfPath = NovelXml.attr(rootfile, "full-path") ?: throw NovelParseException(FAIL_BROKEN)
+            // R109：多 rootfile 时按「OPF 包媒体类型 + ZIP 内实际存在」挑选，不再盲取第一个
+            val opfPath = EpubPackage.pick(cdoc) { z.find(it) != null }
+                ?: throw NovelParseException(FAIL_BROKEN)
             val opfBytes = z.read(opfPath) ?: throw NovelParseException(FAIL_BROKEN)
             val opf = NovelXml.parse(NovelXml.decode(opfBytes))
             val opfDir = if (opfPath.contains('/')) opfPath.substringBeforeLast('/') else ""

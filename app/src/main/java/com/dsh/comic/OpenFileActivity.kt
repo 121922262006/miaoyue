@@ -11,6 +11,9 @@ import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
+import com.dsh.comic.novel.Novel
+import com.dsh.comic.novel.NovelImporter
+import com.dsh.comic.novel.NovelParseException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -18,13 +21,20 @@ import kotlinx.coroutines.withContext
 /**
  * 接住「用其他应用打开 / 分享到喵阅」的文件。
  *
- * 落点设计：**先收进喵阅自己的书库**（filesDir/comics）再打开。
+ * 落点设计：**先收进喵阅自己的书库**（filesDir/comics 或 filesDir/novels）再打开。
  * 因为系统给的 content:// 授权是临时的，活动一结束就失效；
  * 收进来之后才真正属于喵阅，断源也能读——这正是「把漫画下到喵阅里」的做法。
  *
- * 界面做成一张可见的卡片（而不是透明页）：一是误分享时能取消，二是出问题时看得见。
+ * R109：除漫画归档 / PDF 外，也接收小说书架支持的 `.txt/.epub/.fb2/.docx/.mobi/...`
+ * （去向由 [IncomingFileRoute] 纯逻辑判定），单本成功后可一键进入对应阅读器。
  */
 class OpenFileActivity : AppCompatActivity() {
+
+    private data class Incoming(
+        val uri: Uri,
+        val name: String,
+        val route: IncomingFileRoute.Decision,
+    )
 
     private lateinit var icon: ImageView
     private lateinit var title: TextView
@@ -32,8 +42,9 @@ class OpenFileActivity : AppCompatActivity() {
     private lateinit var progress: ProgressBar
     private lateinit var actions: LinearLayout
 
-    private var items: List<Triple<Uri, String, Comic.Kind>> = emptyList()
-    private var lastImported: ComicCache.Entry? = null
+    private var items: List<Incoming> = emptyList()
+    private var lastComic: ComicCache.Entry? = null
+    private var lastNovel: Novel? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -48,30 +59,31 @@ class OpenFileActivity : AppCompatActivity() {
 
         items = collectUris(intent).mapNotNull { u ->
             val name = displayName(u) ?: u.lastPathSegment?.substringAfterLast('/') ?: "未命名"
-            val extKind = LibraryScanner.kindOf(name)
             // 网盘 / 下载器常给无扩展名或 .bin 的通用文件名，补一次文件头魔数识别（只读前 16 字节）
             val head = runCatching {
                 contentResolver.openInputStream(u)?.use { ArchiveSniff.readHead(it) }
             }.getOrNull()
-            val kind = ArchiveSniff.resolve(head, extKind)
-            H.log("uri=$u name=$name kind=$kind")
-            if (kind == null) null else Triple(u, name, kind)
+            val route = IncomingFileRoute.decide(name, head)
+            H.log("uri=$u name=$name target=${route.target} kind=${route.kind} legacyDoc=${route.legacyDoc}")
+            if (route.accepted) Incoming(u, name, route) else null
         }
 
         if (items.isEmpty()) {
             showProblem(
                 "这个文件喵阅读不了",
-                "支持 .cbz / .zip / .cbr / .rar / .pdf（也按文件内容识别）。收到的可能是别的类型，或者没有读取权限。"
+                "漫画支持 .cbz / .zip / .cbr / .rar / .pdf（也按文件内容识别）；" +
+                    "小说支持 .txt / .epub / .fb2 / .docx / .mobi / .azw3。\n" +
+                    "收到的可能是别的类型，或者没有读取权限。"
             )
             return
         }
 
-        val first = items.first().second
+        val first = items.first().name
         icon.setImageResource(R.drawable.ic_book)
         title.text = if (items.size == 1) first else "收到 ${items.size} 个文件"
         // 体积要写进确认文案：142 MB 和 1.2 GB 的用户，决定不一样。
         // 拿不到 SIZE 就整句不出现，不补一个「未知大小」——那句话没有信息量，只是噪声。
-        val totalBytes = items.mapNotNull { (u, _, _) -> sizeOf(u) }.takeIf { it.isNotEmpty() }?.sum()
+        val totalBytes = items.mapNotNull { it.sizeOf() }.takeIf { it.isNotEmpty() }?.sum()
         val sizeText = totalBytes?.let { Fmt.bytes(it) }
         message.text = when {
             items.size == 1 && sizeText != null ->
@@ -92,36 +104,76 @@ class OpenFileActivity : AppCompatActivity() {
             .setOnClickListener { doImport() }
     }
 
+    private fun Incoming.sizeOf(): Long? = sizeOf(uri)
+
     private fun doImport() {
         actions.visibility = View.GONE
         progress.visibility = View.VISIBLE
         lifecycleScope.launch {
             var ok = 0
             val failed = ArrayList<String>()
+            lastComic = null
+            lastNovel = null
             for ((i, item) in items.withIndex()) {
-                val (uri, name, kind) = item
+                val (uri, name, route) = item
                 title.text = "正在收进书架"
                 message.text = "${i + 1}/${items.size}  $name"
-                val c = Comic(uri, name.substringBeforeLast('.').ifBlank { name }, kind, 0, 0)
-                val res = withContext(Dispatchers.IO) {
-                    runCatching { ComicCache.import(this@OpenFileActivity, c) }
-                }
-                val e = res.getOrNull()
-                if (e == null) {
-                    H.log("import failed: $uri -> ${res.exceptionOrNull()}")
-                    failed.add(name)
-                } else {
-                    H.log("imported: ${e.title} id=${e.id} bytes=${e.bytes}")
-                    ok++
-                    lastImported = e
+                when (route.target) {
+                    IncomingFileRoute.Target.COMIC -> {
+                        val kind = route.kind ?: continue
+                        val c = Comic(uri, name.substringBeforeLast('.').ifBlank { name }, kind, 0, 0)
+                        val res = withContext(Dispatchers.IO) {
+                            runCatching { ComicCache.import(this@OpenFileActivity, c) }
+                        }
+                        val e = res.getOrNull()
+                        if (e == null) {
+                            H.log("import failed: $uri -> ${res.exceptionOrNull()}")
+                            failed.add(name)
+                        } else {
+                            H.log("imported: ${e.title} id=${e.id} bytes=${e.bytes}")
+                            ok++
+                            lastComic = e
+                            lastNovel = null
+                        }
+                    }
+                    IncomingFileRoute.Target.NOVEL -> {
+                        val res = withContext(Dispatchers.IO) {
+                            runCatching {
+                                NovelImporter.import(this@OpenFileActivity, name, uri.toString()) {
+                                    contentResolver.openInputStream(uri)
+                                }
+                            }
+                        }
+                        val novel = res.getOrNull()
+                        if (novel == null) {
+                            val t = res.exceptionOrNull()
+                            val reason = if (t is NovelParseException && !t.message.isNullOrBlank()) {
+                                t.message!!
+                            } else {
+                                "文件不可读或已损坏"
+                            }
+                            H.log("novel import failed: $uri -> $reason")
+                            failed.add("$name：$reason")
+                        } else {
+                            H.log("imported novel: ${novel.title} id=${novel.id} bytes=${novel.sizeBytes}")
+                            ok++
+                            lastNovel = novel
+                            lastComic = null
+                        }
+                    }
+                    IncomingFileRoute.Target.UNSUPPORTED -> {}
                 }
             }
             progress.visibility = View.GONE
             when {
-                ok == 0 -> showProblem(
-                    "没能收进来",
-                    (failed.firstOrNull() ?: "文件") + "\n可能是文件已被移走，或者没有读取权限。"
-                )
+                ok == 0 -> {
+                    val first = failed.firstOrNull() ?: "文件"
+                    showProblem(
+                        "没能收进来",
+                        if ('：' in first) first
+                        else "$first\n可能是文件已被移走，或者没有读取权限。"
+                    )
+                }
                 ok == 1 && items.size == 1 -> {
                     title.text = "已收进书架"
                     message.text = "现在离线也能读。"
@@ -145,8 +197,17 @@ class OpenFileActivity : AppCompatActivity() {
     }
 
     private fun openAndFinish() {
-        val e = lastImported ?: run { finish(); return }
         val ctx = this
+        val novel = lastNovel
+        if (novel != null) {
+            startActivity(
+                Intent(ctx, NovelReaderActivity::class.java)
+                    .putExtra(NovelReaderActivity.EXTRA_NOVEL_ID, novel.id)
+            )
+            finish()
+            return
+        }
+        val e = lastComic ?: run { finish(); return }
         startActivity(Intent(ctx, ReaderActivity::class.java).apply {
             putExtra(ReaderActivity.EXTRA_URI, Uri.fromFile(ComicCache.localFile(ctx, e)).toString())
             putExtra(ReaderActivity.EXTRA_TITLE, e.title)

@@ -114,3 +114,44 @@ object EpubToc {
             .filter { it.first.isNotEmpty() && it.second.isNotEmpty() }
     }
 }
+
+/**
+ * R109：EPUB `META-INF/container.xml` 的 rootfile（OPF 包路径）挑选（纯 JVM，只用 jsoup DOM）。
+ *
+ * 旧实现直接取第一个 `<rootfile>` 的 `full-path`：遇到含多个 rootfile 的合集/多版本 EPUB
+ * （例如首个是指向不存在文件的旧版本，或首个不是 OPF 包媒体类型）时，会打开错包或直接判损坏。
+ * 规则：优先 `media-type="application/oebps-package+xml"` 且 ZIP 内确实存在的路径；
+ * 其次任一实际存在的 rootfile；都不存在时保留旧行为返回首个候选（交由调用方报损坏）。
+ */
+object EpubPackage {
+
+    const val OPF_MEDIA_TYPE = "application/oebps-package+xml"
+
+    data class Rootfile(val path: String, val mediaType: String = "")
+
+    /** 按文档顺序列出 container 中带非空 `full-path` 的 rootfile（路径按 [EpubPath] 归一化）。 */
+    fun candidates(container: Element): List<Rootfile> {
+        val out = ArrayList<Rootfile>()
+        for (el in NovelXml.allByLocal(container, "rootfile")) {
+            val raw = NovelXml.attr(el, "full-path")?.trim().orEmpty()
+            if (raw.isEmpty()) continue
+            val path = EpubPath.resolve("", raw)
+            if (path.isEmpty()) continue
+            out.add(Rootfile(path, NovelXml.attr(el, "media-type")?.trim().orEmpty()))
+        }
+        return out
+    }
+
+    /**
+     * 选包路径。
+     * @param exists 该路径在 ZIP 中是否存在（大小写/`./` 前缀由调用方的 ZIP 查找口径处理）
+     */
+    fun pick(container: Element, exists: (String) -> Boolean): String? {
+        val list = candidates(container)
+        if (list.isEmpty()) return null
+        val preferred = list.filter { it.mediaType.equals(OPF_MEDIA_TYPE, ignoreCase = true) }
+        return preferred.firstOrNull { exists(it.path) }?.path
+            ?: list.firstOrNull { exists(it.path) }?.path
+            ?: list.first().path
+    }
+}

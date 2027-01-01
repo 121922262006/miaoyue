@@ -216,6 +216,8 @@ ROOT_FILE_AREA = {
     "ZipArchive": "library",
     "RarArchive": "library",
     "OpenFileActivity": "library",
+    # R109：外部打开/分享文件统一去向判定（漫画归档 / 小说格式分流，纯逻辑）
+    "IncomingFileRoute": "library",
     "ComicCompress": "library",
     "ComicCompressor": "library",
     # R64：章节多选 / 整本全选下载（Mihon 扩展 + 在线书源共用纯逻辑与多选弹窗）

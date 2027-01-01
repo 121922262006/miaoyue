@@ -123,4 +123,76 @@ class EpubStructureTest {
         )
         assertEquals(listOf("text/ch1.xhtml" to "第一章 起"), EpubToc.links(doc))
     }
+
+    // ================= EpubPackage.pick =================
+
+    @Test
+    fun packageCandidatesNormalizePathsAndSkipBlank() {
+        val doc = NovelXml.parse(
+            """<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles>
+               <rootfile full-path="  OEBPS\content.opf  " media-type=" application/oebps-package+xml "/>
+               <rootfile full-path="   "/>
+               <rootfile media-type="application/oebps-package+xml"/>
+               <rootfile full-path="/./OEBPS/../OPS/book%20one.opf" media-type="text/xml"/>
+               </rootfiles></container>"""
+        )
+        assertEquals(
+            listOf(
+                EpubPackage.Rootfile("OEBPS/content.opf", "application/oebps-package+xml"),
+                EpubPackage.Rootfile("OPS/book one.opf", "text/xml"),
+            ),
+            EpubPackage.candidates(doc),
+        )
+    }
+
+    @Test
+    fun packagePrefersOpfMediaTypeAmongExistingRootfiles() {
+        val doc = NovelXml.parse(
+            """<container><rootfiles>
+               <rootfile full-path="OEBPS/other.xml" media-type="application/xml"/>
+               <rootfile full-path="OEBPS/content.opf" media-type="APPLICATION/OEBPS-PACKAGE+XML"/>
+               </rootfiles></container>"""
+        )
+        val existing = setOf("OEBPS/other.xml", "OEBPS/content.opf")
+        assertEquals("OEBPS/content.opf", EpubPackage.pick(doc) { it in existing })
+    }
+
+    @Test
+    fun packageSkipsMissingFirstRootfileAndUsesExistingLaterOne() {
+        val doc = NovelXml.parse(
+            """<container><rootfiles>
+               <rootfile full-path="OEBPS/missing.opf" media-type="application/oebps-package+xml"/>
+               <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
+               </rootfiles></container>"""
+        )
+        assertEquals("OEBPS/content.opf", EpubPackage.pick(doc) { it == "OEBPS/content.opf" })
+    }
+
+    @Test
+    fun packageUsesExistingNonPreferredRootfileWhenPreferredMissing() {
+        val doc = NovelXml.parse(
+            """<container><rootfiles>
+               <rootfile full-path="OEBPS/missing.opf" media-type="application/oebps-package+xml"/>
+               <rootfile full-path="OEBPS/legacy.opf" media-type="application/xml"/>
+               </rootfiles></container>"""
+        )
+        assertEquals("OEBPS/legacy.opf", EpubPackage.pick(doc) { it == "OEBPS/legacy.opf" })
+    }
+
+    @Test
+    fun packageFallsBackToFirstCandidateWhenNothingExists() {
+        val doc = NovelXml.parse(
+            """<container><rootfiles>
+               <rootfile full-path="OEBPS/a.opf" media-type="application/xml"/>
+               <rootfile full-path="OEBPS/b.opf" media-type="application/oebps-package+xml"/>
+               </rootfiles></container>"""
+        )
+        assertEquals("OEBPS/a.opf", EpubPackage.pick(doc) { false })
+    }
+
+    @Test
+    fun packageWithoutRootfilesReturnsNull() {
+        assertNull(EpubPackage.pick(NovelXml.parse("<container><rootfiles/></container>")) { true })
+        assertNull(EpubPackage.pick(NovelXml.parse("<container/>")) { true })
+    }
 }
