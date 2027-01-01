@@ -231,7 +231,10 @@ object Backup {
 
         val sources = JSONArray()
         val subs = JSONObject()
-        if (scope.includes(Category.SOURCES)) {
+        // R101：未勾选「书源与订阅」时 sources/subs 整节省略（不能写空数组——恢复端会把
+        // 显式 `sources: []` 当成「用户备份时确实没有书源」，把本机书源清空），与书架段缺省口径一致。
+        val withSources = BackupSections.writesSources(scope)
+        if (withSources) {
             SourceStore.list(ctx).forEach { sources.put(JSONObject(it.toJson() as Map<*, *>)) }
             SourceSubs.all(ctx).forEach { (repo, ver) -> subs.put(repo, ver) }
         }
@@ -273,11 +276,14 @@ object Backup {
             put("version", VERSION)
             put("schemaVersion", SCHEMA)
             put("exportedAt", System.currentTimeMillis())
-            put("sources", sources)
-            put("subs", subs)
+            // R101：仅勾选「书源与订阅」时写出 sources/subs（未勾选缺省 = 恢复端跳过保留本机）
+            if (withSources) {
+                put("sources", sources)
+                put("subs", subs)
+            }
             // R46：未勾选「书架元数据」时整段省略（恢复端遇缺省字段跳过，不会清空本机书架）；
             // 旧版本读取新备份时缺省字段同样跳过，向后兼容。
-            if (scope.includes(Category.SHELF)) {
+            if (BackupSections.writesShelf(scope)) {
                 put("comicIndex", index)
                 if (novels.length() > 0) {
                     put("novels", novels)
@@ -454,12 +460,16 @@ object Backup {
      * @return 各项恢复条数；失败抛异常交给调用方提示。
      */
     /**
-     * 恢复时是否用备份里的 sources 覆盖当前列表。
+     * 恢复时是否用备份里的 sources 覆盖当前列表（含键存在时的判定）。
      * 显式 `[]` = 用户备份时确实没有书源 → 允许清空；
      * 非空但全部解析失败（脏数据/旧格式）→ 保守跳过，不能把本机可用书源清没。
+     *
+     * R101：键缺省（未勾选书源导出 / 旧备份）由 `optJSONArray` 返回 null 直接跳过；
+     * 本函数只回答「键存在时是否应用」，委托 [BackupSections.sourcesAction] 保持口径一致。
      */
     internal fun shouldApplySources(arrayLen: Int, parsedCount: Int): Boolean =
-        arrayLen == 0 || parsedCount > 0
+        BackupSections.sourcesAction(hasSourcesKey = true, arrayLen = arrayLen, parsedCount = parsedCount) !=
+            BackupSections.SourcesAction.SKIP_KEEP_LOCAL
 
     // ---- R72 / E-02：备份恢复四阶段接缝（prepared → applying → committed / rolled-back） ----
 
@@ -653,20 +663,27 @@ object Backup {
 
     /** [importJson] 的「应用」段（R72 / E-02 从外层抽出，原逻辑逐行未改；异常由外层回滚后重抛）。 */
     private fun applyImport(ctx: Context, root: JSONObject, schema: Int): Result {
-        // 1) 书源
+        // 1) 书源（R101：缺省键 = 跳过保留本机；显式空数组 = 清空；非空至少解析出 1 个才覆盖）
         var nSources = 0
-        root.optJSONArray("sources")?.let { arr ->
-            val list = ArrayList<ComicSource>()
-            for (i in 0 until arr.length()) {
-                val o = arr.optJSONObject(i) ?: continue
-                runCatching { sourceFrom(o) }.getOrNull()?.let { list.add(it) }
+        val sourceArr = root.optJSONArray("sources")
+        val parsedSources = ArrayList<ComicSource>()
+        if (sourceArr != null) {
+            for (i in 0 until sourceArr.length()) {
+                val o = sourceArr.optJSONObject(i) ?: continue
+                runCatching { sourceFrom(o) }.getOrNull()?.let { parsedSources.add(it) }
             }
-            if (shouldApplySources(arr.length(), list.size)) {
-                // 覆盖语义：先清空再写入（备份就是完整快照）。
-                // 显式空数组也允许清空；但数组非空却全部解析失败时保守跳过，避免把当前书源误清空。
-                SourceStore.save(ctx, list)
-                nSources = list.size
+        }
+        when (BackupSections.sourcesAction(sourceArr != null, sourceArr?.length() ?: 0, parsedSources.size)) {
+            BackupSections.SourcesAction.CLEAR -> {
+                // 显式空数组 = 用户备份时确实没有书源（导出未勾选书源类时整节省略，不会走到这里）
+                SourceStore.save(ctx, emptyList())
+                nSources = 0
             }
+            BackupSections.SourcesAction.APPLY -> {
+                SourceStore.save(ctx, parsedSources)
+                nSources = parsedSources.size
+            }
+            BackupSections.SourcesAction.SKIP_KEEP_LOCAL -> Unit
         }
 
         // 2) 订阅表

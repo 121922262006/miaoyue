@@ -199,6 +199,8 @@ ROOT_FILE_AREA = {
     "StorageOverview": "library",
     "DemoComic": "library",
     "Backup": "library",
+    # R101：备份顶层分节写出/应用口径（纯逻辑）
+    "BackupSections": "library",
     "AutoBackup": "library",
     "AutoBackupWorker": "library",
     "CbzExport": "library",
@@ -345,6 +347,8 @@ TEST_FILE_AREA = {
     "BackupExportScopeTest": "library",
     "BackupSourceRestoreTest": "library",
     "BackupValuesTest": "library",
+    # R101：备份分节省略与 sources 处置口径
+    "BackupSectionsTest": "library",
     # R64：章节多选 / 整本全选下载纯逻辑单测
     "ChapterSelectTest": "library",
     # R66：发现页书源变化签名 / 引导文案单测
