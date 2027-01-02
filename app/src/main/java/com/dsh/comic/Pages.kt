@@ -4961,7 +4961,10 @@ object Pages {
     fun fmtChars(n: Int): String =
         if (n >= 10000) String.format(java.util.Locale.US, "%.1f 万字", n / 10000.0) else "$n 字"
 
-    /** 阅读统计对话框（R63 / D-07）：漫画（页数 / 时长）与小说（字数 / 时长）分区 + 最近 7 天明细。 */
+    /**
+     * 阅读统计对话框（R130 视觉升级）：概览三指标卡 + 漫画/小说分组卡 + 最近 7 天横向比例条卡。
+     * 「清零统计」不再直接执行，先弹二次确认 AlertDialog，确认后清零并关闭统计弹窗。
+     */
     fun showStatsDialog(a: LibraryActivity) {
         val today = dayKey()
         val todaySec = Prefs.readingSeconds(a, today)
@@ -4972,7 +4975,7 @@ object Pages {
         var weekPages = 0
         var weekNSec = 0L
         var weekNChars = 0
-        val lines = mutableListOf<String>()
+        val days = ArrayList<StatsDialogVisualSpec.DayStat>(7)
         for (i in 0 until 7) {
             val key = dayKey(-i)
             val s = Prefs.readingSeconds(a, key)
@@ -4983,34 +4986,291 @@ object Pages {
             weekPages += p
             weekNSec += ns
             weekNChars += nc
-            if (s > 0 || p > 0 || ns > 0 || nc > 0) {
-                val label = if (i == 0) "今天" else "$i 天前"
-                val parts = ArrayList<String>(2)
-                if (s > 0 || p > 0) parts.add("漫画 ${fmtDuration(s)} · $p 页")
-                if (ns > 0 || nc > 0) parts.add("小说 ${fmtDuration(ns)} · ${fmtChars(nc)}")
-                lines.add("　$label　" + parts.joinToString(" ｜ "))
+            days.add(StatsDialogVisualSpec.DayStat(StatsDialogVisualSpec.dayLabel(i), s, ns))
+        }
+        val totalSec = Prefs.totalReadingSeconds(a)
+        val totalPages = Prefs.totalPagesRead(a)
+        val totalNSec = Prefs.totalNovelReadingSeconds(a)
+        val totalNChars = Prefs.totalNovelChars(a)
+
+        val root = LinearLayout(a).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(ContextCompat.getColor(a, R.color.bg_page))
+            setPadding(UiKit.dp(a, 12), UiKit.dp(a, 4), UiKit.dp(a, 12), UiKit.dp(a, 8))
+        }
+
+        // 1) 顶部概览卡：横向 3 枚 accent_soft 圆角指标块（数值 accent_deep 加粗 + 小字标签）
+        val overviewCard = statsCardContainer(a, StatsDialogVisualSpec.CARD_GAP_DP)
+        overviewCard.addView(UiKit.text(a, "今日概览", 12.5f, UiKit.cValue(a)))
+        val metricRow = LinearLayout(a).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = UiKit.dp(a, 8) }
+        }
+        StatsDialogVisualSpec.overviewMetrics(todaySec, todayPages, totalPages).forEachIndexed { index, metric ->
+            val radiusPx = UiKit.dp(a, StatsDialogVisualSpec.METRIC_TILE_RADIUS_DP).toFloat()
+            val tile = LinearLayout(a).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                minimumHeight = UiKit.dp(a, 76)
+                setPadding(UiKit.dp(a, 6), UiKit.dp(a, 10), UiKit.dp(a, 6), UiKit.dp(a, 10))
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    cornerRadius = radiusPx
+                    setColor(ContextCompat.getColor(a, R.color.accent_soft))
+                }
+                UiKit.roundedOutline(this, radiusPx)
+                alpha = if (metric.value == "0" || metric.value == "0分") 0.78f else 1f
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    leftMargin = if (index == 0) 0 else UiKit.dp(a, 4)
+                    rightMargin = if (index == 2) 0 else UiKit.dp(a, 4)
+                }
+            }
+            tile.addView(UiKit.text(a, metric.value, 18f, ContextCompat.getColor(a, R.color.accent_deep), true).apply {
+                gravity = Gravity.CENTER
+                maxLines = 2
+                ellipsize = android.text.TextUtils.TruncateAt.END
+            })
+            tile.addView(UiKit.text(a, metric.label, 11.5f, UiKit.cValue(a)).apply {
+                gravity = Gravity.CENTER
+                maxLines = 1
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = UiKit.dp(a, 4) }
+            })
+            metricRow.addView(tile)
+        }
+        overviewCard.addView(metricRow)
+        root.addView(overviewCard)
+
+        // 2) 漫画 / 小说分组卡：全 0 分组收起明细行，只留一句淡化提示
+        addStatsGroupCard(
+            a, root, "漫画", "页数 / 时长", false,
+            StatsDialogVisualSpec.comicGroupRows(todaySec, todayPages, weekSec, weekPages, totalSec, totalPages),
+            StatsDialogVisualSpec.isGroupAllZero(todaySec, todayPages.toLong(), weekSec, weekPages.toLong(), totalSec, totalPages.toLong()),
+        )
+        addStatsGroupCard(
+            a, root, "小说", "字数 / 时长", true,
+            StatsDialogVisualSpec.novelGroupRows(todayNSec, todayNChars, weekNSec, weekNChars, totalNSec, totalNChars),
+            StatsDialogVisualSpec.isGroupAllZero(todayNSec, todayNChars.toLong(), weekNSec, weekNChars.toLong(), totalNSec, totalNChars.toLong()),
+        )
+
+        // 3) 最近 7 天比例条卡：普通 View 色条宽度比例（weight = ratio / 1-ratio）+ 右侧短文本
+        val recentCard = statsCardContainer(a, 0)
+        val recentHeader = LinearLayout(a).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        recentHeader.addView(UiKit.text(a, "最近 7 天", 15f, UiKit.cTitle(a), true).apply {
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        listOf("漫画" to R.color.accent, "小说" to R.color.info).forEachIndexed { idx, (label, colorRes) ->
+            val legend = LinearLayout(a).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { marginStart = if (idx == 0) 0 else UiKit.dp(a, 10) }
+            }
+            legend.addView(View(a).apply {
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    cornerRadius = UiKit.dp(a, 2).toFloat()
+                    setColor(ContextCompat.getColor(a, colorRes))
+                }
+                UiKit.roundedOutline(this, UiKit.dp(a, 2).toFloat())
+                layoutParams = LinearLayout.LayoutParams(UiKit.dp(a, 8), UiKit.dp(a, 8)).apply {
+                    marginEnd = UiKit.dp(a, 4)
+                }
+            })
+            legend.addView(UiKit.text(a, label, 11.5f, UiKit.cValue(a)))
+            recentHeader.addView(legend)
+        }
+        recentCard.addView(recentHeader)
+
+        if (!StatsDialogVisualSpec.hasAnyDayData(days)) {
+            recentCard.addView(UiKit.text(a, StatsDialogVisualSpec.RECENT_EMPTY_TEXT, 12.5f, UiKit.cValue(a)).apply {
+                gravity = Gravity.CENTER
+                setLineSpacing(0f, 1.2f)
+                setPadding(0, UiKit.dp(a, 14), 0, UiKit.dp(a, 10))
+            })
+        } else {
+            StatsDialogVisualSpec.dayBarItems(days).forEachIndexed { index, item ->
+                val dayBox = LinearLayout(a).apply {
+                    orientation = LinearLayout.VERTICAL
+                    contentDescription = "${item.label}：${item.summary}"
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { topMargin = UiKit.dp(a, if (index == 0) 10 else 11) }
+                }
+                val line = LinearLayout(a).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                }
+                line.addView(UiKit.text(
+                    a, item.label, 12.5f,
+                    ContextCompat.getColor(a, if (index == 0) R.color.accent_deep else R.color.text_value),
+                    index == 0,
+                ).apply {
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                    maxLines = 1
+                })
+                line.addView(UiKit.text(a, item.summary, 12f, UiKit.cValue(a), false).apply {
+                    setTextColor(if (item.isEmpty) UiKit.cValue(a) else UiKit.cTitle(a))
+                    if (item.isEmpty) alpha = 0.8f
+                    maxLines = 1
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { marginStart = UiKit.dp(a, 8) }
+                })
+                dayBox.addView(line)
+                addStatsBarTrack(a, dayBox, item.comicRatio, R.color.accent, 4)
+                addStatsBarTrack(a, dayBox, item.novelRatio, R.color.info, 3)
+                recentCard.addView(dayBox)
             }
         }
-        val msg = buildString {
-            append("【漫画】\n")
-            append("今天：${fmtDuration(todaySec)} · $todayPages 页\n")
-            append("近 7 天：${fmtDuration(weekSec)} · $weekPages 页\n")
-            append("累计：${fmtDuration(Prefs.totalReadingSeconds(a))} · ${Prefs.totalPagesRead(a)} 页\n")
-            append("\n【小说】\n")
-            append("今天：${fmtDuration(todayNSec)} · ${fmtChars(todayNChars)}\n")
-            append("近 7 天：${fmtDuration(weekNSec)} · ${fmtChars(weekNChars)}\n")
-            append("累计：${fmtDuration(Prefs.totalNovelReadingSeconds(a))} · ${fmtChars(Prefs.totalNovelChars(a))}\n")
-            if (lines.isNotEmpty()) {
-                append("\n最近 7 天明细：\n")
-                append(lines.joinToString("\n"))
-            }
+        root.addView(recentCard)
+
+        val scroll = android.widget.ScrollView(a).apply {
+            isVerticalScrollBarEnabled = false
+            addView(root)
         }
-        android.app.AlertDialog.Builder(a)
+        val dialog = android.app.AlertDialog.Builder(a)
             .setTitle("阅读统计")
-            .setMessage(msg)
-            .setNeutralButton("清零统计") { _, _ -> clearStats(a) }
+            .setView(scroll)
+            .setNeutralButton("清零统计", null)
             .setPositiveButton("知道了", null)
             .show()
+        dialog.getButton(android.app.AlertDialog.BUTTON_NEUTRAL)?.apply {
+            setTextColor(ContextCompat.getColor(a, R.color.danger))
+            setOnClickListener {
+                if (a.isFinishing || a.isDestroyed) return@setOnClickListener
+                android.app.AlertDialog.Builder(a)
+                    .setTitle("清零阅读统计？")
+                    .setMessage("将清空本地阅读时长与页数统计（含小说阅读字数与时长），清零后不可恢复。确定继续吗？")
+                    .setNegativeButton("取消", null)
+                    .setPositiveButton("确认清零") { _, _ ->
+                        if (!a.isFinishing && !a.isDestroyed) {
+                            clearStats(a)
+                            dialog.dismiss()
+                        }
+                    }
+                    .show()
+            }
+        }
+    }
+
+    private fun statsCardContainer(a: LibraryActivity, bottomGapDp: Int): LinearLayout =
+        UiKit.cardGroupContainer(a, marginHDp = 0, bottomMarginDp = bottomGapDp).apply {
+            setPadding(
+                UiKit.dp(a, StatsDialogVisualSpec.CARD_PAD_DP), UiKit.dp(a, StatsDialogVisualSpec.CARD_PAD_DP),
+                UiKit.dp(a, StatsDialogVisualSpec.CARD_PAD_DP), UiKit.dp(a, StatsDialogVisualSpec.CARD_PAD_DP),
+            )
+        }
+
+    private fun addStatsGroupCard(
+        a: LibraryActivity,
+        root: LinearLayout,
+        title: String,
+        unitHint: String,
+        isNovel: Boolean,
+        rows: List<StatsDialogVisualSpec.GroupRow>,
+        empty: Boolean,
+    ) {
+        val card = statsCardContainer(a, StatsDialogVisualSpec.CARD_GAP_DP)
+        val dot = View(a).apply {
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = UiKit.dp(a, 2).toFloat()
+                setColor(ContextCompat.getColor(a, if (isNovel) R.color.info else R.color.accent))
+            }
+            UiKit.roundedOutline(this, UiKit.dp(a, 2).toFloat())
+            if (empty) alpha = StatsDialogVisualSpec.EMPTY_GROUP_ALPHA
+        }
+        val header = LinearLayout(a).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        header.addView(dot, LinearLayout.LayoutParams(UiKit.dp(a, 4), UiKit.dp(a, 14)).apply {
+            marginEnd = UiKit.dp(a, 8)
+        })
+        header.addView(UiKit.text(a, title, 15f, UiKit.cTitle(a), true).apply {
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        header.addView(UiKit.text(a, unitHint, 11.5f, UiKit.cValue(a)))
+        card.addView(header)
+
+        if (empty) {
+            card.addView(UiKit.text(a, StatsDialogVisualSpec.emptyGroupHint(isNovel), 12.5f, UiKit.cValue(a)).apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = UiKit.dp(a, 8) }
+            })
+        } else {
+            rows.forEachIndexed { index, rowModel ->
+                val row = LinearLayout(a).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    minimumHeight = UiKit.dp(a, 40)
+                    setPadding(0, UiKit.dp(a, 6), 0, UiKit.dp(a, 6))
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { topMargin = if (index == 0) UiKit.dp(a, 4) else 0 }
+                }
+                row.addView(UiKit.text(a, rowModel.label, 14f, UiKit.cValue(a)).apply {
+                    maxLines = 1
+                })
+                row.addView(UiKit.text(a, rowModel.value, 14f, UiKit.cTitle(a), index == rows.lastIndex).apply {
+                    gravity = Gravity.END
+                    maxLines = 2
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                        marginStart = UiKit.dp(a, 12)
+                    }
+                })
+                card.addView(row)
+                if (index < rows.lastIndex) {
+                    card.addView(View(a).apply {
+                        layoutParams = LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT, UiKit.dp(a, 1)
+                        )
+                        setBackgroundColor(ContextCompat.getColor(a, R.color.divider))
+                    })
+                }
+            }
+        }
+        root.addView(card)
+    }
+
+    /** 单条横向比例色条：用 LinearLayout weight（ratio 与 1-ratio 之和恒为 1）保证宽度比例精确、无匿名子类。 */
+    private fun addStatsBarTrack(
+        a: LibraryActivity,
+        parent: LinearLayout,
+        ratio: Float,
+        colorRes: Int,
+        topMarginDp: Int,
+    ) {
+        val r = ratio.coerceIn(0f, 1f)
+        val trackRadius = UiKit.dp(a, StatsDialogVisualSpec.BAR_TRACK_RADIUS_DP).toFloat()
+        val track = LinearLayout(a).apply {
+            orientation = LinearLayout.HORIZONTAL
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = trackRadius
+                setColor(ContextCompat.getColor(a, R.color.sheet_sel))
+            }
+            UiKit.roundedOutline(this, trackRadius)
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, UiKit.dp(a, 6)
+            ).apply { topMargin = UiKit.dp(a, topMarginDp) }
+        }
+        track.addView(View(a).apply {
+            setBackgroundColor(ContextCompat.getColor(a, colorRes))
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, r)
+        })
+        track.addView(View(a).apply {
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f - r)
+        })
+        parent.addView(track)
     }
 
     private fun clearStats(a: LibraryActivity) {
