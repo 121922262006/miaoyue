@@ -109,6 +109,9 @@ class OnlineActivity : AppCompatActivity() {
         class Ch(val s: ComicSource, val b: Book, val c: Chapter) : Row()
         class Tools(val s: ComicSource, val b: Book, val total: Int, val cached: Int) : Row()
 
+        /** 详情页书籍信息头部卡（R128：封面 + 标题 + 按开关拆行的元信息 + 可展开简介）。 */
+        class BookHead(val model: OnlineDetailHeaderSpec.HeaderModel) : Row()
+
         /** 发现页的分类入口（`名称::url`）。 */
         class Entry(val s: ComicSource, val label: String, val url: String) : Row()
 
@@ -1402,15 +1405,23 @@ class OnlineActivity : AppCompatActivity() {
         cachedOrigins = ComicCache.list(this).map { it.originUri }.toHashSet()
         rows.clear()
         val cachedCount = chapters.count { SourceEngine.originOf(s, it.url) in cachedOrigins }
-        // 详情页展示项可配（设置 → 详情页展示）：默认全显，关掉的字段不参与拼接
-        val parts = ArrayList<String>(5)
-        if (Prefs.detailFieldVisible(this, Prefs.DETAIL_AUTHOR)) parts += book.author
-        if (Prefs.detailFieldVisible(this, Prefs.DETAIL_KIND)) parts += book.kind
-        if (Prefs.detailFieldVisible(this, Prefs.DETAIL_LAST)) parts += book.lastChapter
-        if (Prefs.detailFieldVisible(this, Prefs.DETAIL_UPDATE)) parts += book.updateTime
-        if (Prefs.detailFieldVisible(this, Prefs.DETAIL_SOURCE)) parts += s.name
-        val info = parts.filter { it.isNotEmpty() }.joinToString(" · ")
-        rows.add(Row.Info(if (info.isEmpty()) detailTitle(book.name, s.name) else info))
+        // 详情页展示项可配（设置 → 详情页展示）：默认全显，关掉的字段不参与头部元信息展示
+        val head = OnlineDetailHeaderSpec.build(
+            bookName = book.name,
+            author = book.author,
+            kind = book.kind,
+            lastChapter = book.lastChapter,
+            updateTime = book.updateTime,
+            sourceName = s.name,
+            coverUrl = book.coverUrl,
+            introduce = book.introduce,
+            showAuthor = Prefs.detailFieldVisible(this, Prefs.DETAIL_AUTHOR),
+            showKind = Prefs.detailFieldVisible(this, Prefs.DETAIL_KIND),
+            showLast = Prefs.detailFieldVisible(this, Prefs.DETAIL_LAST),
+            showUpdate = Prefs.detailFieldVisible(this, Prefs.DETAIL_UPDATE),
+            showSource = Prefs.detailFieldVisible(this, Prefs.DETAIL_SOURCE),
+        )
+        rows.add(Row.BookHead(head))
         rows.add(Row.Tools(s, book, chapters.size, cachedCount))
         if (chapters.isEmpty()) {
             rows.add(Row.Info("这个源没给出章节列表（chapterList 规则可能不适用）"))
@@ -1681,7 +1692,8 @@ class OnlineActivity : AppCompatActivity() {
             is Row.Tools -> 4
             is Row.Entry -> 5
             is Row.More -> 6
-            else -> 3
+            is Row.BookHead -> 7
+            is Row.Info -> 3
         }
 
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
@@ -1810,6 +1822,7 @@ class OnlineActivity : AppCompatActivity() {
                     }
                     MoreVH(more, wrap)
                 }
+                7 -> createBookHeadVH(card)
                 else -> {
                     TextView(this@OnlineActivity).apply {
                         setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
@@ -1972,6 +1985,52 @@ class OnlineActivity : AppCompatActivity() {
                         else adapter.notifyDataSetChanged()
                     }
                 }
+                is Row.BookHead -> {
+                    val h = holder as BookHeadVH
+                    val m = r.model
+                    h.title.text = m.title
+                    for (i in h.metaViews.indices) {
+                        val tv = h.metaViews[i]
+                        if (i < m.meta.size) {
+                            val item = m.meta[i]
+                            tv.text = item.displayText
+                            tv.maxLines = if (item.singleLine) 1 else 2
+                            tv.visibility = View.VISIBLE
+                        } else {
+                            tv.text = ""
+                            tv.visibility = View.GONE
+                        }
+                    }
+                    // 封面防复用串图：照搬 BkVH 的 tag 校验 + 先清图重置占位底口径
+                    h.cover.tag = m.coverUrl
+                    h.cover.setImageDrawable(null)
+                    h.cover.setBackgroundColor(
+                        ContextCompat.getColor(this@OnlineActivity, R.color.bg_cover_ph)
+                    )
+                    if (m.coverUrl.isNotEmpty()) {
+                        lifecycleScope.launch {
+                            val bmp = OnlineCover.load(m.coverUrl)
+                            if (bmp != null && h.cover.tag == m.coverUrl) {
+                                h.cover.setBackgroundColor(Color.TRANSPARENT)
+                                h.cover.setImageBitmap(bmp)
+                            }
+                        }
+                    }
+                    h.introBox.visibility = if (m.showIntroduce) View.VISIBLE else View.GONE
+                    if (m.showIntroduce) {
+                        h.intro.text = m.introduce
+                        applyIntroState(h, m.introduce, expanded = false)
+                        h.introBox.setOnClickListener {
+                            applyIntroState(h, m.introduce, expanded = !h.introExpanded)
+                        }
+                    } else {
+                        h.intro.text = ""
+                        h.introBox.setOnClickListener(null)
+                    }
+                    // 卡片其余区域不绑定整行点击；读屏摘要走标题与各行元信息
+                    h.itemView.setOnClickListener(null)
+                    h.itemView.setOnLongClickListener(null)
+                }
                 is Row.Info -> (holder as InfoVH).view.text = r.text
                 is Row.Entry -> {
                     val h = holder as EntryVH
@@ -1998,6 +2057,114 @@ class OnlineActivity : AppCompatActivity() {
                 }
             }
         }
+    }
+
+    /** 构建详情页头部圆角卡：普通 LinearLayout / ImageView / TextView，不做 View 匿名子类化。 */
+    private fun createBookHeadVH(card: LinearLayout): BookHeadVH {
+        card.orientation = LinearLayout.VERTICAL
+        card.gravity = Gravity.TOP
+        card.background = ContextCompat.getDrawable(this@OnlineActivity, R.drawable.bg_card_round)
+        card.setPadding(dp(12), dp(12), dp(12), dp(12))
+        card.clipToOutline = true
+        card.layoutParams = RecyclerView.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply {
+            marginStart = dp(12)
+            marginEnd = dp(12)
+            topMargin = dp(8)
+            bottomMargin = dp(4)
+        }
+
+        val topRow = LinearLayout(this@OnlineActivity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.TOP
+        }
+        val cover = ImageView(this@OnlineActivity).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                dp(OnlineDetailHeaderSpec.COVER_WIDTH_DP),
+                dp(OnlineDetailHeaderSpec.COVER_HEIGHT_DP),
+            )
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            setBackgroundColor(ContextCompat.getColor(this@OnlineActivity, R.color.bg_cover_ph))
+            UiKit.roundedOutline(this, dp(OnlineDetailHeaderSpec.COVER_RADIUS_DP).toFloat())
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        topRow.addView(cover)
+
+        val infoCol = LinearLayout(this@OnlineActivity).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
+            ).apply { marginStart = dp(12) }
+        }
+        val title = TextView(this@OnlineActivity).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setTextColor(UiKit.cTitle(this@OnlineActivity))
+            maxLines = 2
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            setLineSpacing(dp(OnlineVisualSpec.LINE_SPACING_EXTRA_DP).toFloat(), OnlineVisualSpec.LINE_SPACING_MULT)
+        }
+        val metaCol = LinearLayout(this@OnlineActivity).apply { orientation = LinearLayout.VERTICAL }
+        val metaViews = List(5) {
+            TextView(this@OnlineActivity).apply {
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                setTextColor(UiKit.cValue(this@OnlineActivity))
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                setLineSpacing(dp(OnlineVisualSpec.LINE_SPACING_EXTRA_DP).toFloat(), OnlineVisualSpec.LINE_SPACING_MULT)
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dp(2) }
+            }.also { metaCol.addView(it) }
+        }
+        infoCol.addView(title)
+        infoCol.addView(metaCol)
+        topRow.addView(infoCol)
+        card.addView(topRow)
+
+        val introBox = LinearLayout(this@OnlineActivity).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(10) }
+        }
+        val divider = View(this@OnlineActivity).apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1))
+            setBackgroundColor(ContextCompat.getColor(this@OnlineActivity, R.color.divider))
+        }
+        val introLabel = TextView(this@OnlineActivity).apply {
+            text = "简介"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+            setTextColor(UiKit.cValue(this@OnlineActivity))
+        }
+        val intro = TextView(this@OnlineActivity).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTextColor(UiKit.cTitle(this@OnlineActivity))
+            setLineSpacing(dp(2).toFloat(), 1.12f)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(4) }
+        }
+        introBox.addView(divider)
+        introBox.addView(
+            introLabel,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(8)
+            },
+        )
+        introBox.addView(intro)
+        card.addView(introBox)
+        return BookHeadVH(card, cover, title, metaViews, introBox, intro)
+    }
+
+    private fun applyIntroState(h: BookHeadVH, introText: String, expanded: Boolean) {
+        h.introExpanded = expanded
+        h.intro.maxLines = if (expanded) Int.MAX_VALUE else OnlineDetailHeaderSpec.INTRO_COLLAPSED_LINES
+        h.intro.ellipsize = if (expanded) null else android.text.TextUtils.TruncateAt.END
+        val desc = OnlineDetailHeaderSpec.introContentDescription(introText, expanded)
+        h.intro.contentDescription = desc
+        h.introBox.contentDescription = desc
     }
 
     private fun coverView(): ImageView = ImageView(this).apply {
@@ -2041,6 +2208,17 @@ class OnlineActivity : AppCompatActivity() {
     private class BkVH(
         v: View, val cover: ImageView, val title: TextView, val sub: TextView,
     ) : RecyclerView.ViewHolder(v)
+
+    private class BookHeadVH(
+        v: View,
+        val cover: ImageView,
+        val title: TextView,
+        val metaViews: List<TextView>,
+        val introBox: LinearLayout,
+        val intro: TextView,
+    ) : RecyclerView.ViewHolder(v) {
+        var introExpanded: Boolean = false
+    }
 
     private class ChVH(v: View, val title: TextView, val sub: TextView) : RecyclerView.ViewHolder(v)
 
