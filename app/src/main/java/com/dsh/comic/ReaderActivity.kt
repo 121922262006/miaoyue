@@ -1428,18 +1428,27 @@ class ReaderActivity : AppCompatActivity() {
     private val autoTurnTick = object : Runnable {
         override fun run() {
             if (!autoTurnOn) return
-            if (!AutoPageTurn.shouldKeepRunning(true, Prefs.autoPageTurnLevel(this@ReaderActivity), continuous)) {
-                stopAutoTurn("当前模式不支持自动翻页")
-                return
+            val step = AutoPageTurn.nextStep(
+                enabled = autoTurnOn,
+                level = Prefs.autoPageTurnLevel(this@ReaderActivity),
+                continuous = continuous,
+                windowFocused = windowHasFocus,
+                current = current,
+                total = viewportPages(),
+            )
+            when (step.act) {
+                // R119：弹窗/菜单持焦时不翻页也不再续排，等窗口焦点回归时统一按完整间隔重排
+                AutoPageTurn.TickAct.PAUSE_UNFOCUSED -> return
+                AutoPageTurn.TickAct.STOP -> {
+                    stopAutoTurn(step.stopReason)
+                    return
+                }
+                AutoPageTurn.TickAct.ADVANCE -> {
+                    goTo(step.target)
+                    // goTo 会回调 onPositionChanged 重新计时；这里兜底一次，避免页号没变时停摆
+                    if (autoTurnOn) scheduleAutoTurn()
+                }
             }
-            val target = AutoPageTurn.nextTarget(current, viewportPages())
-            if (target < 0) {
-                stopAutoTurn("已到本章末页")
-                return
-            }
-            goTo(target)
-            // goTo 会回调 onPositionChanged 重新计时；这里兜底一次，避免页号没变时停摆
-            if (autoTurnOn) scheduleAutoTurn()
         }
     }
 
@@ -1468,7 +1477,7 @@ class ReaderActivity : AppCompatActivity() {
         }
         autoTurnOn = true
         scheduleAutoTurn()
-        Feedback.info(this, "自动翻页：${AutoPageTurn.labelOf(level)}（长按页面菜单可关闭）", 55)
+        Feedback.info(this, "自动翻页：${AutoPageTurn.labelOf(level)}（按返回键或长按页面菜单可停止）", 55)
     }
 
     private fun stopAutoTurn(reason: String?) {
@@ -4717,6 +4726,44 @@ class ReaderActivity : AppCompatActivity() {
         super.onWindowFocusChanged(hasFocus)
         // R69 / C-09：弹窗窗口抢走焦点 → false；关闭回到阅读页 → true
         windowHasFocus = hasFocus
+        // R119：弹窗/菜单抢焦点时挂起自动翻页计时；焦点回归后重新按完整间隔计时（不在对话框背后偷翻页）
+        if (::pager.isInitialized) {
+            if (AutoPageTurn.shouldResumeOnFocus(autoTurnOn, Prefs.autoPageTurnLevel(this), continuous, hasFocus)) {
+                scheduleAutoTurn()
+            } else if (!hasFocus && autoTurnOn) {
+                pager.removeCallbacks(autoTurnTick)
+            }
+        }
+    }
+
+    /**
+     * R119：返回键分层退出（参考 Mihon / Komikku「先收面板再退出」交互口径，独立实现）：
+     * 工具栏展开先收工具栏 → 自动翻页中先停自动翻页 → 画面放大先还原缩放 → 都清空才退出阅读器。
+     * 不引 androidx.activity（同 `OnlineActivity` 说明），继续覆写 `onBackPressed`。
+     */
+    @Suppress("OVERRIDE_DEPRECATION")
+    override fun onBackPressed() {
+        if (!windowHasFocus) {
+            super.onBackPressed()
+            return
+        }
+        var zoomed = false
+        eachPageImage { if (it.isZoomed) zoomed = true }
+        when (ReaderBackPolicy.resolve(barsShown, autoTurnOn, zoomed)) {
+            ReaderBackPolicy.Act.CLOSE_BARS -> {
+                barsShown = false
+                updateBarVisibility()
+            }
+            ReaderBackPolicy.Act.STOP_AUTO_TURN -> {
+                stopAutoTurn(null)
+                Feedback.info(this, "已停止自动翻页", bottomMarginDp = 50)
+            }
+            ReaderBackPolicy.Act.RESET_ZOOM -> {
+                eachPageImage { if (it.isZoomed) it.resetToFit() }
+                Feedback.info(this, "已还原画面缩放", bottomMarginDp = 50)
+            }
+            ReaderBackPolicy.Act.EXIT -> super.onBackPressed()
+        }
     }
 
     override fun onKeyUp(keyCode: Int, event: KeyEvent?): Boolean {

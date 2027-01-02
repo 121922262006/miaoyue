@@ -99,4 +99,49 @@ class AutoPageTurnTest {
         assertFalse(AutoPageTurn.shouldKeepRunning(enabled = true, level = 2, continuous = true))
         assertTrue(AutoPageTurn.shouldKeepRunning(enabled = true, level = 2, continuous = false))
     }
+
+    @Test
+    fun nextStepPausesWithoutFlippingWhenWindowUnfocused() {
+        // 对话框 / 长按菜单抢走焦点：即使本页后面还有页，也不能在弹窗背后偷翻
+        val step = AutoPageTurn.nextStep(true, 2, false, windowFocused = false, current = 3, total = 10)
+        assertEquals(AutoPageTurn.TickAct.PAUSE_UNFOCUSED, step.act)
+        assertEquals(-1, step.target)
+        assertNull(step.stopReason)
+        // 末页在失焦时同样先暂停（恢复焦点后下一轮 tick 再收尾停止）
+        assertEquals(
+            AutoPageTurn.TickAct.PAUSE_UNFOCUSED,
+            AutoPageTurn.nextStep(true, 2, false, false, current = 9, total = 10).act,
+        )
+    }
+
+    @Test
+    fun nextStepAdvancesNormallyWhenFocused() {
+        val step = AutoPageTurn.nextStep(true, 2, false, windowFocused = true, current = 3, total = 10)
+        assertEquals(AutoPageTurn.TickAct.ADVANCE, step.act)
+        assertEquals(4, step.target)
+        assertNull(step.stopReason)
+    }
+
+    @Test
+    fun nextStepStopsAtLastPageOrInvalidMode() {
+        val last = AutoPageTurn.nextStep(true, 2, false, windowFocused = true, current = 9, total = 10)
+        assertEquals(AutoPageTurn.TickAct.STOP, last.act)
+        assertEquals("已到本章末页", last.stopReason)
+
+        val continuous = AutoPageTurn.nextStep(true, 2, continuous = true, windowFocused = true, current = 0, total = 10)
+        assertEquals(AutoPageTurn.TickAct.STOP, continuous.act)
+        assertEquals("当前模式不支持自动翻页", continuous.stopReason)
+
+        val off = AutoPageTurn.nextStep(enabled = false, level = 2, continuous = false, windowFocused = true, current = 0, total = 10)
+        assertEquals(AutoPageTurn.TickAct.STOP, off.act)
+    }
+
+    @Test
+    fun shouldResumeOnFocusRequiresFocusAndRunningState() {
+        assertTrue(AutoPageTurn.shouldResumeOnFocus(true, 2, false, windowFocused = true))
+        assertFalse(AutoPageTurn.shouldResumeOnFocus(true, 2, false, windowFocused = false))
+        assertFalse(AutoPageTurn.shouldResumeOnFocus(false, 2, false, windowFocused = true))
+        assertFalse(AutoPageTurn.shouldResumeOnFocus(true, 0, false, windowFocused = true))
+        assertFalse(AutoPageTurn.shouldResumeOnFocus(true, 2, true, windowFocused = true))
+    }
 }

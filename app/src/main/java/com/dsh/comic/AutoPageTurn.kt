@@ -54,6 +54,41 @@ object AutoPageTurn {
     }
 
     /** 翻页 / 切回前台后是否继续下一轮计时：开着、档位合法、且仍在左右翻页模式。 */
+    /** 翻页 / 切回前台后是否继续下一轮计时：开着、档位合法、且仍在左右翻页模式。 */
     fun shouldKeepRunning(enabled: Boolean, level: Int, continuous: Boolean): Boolean =
         enabled && isValidLevel(level) && !continuous
+
+    /** R119：单次计时到点的下一步动作（失焦暂停不翻页、末页停止、正常前进一页）。 */
+    enum class TickAct { ADVANCE, PAUSE_UNFOCUSED, STOP }
+
+    data class TickStep(val act: TickAct, val target: Int = -1, val stopReason: String? = null)
+
+    /**
+     * R119：计算本次自动翻页 tick 该怎么走。
+     *
+     * 旧版只看档位与阅读模式，弹窗 / 长按菜单 / 目录面板打开抢走了窗口焦点（`windowFocused = false`）
+     * 时计时器照样触发 `goTo`，用户在对话框背后被偷偷翻走好几页。
+     * 现在窗口未持焦时返回 [TickAct.PAUSE_UNFOCUSED]（保留 `autoTurnOn` 会话态但不再排下一轮），
+     * 等 `shouldResumeOnFocus` 判定可恢复时在焦点回归回调里重排完整间隔。
+     */
+    fun nextStep(
+        enabled: Boolean,
+        level: Int,
+        continuous: Boolean,
+        windowFocused: Boolean,
+        current: Int,
+        total: Int,
+    ): TickStep {
+        if (!shouldKeepRunning(enabled, level, continuous)) {
+            return TickStep(TickAct.STOP, stopReason = "当前模式不支持自动翻页")
+        }
+        if (!windowFocused) return TickStep(TickAct.PAUSE_UNFOCUSED)
+        val target = nextTarget(current, total)
+        if (target < 0) return TickStep(TickAct.STOP, stopReason = "已到本章末页")
+        return TickStep(TickAct.ADVANCE, target = target)
+    }
+
+    /** R119：窗口重新拿到焦点时是否应恢复自动翻页计时（会话仍开、档位合法、非连续滚动）。 */
+    fun shouldResumeOnFocus(enabled: Boolean, level: Int, continuous: Boolean, windowFocused: Boolean): Boolean =
+        windowFocused && shouldKeepRunning(enabled, level, continuous)
 }
