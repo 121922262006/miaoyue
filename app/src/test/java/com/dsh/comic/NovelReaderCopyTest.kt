@@ -132,7 +132,8 @@ class NovelReaderCopyTest {
         // R73 / D-11：再增 专注模式（上下遮罩）/ 上遮罩高度 / 下遮罩高度（共 19 行）
         // R80 / D-10：最上方新增「AI 章节总结」入口（共 20 行，其后各行索引顺延 +1）
         // R85 / D-12：末尾新增「繁体转简体显示」开关（共 21 行）
-        assertEquals(21, rows.size)
+        // R113：翻页方式之后新增「自动翻页间隔（左右翻页）」（共 22 行，其后各行索引顺延 +1）
+        assertEquals(22, rows.size)
         val minPx = (48 * act.resources.displayMetrics.density).toInt()
         for (row in rows) {
             assertTrue("设置行高度需 ≥48dp", row.layoutParams.height >= minPx)
@@ -155,11 +156,12 @@ class NovelReaderCopyTest {
         assertTrue(rows[13].contentDescription.toString().startsWith("下遮罩高度，"))
         assertTrue(rows[14].contentDescription.toString().startsWith("背景，"))
         assertTrue(rows[15].contentDescription.toString().startsWith("翻页方式，"))
-        assertTrue(rows[16].contentDescription.toString().startsWith("分栏，"))
-        assertTrue(rows[17].contentDescription.toString().startsWith("屏幕常亮，"))
-        assertTrue(rows[18].contentDescription.toString().startsWith("本章插图，"))
-        assertTrue(rows[19].contentDescription.toString().startsWith("音量键翻页，"))
-        assertTrue(rows[20].contentDescription.toString().startsWith("繁体转简体显示，"))
+        assertTrue(rows[16].contentDescription.toString().startsWith("自动翻页间隔（左右翻页），"))
+        assertTrue(rows[17].contentDescription.toString().startsWith("分栏，"))
+        assertTrue(rows[18].contentDescription.toString().startsWith("屏幕常亮，"))
+        assertTrue(rows[19].contentDescription.toString().startsWith("本章插图，"))
+        assertTrue(rows[20].contentDescription.toString().startsWith("音量键翻页，"))
+        assertTrue(rows[21].contentDescription.toString().startsWith("繁体转简体显示，"))
     }
 
     @Suppress("UNCHECKED_CAST")

@@ -200,6 +200,9 @@ class NovelReaderActivity : AppCompatActivity() {
     /** R111：阅读页窗口是否持有焦点（弹窗 / 菜单弹出时为 false，按键一律让给弹窗）。 */
     private var windowHasFocus = true
 
+    /** R113：自动翻页已因「本章末页」停止（用户翻页 / 换章 / 改档位后清除）。 */
+    private var autoTurnStopped = false
+
     /** R73 / D-11：专注模式上下遮罩（代码插入在内容之上、顶/底栏之下；关时 GONE 不拦截任何触摸）。 */
     private var focusMask: NovelFocusMaskView? = null
 
@@ -267,6 +270,28 @@ class NovelReaderActivity : AppCompatActivity() {
     private val doneCharsCounter = NovelText.CharsCounter()
     private val hideBarsRunnable = Runnable { setBarsVisible(false) }
     private val saveRunnable = Runnable { saveProgressNow() }
+
+    /** R113：左右翻页模式定时自动翻页（判定见 [NovelAutoTurn]；档位 `novel_reader_auto_turn_level`，默认关）。 */
+    private val autoTurnTick: Runnable = object : Runnable {
+        override fun run() {
+            if (!::novel.isInitialized || isFinishing || isDestroyed) return
+            when (NovelAutoTurn.decide(
+                level = NovelReaderPrefs.autoTurnLevel(this@NovelReaderActivity),
+                pageMode = pageMode,
+                modalOpen = !windowHasFocus,
+                placeholder = pageLoading || failedChapters.contains(curChapter),
+                page = pageView.currentPage(),
+                totalPages = pageView.pageCount(),
+            )) {
+                NovelAutoTurn.Act.TURN -> {
+                    if (pageView.nextPage()) scheduleAutoTurn() else stopAutoTurn("已到本章末页")
+                }
+                NovelAutoTurn.Act.WAIT -> scheduleAutoTurn()
+                NovelAutoTurn.Act.STOP -> stopAutoTurn("已到本章末页")
+                NovelAutoTurn.Act.IDLE -> handler.removeCallbacks(this)
+            }
+        }
+    }
 
     private val chapterCache = object : LruCache<String, String>(12 * 1024 * 1024) {
         override fun sizeOf(key: String, value: String): Int = value.length * 2
@@ -436,6 +461,8 @@ class NovelReaderActivity : AppCompatActivity() {
                 if (e > s) recordNovelChars(curChapter, s, e)
                 // R112：接近章首 / 章末时后台预读相邻章，翻过去时尽量直接命中缓存
                 maybePrefetchAdjacent()
+                // R113：翻页 / 换章 / 重排后清除末页停止态并按档位重新计时
+                kickAutoTurn()
             }
         }
         pageView.onCenterTap = {
@@ -557,6 +584,8 @@ class NovelReaderActivity : AppCompatActivity() {
             scrollAdapter.notifyDataSetChanged()
             scrollRv.post { if (!isFinishing && !isDestroyed && !pageMode) scrollToChapterOffset(curChapter, curOffset) }
         }
+        // R113：翻页模式切换 / 重排后按当前档位重新排计时；滚动模式停表
+        if (pageMode) kickAutoTurn() else { handler.removeCallbacks(autoTurnTick); autoTurnStopped = false }
         updatePageInfo()
         updateProgressUi(force = true)
     }
@@ -1711,6 +1740,21 @@ class NovelReaderActivity : AppCompatActivity() {
                 showSettingsDialog()
             }
         }
+        // R113：左右翻页模式定时自动翻页间隔（与漫画 [AutoPageTurn] 同档位；独立键，默认关）
+        addSettingRow(
+            box, "自动翻页间隔（左右翻页）",
+            AutoPageTurn.labelOf(NovelReaderPrefs.autoTurnLevel(this)),
+        ) {
+            val labels = AutoPageTurn.LABELS
+            chooseDialog(
+                "自动翻页间隔（左右翻页）", labels,
+                NovelReaderPrefs.autoTurnLevel(this).coerceIn(0, labels.size - 1),
+            ) { idx ->
+                NovelReaderPrefs.setAutoTurnLevel(this, idx)
+                kickAutoTurn()
+                showSettingsDialog()
+            }
+        }
         // R55 / D-02：分栏（仅左右翻页模式生效；自动档宽屏 ≥600dp 才双栏）
         val colLabels = arrayOf(
             getString(R.string.novel_reader_columns_auto), getString(R.string.novel_reader_columns_single),
@@ -2696,6 +2740,8 @@ class NovelReaderActivity : AppCompatActivity() {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         windowHasFocus = hasFocus
+        // R113：弹窗关闭 / 重新获得焦点后重新排自动翻页计时
+        if (hasFocus && pageMode) scheduleAutoTurn()
     }
 
     private fun turnPage(forward: Boolean) {
@@ -2707,13 +2753,43 @@ class NovelReaderActivity : AppCompatActivity() {
         }
     }
 
+    // ------------------------------------------------------------------
+    // R113：自动翻页计时
+    // ------------------------------------------------------------------
+
+    /** 清除末页停止态并按当前档位重新排计时。 */
+    private fun kickAutoTurn() {
+        autoTurnStopped = false
+        scheduleAutoTurn()
+    }
+
+    /** 排下一次自动翻页；关闭 / 非法档位 / 非翻页模式 / 已停止时不排。 */
+    private fun scheduleAutoTurn() {
+        handler.removeCallbacks(autoTurnTick)
+        if (!pageMode || autoTurnStopped) return
+        val ms = NovelAutoTurn.delayMs(NovelReaderPrefs.autoTurnLevel(this))
+        if (ms <= 0L) return
+        handler.postDelayed(autoTurnTick, ms)
+    }
+
+    /** 停止自动翻页计时；[reason] 非空时给一条底部提示。 */
+    private fun stopAutoTurn(reason: String?) {
+        handler.removeCallbacks(autoTurnTick)
+        autoTurnStopped = true
+        if (reason != null) Feedback.info(this, "自动翻页已停止：$reason", 50)
+    }
+
     override fun onResume() {
         super.onResume()
         if (::novel.isInitialized) startNovelStats()
+        // R113：回到前台按当前状态恢复自动翻页计时（不重新打开已因末页停止的计时）
+        if (::novel.isInitialized && pageMode) scheduleAutoTurn()
     }
 
     override fun onPause() {
         super.onPause()
+        // R113：后台不自动翻页
+        handler.removeCallbacks(autoTurnTick)
         stopNovelStats()
         saveProgressNow()
     }

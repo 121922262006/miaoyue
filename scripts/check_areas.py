@@ -158,6 +158,8 @@ ROOT_FILE_AREA = {
     "NovelKeyNav": "reader",
     # R112：小说翻页模式邻章预读窗口（纯逻辑）
     "NovelChapterPrefetch": "reader",
+    # R113：小说翻页模式定时自动翻页判定（纯逻辑）
+    "NovelAutoTurn": "reader",
 
     # --- library：书架与本地书库 ---
     "LibraryActivity": "library",
@@ -444,6 +446,8 @@ TEST_FILE_AREA = {
     "NovelKeyNavTest": "reader",
     # R112：小说翻页模式邻章预读窗口
     "NovelChapterPrefetchTest": "reader",
+    # R113：小说翻页模式定时自动翻页判定
+    "NovelAutoTurnTest": "reader",
     "SuperResSharpenTest": "reader",
     "ChapterCompletionPolicyTest": "reader",
     "MihonDownloadTest": "mihon",

@@ -2,6 +2,7 @@ package com.dsh.comic.novel
 
 import android.content.Context
 import com.dsh.comic.AtomicWrite
+import com.dsh.comic.AutoPageTurn
 import com.dsh.comic.Hex
 import org.json.JSONArray
 import org.json.JSONObject
@@ -599,6 +600,19 @@ object NovelReaderPrefs {
 
     fun volKey(c: Context): Boolean = sp(c).getBoolean(K_VOLKEY, true)
     fun setVolKey(c: Context, v: Boolean) = sp(c).edit().putBoolean(K_VOLKEY, v).apply()
+
+    /**
+     * R113：左右翻页模式定时自动翻页间隔档位（0=关闭，1~4 = 3/5/8/12 秒；默认关）。
+     * 档位口径直接复用漫画 [AutoPageTurn]（键独立 `novel_reader_auto_turn_level`，与漫画互不影响）；
+     * 非法 / 越界存储值一律当关闭，不在设置页之外悄悄开自动翻页。
+     */
+    const val K_AUTO_TURN = "novel_reader_auto_turn_level"
+
+    fun autoTurnLevel(c: Context): Int =
+        sp(c).getInt(K_AUTO_TURN, 0).let { if (AutoPageTurn.isValidLevel(it)) it else 0 }
+
+    fun setAutoTurnLevel(c: Context, v: Int) =
+        sp(c).edit().putInt(K_AUTO_TURN, if (AutoPageTurn.isValidLevel(v)) v else 0).apply()
 
     fun shelfSort(c: Context): Int = sp(c).getInt(K_SHELF_SORT, SORT_ADDED).coerceIn(0, 3)
     fun setShelfSort(c: Context, v: Int) = sp(c).edit().putInt(K_SHELF_SORT, v.coerceIn(0, 3)).apply()
