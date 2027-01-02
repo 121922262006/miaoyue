@@ -3658,122 +3658,220 @@ class ReaderActivity : AppCompatActivity() {
      * 边界按 书 key + 章 key 持久化（[Prefs.addPairingRestart] 等），重启/重进本章仍保留。
      */
     private fun showPairingDialog() {
+        val ctx = this@ReaderActivity
         val total = chapterPagesOf()
         val bk = bookKeyOf()
         val ck = chapterKeyOf()
         if (total <= 0 || bk == null || ck == null) return
-        val coverAlone = Prefs.dualCoverAlone(this)
+        val coverAlone = Prefs.dualCoverAlone(ctx)
         val range = DualPair.restartInputRange(total, coverAlone)
         if (range.isEmpty()) {
-            Feedback.info(this, getString(R.string.pairing_too_short, total), 30)
+            Feedback.info(ctx, getString(R.string.pairing_too_short, total), 30)
             return
         }
-        val saved = runCatching { Prefs.pairingRestartsForChapter(this, bk, ck) }.getOrDefault(emptyList())
-        val pad = UiKit.dp(this, 20)
-        val root = LinearLayout(this).apply {
+        val defaultStart = PairingVisualSpec.defaultStart(current, range.first, range.last)
+
+        val root = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(pad, pad, pad, 0)
+            setBackgroundColor(ContextCompat.getColor(ctx, R.color.bg_page))
+            setPadding(UiKit.dp(ctx, 20), UiKit.dp(ctx, 6), UiKit.dp(ctx, 20), UiKit.dp(ctx, 12))
         }
-        root.addView(TextView(this).apply {
-            text = getString(R.string.pairing_dialog_hint, range.first, range.last)
-            textSize = 14f
+
+        val hintCard = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            background = ContextCompat.getDrawable(ctx, R.drawable.bg_card_round)
+            UiKit.roundedOutline(this, ctx.resources.getDimension(R.dimen.radius_card))
+            setPadding(UiKit.dp(ctx, 14), UiKit.dp(ctx, 12), UiKit.dp(ctx, 14), UiKit.dp(ctx, 12))
+        }
+        hintCard.addView(UiKit.text(ctx, getString(R.string.pairing_dialog_hint, range.first, range.last), 13f, UiKit.cValue(ctx)).apply {
+            setLineSpacing(0f, 1.25f)
         })
-        val defaultStart = (current + 1).coerceIn(range.first, range.last)
-        val input = android.widget.EditText(this).apply {
+        root.addView(hintCard)
+
+        val input = android.widget.EditText(ctx).apply {
             inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            background = null
+            textSize = PairingVisualSpec.INPUT_SP
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setTextColor(UiKit.cTitle(ctx))
+            gravity = Gravity.CENTER or Gravity.CENTER_VERTICAL
+            maxLines = 1
             setText(defaultStart.toString())
             setSelectAllOnFocus(true)
+            setOnClickListener { error = null }
+        }
+
+        fun stepInput(delta: Int) {
+            val next = PairingVisualSpec.step(input.text.toString(), delta, range.first, range.last, defaultStart)
+            input.error = null
+            input.setText(next.toString())
+            runCatching { input.setSelection(0, input.text.length) }
+        }
+
+        fun stepButton(symbol: String, delta: Int): TextView = UiKit.text(
+            ctx, symbol, 20f, ContextCompat.getColor(ctx, R.color.accent_deep), bold = true
+        ).apply {
             gravity = Gravity.CENTER
-        }
-        fun curInput(): Int = input.text.toString().trim().toIntOrNull() ?: defaultStart
-        val minus = android.widget.Button(this).apply {
-            text = "−"
-            setOnClickListener {
-                input.setText((curInput() - 1).coerceIn(range.first, range.last).toString())
-                input.setSelection(input.text.length)
+            minimumWidth = UiKit.dp(ctx, PairingVisualSpec.STEP_BUTTON_MIN_DP)
+            minimumHeight = UiKit.dp(ctx, PairingVisualSpec.STEP_BUTTON_MIN_DP)
+            val radiusPx = UiKit.dp(ctx, PairingVisualSpec.STEP_BUTTON_RADIUS_DP).toFloat()
+            val fill = android.graphics.drawable.GradientDrawable().apply {
+                shape = android.graphics.drawable.GradientDrawable.RECTANGLE
+                cornerRadius = radiusPx
+                setColor(ContextCompat.getColor(ctx, R.color.accent_soft))
             }
+            background = android.graphics.drawable.RippleDrawable(
+                android.content.res.ColorStateList.valueOf(ContextCompat.getColor(ctx, R.color.accent)),
+                fill,
+                null
+            )
+            UiKit.roundedOutline(this, radiusPx)
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { stepInput(delta) }
+            layoutParams = LinearLayout.LayoutParams(
+                UiKit.dp(ctx, PairingVisualSpec.STEP_BUTTON_MIN_DP),
+                UiKit.dp(ctx, PairingVisualSpec.STEP_BUTTON_MIN_DP)
+            )
         }
-        val plus = android.widget.Button(this).apply {
-            text = "+"
-            setOnClickListener {
-                input.setText((curInput() + 1).coerceIn(range.first, range.last).toString())
-                input.setSelection(input.text.length)
-            }
-        }
-        root.addView(LinearLayout(this).apply {
+
+        val fieldCard = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            addView(minus)
-            addView(input, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            addView(plus)
-        })
-        root.addView(TextView(this).apply {
-            text = getString(R.string.pairing_saved_title, saved.size)
-            textSize = 14f
-            setPadding(0, UiKit.dp(this@ReaderActivity, 12), 0, 0)
-        })
-        if (saved.isEmpty()) {
-            root.addView(TextView(this).apply {
-                text = getString(R.string.pairing_empty)
-                textSize = 13f
-                alpha = 0.7f
-            })
+            background = ContextCompat.getDrawable(ctx, R.drawable.bg_field_card)
+            UiKit.roundedOutline(this, UiKit.dp(ctx, PairingVisualSpec.FIELD_CARD_RADIUS_DP).toFloat())
+            setPadding(UiKit.dp(ctx, 10), UiKit.dp(ctx, 10), UiKit.dp(ctx, 14), UiKit.dp(ctx, 10))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = UiKit.dp(ctx, PairingVisualSpec.CARD_GAP_DP) }
         }
-        val dlgRef = arrayOfNulls<android.app.AlertDialog>(1)
+        fieldCard.addView(stepButton("−", -1))
+        fieldCard.addView(input, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+            marginStart = UiKit.dp(ctx, 8)
+            marginEnd = UiKit.dp(ctx, 8)
+        })
+        fieldCard.addView(UiKit.text(ctx, "页", 13f, UiKit.cValue(ctx)), LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { marginEnd = UiKit.dp(ctx, 10) })
+        fieldCard.addView(stepButton("+", 1))
+        root.addView(fieldCard)
+
+        val savedTitle = UiKit.text(ctx, "", 14f, UiKit.cTitle(ctx), bold = true).apply {
+            setPadding(0, UiKit.dp(ctx, 16), 0, UiKit.dp(ctx, 8))
+        }
+        root.addView(savedTitle)
+        val savedBox = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+        root.addView(savedBox)
+
+        var dlg: android.app.AlertDialog? = null
         fun reapplyPairing() {
             applyDual()
             onPositionChanged()
         }
-        for (b in saved) {
-            root.addView(LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                addView(TextView(this@ReaderActivity).apply {
-                    text = getString(R.string.pairing_item_prefix, b + 1)
-                    textSize = 14f
-                }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-                addView(android.widget.Button(this@ReaderActivity).apply {
-                    text = getString(R.string.pairing_btn_remove)
-                    setOnClickListener {
-                        runCatching { Prefs.removePairingRestart(this@ReaderActivity, bk, ck, b) }
-                        Feedback.ok(this@ReaderActivity, getString(R.string.pairing_removed, b + 1))
-                        dlgRef[0]?.dismiss()
-                        reapplyPairing()
-                        showPairingDialog()
-                    }
+
+        fun refreshSavedList() {
+            val latest = runCatching { Prefs.pairingRestartsForChapter(ctx, bk, ck) }.getOrDefault(emptyList())
+            val rows = PairingVisualSpec.toRows(latest, range)
+            savedTitle.text = getString(R.string.pairing_saved_title, rows.size)
+            savedBox.removeAllViews()
+            dlg?.getButton(android.app.AlertDialog.BUTTON_NEUTRAL)?.let { btn ->
+                val canRestore = PairingVisualSpec.canRestore(rows.size)
+                btn.isEnabled = canRestore
+                btn.alpha = if (canRestore) 1f else 0.4f
+            }
+            if (rows.isEmpty()) {
+                savedBox.addView(UiKit.text(ctx, getString(R.string.pairing_empty), 13f, UiKit.cValue(ctx)).apply {
+                    setLineSpacing(0f, 1.2f)
+                    background = ContextCompat.getDrawable(ctx, R.drawable.bg_field_card)
+                    UiKit.roundedOutline(this, UiKit.dp(ctx, PairingVisualSpec.FIELD_CARD_RADIUS_DP).toFloat())
+                    setPadding(UiKit.dp(ctx, 14), UiKit.dp(ctx, 12), UiKit.dp(ctx, 14), UiKit.dp(ctx, 12))
                 })
-            })
+            } else {
+                val group = LinearLayout(ctx).apply {
+                    orientation = LinearLayout.VERTICAL
+                    background = ContextCompat.getDrawable(ctx, R.drawable.bg_card_round)
+                    UiKit.roundedOutline(this, ctx.resources.getDimension(R.dimen.radius_card))
+                }
+                rows.forEachIndexed { index, row ->
+                    val itemRow = LinearLayout(ctx).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
+                        minimumHeight = UiKit.dp(ctx, 48)
+                        setPadding(UiKit.dp(ctx, 14), UiKit.dp(ctx, 8), UiKit.dp(ctx, 12), UiKit.dp(ctx, 8))
+                    }
+                    itemRow.addView(
+                        UiKit.text(ctx, getString(R.string.pairing_item_prefix, row.displayPage), 14f, UiKit.cTitle(ctx)),
+                        LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                    )
+                    itemRow.addView(UiKit.text(
+                        ctx, getString(R.string.pairing_btn_remove), 12.5f,
+                        ContextCompat.getColor(ctx, R.color.danger), bold = true
+                    ).apply {
+                        gravity = Gravity.CENTER
+                        background = ContextCompat.getDrawable(ctx, R.drawable.bg_chip)
+                        UiKit.roundedOutline(this, UiKit.dp(ctx, PairingVisualSpec.PILL_RADIUS_DP).toFloat())
+                        setPadding(UiKit.dp(ctx, 10), UiKit.dp(ctx, 5), UiKit.dp(ctx, 10), UiKit.dp(ctx, 5))
+                        minimumHeight = UiKit.dp(ctx, 32)
+                        isClickable = true
+                        isFocusable = true
+                        setOnClickListener {
+                            runCatching { Prefs.removePairingRestart(ctx, bk, ck, row.page0) }
+                            reapplyPairing()
+                            Feedback.ok(ctx, getString(R.string.pairing_removed, row.displayPage))
+                            refreshSavedList()
+                        }
+                    })
+                    group.addView(itemRow)
+                    if (index < rows.size - 1) {
+                        group.addView(
+                            View(ctx).apply { setBackgroundColor(ContextCompat.getColor(ctx, R.color.hairline)) },
+                            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, UiKit.dp(ctx, 1))
+                        )
+                    }
+                }
+                savedBox.addView(group)
+            }
         }
-        val dlg = android.app.AlertDialog.Builder(this)
+
+        val scroll = android.widget.ScrollView(ctx).apply { isFillViewport = true }
+        scroll.addView(root)
+        val dialog = android.app.AlertDialog.Builder(ctx)
             .setTitle(R.string.pairing_dialog_title)
-            .setView(root)
+            .setView(scroll)
             .setPositiveButton(R.string.pairing_btn_apply, null)
             .setNeutralButton(R.string.pairing_btn_restore, null)
             .setNegativeButton(R.string.pairing_btn_close, null)
             .create()
-        dlgRef[0] = dlg
-        dlg.setOnShowListener {
-            dlg.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                val n = input.text.toString().trim().toIntOrNull()
-                if (n == null || n < range.first || n > range.last) {
-                    Feedback.err(this, getString(R.string.pairing_err_range, range.first, range.last))
+        dlg = dialog
+        dialog.setOnShowListener {
+            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val n = PairingVisualSpec.parseInRange(input.text.toString(), range.first, range.last)
+                if (n == null) {
+                    val msg = getString(R.string.pairing_err_range, range.first, range.last)
+                    input.error = msg
+                    Feedback.err(ctx, msg)
                 } else {
-                    runCatching { Prefs.addPairingRestart(this, bk, ck, n - 1, total, coverAlone) }
-                    Feedback.ok(this, getString(R.string.pairing_added, n))
-                    dlg.dismiss()
+                    input.error = null
+                    runCatching { Prefs.addPairingRestart(ctx, bk, ck, n - 1, total, coverAlone) }
                     reapplyPairing()
-                    showPairingDialog()
+                    Feedback.ok(ctx, getString(R.string.pairing_added, n))
+                    refreshSavedList()
+                    input.setText(PairingVisualSpec.defaultStart(current, range.first, range.last).toString())
+                    runCatching { input.setSelection(0, input.text.length) }
                 }
             }
-            dlg.getButton(android.app.AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
-                runCatching { Prefs.clearPairingRestarts(this, bk, ck) }
-                Feedback.ok(this, getString(R.string.pairing_restored))
-                dlg.dismiss()
+            dialog.getButton(android.app.AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+                runCatching { Prefs.clearPairingRestarts(ctx, bk, ck) }
                 reapplyPairing()
-                showPairingDialog()
+                Feedback.ok(ctx, getString(R.string.pairing_restored))
+                refreshSavedList()
             }
         }
-        dlg.show()
+        dialog.show()
+        UiKit.padBottom(root, ctx)
+        refreshSavedList()
+        input.requestFocus()
+        runCatching { input.setSelection(0, input.text.length) }
     }
 
     /**

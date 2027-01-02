@@ -105,6 +105,7 @@ ROOT_FILE_AREA = {
     "SyncFormVisualSpec": "core",
     "FollowCalendarVisualSpec": "core",
     "PageJumpVisualSpec": "core",
+    "PairingVisualSpec": "core",
     "FirstUseCopy": "core",
     "Feedback": "core",
 
@@ -545,6 +546,7 @@ TEST_FILE_AREA = {
     "SyncFormVisualSpecTest": "core",
     "FollowCalendarVisualSpecTest": "core",
     "PageJumpVisualSpecTest": "core",
+    "PairingVisualSpecTest": "core",
     "WorkManagerInitTest": "core",
     # qa：跨域回归 / 通用契约
     "SecondRoundRegressionTest": "qa",
