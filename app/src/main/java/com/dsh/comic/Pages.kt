@@ -2951,7 +2951,7 @@ object Pages {
             setPadding(UiKit.dp(a, 16), UiKit.dp(a, 8), UiKit.dp(a, 10), UiKit.dp(a, 2))
         }
         head.addView(
-            UiKit.text(a, "书源插件", 15f, UiKit.cTitle(a), true),
+            UiKit.text(a, SourcePluginModel.quickGridTitle(cards.size), 15f, UiKit.cTitle(a), true),
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         )
         head.addView(UiKit.text(a, "管理 / 更多 ›", 13f, ContextCompat.getColor(a, R.color.accent_deep)).apply {
@@ -3035,7 +3035,7 @@ object Pages {
                 row.addView(cell, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
             }
             // 补齐空位，避免最后一行图标被拉伸
-            repeat(4 - chunk.size) {
+            repeat(SourcePluginModel.quickGridTrailingSpacers(chunk.size)) {
                 row.addView(View(a), LinearLayout.LayoutParams(0, 1, 1f))
             }
             grid.addView(row)
@@ -3046,68 +3046,157 @@ object Pages {
         })
     }
 
-    /** R67：「管理 / 更多」——全部书源列表：看常用次数、置顶/隐藏、清空统计。 */
+    /** R67 / R120：「管理 / 更多」——搜索过滤、原弹窗内原位刷新（保留滚动位置不闪退重开）、点行进源、防误触。 */
     private fun showSourcePluginManage(a: LibraryActivity) {
         val all = SourceStore.list(a)
-        val usage = CommonSourceStore.usageMap(a)
-        val pinned = CommonSourceStore.pinned(a)
-        val hidden = CommonSourceStore.hidden(a)
-        val rows = SourcePluginModel.allSourceRows(all, usage, pinned, hidden)
+        val accent = ContextCompat.getColor(a, R.color.accent_deep)
         val list = LinearLayout(a).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(UiKit.dp(a, 16), UiKit.dp(a, 8), UiKit.dp(a, 16), UiKit.dp(a, 8))
+            setPadding(UiKit.dp(a, 16), UiKit.dp(a, 4), UiKit.dp(a, 16), UiKit.dp(a, 8))
         }
-        val actions = LinearLayout(a).apply { orientation = LinearLayout.HORIZONTAL }
-        actions.addView(UiKit.text(a, "清空常用统计", 12f, ContextCompat.getColor(a, R.color.accent_deep)).apply {
-            setPadding(UiKit.dp(a, 4), UiKit.dp(a, 8), UiKit.dp(a, 14), UiKit.dp(a, 8))
+        val search = android.widget.EditText(a).apply {
+            hint = "搜索书源名称"
+            setSingleLine()
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setTextColor(UiKit.cTitle(a))
+            setHintTextColor(UiKit.cValue(a))
+            setPadding(UiKit.dp(a, 12), UiKit.dp(a, 6), UiKit.dp(a, 12), UiKit.dp(a, 6))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = UiKit.dp(a, 10).toFloat()
+                setColor(ContextCompat.getColor(a, R.color.bg_row))
+                setStroke(UiKit.dp(a, 1), ContextCompat.getColor(a, R.color.hairline))
+            }
+        }
+        list.addView(search, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, UiKit.dp(a, 40)))
+        val actions = LinearLayout(a).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val clearUsageBtn = UiKit.text(a, "清空常用统计", 12f, accent).apply {
+            setPadding(UiKit.dp(a, 8), UiKit.dp(a, 8), UiKit.dp(a, 12), UiKit.dp(a, 8))
+            minimumHeight = UiKit.dp(a, 40)
+            gravity = Gravity.CENTER
             isClickable = true
-        })
-        actions.addView(UiKit.text(a, "全部取消隐藏", 12f, ContextCompat.getColor(a, R.color.accent_deep)).apply {
-            setPadding(UiKit.dp(a, 4), UiKit.dp(a, 8), UiKit.dp(a, 14), UiKit.dp(a, 8))
+            Feedback.pressEffect(this)
+        }
+        val unhideBtn = UiKit.text(a, "全部取消隐藏", 12f, accent).apply {
+            setPadding(UiKit.dp(a, 8), UiKit.dp(a, 8), UiKit.dp(a, 12), UiKit.dp(a, 8))
+            minimumHeight = UiKit.dp(a, 40)
+            gravity = Gravity.CENTER
             isClickable = true
-        })
+            Feedback.pressEffect(this)
+        }
+        actions.addView(clearUsageBtn)
+        actions.addView(unhideBtn)
         list.addView(actions)
-        list.addView(UiKit.text(a, "共 ${rows.size} 个书源 · 置顶 ${pinned.size} · 隐藏 ${hidden.size}", 11f, UiKit.cValue(a)))
-        var dlg: androidx.appcompat.app.AlertDialog? = null
-        fun reopen() {
-            dlg?.dismiss()
-            showSourcePluginManage(a)
+        val summary = UiKit.text(a, "", 11f, UiKit.cValue(a))
+        list.addView(summary)
+        val rowsBox = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL }
+        list.addView(rowsBox)
+        val scroll = android.widget.ScrollView(a).apply { addView(list) }
+
+        fun refresh(resetScroll: Boolean = false) {
+            val keepY = scroll.scrollY
+            val usage = CommonSourceStore.usageMap(a)
+            val pinned = CommonSourceStore.pinned(a)
+            val hidden = CommonSourceStore.hidden(a)
+            val allRows = SourcePluginModel.allSourceRows(all, usage, pinned, hidden)
+            val shown = SourcePluginModel.filterManageRows(allRows, search.text?.toString().orEmpty())
+            summary.text = SourcePluginModel.manageSummaryText(allRows, shown)
+            unhideBtn.isEnabled = hidden.isNotEmpty()
+            unhideBtn.alpha = if (hidden.isNotEmpty()) 1f else 0.4f
+            rowsBox.removeAllViews()
+            if (shown.isEmpty()) {
+                rowsBox.addView(UiKit.text(a, "没有匹配的书源", 12f, UiKit.cValue(a)).apply {
+                    setPadding(0, UiKit.dp(a, 14), 0, UiKit.dp(a, 14))
+                })
+            }
+            for (c in shown) {
+                val s = c.source
+                val row = LinearLayout(a).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(0, UiKit.dp(a, 2), 0, UiKit.dp(a, 2))
+                }
+                val info = UiKit.text(
+                    a,
+                    "${if (c.pinned) "📌 " else ""}${s.name.ifBlank { s.id }} · 常用 ${c.usage} 次 · ${SourcePluginModel.healthLabel(c)}" +
+                        (if (c.hidden) " · 已隐藏" else "") + (if (!s.enabled) " · 已停用" else ""),
+                    12f, if (c.hidden || !s.enabled) UiKit.cValue(a) else UiKit.cTitle(a)
+                ).apply {
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(UiKit.dp(a, 4), UiKit.dp(a, 8), UiKit.dp(a, 6), UiKit.dp(a, 8))
+                    minimumHeight = UiKit.dp(a, 40)
+                    isClickable = true
+                    Feedback.pressEffect(this)
+                    setOnClickListener {
+                        if (!s.enabled) {
+                            android.widget.Toast.makeText(a, "该源已停用", android.widget.Toast.LENGTH_SHORT).show()
+                        } else {
+                            CommonSourceStore.hit(a, s.id, 1)
+                            refresh()
+                            a.startActivity(android.content.Intent(a, SourcePluginActivity::class.java).apply {
+                                putExtra(SourcePluginActivity.EXTRA_SOURCE_ID, s.id)
+                            })
+                        }
+                    }
+                }
+                row.addView(info, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                row.addView(UiKit.text(a, if (c.pinned) "取消置顶" else "置顶", 11f, accent).apply {
+                    setPadding(UiKit.dp(a, 10), UiKit.dp(a, 10), UiKit.dp(a, 10), UiKit.dp(a, 10))
+                    minimumHeight = UiKit.dp(a, 40)
+                    gravity = Gravity.CENTER
+                    isClickable = true
+                    Feedback.pressEffect(this)
+                    setOnClickListener {
+                        CommonSourceStore.setPinned(a, s.id, !c.pinned)
+                        refresh()
+                        a.rebuildDiscover()
+                    }
+                })
+                row.addView(UiKit.text(a, if (c.hidden) "显示" else "隐藏", 11f, accent).apply {
+                    setPadding(UiKit.dp(a, 10), UiKit.dp(a, 10), UiKit.dp(a, 10), UiKit.dp(a, 10))
+                    minimumHeight = UiKit.dp(a, 40)
+                    gravity = Gravity.CENTER
+                    isClickable = true
+                    Feedback.pressEffect(this)
+                    setOnClickListener {
+                        CommonSourceStore.setHidden(a, s.id, !c.hidden)
+                        refresh()
+                        a.rebuildDiscover()
+                    }
+                })
+                rowsBox.addView(row)
+            }
+            val targetY = if (resetScroll) 0 else keepY
+            scroll.post { scroll.scrollTo(0, targetY) }
+        }
+
+        search.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, a1: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a1: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(s: android.text.Editable?) { refresh(resetScroll = true) }
+        })
+        clearUsageBtn.setOnClickListener {
+            androidx.appcompat.app.AlertDialog.Builder(a)
+                .setTitle("清空常用统计？")
+                .setMessage("仅清空各书源的使用次数与最近使用记录统计，不影响置顶与隐藏设置。")
+                .setPositiveButton("清空") { _, _ ->
+                    CommonSourceStore.clearUsage(a)
+                    refresh()
+                    a.rebuildDiscover()
+                }
+                .setNegativeButton("取消", null)
+                .show()
+        }
+        unhideBtn.setOnClickListener {
+            if (CommonSourceStore.hidden(a).isEmpty()) return@setOnClickListener
+            for (id in CommonSourceStore.hidden(a)) CommonSourceStore.setHidden(a, id, false)
+            refresh()
             a.rebuildDiscover()
         }
-        actions.getChildAt(0).setOnClickListener {
-            CommonSourceStore.clearUsage(a)
-            reopen()
-        }
-        actions.getChildAt(1).setOnClickListener {
-            for (id in CommonSourceStore.hidden(a)) CommonSourceStore.setHidden(a, id, false)
-            reopen()
-        }
-        for (c in rows) {
-            val s = c.source
-            val row = LinearLayout(a).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(0, UiKit.dp(a, 3), 0, UiKit.dp(a, 3))
-            }
-            val info = UiKit.text(
-                a,
-                "${if (c.pinned) "📌 " else ""}${s.name.ifBlank { s.id }} · 常用 ${c.usage} 次 · ${SourcePluginModel.healthLabel(c)}" +
-                    (if (c.hidden) " · 已隐藏" else "") + (if (!s.enabled) " · 已停用" else ""),
-                12f, if (c.hidden || !s.enabled) UiKit.cValue(a) else UiKit.cTitle(a)
-            )
-            row.addView(info, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-            row.addView(UiKit.text(a, if (c.pinned) "取消置顶" else "置顶", 11f, ContextCompat.getColor(a, R.color.accent_deep)).apply {
-                setPadding(UiKit.dp(a, 6), UiKit.dp(a, 6), UiKit.dp(a, 6), UiKit.dp(a, 6))
-                setOnClickListener { CommonSourceStore.setPinned(a, s.id, !c.pinned); reopen() }
-            })
-            row.addView(UiKit.text(a, if (c.hidden) "显示" else "隐藏", 11f, ContextCompat.getColor(a, R.color.accent_deep)).apply {
-                setPadding(UiKit.dp(a, 6), UiKit.dp(a, 6), UiKit.dp(a, 6), UiKit.dp(a, 6))
-                setOnClickListener { CommonSourceStore.setHidden(a, s.id, !c.hidden); reopen() }
-            })
-            list.addView(row)
-        }
-        val scroll = android.widget.ScrollView(a).apply { addView(list) }
-        dlg = androidx.appcompat.app.AlertDialog.Builder(a)
+        refresh()
+        androidx.appcompat.app.AlertDialog.Builder(a)
             .setTitle("书源插件管理")
             .setView(scroll)
             .setNegativeButton("关闭", null)

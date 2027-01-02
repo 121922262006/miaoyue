@@ -256,6 +256,39 @@ object SourcePluginModel {
             .sortedWith(cardComparator())
             .toList()
 
+
+    // ---------------------------------------------------------------------
+    // R120：发现页书源插件栅格与「书源插件管理」弹窗纯逻辑
+    // ---------------------------------------------------------------------
+
+    const val QUICK_GRID_COLS = 4
+    const val QUICK_GRID_MAX = 12
+
+    /** 发现页栅格标题：直接展示当前可见插件数，避免只显示前 12 个时让用户误以为源丢了。 */
+    fun quickGridTitle(visibleCount: Int): String = "书源插件（${visibleCount.coerceAtLeast(0)}）"
+
+    /** 末行需要补的空占位 View 数，保证 4 列等分 weight 不被拉伸错位。 */
+    fun quickGridTrailingSpacers(chunkSize: Int, cols: Int = QUICK_GRID_COLS): Int {
+        if (cols <= 0) return 0
+        return (cols - chunkSize).coerceAtLeast(0)
+    }
+
+    /**
+     * 管理弹窗搜索过滤：按 `name` / `id` 忽略大小写包含匹配；空白查询原样返回全部。
+     * 不过滤隐藏 / 停用源（这正是管理列表需要恢复的对象），且不改变入参排序（`allSourceRows` 口径）。
+     */
+    fun filterManageRows(rows: List<PluginCard>, query: String): List<PluginCard> {
+        val q = query.trim()
+        if (q.isEmpty()) return rows
+        return rows.filter { c ->
+            c.source.name.contains(q, ignoreCase = true) || c.source.id.contains(q, ignoreCase = true)
+        }
+    }
+
+    /** 管理弹窗顶部统计：显示 X / 共 N 个书源 · 置顶 P · 隐藏 H（P/H 按完整列表口径统计）。 */
+    fun manageSummaryText(allRows: List<PluginCard>, shownRows: List<PluginCard>): String =
+        "显示 ${shownRows.size} / 共 ${allRows.size} 个书源 · 置顶 ${allRows.count { it.pinned }} · 隐藏 ${allRows.count { it.hidden }}"
+
     /** 管理 / 更多列表：全部源都列出（含隐藏 / 停用），置顶优先，隐藏沉底，方便恢复。 */
     fun allSourceRows(
         sources: List<ComicSource>,

@@ -141,4 +141,101 @@ class SourcePluginModelTest {
         assertEquals("部分可用 50%", label(1, 2))
         assertEquals("待修复", label(0, 3))
     }
+
+    @Test
+    fun filterManageRowsBlankQueryReturnsAllUnchanged() {
+        val rows = SourcePluginModel.allSourceRows(
+            listOf(src("a", "Alpha"), src("b", "隐藏B"), src("c", "停用C", enabled = false)),
+            mapOf("a" to 2), setOf("b"), setOf("b"),
+        )
+        assertEquals(rows, SourcePluginModel.filterManageRows(rows, ""))
+        assertEquals(rows, SourcePluginModel.filterManageRows(rows, "   \t\n "))
+        assertTrue(SourcePluginModel.filterManageRows(emptyList(), "abc").isEmpty())
+    }
+
+    @Test
+    fun filterManageRowsIgnoresCaseAndMatchesNameOrId() {
+        val rows = SourcePluginModel.allSourceRows(
+            listOf(src("SRC_ALPHA", "Manga 猫屋"), src("src_beta", "Comic 星球"), src("gamma", "MANGA 基地")),
+            emptyMap(), emptySet(), emptySet(),
+        )
+        assertEquals(
+            listOf("SRC_ALPHA", "gamma"),
+            SourcePluginModel.filterManageRows(rows, "mAnGa").map { it.source.id }.sorted(),
+        )
+        assertEquals(
+            listOf("SRC_ALPHA", "src_beta"),
+            SourcePluginModel.filterManageRows(rows, "src_").map { it.source.id }.sorted(),
+        )
+        assertEquals(
+            listOf("SRC_ALPHA"),
+            SourcePluginModel.filterManageRows(rows, "猫屋").map { it.source.id },
+        )
+    }
+
+    @Test
+    fun filterManageRowsCanFindHiddenAndDisabledSources() {
+        val all = listOf(
+            src("hid1", "隐藏漫画站"),
+            src("dis1", "停用漫画站", enabled = false),
+            src("ok1", "正常站"),
+            src("other", "无关源"),
+        )
+        val rows = SourcePluginModel.allSourceRows(all, emptyMap(), emptySet(), setOf("hid1"))
+        assertEquals(
+            listOf("hid1"),
+            SourcePluginModel.filterManageRows(rows, "hid1").map { it.source.id },
+        )
+        assertEquals(
+            setOf("hid1", "dis1"),
+            SourcePluginModel.filterManageRows(rows, "漫画站").map { it.source.id }.toSet(),
+        )
+        assertTrue(rows.first { it.source.id == "hid1" }.hidden)
+        assertFalse(rows.first { it.source.id == "dis1" }.enabled)
+    }
+
+    @Test
+    fun filterManageRowsKeepsOriginalSortingAndHandlesNoMatch() {
+        val all = listOf(
+            src("p", "同名目标", health = 1, total = 1),
+            src("u", "普通用户源"),
+            src("pin", "同名置顶", enabled = true),
+            src("h", "隐藏同名"),
+        )
+        val rows = SourcePluginModel.allSourceRows(
+            all,
+            mapOf("u" to 5, "p" to 2),
+            pinned = setOf("pin"),
+            hidden = setOf("h"),
+        )
+        val filtered = SourcePluginModel.filterManageRows(rows, "源")
+        val expected = rows.filter { it.source.name.contains("源") || it.source.id.contains("源", ignoreCase = true) }
+        assertEquals(expected, filtered)
+        // 用单字「同名」过滤出分散的行，相对顺序必须与 allSourceRows 完全一致
+        val f2 = SourcePluginModel.filterManageRows(rows, "同名")
+        assertEquals(listOf("pin", "p", "h"), f2.map { it.source.id })
+        assertTrue(SourcePluginModel.filterManageRows(rows, "不存在的书源xyz").isEmpty())
+    }
+
+    @Test
+    fun manageSummaryTextReflectsShownVsTotalAndPinnedHidden() {
+        val all = listOf(src("a", "Alpha"), src("b", "Beta"), src("c", "Gamma"))
+        val rows = SourcePluginModel.allSourceRows(all, mapOf("a" to 3), setOf("a"), setOf("c"))
+        assertEquals("显示 3 / 共 3 个书源 · 置顶 1 · 隐藏 1", SourcePluginModel.manageSummaryText(rows, rows))
+        val shown = SourcePluginModel.filterManageRows(rows, "Beta")
+        assertEquals("显示 1 / 共 3 个书源 · 置顶 1 · 隐藏 1", SourcePluginModel.manageSummaryText(rows, shown))
+    }
+
+    @Test
+    fun quickGridTitleAndTrailingSpacersKeepFourColumnsAligned() {
+        assertEquals("书源插件（13）", SourcePluginModel.quickGridTitle(13))
+        assertEquals("书源插件（0）", SourcePluginModel.quickGridTitle(0))
+        assertEquals(3, SourcePluginModel.quickGridTrailingSpacers(1))
+        assertEquals(2, SourcePluginModel.quickGridTrailingSpacers(2))
+        assertEquals(1, SourcePluginModel.quickGridTrailingSpacers(3))
+        assertEquals(0, SourcePluginModel.quickGridTrailingSpacers(4))
+        assertEquals(0, SourcePluginModel.quickGridTrailingSpacers(5))
+        assertEquals(0, SourcePluginModel.quickGridTrailingSpacers(-1, 0))
+    }
+
 }
