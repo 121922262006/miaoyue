@@ -398,10 +398,17 @@ object UiKit {
         return row to v
     }
 
-    /** 信息卡（发现页的来源卡片） */
+    /**
+     * 信息卡（来源卡片 / 搜索结果卡 / RSS 源卡 / 空态信息卡）。
+     *
+     * R122：原来是 `setBackgroundColor(cRow(ctx))` 直角白块 —— 铺在日间暖米白 bg_page(#FAF7F3)
+     * 上没有圆角也没有轮廓线，夜间同样生硬。改用 `bg_card_round`（`radius_card` 16dp 圆角 +
+     * `bg_card` 底 + `hairline` 1dp 细描边），日夜都能看出完整卡片边界；拿不到 drawable 时退回原实底。
+     */
     fun card(ctx: Context): LinearLayout = LinearLayout(ctx).apply {
         orientation = LinearLayout.VERTICAL
-        setBackgroundColor(cRow(ctx))
+        background = runCatching { ContextCompat.getDrawable(ctx, R.drawable.bg_card_round) }
+            .getOrNull() ?: ColorDrawable(cRow(ctx))
         layoutParams = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
         ).apply {
@@ -567,6 +574,19 @@ object UiKit {
 
     /** 展开后的收起按钮文案 */
     const val LESS_TEXT = "收起"
+
+    /**
+     * 给图片/小封面视图裁出圆角（ViewOutlineProvider + clipToOutline，minSdk 24 原生支持，
+     * 不引第三方圆角图库）。圆角 px 值建议取 `R.dimen.radius_cover` 等设计 token。
+     */
+    fun roundedOutline(v: View, radiusPx: Float) {
+        v.outlineProvider = object : android.view.ViewOutlineProvider() {
+            override fun getOutline(view: View, outline: android.graphics.Outline) {
+                outline.setRoundRect(0, 0, view.width, view.height, radiusPx)
+            }
+        }
+        v.clipToOutline = true
+    }
 
     /** 给任意可点控件加「按下缩小」反馈 */
     fun pressable(v: View): View {

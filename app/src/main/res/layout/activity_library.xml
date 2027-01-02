@@ -220,7 +220,7 @@
                 android:layout_width="26dp"
                 android:layout_height="3dp"
                 android:layout_marginTop="4dp"
-                android:background="@color/accent" />
+                android:background="@drawable/bg_indicator_pill" />
         </LinearLayout>
 
         <LinearLayout
@@ -244,7 +244,7 @@
                 android:layout_width="26dp"
                 android:layout_height="3dp"
                 android:layout_marginTop="4dp"
-                android:background="@color/accent"
+                android:background="@drawable/bg_indicator_pill"
                 android:visibility="invisible" />
         </LinearLayout>
 
@@ -269,7 +269,7 @@
                 android:layout_width="26dp"
                 android:layout_height="3dp"
                 android:layout_marginTop="4dp"
-                android:background="@color/accent"
+                android:background="@drawable/bg_indicator_pill"
                 android:visibility="invisible" />
         </LinearLayout>
 
@@ -294,7 +294,7 @@
                 android:layout_width="26dp"
                 android:layout_height="3dp"
                 android:layout_marginTop="4dp"
-                android:background="@color/accent"
+                android:background="@drawable/bg_indicator_pill"
                 android:visibility="invisible" />
         </LinearLayout>
 

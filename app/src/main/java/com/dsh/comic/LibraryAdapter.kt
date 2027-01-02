@@ -223,47 +223,32 @@ class LibraryAdapter(
     }
 
     /**
-     * 封面高度。
+     * 封面高度（纯计算委托 [CoverVisualSpec]）。
      *
-     * 瀑布流：按封面原始宽高比撑开。
-     * 普通网格：**按列宽算 3:4**，不再写死 190dp。
-     *
-     * 写死 190dp 的毛病：卡片宽度是变的（每行 2 本 / 3 本），高度却不变 ——
-     * 2 列时是 158×190（偏方），3 列时是 101×190（瘦成一条），
-     * 同一本书换个列数就换一个形状，而且 centerCrop 在 3 列下要横着裁掉一大截。
-     * 改成按列宽推高之后，两档的封面比例一致，裁切量也一致。
-     *
-     * 复用安全：每次 bind 都重设高度（而不是只在瀑布流分支里设），
-     * 所以从瀑布流切回普通网格时，复用的旧 View 不会残留上一次的怪高度。
-     * 比例夹在 [MIN_RATIO, MAX_RATIO]：长条漫封面可能 1:10，不夹会把一行撑成整屏。
+     * 普通网格：按列宽 × `GRID_RATIO`（1.4，替代原 4:3≈1.333 —— 漫画单行本封面多在 1.41–1.45，
+     * 旧比例 centerCrop 会多裁两侧画面）；瀑布流：按真图比例夹紧后撑高，列宽与网格共用同一公式
+     * （含 RecyclerView 左右 padding 扣除）。每次 bind 都重算，复用视图不会残留旧高度。
      */
     private fun applyCoverHeight(holder: VH, bmp: Bitmap?) {
         val lp = holder.cover.layoutParams ?: return
         val rv = holder.itemView.parent as? View
         val parentW = rv?.width?.takeIf { it > 0 }
             ?: activity.resources.displayMetrics.widthPixels
-        val h = if (!waterfall()) {
-            // 与瀑布流分支用同一套列宽公式：RecyclerView 左右 padding 各 10dp，
-            // 每列左右 margin 各 6dp（见 item_comic.xml 的 layout_margin）
-            val cols = Prefs.spanCount(activity).coerceAtLeast(2)
-            val colW = ((parentW - dp(20)) / cols - dp(12)).coerceAtLeast(dp(80))
-            (colW * 4f / 3f).toInt()
-        } else {
-            // 两列 + 每列左右各 6dp 边距
-            val colW = (parentW / 2 - dp(12)).coerceAtLeast(dp(80))
-            val ratio = if (bmp != null && bmp.width > 0) {
-                bmp.height.toFloat() / bmp.width
-            } else PLACEHOLDER_RATIO
-            (colW * ratio.coerceIn(MIN_RATIO, MAX_RATIO)).toInt()
-        }
+        val density = activity.resources.displayMetrics.density
+        val wf = waterfall()
+        val cols = if (wf) CoverVisualSpec.WATERFALL_SPAN else Prefs.spanCount(activity)
+        val colW = CoverVisualSpec.colWidthPx(parentW, cols, density)
+        val h = CoverVisualSpec.coverHeightPx(
+            colW = colW,
+            waterfall = wf,
+            bmpW = bmp?.width ?: 0,
+            bmpH = bmp?.height ?: 0,
+        )
         if (lp.height != h) {
             lp.height = h
             holder.cover.layoutParams = lp
         }
     }
-
-    private fun dp(v: Int): Int =
-        (v * activity.resources.displayMetrics.density).toInt()
 
     class VH(v: View) : RecyclerView.ViewHolder(v) {
         val cover: ImageView = v.findViewById(R.id.cover)
@@ -273,13 +258,6 @@ class LibraryAdapter(
         val newDot: View = v.findViewById(R.id.new_dot)
         val ghostBox: View = v.findViewById(R.id.ghost_box)
         val progress: ProgressBar = v.findViewById(R.id.card_progress)
-    }
-
-    private companion object {
-        /** 瀑布流占位比例（图未加载时），接近常见漫画封面 1.45。 */
-        const val PLACEHOLDER_RATIO = 1.45f
-        const val MIN_RATIO = 0.8f
-        const val MAX_RATIO = 2.4f
     }
 }
 

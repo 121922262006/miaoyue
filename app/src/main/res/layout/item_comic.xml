@@ -12,9 +12,12 @@
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:layout_margin="6dp"
+    android:clipToOutline="true"
     app:cardBackgroundColor="@color/bg_card"
     app:cardCornerRadius="@dimen/radius_cover"
-    app:cardElevation="1dp">
+    app:cardElevation="1dp"
+    app:strokeColor="@color/hairline"
+    app:strokeWidth="1dp">
 
     <LinearLayout
         android:layout_width="match_parent"

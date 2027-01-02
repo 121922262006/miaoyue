@@ -2626,18 +2626,29 @@ object Pages {
             setOnClickListener {
                 byId[primary.sourceId]?.let { onOpen(it, primary.book) }
             }
+            Feedback.pressEffect(this)
         }
         val cover = ImageView(a).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
-            setBackgroundColor(ContextCompat.getColor(a, R.color.bg_row))
+            setBackgroundColor(ContextCompat.getColor(a, R.color.bg_cover_ph))
+            UiKit.roundedOutline(this, a.resources.getDimension(R.dimen.radius_cover))
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
-        main.addView(cover, LinearLayout.LayoutParams(UiKit.dp(a, 54), UiKit.dp(a, 74)))
+        main.addView(
+            cover,
+            LinearLayout.LayoutParams(
+                UiKit.dp(a, CoverVisualSpec.THUMB_W_DP),
+                UiKit.dp(a, CoverVisualSpec.thumbHeightDp()),
+            ),
+        )
         val info = LinearLayout(a).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(UiKit.dp(a, 10), 0, 0, 0)
         }
-        info.addView(UiKit.text(a, g.title.ifEmpty { "（无标题）" }, 14f, UiKit.cTitle(a), true))
+        info.addView(UiKit.text(a, g.title.ifEmpty { "（无标题）" }, 14f, UiKit.cTitle(a), true).apply {
+            maxLines = 2
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        })
         val usage = CommonSourceStore.usage(a, primary.sourceId)
         val pinned = primary.sourceId in CommonSourceStore.pinned(a)
         val meta = listOf(
@@ -2645,9 +2656,19 @@ object Pages {
             if (g.sourceCount > 1) "来自 ${g.sourceCount} 个源" else "来自 1 个源 · ${primary.sourceName}",
             if (pinned) "已置顶" else if (usage > 0) "常用源优先" else "",
         ).filter { it.isNotEmpty() }.joinToString(" · ")
-        if (meta.isNotEmpty()) info.addView(UiKit.text(a, meta, 12f, UiKit.cValue(a)))
+        if (meta.isNotEmpty()) {
+            info.addView(UiKit.text(a, meta, 12f, UiKit.cValue(a)).apply {
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                setPadding(0, UiKit.dp(a, 3), 0, 0)
+            })
+        }
         if (primary.book.lastChapter.isNotEmpty()) {
-            info.addView(UiKit.text(a, "最新：${primary.book.lastChapter}", 11f, UiKit.cValue(a)))
+            info.addView(UiKit.text(a, "最新：${primary.book.lastChapter}", 11f, UiKit.cValue(a)).apply {
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                setPadding(0, UiKit.dp(a, 2), 0, 0)
+            })
         }
         main.addView(info, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         if (primary.book.coverUrl.isNotEmpty()) {
@@ -2700,24 +2721,45 @@ object Pages {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(UiKit.dp(a, 10), UiKit.dp(a, 10), UiKit.dp(a, 10), UiKit.dp(a, 10))
             setOnClickListener { onOpen() }
+            Feedback.pressEffect(this)
         }
         val cover = ImageView(a).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
-            setBackgroundColor(ContextCompat.getColor(a, R.color.bg_row))
+            setBackgroundColor(ContextCompat.getColor(a, R.color.bg_cover_ph))
+            UiKit.roundedOutline(this, a.resources.getDimension(R.dimen.radius_cover))
             // 装饰封面：行内容（标题/来源）在旁边，TalkBack 不需要念它
             importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
-        card.addView(cover, LinearLayout.LayoutParams(UiKit.dp(a, 54), UiKit.dp(a, 74)))
+        card.addView(
+            cover,
+            LinearLayout.LayoutParams(
+                UiKit.dp(a, CoverVisualSpec.THUMB_W_DP),
+                UiKit.dp(a, CoverVisualSpec.thumbHeightDp()),
+            ),
+        )
 
         val info = LinearLayout(a).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(UiKit.dp(a, 10), 0, 0, 0)
         }
-        info.addView(UiKit.text(a, b.name.ifEmpty { "（无标题）" }, 14f, UiKit.cTitle(a), true))
+        info.addView(UiKit.text(a, b.name.ifEmpty { "（无标题）" }, 14f, UiKit.cTitle(a), true).apply {
+            maxLines = 2
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        })
         val meta = listOf(b.author, s.name).filter { it.isNotEmpty() }.joinToString(" · ")
-        if (meta.isNotEmpty()) info.addView(UiKit.text(a, meta, 12f, UiKit.cValue(a)))
+        if (meta.isNotEmpty()) {
+            info.addView(UiKit.text(a, meta, 12f, UiKit.cValue(a)).apply {
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                setPadding(0, UiKit.dp(a, 3), 0, 0)
+            })
+        }
         if (b.lastChapter.isNotEmpty()) {
-            info.addView(UiKit.text(a, "最新：${b.lastChapter}", 11f, UiKit.cValue(a)))
+            info.addView(UiKit.text(a, "最新：${b.lastChapter}", 11f, UiKit.cValue(a)).apply {
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                setPadding(0, UiKit.dp(a, 2), 0, 0)
+            })
         }
         card.addView(info, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
 

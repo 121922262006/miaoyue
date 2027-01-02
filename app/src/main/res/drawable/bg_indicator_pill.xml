@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- R122 / v0.14.85：选中态指示条胶囊底板（替代 2dp/3dp 高的直角纯色块，圆角取 radius_pill） -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="@color/accent" />
+    <corners android:radius="@dimen/radius_pill" />
+</shape>

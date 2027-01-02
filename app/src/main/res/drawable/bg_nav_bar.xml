@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  R122 / v0.14.85：底部导航栏背景 —— bg_nav 底 + 顶部 1dp hairline 细线。
+  日间在网格下方给出清晰收边，夜间 bg_nav(#1E1A17) 与卡片 bg_row(#221E1A) 拉开一档，
+  且与 themes.xml 里系统导航栏 android:navigationBarColor(@color/bg_nav) 同色衔接。
+-->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="@color/hairline" />
+        </shape>
+    </item>
+    <item android:top="1dp">
+        <shape android:shape="rectangle">
+            <solid android:color="@color/bg_nav" />
+        </shape>
+    </item>
+</layer-list>
