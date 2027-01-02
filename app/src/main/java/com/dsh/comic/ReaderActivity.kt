@@ -4617,25 +4617,140 @@ class ReaderActivity : AppCompatActivity() {
 
     /** 跳到第 N 页 */
     private fun askJumpToPage(total: Int) {
-        val input = android.widget.EditText(this).apply {
-            inputType = android.text.InputType.TYPE_CLASS_NUMBER
-            hint = "1 - $total"
-            setText((current + 1).toString())
-            setSelectAllOnFocus(true)
+        val ctx = this@ReaderActivity
+        val initialPage = if (total >= 1) (current.toLong() + 1L).coerceIn(1L, total.toLong()).toInt() else 1
+
+        val root = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(ContextCompat.getColor(ctx, R.color.bg_page))
+            setPadding(UiKit.dp(ctx, 20), UiKit.dp(ctx, 6), UiKit.dp(ctx, 20), UiKit.dp(ctx, 12))
         }
-        androidx.appcompat.app.AlertDialog.Builder(this)
+
+        root.addView(UiKit.text(ctx, PageJumpVisualSpec.currentPageLabel(current, total), 13f, UiKit.cValue(ctx)).apply {
+            setPadding(UiKit.dp(ctx, 2), 0, UiKit.dp(ctx, 2), 0)
+        })
+
+        val input = android.widget.EditText(ctx).apply {
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            background = null
+            textSize = PageJumpVisualSpec.INPUT_SP
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setTextColor(UiKit.cTitle(ctx))
+            gravity = Gravity.CENTER
+            maxLines = 1
+            setText(initialPage.toString())
+            setSelectAllOnFocus(true)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginStart = UiKit.dp(ctx, 8)
+                marginEnd = UiKit.dp(ctx, 8)
+            }
+        }
+        input.setOnClickListener { input.error = null }
+        input.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: android.text.Editable?) {
+                if (input.error != null) input.error = null
+            }
+        })
+
+        val fieldCard = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = ContextCompat.getDrawable(ctx, R.drawable.bg_field_card)
+            UiKit.roundedOutline(this, UiKit.dp(ctx, PageJumpVisualSpec.FIELD_CARD_RADIUS_DP).toFloat())
+            setPadding(UiKit.dp(ctx, 16), UiKit.dp(ctx, 12), UiKit.dp(ctx, 16), UiKit.dp(ctx, 12))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = UiKit.dp(ctx, PageJumpVisualSpec.CARD_GAP_DP) }
+        }
+        fieldCard.addView(UiKit.text(ctx, "第", 15f, UiKit.cValue(ctx)))
+        fieldCard.addView(input)
+        fieldCard.addView(UiKit.text(ctx, "页", 15f, UiKit.cValue(ctx)))
+        fieldCard.addView(UiKit.text(ctx, PageJumpVisualSpec.totalSuffix(total), 13f, UiKit.cValue(ctx)).apply {
+            alpha = 0.85f
+            setPadding(UiKit.dp(ctx, 6), 0, 0, 0)
+        })
+        root.addView(fieldCard)
+
+        fun fillAndSelect(page: Int) {
+            input.error = null
+            input.setText(page.toString())
+            input.requestFocus()
+            input.selectAll()
+        }
+
+        fun capsuleRow(items: List<Pair<String, () -> Unit>>, topMarginDp: Int): LinearLayout {
+            val row = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = UiKit.dp(ctx, topMarginDp) }
+            }
+            items.forEachIndexed { index, pair ->
+                row.addView(UiKit.text(ctx, pair.first, 12.5f, UiKit.cTitle(ctx)).apply {
+                    gravity = Gravity.CENTER
+                    maxLines = 1
+                    background = ContextCompat.getDrawable(ctx, R.drawable.bg_chip)
+                    UiKit.roundedOutline(this, UiKit.dp(ctx, PageJumpVisualSpec.PILL_RADIUS_DP).toFloat())
+                    setPadding(UiKit.dp(ctx, 4), UiKit.dp(ctx, 8), UiKit.dp(ctx, 4), UiKit.dp(ctx, 8))
+                    isClickable = true
+                    isFocusable = true
+                    setOnClickListener { pair.second() }
+                    layoutParams = LinearLayout.LayoutParams(
+                        0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
+                    ).apply {
+                        if (index > 0) marginStart = UiKit.dp(ctx, 3)
+                        if (index < items.size - 1) marginEnd = UiKit.dp(ctx, 3)
+                    }
+                })
+            }
+            return row
+        }
+
+        val quickTargets = PageJumpVisualSpec.quickTargets(total)
+        if (quickTargets.isNotEmpty()) {
+            val items = quickTargets.map { t: PageJumpVisualSpec.QuickTarget ->
+                Pair<String, () -> Unit>(t.label, { fillAndSelect(t.page) })
+            }
+            root.addView(capsuleRow(items, PageJumpVisualSpec.CARD_GAP_DP))
+        }
+
+        val steps = PageJumpVisualSpec.stepSteps(total)
+        if (steps.isNotEmpty()) {
+            val items = steps.map { s ->
+                val label = if (s > 0) "+$s" else s.toString()
+                Pair<String, () -> Unit>(label, {
+                    val next = PageJumpVisualSpec.stepPage(input.text.toString(), current, s, total)
+                    fillAndSelect(next)
+                })
+            }
+            root.addView(capsuleRow(items, 8))
+        }
+
+        val dlg = androidx.appcompat.app.AlertDialog.Builder(ctx)
             .setTitle("跳到第几页")
-            .setView(input)
-            .setPositiveButton("跳转") { _, _ ->
-                val n = input.text.toString().trim().toIntOrNull()
-                if (n == null || n < 1 || n > total) {
-                    Feedback.err(this, "请输入 1 - $total 之间的页码", 24)
+            .setView(root)
+            .setPositiveButton("跳转", null)
+            .setNegativeButton("取消", null)
+            .create()
+        dlg.setOnShowListener {
+            dlg.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val n = PageJumpVisualSpec.parsePage(input.text.toString(), total)
+                if (n == null) {
+                    input.error = "请输入 1 - $total 之间的页码"
+                    Feedback.err(this@ReaderActivity, "请输入 1 - $total 之间的页码", 24)
                 } else {
+                    dlg.dismiss()
                     gotoPage(n - 1)
                 }
             }
-            .setNegativeButton("取消", null)
-            .show()
+        }
+        dlg.show()
+        UiKit.padBottom(root, ctx)
+        input.requestFocus()
+        input.selectAll()
     }
 
     /** 跳到指定页（自动适配连续滚动 / 左右翻页两种模式） */
