@@ -488,6 +488,8 @@ TEST_FILE_AREA = {
     # source
     # R67：书源插件纯逻辑 / 常用书源统计（Robolectric）
     "SourcePluginModelTest": "source",
+    # R118：书源插件请求代际门控 / 增量行切片纯逻辑（纯 JVM）
+    "SourcePluginRequestGateTest": "source",
     "CommonSourceStoreTest": "source",
     "OnlineUpdateSummaryTest": "source",
     "RemoteSourceNormalizeTest": "source",

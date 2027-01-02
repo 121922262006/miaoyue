@@ -110,6 +110,113 @@ object SourcePluginModel {
         return 0
     }
 
+    // ---------------------------------------------------------------------
+    // R118：书源插件内页请求门控与网格增量渲染纯逻辑（纯 JVM，零 Android 依赖）
+    // ---------------------------------------------------------------------
+
+    /**
+     * 请求代际门控：切 Tab / 下拉刷新 / 搜索统一走 [requestFirstPage]，加载更多走 [requestAppend]。
+     *
+     * 解决的问题：
+     * - 旧版 `if (loading) return` 把「第 1 页未回时切 Tab」的新首屏静默丢弃；
+     * - 慢请求晚到后无校验地清空 books 并渲染，串台覆盖新 Tab / 新关键词；
+     * - 搜索中下拉刷新直接 return 却没 finishRefresh，导致 refreshing 永久卡 true。
+     *
+     * 规则：
+     * - 不同 key（换 Tab / 换关键词）或当前是加载更多在途：立即打断旧请求（START + cancelPrevious）并递增代际；
+     * - 同 key 首屏已在途：合并（COALESCE）不另起请求，由在途请求收尾 finishRefresh，绝不卡刷新态也不重复并发；
+     * - 回调落地前必须先过 [complete]（或 [isCurrent]）：旧代际回调返回 false，不能清空新请求 books 或提前关掉新 loading。
+     */
+    class RequestGate {
+        enum class Action { START, COALESCE }
+
+        data class Decision(
+            val action: Action,
+            val generation: Long,
+            val cancelPrevious: Boolean = false,
+        )
+
+        data class InFlight(
+            val generation: Long,
+            val key: String,
+            val append: Boolean,
+        )
+
+        var generation: Long = 0L
+            private set
+        var inFlight: InFlight? = null
+            private set
+
+        val loading: Boolean get() = inFlight != null
+
+        fun requestFirstPage(key: String): Decision {
+            val cur = inFlight
+            if (cur != null && !cur.append && cur.key == key) {
+                return Decision(Action.COALESCE, cur.generation, cancelPrevious = false)
+            }
+            generation += 1
+            inFlight = InFlight(generation, key, append = false)
+            return Decision(Action.START, generation, cancelPrevious = cur != null)
+        }
+
+        /** 加载更多只在空闲时发起；沿用当前代际（之后首屏/搜索会递增代际使其失效）。 */
+        fun requestAppend(key: String): Decision {
+            val cur = inFlight
+            if (cur != null) return Decision(Action.COALESCE, cur.generation, cancelPrevious = false)
+            inFlight = InFlight(generation, key, append = true)
+            return Decision(Action.START, generation, cancelPrevious = false)
+        }
+
+        fun isCurrent(token: Long): Boolean {
+            val cur = inFlight
+            return token == generation && cur != null && cur.generation == token
+        }
+
+        /** 当前请求完成时结算：只有代际匹配才清空 inFlight 并返回 true（允许调用方收尾 UI）。 */
+        fun complete(token: Long): Boolean {
+            if (!isCurrent(token)) return false
+            inFlight = null
+            return true
+        }
+
+        /** 销毁时取消全部在途资格并递增代际，所有晚到回调随即失效。 */
+        fun cancelAll() {
+            generation += 1
+            inFlight = null
+        }
+    }
+
+    /**
+     * 网格增量追加计划：[keepRows] 个已满行原样保留不重建，从 [rebuildFromRow] 行起移除旧尾行/底部 footer
+     * 并按 [newRows] 的闭区间下标重建；[rebuildFromRow] == -1 表示没有新格子要画，只需刷新 footer。
+     */
+    data class GridAppendPlan(
+        val keepRows: Int,
+        val rebuildFromRow: Int,
+        val newRows: List<IntRange>,
+    )
+
+    fun gridAppendPlan(renderedCount: Int, totalCount: Int, cols: Int): GridAppendPlan? {
+        if (cols <= 0 || renderedCount < 0 || totalCount < renderedCount) return null
+        if (totalCount == 0) return GridAppendPlan(0, 0, emptyList())
+        val keepRows = renderedCount / cols
+        if (totalCount <= renderedCount) {
+            return GridAppendPlan(keepRows, -1, emptyList())
+        }
+        val startIndex = keepRows * cols
+        val slices = (startIndex until totalCount step cols).map { start ->
+            start..minOf(start + cols, totalCount) - 1
+        }
+        return GridAppendPlan(keepRows, keepRows, slices)
+    }
+
+    /** 选中 Tab 胶囊居中目标滚动位置（夹在 0..最大可滚距离之间，内容不足一屏不滚）。 */
+    fun tabCenterScrollX(tabLeft: Int, tabWidth: Int, viewportWidth: Int, contentWidth: Int): Int {
+        val maxScroll = (contentWidth - viewportWidth).coerceAtLeast(0)
+        val raw = tabLeft - (viewportWidth - tabWidth) / 2
+        return raw.coerceIn(0, maxScroll)
+    }
+
     fun healthPct(src: ComicSource): Int =
         if (src.healthTotal > 0) (src.healthScore * 100 / src.healthTotal).coerceIn(0, 100) else -1
 

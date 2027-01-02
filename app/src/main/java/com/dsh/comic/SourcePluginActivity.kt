@@ -25,16 +25,22 @@ import com.dsh.comic.source.Book
 import com.dsh.comic.source.ComicSource
 import com.dsh.comic.source.Json
 import com.google.android.material.button.MaterialButton
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * R67：书源插件内页（皮皮喵式 Tab 页）。
+ * R67：书源插件内页（横向 Tab + 三列封面网格）。
  *
  * 顶部源名 + 横向 Tab（由 exploreEntries 清洗/归类/默认选最新）；内容三列封面网格，
- * 支持下拉刷新、滚动到底自动加载下一页、失败重试；点书进在线详情并计入常用源。
+ * 支持下拉刷新、滚动到底自动加载下一页（增量追加不重建已有行）、失败/空态重试；点书进在线详情并计入常用源。
  * 无 explore 入口的源不空跑：顶部换成搜索栏，直接在这个源里按书名搜（搜索兜底）。
+ *
+ * R118：并发竞态与前端交互打磨——用 `SourcePluginModel.RequestGate` 代际 + `loadJob` 取消保证
+ * 切 Tab 不被 loading 静默吞掉、慢回调不串台、下拉刷新绝不卡 refreshing；append 走增量行切片；
+ * 选中 Tab 胶囊自动滚到可视区中央；补居中空态重试卡、下拉「正在刷新…」提示与 44dp 返回热区。
  */
 class SourcePluginActivity : AppCompatActivity() {
 
@@ -49,11 +55,14 @@ class SourcePluginActivity : AppCompatActivity() {
     private var searchMode = false
     private var lastQuery: String? = null
 
+    private val gate = SourcePluginModel.RequestGate()
+    private val loading: Boolean get() = gate.loading
+    private var loadJob: Job? = null
     private var page = 1
     private var nextUrl: String? = null
     private var exhausted = false
-    private var loading = false
     private val books = mutableListOf<Book>()
+    private var renderedCount = 0
 
     private lateinit var titleView: TextView
     private lateinit var subView: TextView
@@ -61,6 +70,7 @@ class SourcePluginActivity : AppCompatActivity() {
     private lateinit var tabsRow: LinearLayout
     private lateinit var searchBar: LinearLayout
     private lateinit var searchInput: EditText
+    private lateinit var refreshHint: TextView
     private lateinit var scroll: PullRefreshScrollView
     private lateinit var content: LinearLayout
 
@@ -74,6 +84,14 @@ class SourcePluginActivity : AppCompatActivity() {
         }
         setContentView(buildUi())
         bindSource()
+    }
+
+    override fun onDestroy() {
+        gate.cancelAll()
+        loadJob?.cancel()
+        loadJob = null
+        if (::scroll.isInitialized) scroll.finishRefresh()
+        super.onDestroy()
     }
 
     private fun dp(v: Int): Int = UiKit.dp(this, v)
@@ -90,12 +108,14 @@ class SourcePluginActivity : AppCompatActivity() {
         }
         head.addView(TextView(this).apply {
             text = "‹"
+            gravity = Gravity.CENTER
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 26f)
             setTextColor(UiKit.cTitle(this@SourcePluginActivity))
-            setPadding(dp(10), dp(2), dp(10), dp(2))
+            minimumWidth = dp(44)
+            minimumHeight = dp(44)
             contentDescription = "返回"
             setOnClickListener { finish() }
-        })
+        }, LinearLayout.LayoutParams(dp(44), dp(44)))
         val titleBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         titleView = UiKit.text(this, "", 17f, UiKit.cTitle(this), true)
         subView = UiKit.text(this, "", 11f, UiKit.cValue(this))
@@ -107,7 +127,7 @@ class SourcePluginActivity : AppCompatActivity() {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             setTextColor(ContextCompat.getColor(this@SourcePluginActivity, R.color.accent_deep))
             setPadding(dp(10), dp(8), dp(10), dp(8))
-            setOnClickListener { refreshFromUser() }
+            setOnClickListener { refreshFromUser(userRefresh = true) }
         })
         root.addView(head)
 
@@ -151,13 +171,20 @@ class SourcePluginActivity : AppCompatActivity() {
         }
         root.addView(searchBar)
 
+        refreshHint = UiKit.text(this, "正在刷新…", 11f, ContextCompat.getColor(this, R.color.accent_deep)).apply {
+            gravity = Gravity.CENTER
+            visibility = View.GONE
+            setPadding(dp(4), dp(0), dp(4), dp(4))
+        }
+        root.addView(refreshHint)
+
         content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(12), dp(4), dp(12), dp(16))
         }
         scroll = PullRefreshScrollView(this).apply {
             isFillViewport = true
-            onRefresh = { refreshFromUser() }
+            onRefresh = { refreshFromUser(userRefresh = true) }
             setOnScrollChangeListener { _, _, _, _, _ ->
                 val child = getChildAt(0) ?: return@setOnScrollChangeListener
                 if (child.height > 0 && scrollY > 0 && scrollY + height >= child.height - dp(160)) {
@@ -194,6 +221,7 @@ class SourcePluginActivity : AppCompatActivity() {
         }
         currentTab = SourcePluginModel.defaultTabIndex(tabs).coerceAtLeast(0)
         buildTabsUi()
+        centerTabCapsule(currentTab)
         refreshFromUser()
     }
 
@@ -201,6 +229,7 @@ class SourcePluginActivity : AppCompatActivity() {
     private fun showSearchFallback() {
         searchMode = true
         searchBar.visibility = View.VISIBLE
+        renderedCount = 0
         content.removeAllViews()
         content.addView(UiKit.text(
             this,
@@ -225,36 +254,63 @@ class SourcePluginActivity : AppCompatActivity() {
     /** 单源搜索（无发现页入口时的兜底）：结果同样走三列网格渲染。 */
     private fun searchInSource(key: String) {
         val s = src ?: return
-        if (loading) return
         lastQuery = key
-        loading = true
+        val decision = gate.requestFirstPage("search:$key")
+        if (decision.action == SourcePluginModel.RequestGate.Action.COALESCE) {
+            // 同关键词已在搜索：不另起请求也不 finishRefresh，由在途请求完成时统一 endRefreshUi()。
+            return
+        }
+        if (decision.cancelPrevious) loadJob?.cancel()
+        val gen = decision.generation
+        page = 1
+        nextUrl = null
+        exhausted = true
+        books.clear()
+        renderedCount = 0
         content.removeAllViews()
         content.addView(UiKit.text(this, "正在搜索「$key」…", 12f, UiKit.cValue(this)).apply {
             setPadding(dp(4), dp(20), dp(4), dp(20))
         })
-        lifecycleScope.launch {
-            val res = withContext(Dispatchers.IO) { runCatching { SourceEngine.search(s, key) } }
-            loading = false
-            scroll.finishRefresh()
-            if (isDestroyed || isFinishing) return@launch
-            res.onSuccess { list ->
-                runCatching { SourceStore.reportHealth(this@SourcePluginActivity, s.id, true) }
-                books.clear()
-                books.addAll(list)
-                if (books.isEmpty()) {
-                    content.removeAllViews()
-                    content.addView(UiKit.text(
-                        this@SourcePluginActivity,
-                        "没搜到「$key」（${s.name.ifBlank { s.id }}）；换个关键词，或去别的源试试。",
-                        12f, UiKit.cValue(this@SourcePluginActivity)
-                    ).apply { setPadding(dp(4), dp(20), dp(4), dp(20)) })
-                } else {
-                    renderBooks()
+        loadJob = lifecycleScope.launch {
+            try {
+                val res = withContext(Dispatchers.IO) { runCatching { SourceEngine.search(s, key) } }
+                if (!gate.complete(gen)) return@launch
+                endRefreshUi()
+                if (isDestroyed || isFinishing) return@launch
+                res.onSuccess { list ->
+                    runCatching { SourceStore.reportHealth(this@SourcePluginActivity, s.id, true) }
+                    val seen = HashSet<String>()
+                    for (b in list) {
+                        if (seen.add(b.bookUrl.ifBlank { b.name })) books.add(b)
+                    }
+                    if (books.isEmpty()) {
+                        renderEmptyState(
+                            message = "没搜到「$key」（${s.name.ifBlank { s.id }}）；换个关键词，或重试一次。",
+                            retryLabel = "重试搜索",
+                            onRetry = { searchInSource(key) },
+                            secondaryLabel = "清空关键词重输",
+                            onSecondary = {
+                                searchInput.text.clear()
+                                searchInput.requestFocus()
+                            },
+                        )
+                    } else {
+                        renderBooks()
+                    }
+                }.onFailure { e ->
+                    if (e is CancellationException) throw e
+                    val msg = e.message?.take(60) ?: e.javaClass.simpleName
+                    runCatching { SourceStore.reportHealth(this@SourcePluginActivity, s.id, false, msg) }
+                    renderError(msg) { searchInSource(key) }
                 }
-            }.onFailure { e ->
-                val msg = e.message?.take(60) ?: e.javaClass.simpleName
-                runCatching { SourceStore.reportHealth(this@SourcePluginActivity, s.id, false, msg) }
-                renderError(msg) { searchInSource(key) }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                if (gate.complete(gen) && !isDestroyed && !isFinishing) {
+                    endRefreshUi()
+                    val msg = t.message?.take(60) ?: t.javaClass.simpleName
+                    renderError(msg) { searchInSource(key) }
+                }
             }
         }
     }
@@ -288,26 +344,60 @@ class SourcePluginActivity : AppCompatActivity() {
         }
     }
 
-    private fun selectTab(i: Int) {
-        if (i !in tabs.indices) return
-        if (i == currentTab && (books.isNotEmpty() || loading)) return
-        currentTab = i
-        buildTabsUi()
-        refreshFromUser()
+    private fun centerTabCapsule(i: Int) {
+        if (!::tabsScroll.isInitialized) return
+        tabsScroll.post {
+            if (i !in 0 until tabsRow.childCount) return@post
+            val tabView = tabsRow.getChildAt(i) ?: return@post
+            val target = SourcePluginModel.tabCenterScrollX(
+                tabLeft = tabView.left,
+                tabWidth = tabView.width,
+                viewportWidth = tabsScroll.width,
+                contentWidth = tabsRow.width,
+            )
+            tabsScroll.smoothScrollTo(target, 0)
+        }
     }
 
-    private fun refreshFromUser() {
-        if (src == null || currentTab !in tabs.indices) {
-            scroll.finishRefresh()
-            // 搜索兜底模式：下拉 / 点「刷新」= 重搜上一次关键词
-            if (searchMode) lastQuery?.let { searchInSource(it) }
+    private fun selectTab(i: Int) {
+        if (i !in tabs.indices) return
+        if (i == currentTab && (books.isNotEmpty() || loading)) {
+            centerTabCapsule(i)
+            return
+        }
+        currentTab = i
+        buildTabsUi()
+        centerTabCapsule(i)
+        refreshFromUser(userRefresh = false)
+    }
+
+    private fun refreshFromUser(userRefresh: Boolean = false) {
+        if (searchMode || currentTab !in tabs.indices) {
+            if (searchMode && lastQuery != null) {
+                if (userRefresh) showRefreshHint()
+                searchInSource(lastQuery!!)
+            } else {
+                // 未输入过关键词时下拉/点刷新：立即收尾，绝不留下永久 refreshing。
+                endRefreshUi()
+            }
             return
         }
         page = 1
         nextUrl = null
         exhausted = false
-        books.clear()
-        loadPage(append = false)
+        val keepBooks = userRefresh && books.isNotEmpty()
+        if (userRefresh || keepBooks) showRefreshHint()
+        loadPage(append = false, keepBooks = keepBooks)
+    }
+
+    private fun showRefreshHint() {
+        refreshHint.text = "正在刷新…"
+        refreshHint.visibility = View.VISIBLE
+    }
+
+    private fun endRefreshUi() {
+        if (::scroll.isInitialized) scroll.finishRefresh()
+        if (::refreshHint.isInitialized) refreshHint.visibility = View.GONE
     }
 
     private fun canLoadMore(): Boolean {
@@ -316,100 +406,201 @@ class SourcePluginActivity : AppCompatActivity() {
         return nextUrl != null || t.templatePaged
     }
 
-    private fun loadPage(append: Boolean) {
+    private fun loadPage(append: Boolean, keepBooks: Boolean = false) {
         val s = src ?: return
         val tab = tabs.getOrNull(currentTab) ?: return
-        if (loading) {
-            scroll.finishRefresh()
+        val tabIndex = currentTab
+        val key = "tab:$tabIndex"
+        val decision = if (append) gate.requestAppend(key) else gate.requestFirstPage(key)
+        if (decision.action == SourcePluginModel.RequestGate.Action.COALESCE) {
+            // 首屏/同 Tab 刷新在途：本次下拉合并到在途请求，刷新提示由在途请求完成时收尾。
+            if (!append && keepBooks) showRefreshHint()
             return
         }
-        loading = true
-        if (!append) {
+        if (decision.cancelPrevious) loadJob?.cancel()
+        val gen = decision.generation
+        if (!append) resetPaging()
+        val holdExisting = !append && keepBooks && books.isNotEmpty()
+        if (!append && !holdExisting) {
+            books.clear()
+            renderedCount = 0
             content.removeAllViews()
             content.addView(UiKit.text(this, "正在加载「${tab.label}」…", 12f, UiKit.cValue(this)).apply {
                 setPadding(dp(4), dp(20), dp(4), dp(20))
             })
+        } else if (!append) {
+            // 下拉刷新保留已显示封面，仅顶部轻提示，避免整屏闪白。
+            renderFooter("正在刷新…", retry = false)
         } else {
             renderFooter("加载中…", retry = false)
         }
         val reqPage = page
         val reqNext = nextUrl
-        lifecycleScope.launch {
-            val res = withContext(Dispatchers.IO) {
-                runCatching { SourceEngine.explore(s, tab.url, reqPage, reqNext) }
-            }
-            loading = false
-            scroll.finishRefresh()
-            if (isDestroyed || isFinishing) return@launch
-            res.onSuccess { paged ->
-                runCatching { SourceStore.reportHealth(this@SourcePluginActivity, s.id, true) }
-                if (!append) books.clear()
-                val seen = books.map { it.bookUrl.ifBlank { it.name } }.toHashSet()
-                for (b in paged.items) {
-                    val key = b.bookUrl.ifBlank { b.name }
-                    if (seen.add(key)) books.add(b)
+        loadJob = lifecycleScope.launch {
+            try {
+                val res = withContext(Dispatchers.IO) {
+                    runCatching { SourceEngine.explore(s, tab.url, reqPage, reqNext) }
                 }
-                nextUrl = paged.nextPage
-                page = reqPage + 1
-                if (paged.items.isEmpty()) exhausted = true
-                if (books.isEmpty()) {
-                    content.removeAllViews()
-                    content.addView(UiKit.text(
-                        this@SourcePluginActivity,
-                        "这个 Tab 暂时没有内容（源规则可能已失效）",
-                        12f, UiKit.cValue(this@SourcePluginActivity)
-                    ).apply { setPadding(dp(4), dp(20), dp(4), dp(20)) })
-                } else {
-                    renderBooks()
+                // 代际已过期（切 Tab / 新搜索 / 下拉重开）时绝不能碰 books、loading 或 refreshing。
+                if (!gate.complete(gen)) return@launch
+                endRefreshUi()
+                if (isDestroyed || isFinishing) return@launch
+                res.onSuccess { paged ->
+                    runCatching { SourceStore.reportHealth(this@SourcePluginActivity, s.id, true) }
+                    if (!append) books.clear()
+                    val seen = books.map { it.bookUrl.ifBlank { it.name } }.toHashSet()
+                    for (b in paged.items) {
+                        val bKey = b.bookUrl.ifBlank { b.name }
+                        if (seen.add(bKey)) books.add(b)
+                    }
+                    nextUrl = paged.nextPage
+                    page = reqPage + 1
+                    if (paged.items.isEmpty()) exhausted = true
+                    if (books.isEmpty()) {
+                        renderEmptyState(
+                            message = "这个 Tab 暂时没有内容（源规则可能已失效或本页为空）",
+                            retryLabel = "重试本 Tab",
+                            onRetry = { refreshFromUser(userRefresh = false) },
+                        )
+                    } else if (append) {
+                        appendBooks()
+                    } else {
+                        renderBooks()
+                    }
+                }.onFailure { e ->
+                    if (e is CancellationException) throw e
+                    val msg = e.message?.take(60) ?: e.javaClass.simpleName
+                    runCatching { SourceStore.reportHealth(this@SourcePluginActivity, s.id, false, msg) }
+                    if (append && books.isNotEmpty()) {
+                        renderFooter("加载失败：$msg · 点此重试", retry = true) { loadPage(append = true) }
+                    } else if (!append && holdExisting && books.isNotEmpty()) {
+                        renderBooks()
+                        renderFooter("刷新失败：$msg · 点此重试", retry = true) { refreshFromUser(userRefresh = true) }
+                    } else {
+                        renderError(msg) { refreshFromUser(userRefresh = false) }
+                    }
                 }
-            }.onFailure { e ->
-                val msg = e.message?.take(60) ?: e.javaClass.simpleName
-                runCatching { SourceStore.reportHealth(this@SourcePluginActivity, s.id, false, msg) }
-                if (append && books.isNotEmpty()) {
-                    renderFooter("加载失败：$msg · 点此重试", retry = true)
-                } else {
-                    renderError(msg) { refreshFromUser() }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                if (gate.complete(gen) && !isDestroyed && !isFinishing) {
+                    endRefreshUi()
+                    val msg = t.message?.take(60) ?: t.javaClass.simpleName
+                    if (books.isNotEmpty()) {
+                        renderBooks()
+                        renderFooter("请求异常：$msg · 点此重试", retry = true) { refreshFromUser(userRefresh = false) }
+                    } else {
+                        renderError(msg) { refreshFromUser(userRefresh = false) }
+                    }
                 }
             }
         }
+    }
+
+    private fun resetPaging() {
+        page = 1
+        nextUrl = null
+        exhausted = false
+    }
+
+    private fun renderEmptyState(
+        message: String,
+        retryLabel: String,
+        onRetry: () -> Unit,
+        secondaryLabel: String? = null,
+        onSecondary: (() -> Unit)? = null,
+    ) {
+        content.removeAllViews()
+        renderedCount = 0
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(20), dp(28), dp(20), dp(24))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(14).toFloat()
+                setColor(ContextCompat.getColor(this@SourcePluginActivity, R.color.bg_row))
+            }
+        }
+        card.addView(UiKit.text(this, message, 13f, UiKit.cValue(this)).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, 0, 0, dp(16))
+        })
+        card.addView(MaterialButton(this).apply {
+            text = retryLabel
+            setOnClickListener { onRetry() }
+        })
+        if (secondaryLabel != null && onSecondary != null) {
+            card.addView(TextView(this).apply {
+                text = secondaryLabel
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                setTextColor(ContextCompat.getColor(this@SourcePluginActivity, R.color.accent_deep))
+                gravity = Gravity.CENTER
+                setPadding(dp(12), dp(10), dp(12), dp(4))
+                setOnClickListener { onSecondary() }
+            })
+        }
+        content.addView(card, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(24) })
     }
 
     private fun renderError(msg: String, retry: () -> Unit) {
-        content.removeAllViews()
-        content.addView(UiKit.text(this, "加载失败：$msg", 13f, UiKit.cValue(this)).apply {
-            setPadding(dp(4), dp(24), dp(4), dp(10))
-        })
-        content.addView(MaterialButton(this).apply {
-            text = "重试"
-            setOnClickListener { retry() }
-        })
-    }
-
-    /** 三列封面网格：每行三格等宽，末行补空位避免封面被拉伸。 */
-    private fun renderBooks() {
-        content.removeAllViews()
-        for (chunk in books.chunked(GRID_COLS)) {
-            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            for ((i, b) in chunk.withIndex()) {
-                val lp = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-                if (i < chunk.size - 1) lp.marginEnd = dp(8)
-                row.addView(bookCell(b), lp)
-            }
-            repeat(GRID_COLS - chunk.size) {
-                row.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
-            }
-            content.addView(row)
-        }
-        renderFooter(
-            when {
-                exhausted || !canLoadMore() -> "没有更多了"
-                else -> "上拉加载更多"
-            },
-            retry = false
+        renderEmptyState(
+            message = "加载失败：$msg",
+            retryLabel = "重试",
+            onRetry = retry,
         )
     }
 
-    private fun renderFooter(text: String, retry: Boolean) {
+    /** 三列封面网格全量渲染：首次/刷新/搜索成功时调用。 */
+    private fun renderBooks() {
+        content.removeAllViews()
+        val slices = SourcePluginModel.gridAppendPlan(0, books.size, GRID_COLS)?.newRows.orEmpty()
+        for (slice in slices) content.addView(buildGridRow(slice))
+        renderedCount = books.size
+        renderFooter(footerLabel(), retry = false)
+    }
+
+    /** 加载更多增量渲染：已满行原样保留，只重建可能不满的最后一行与新增整行。 */
+    private fun appendBooks() {
+        val plan = SourcePluginModel.gridAppendPlan(renderedCount, books.size, GRID_COLS)
+        if (plan == null) {
+            renderBooks()
+            return
+        }
+        if (plan.rebuildFromRow >= 0) {
+            while (content.childCount > plan.rebuildFromRow) {
+                content.removeViewAt(plan.rebuildFromRow)
+            }
+            for (slice in plan.newRows) content.addView(buildGridRow(slice))
+        }
+        renderedCount = books.size
+        renderFooter(footerLabel(), retry = false)
+    }
+
+    private fun footerLabel(): String = when {
+        exhausted || !canLoadMore() -> "没有更多了"
+        else -> "上拉加载更多"
+    }
+
+    private fun buildGridRow(slice: IntRange): LinearLayout {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            tag = "grid_row"
+        }
+        val indices = slice.toList()
+        for ((i, idx) in indices.withIndex()) {
+            val lp = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            if (i < indices.size - 1) lp.marginEnd = dp(8)
+            row.addView(bookCell(books[idx]), lp)
+        }
+        repeat(GRID_COLS - indices.size) {
+            row.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+        }
+        return row
+    }
+
+    private fun renderFooter(text: String, retry: Boolean, onClick: (() -> Unit)? = null) {
         content.findViewWithTag<View>("footer")?.let { content.removeView(it) }
         val tv = UiKit.text(
             this, text, 12f,
@@ -418,8 +609,10 @@ class SourcePluginActivity : AppCompatActivity() {
             tag = "footer"
             gravity = Gravity.CENTER
             setPadding(dp(4), dp(14), dp(4), dp(14))
-            if (retry) setOnClickListener { loadPage(append = true) }
-            else if (text == "上拉加载更多") setOnClickListener { loadPage(append = true) }
+            when {
+                onClick != null -> setOnClickListener { onClick() }
+                retry || text == "上拉加载更多" -> setOnClickListener { loadPage(append = true) }
+            }
         }
         content.addView(tv)
     }
@@ -480,6 +673,8 @@ private class PullRefreshScrollView(context: Context) : ScrollView(context) {
     private var refreshing = false
     private var downY = 0f
     private var armed = false
+
+    val isRefreshing: Boolean get() = refreshing
 
     fun finishRefresh() {
         refreshing = false
