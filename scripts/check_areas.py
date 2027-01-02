@@ -106,6 +106,7 @@ ROOT_FILE_AREA = {
     "FollowCalendarVisualSpec": "core",
     "PageJumpVisualSpec": "core",
     "PairingVisualSpec": "core",
+    "OnlineUpdatePanelSpec": "core",
     "FirstUseCopy": "core",
     "Feedback": "core",
 
@@ -547,6 +548,7 @@ TEST_FILE_AREA = {
     "FollowCalendarVisualSpecTest": "core",
     "PageJumpVisualSpecTest": "core",
     "PairingVisualSpecTest": "core",
+    "OnlineUpdatePanelSpecTest": "core",
     "WorkManagerInitTest": "core",
     # qa：跨域回归 / 通用契约
     "SecondRoundRegressionTest": "qa",

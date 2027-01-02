@@ -2,6 +2,17 @@
 
 本文件记录喵阅面向用户的变更（从 v0.13.343 起）。面向新用户的下载与上手说明见 [Release 说明模板](.github/RELEASE_NOTES.md)。
 
+## [v0.14.98] - 2027-01-02
+
+### 在线书更新设置一层式卡片面板（R135 · 开源参考清单）
+
+- 「在线书更新」告别 `setMessage` 文本墙与「更多 → 检查间隔 → 单选圈列表」三层弹窗套娃：改 `ScrollView` 包裹的 `bg_page` 圆角卡片面板（左右 20dp 留白 + 底部 `UiKit.padBottom` 手势条避让），定期检查、检查设置、正在盯名单三张 `bg_card_round` 圆角卡同屏呈现
+- 定期检查开关改为标准 `SwitchCompat`（tint 走主题开关色，开态 `accent`）配动态副标题，切换立即落盘 + 重排任务 + 原 toast 并原位刷新、不再关窗；下方「检查间隔」常驻 4 枚胶囊（6/12/24/48 小时，`accent_soft` 选中高亮 + `bg_chip` 未选）点击即改并原位重绘，「智能调度」独立 `SwitchCompat` 行原位更新说明；定期检查关闭时间隔胶囊组与智能调度行自动淡化至 0.5 透明度并禁用交互
+- 「正在盯的名单」卡改卡头「共 N 部」胶囊 + 书名与更新预测标签双列逐行展示（行间 `hairline`、超上限「…等 N 部」、空名单原引导文案空态），卡底保留「上次」结果与手动追更独立管理提示；底部「立即检查」点击只触发原 `checkOnlineNow` 后台检查不再关闭弹窗，「关闭」随时退出
+- 新增零 Android 依赖纯规格 `OnlineUpdatePanelSpec`（12 项纯 JVM 单测，已双登记 `check_areas.py` 与 `docs/区域划分.md`）；Spec、单测与 `showOnlineUpdateDialog` 区块两仓一致，`Prefs` 键、`OnlineUpdateWorker.reschedule`、`checkOnlineNow` 触发逻辑与私密书过滤语义不变，无匿名 View 子类化、无新增偏好键与第三方依赖
+
+
+
 ## [v0.14.97] - 2027-01-02
 
 ### 本章配页边界弹窗视觉升级与增删原位刷新（R134 · 开源参考清单）

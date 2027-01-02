@@ -4877,7 +4877,7 @@ object Pages {
     // ================= 在线书更新检查 =================
 
     /**
-     * 「在线书更新」设置：开关 + 间隔 + 立即检查 + 名单。
+     * 「在线书更新」设置：一层式圆角卡片设置面板（开关、间隔胶囊、智能调度与名单预览同屏原位刷新）。
      *
      * 与追更页的区别：这里的书是**自动登记**的（你下载过章节的书），
      * 所以主体是"有哪些书在盯着"，而不是"加/减关注"。
@@ -4885,81 +4885,297 @@ object Pages {
     fun showOnlineUpdateDialog(a: LibraryActivity) {
         //）：锁定态不把私密书的书名列进这个管理页
         val items = OnlineBooks.list(a).filter { !PrivateShelf.isHidden(a, it.key) }
-        val enabled = Prefs.onlineUpdateEnabled(a)
-        val smart = Prefs.onlineSmartUpdate(a)
-        val intervals = intArrayOf(6, 12, 24, 48)
-        val labels = intervals.map { "${it} 小时" }
-        val cur = intervals.indexOf(Prefs.onlineUpdateIntervalHours(a)).coerceAtLeast(0)
-        val last = Prefs.onlineLastSummary(a)
-        val followNote = if (Follow.list(a).any { !PrivateShelf.isHidden(a, it.key) }) {
-            "\n\n提示：手动「追更」的书由另一个名单单独管（设置里那行「追更」），互不干扰。"
-        } else ""
-
         val now = System.currentTimeMillis()
-        val msg = buildString {
-            append("你从在线源下载过章节的书会自动进这个名单，App 定期比对章节数，有新章就通知。\n")
-            append("不需要手动添加——下载过一次就算在意这本书。\n\n")
-            append(if (items.isEmpty()) "名单还是空的：去「在线漫画」里下载或打开任意一章就会自动登记。"
-            else "正在盯 ${items.size} 部：" + items.take(4).joinToString("、") {
-                // 有足够更新历史的书直接显示预测，用户能看懂"为什么这轮没查"
-                val lb = UpdatePredictor.label(it.updateLog, now)
-                LibraryA11y.formatUpdateLine(it.title, lb)
-            } + if (items.size > 4) "…等" else "")
-            append(
-                if (smart) "\n\n智能调度：开——学会每本书的更新节奏，没到期就不请求源站（源站按 IP 限速，少打扰更稳）。"
-                else "\n\n智能调度：关——每轮都按时检查，不管你更新得多慢（可在「更多」里打开）。"
-            )
-            if (last.isNotEmpty()) append("\n\n上次：$last")
-            append(followNote)
+        val hasFollow = Follow.list(a).any { !PrivateShelf.isHidden(a, it.key) }
+        val pairs = items.map { it.title to UpdatePredictor.label(it.updateLog, now) }
+        val preview = OnlineUpdatePanelSpec.previewRoster(
+            pairs, items.size, OnlineUpdatePanelSpec.MAX_ROSTER_SHOW,
+        )
+
+        val root = LinearLayout(a).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(UiKit.cPage(a))
+            setPadding(UiKit.dp(a, 20), UiKit.dp(a, 4), UiKit.dp(a, 20), UiKit.dp(a, 12))
         }
 
-        val dlg = androidx.appcompat.app.AlertDialog.Builder(a)
-            .setTitle("在线书更新（${items.size} 部）")
-            .setMessage(msg)
-            .setPositiveButton(if (enabled) "检查：开" else "检查：关") { _, _ ->
-                Prefs.setOnlineUpdateEnabled(a, !enabled)
-                OnlineUpdateWorker.reschedule(a)
-                Feedback.ok(a, if (!enabled) "已开启在线书更新检查" else "已关闭在线书更新检查", 20)
+        fun hairline(topMarginDp: Int = 0) = View(a).apply {
+            setBackgroundColor(ContextCompat.getColor(a, R.color.hairline))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, UiKit.dp(a, 1)).apply {
+                marginStart = UiKit.dp(a, OnlineUpdatePanelSpec.CARD_PADDING_DP)
+                topMargin = UiKit.dp(a, topMarginDp)
             }
-            .setNeutralButton("立即检查") { _, _ -> checkOnlineNow(a) }
-            .setNegativeButton("更多", null)
-            .create()
-        dlg.show()
-        // 「更多」= 间隔 + 智能调度（点完各自刷新）
-        dlg.getButton(androidx.appcompat.app.AlertDialog.BUTTON_NEGATIVE).setOnClickListener {
-            dlg.dismiss()
-            androidx.appcompat.app.AlertDialog.Builder(a)
-                .setTitle("检查设置")
-                .setItems(
-                    arrayOf(
-                        "检查间隔：每 ${Prefs.onlineUpdateIntervalHours(a)} 小时",
-                        "智能调度（按更新规律省请求）：${if (Prefs.onlineSmartUpdate(a)) "开" else "关"}",
-                    )
-                ) { _, which ->
-                    if (which == 0) {
-                        androidx.appcompat.app.AlertDialog.Builder(a)
-                            .setTitle("检查间隔")
-                            .setSingleChoiceItems(labels.toTypedArray(), cur) { d2, w ->
-                                Prefs.setOnlineUpdateIntervalHours(a, intervals[w])
-                                OnlineUpdateWorker.reschedule(a)
-                                Feedback.ok(a, "已改为每 ${intervals[w]} 小时检查", 20)
-                                d2.dismiss()
-                            }
-                            .setNegativeButton("取消", null)
-                            .show()
-                    } else {
-                        val on = Prefs.onlineSmartUpdate(a)
-                        Prefs.setOnlineSmartUpdate(a, !on)
-                        Feedback.ok(
-                            a,
-                            if (!on) "已开启智能调度：没到预测更新时间就不查" else "已关闭智能调度：每轮按时检查",
-                            22
-                        )
+        }
+
+        val accentDeep = ContextCompat.getColor(a, R.color.accent_deep)
+
+        // 1) 定期检查开关卡
+        val mainCard = UiKit.cardGroupContainer(a, marginHDp = 0, bottomMarginDp = OnlineUpdatePanelSpec.CARD_GAP_DP)
+        val mainRow = LinearLayout(a).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(
+                UiKit.dp(a, OnlineUpdatePanelSpec.CARD_PADDING_DP), UiKit.dp(a, 12),
+                UiKit.dp(a, OnlineUpdatePanelSpec.CARD_PADDING_DP), UiKit.dp(a, 12),
+            )
+        }
+        val mainTexts = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL }
+        mainTexts.addView(UiKit.text(a, "在线书更新检查", 15f, UiKit.cTitle(a), true))
+        val mainSub = UiKit.text(a, OnlineUpdatePanelSpec.regularSubtitle(Prefs.onlineUpdateEnabled(a)), 12.5f, UiKit.cValue(a)).apply {
+            setLineSpacing(0f, 1.15f)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = UiKit.dp(a, 4) }
+        }
+        mainTexts.addView(mainSub)
+        mainRow.addView(mainTexts, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+            marginEnd = UiKit.dp(a, 10)
+        })
+        val mainSw = UiKit.tintSwitch(a, androidx.appcompat.widget.SwitchCompat(a).apply {
+            isChecked = Prefs.onlineUpdateEnabled(a)
+        })
+        mainRow.addView(mainSw)
+        mainCard.addView(mainRow)
+        root.addView(mainCard)
+
+        // 2) 检查设置圆角分组卡：检查间隔（4 枚胶囊）+ hairline + 智能调度
+        val settingsCard = UiKit.cardGroupContainer(a, marginHDp = 0, bottomMarginDp = OnlineUpdatePanelSpec.CARD_GAP_DP)
+        val intervalRow = LinearLayout(a).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(
+                UiKit.dp(a, OnlineUpdatePanelSpec.CARD_PADDING_DP), UiKit.dp(a, 12),
+                UiKit.dp(a, OnlineUpdatePanelSpec.CARD_PADDING_DP), UiKit.dp(a, 12),
+            )
+        }
+        val intervalHead = LinearLayout(a).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        intervalHead.addView(UiKit.text(a, "检查间隔", 15f, UiKit.cTitle(a), true), LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        val intervalValue = UiKit.text(
+            a,
+            OnlineUpdatePanelSpec.intervalCurrentText(Prefs.onlineUpdateIntervalHours(a)),
+            13.5f, accentDeep, true,
+        )
+        intervalHead.addView(intervalValue)
+        intervalRow.addView(intervalHead)
+
+        val chipsRow = LinearLayout(a).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = UiKit.dp(a, 10)
+            }
+        }
+        val chipViews = ArrayList<TextView>(OnlineUpdatePanelSpec.PRESET_INTERVALS.size)
+        OnlineUpdatePanelSpec.PRESET_INTERVALS.forEachIndexed { idx, _ ->
+            val tv = UiKit.text(a, "", 13f, UiKit.cValue(a)).apply {
+                gravity = Gravity.CENTER
+                maxLines = 1
+                setPadding(UiKit.dp(a, 4), UiKit.dp(a, 8), UiKit.dp(a, 4), UiKit.dp(a, 8))
+                isClickable = true
+                isFocusable = true
+            }
+            val lp = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                if (idx < OnlineUpdatePanelSpec.PRESET_INTERVALS.size - 1) marginEnd = UiKit.dp(a, 8)
+            }
+            chipsRow.addView(tv, lp)
+            chipViews.add(tv)
+        }
+        intervalRow.addView(chipsRow)
+        settingsCard.addView(intervalRow)
+        settingsCard.addView(hairline())
+
+        val smartRow = LinearLayout(a).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(
+                UiKit.dp(a, OnlineUpdatePanelSpec.CARD_PADDING_DP), UiKit.dp(a, 12),
+                UiKit.dp(a, OnlineUpdatePanelSpec.CARD_PADDING_DP), UiKit.dp(a, 12),
+            )
+        }
+        val smartTexts = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL }
+        smartTexts.addView(UiKit.text(a, "智能调度", 15f, UiKit.cTitle(a), true))
+        val smartSub = UiKit.text(a, OnlineUpdatePanelSpec.smartSubtitle(Prefs.onlineSmartUpdate(a)), 12.5f, UiKit.cValue(a)).apply {
+            setLineSpacing(0f, 1.15f)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = UiKit.dp(a, 4) }
+        }
+        smartTexts.addView(smartSub)
+        smartRow.addView(smartTexts, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+            marginEnd = UiKit.dp(a, 10)
+        })
+        val smartSw = UiKit.tintSwitch(a, androidx.appcompat.widget.SwitchCompat(a).apply {
+            isChecked = Prefs.onlineSmartUpdate(a)
+        })
+        smartRow.addView(smartSw)
+        settingsCard.addView(smartRow)
+        root.addView(settingsCard)
+
+        // 3) 正在盯的名单圆角卡：书名 + 预测标签两列，行间 hairline，底部上次结果与手动追更提示
+        val rosterCard = UiKit.cardGroupContainer(a, marginHDp = 0, bottomMarginDp = 0).apply {
+            setPadding(
+                UiKit.dp(a, OnlineUpdatePanelSpec.CARD_PADDING_DP), UiKit.dp(a, 12),
+                UiKit.dp(a, OnlineUpdatePanelSpec.CARD_PADDING_DP), UiKit.dp(a, 12),
+            )
+        }
+        val rosterHead = LinearLayout(a).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        rosterHead.addView(UiKit.text(a, "名单", 15f, UiKit.cTitle(a), true), LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        val countPill = UiKit.text(a, preview.headerCountText, 12f, accentDeep, true).apply {
+            maxLines = 1
+            setPadding(UiKit.dp(a, 10), UiKit.dp(a, 3), UiKit.dp(a, 10), UiKit.dp(a, 3))
+            val radius = UiKit.dp(a, OnlineUpdatePanelSpec.PILL_RADIUS_DP).toFloat()
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = radius
+                setColor(ContextCompat.getColor(a, R.color.accent_soft))
+            }
+            UiKit.roundedOutline(this, radius)
+        }
+        rosterHead.addView(countPill)
+        rosterCard.addView(rosterHead)
+
+        if (preview.isEmpty) {
+            rosterCard.addView(UiKit.text(a, preview.emptyHint ?: OnlineUpdatePanelSpec.EMPTY_ROSTER_HINT, 13f, UiKit.cValue(a)).apply {
+                gravity = Gravity.CENTER
+                setLineSpacing(0f, 1.25f)
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT,
+                ).apply {
+                    topMargin = UiKit.dp(a, 12)
+                    bottomMargin = UiKit.dp(a, 4)
+                }
+            })
+        } else {
+            preview.rows.forEachIndexed { index, item ->
+                val line = LinearLayout(a).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    minimumHeight = UiKit.dp(a, 40)
+                    setPadding(0, UiKit.dp(a, 8), 0, UiKit.dp(a, 8))
+                    if (index == 0) {
+                        layoutParams = LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT,
+                        ).apply { topMargin = UiKit.dp(a, 6) }
                     }
                 }
-                .setNegativeButton("取消", null)
-                .show()
+                line.addView(UiKit.text(a, LibraryA11y.displayTitle(item.title), 14f, UiKit.cTitle(a)).apply {
+                    maxLines = 1
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = UiKit.dp(a, 8)
+                })
+                if (!item.tag.isNullOrBlank()) {
+                    line.addView(UiKit.text(a, item.tag, 12.5f, accentDeep).apply {
+                        maxLines = 1
+                        ellipsize = android.text.TextUtils.TruncateAt.END
+                    })
+                }
+                rosterCard.addView(line)
+                if (index < preview.rows.lastIndex) rosterCard.addView(hairline())
+            }
+            preview.remainingText?.let { more ->
+                rosterCard.addView(UiKit.text(a, more, 12.5f, UiKit.cValue(a)).apply {
+                    setPadding(0, UiKit.dp(a, 4), 0, 0)
+                })
+            }
         }
+
+        val lastLine = OnlineUpdatePanelSpec.lastSummaryLine(Prefs.onlineLastSummary(a))
+        val followLine = OnlineUpdatePanelSpec.followNoteLine(hasFollow)
+        if (lastLine != null || followLine != null) {
+            rosterCard.addView(hairline(10))
+        }
+        lastLine?.let { text ->
+            rosterCard.addView(UiKit.text(a, text, 12f, UiKit.cValue(a)).apply {
+                setLineSpacing(0f, 1.2f)
+                setPadding(0, UiKit.dp(a, 8), 0, 0)
+            })
+        }
+        followLine?.let { text ->
+            rosterCard.addView(UiKit.text(a, text, 12f, UiKit.cValue(a)).apply {
+                setLineSpacing(0f, 1.2f)
+                setPadding(0, UiKit.dp(a, if (lastLine != null) 6 else 8), 0, 0)
+            })
+        }
+        root.addView(rosterCard)
+
+        // 原位刷新：关闭定期检查时设置卡淡化到 0.5f 并禁用交互
+        fun renderChips() {
+            val currentHours = Prefs.onlineUpdateIntervalHours(a)
+            val models = OnlineUpdatePanelSpec.intervalChips(currentHours)
+            val cValue = UiKit.cValue(a)
+            chipViews.forEachIndexed { index, tv ->
+                val m = models[index]
+                tv.text = m.label
+                tv.setTextColor(if (m.selected) accentDeep else cValue)
+                tv.setTypeface(null, if (m.selected) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
+                tv.background = ContextCompat.getDrawable(a, if (m.selected) R.drawable.bg_chip_on else R.drawable.bg_chip)
+            }
+            intervalValue.text = OnlineUpdatePanelSpec.intervalCurrentText(currentHours)
+        }
+
+        fun applySettingsEnabled(enabled: Boolean) {
+            val interactive = OnlineUpdatePanelSpec.settingsInteractive(enabled)
+            settingsCard.alpha = OnlineUpdatePanelSpec.settingsAlpha(enabled)
+            smartSw.isEnabled = interactive
+            chipViews.forEach { it.isEnabled = interactive }
+            renderChips()
+        }
+
+        mainSw.setOnCheckedChangeListener { _, on ->
+            Prefs.setOnlineUpdateEnabled(a, on)
+            OnlineUpdateWorker.reschedule(a)
+            Feedback.ok(a, OnlineUpdatePanelSpec.regularToast(on), 20)
+            mainSub.text = OnlineUpdatePanelSpec.regularSubtitle(on)
+            applySettingsEnabled(on)
+        }
+        mainRow.setOnClickListener { mainSw.isChecked = !mainSw.isChecked }
+
+        chipViews.forEachIndexed { index, tv ->
+            tv.setOnClickListener {
+                if (!OnlineUpdatePanelSpec.settingsInteractive(Prefs.onlineUpdateEnabled(a))) return@setOnClickListener
+                val hours = OnlineUpdatePanelSpec.PRESET_INTERVALS[index]
+                Prefs.setOnlineUpdateIntervalHours(a, hours)
+                OnlineUpdateWorker.reschedule(a)
+                Feedback.ok(a, OnlineUpdatePanelSpec.intervalToast(hours), 20)
+                renderChips()
+            }
+        }
+
+        smartSw.setOnCheckedChangeListener { _, on ->
+            Prefs.setOnlineSmartUpdate(a, on)
+            Feedback.ok(a, OnlineUpdatePanelSpec.smartToast(on), 22)
+            smartSub.text = OnlineUpdatePanelSpec.smartSubtitle(on)
+        }
+        smartRow.setOnClickListener {
+            if (smartSw.isEnabled) smartSw.isChecked = !smartSw.isChecked
+        }
+
+        applySettingsEnabled(Prefs.onlineUpdateEnabled(a))
+
+        val scroll = android.widget.ScrollView(a).apply {
+            isVerticalScrollBarEnabled = false
+            addView(root)
+        }
+        val dlg = androidx.appcompat.app.AlertDialog.Builder(a)
+            .setTitle("在线书更新（${items.size} 部）")
+            .setView(scroll)
+            .setPositiveButton("立即检查", null)
+            .setNegativeButton("关闭", null)
+            .create()
+        dlg.setOnShowListener {
+            dlg.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE)?.setOnClickListener {
+                checkOnlineNow(a)
+            }
+        }
+        dlg.show()
+        UiKit.padBottom(root, a)
+        dlg.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE)
+            ?.setTextColor(accentDeep)
+        dlg.getButton(androidx.appcompat.app.AlertDialog.BUTTON_NEGATIVE)
+            ?.setTextColor(UiKit.cValue(a))
     }
 
     /**
