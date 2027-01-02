@@ -110,4 +110,28 @@ class IncomingFileRouteTest {
         assertTrue(IncomingFileRoute.accepts("手稿.txt", txtBytes()))
         assertFalse(IncomingFileRoute.accepts("视频.mkv", byteArrayOf(0x1A, 0x45, 0xDF.toByte(), 0xA3.toByte())))
     }
+
+    @Test
+    fun extensionlessNovelFilesAreSniffedByContentBeforeComicFallback() {
+        // R114：无扩展名 / 通用 .bin 的小说文件按文件头收进小说书架
+        val mobi = ByteArray(68).also { "BOOKMOBI".toByteArray(Charsets.US_ASCII).copyInto(it, 60) }
+        assertEquals(IncomingFileRoute.Decision(IncomingFileRoute.Target.NOVEL), IncomingFileRoute.decide("共享文件.bin", mobi))
+        assertEquals(IncomingFileRoute.Decision(IncomingFileRoute.Target.NOVEL), IncomingFileRoute.decide("download", mobi))
+        val fb2 = ("<?xml version=\"1.0\"?><FictionBook><body/></FictionBook>").toByteArray()
+        assertEquals(IncomingFileRoute.Decision(IncomingFileRoute.Target.NOVEL), IncomingFileRoute.decide("手稿", fb2))
+        // 无扩展名的旧 Word 复合文档仍走友好提示分支
+        val ole = byteArrayOf(0xD0.toByte(), 0xCF.toByte(), 0x11, 0xE0.toByte(), 0, 0, 0, 0)
+        assertEquals(
+            IncomingFileRoute.Decision(IncomingFileRoute.Target.NOVEL, legacyDoc = true),
+            IncomingFileRoute.decide("旧稿", ole),
+        )
+        // ZIP 头仍归漫画归档，不被小说嗅探抢走；纯文本仍拒绝
+        assertEquals(
+            IncomingFileRoute.Decision(IncomingFileRoute.Target.COMIC, Comic.Kind.ZIP),
+            IncomingFileRoute.decide("download_123", zipHeader()),
+        )
+        assertEquals(IncomingFileRoute.Target.UNSUPPORTED, IncomingFileRoute.decide("notes.bin", txtBytes()).target)
+        // 已支持扩展名照旧优先，不被内容嗅探改写
+        assertEquals(IncomingFileRoute.Decision(IncomingFileRoute.Target.NOVEL), IncomingFileRoute.decide("book.epub", mobi))
+    }
 }

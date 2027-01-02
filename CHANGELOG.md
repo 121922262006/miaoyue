@@ -2,6 +2,14 @@
 
 本文件记录喵阅面向用户的变更（从 v0.13.343 起）。面向新用户的下载与上手说明见 [Release 说明模板](.github/RELEASE_NOTES.md)。
 
+## [v0.14.77] - 2027-01-02
+
+### 无扩展名/通用后缀小说文件头内容嗅探（R114 · 开源参考清单）
+
+- 参考 `roxycon-dev/Ciallo-Reader`（MIT，只借「本地格式识别」的思路）：无扩展名或通用 `.bin` 的小说文件按文件头嗅探 FB2 / MOBI / 旧 Word 复合文档，外部「打开方式 / 分享」与小说书架导入不再一律报不支持；旧 `.doc` 仍给「另存为 .docx」提示，ZIP 容器与纯文本不猜、已支持扩展名维持原口径
+- 新增纯逻辑 `NovelSniff`（256 字节头部采样：MOBI `BOOKMOBI` 偏移 60..67、OLE 旧 DOC、FB2 根元素）并接入解析器兜底、导入器与 `IncomingFileRoute`；`OpenFileActivity` 头部采样上限提到 256 字节
+- 新增 `NovelSniffTest` 7 项与 `IncomingFileRouteTest` / `NovelStoreImporterRobolectricTest` 各 1 项纯逻辑 / 端到端单测；不新增偏好键、不引入依赖
+
 ## [v0.14.76] - 2027-01-02
 
 ### 小说翻页模式定时自动翻页（R113 · 开源参考清单）

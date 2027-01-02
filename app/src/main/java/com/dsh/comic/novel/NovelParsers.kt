@@ -25,10 +25,20 @@ object NovelParsers {
         return if (dot >= 0) low.substring(dot + 1) else ""
     }
 
-    /** 先按扩展名初筛，各解析器内部再做魔数二次校验。 */
+    /**
+     * 先按扩展名初筛，各解析器内部再做魔数二次校验。
+     * R114：扩展名缺失或不在支持列表（如 `.bin` / 无扩展名）时按 [NovelSniff] 文件头嗅探兜底（FB2 / MOBI）；
+     * 已支持扩展名的魔数冲突（`.epub` 不是 zip 等）照旧不认领，不被嗅探改写。
+     */
     fun resolve(name: String, head: ByteArray): NovelParser? {
         val ext = extOf(name)
-        return all.firstOrNull { it.probe(ext, head) }
+        all.firstOrNull { it.probe(ext, head) }?.let { return it }
+        if (ext in NovelImporter.SUPPORTED_EXTS || ext == "doc") return null
+        return when (NovelSniff.sniff(head)) {
+            NovelSniff.Hint.FB2 -> Fb2NovelParser
+            NovelSniff.Hint.MOBI -> MobiNovelParser(NovelFormat.MOBI)
+            else -> null
+        }
     }
 
     fun byFormat(format: NovelFormat): NovelParser? = all.firstOrNull { it.format == format }

@@ -59,17 +59,25 @@ object NovelImporter {
      * 导入一个小说文件。
      *
      * @param originUri 来源标识（SAF uri 字符串或本机路径），与 `"novel:"` 拼后 md5 作 ID
-     * @param open 打开输入流的回调（调用方负责 contentResolver / FileInputStream）
+     * @param open 打开输入流的回调（调用方负责 contentResolver / FileInputStream；每次调用应返回新流，
+     *        扩展名未知时嗅探会先读一次头部样本）
      * @throws NovelParseException 失败原因
      */
     fun import(ctx: Context, displayName: String, originUri: String, open: () -> InputStream?): Novel {
         val name = displayName.trim().ifEmpty { "未命名.txt" }
-        val ext = NovelParsers.extOf(name)
-        if (ext == "doc") {
+        val rawExt = NovelParsers.extOf(name)
+        if (rawExt == "doc") {
             // 旧版 Word 复合文档：单独提示另存
             throw NovelParseException(FAIL_LEGACY_DOC)
         }
-        if (ext !in SUPPORTED_EXTS) throw NovelParseException(FAIL_UNSUPPORTED)
+        // R114：扩展名缺失 / 通用名（.bin 等）先按文件头嗅探 FB2 / MOBI / 旧 DOC；已支持扩展名维持原口径
+        val sniffedExt: String? = if (rawExt in SUPPORTED_EXTS) null else {
+            val hint = NovelSniff.sniff(readHeadSample(open))
+                ?: throw NovelParseException(FAIL_UNSUPPORTED)
+            if (hint.legacyDoc) throw NovelParseException(FAIL_LEGACY_DOC)
+            hint.ext
+        }
+        val ext = sniffedExt ?: rawExt
 
         val id = NovelStore.idOf(originUri.ifEmpty { name })
         if (NovelStore.list(ctx).any { it.id == id }) throw NovelParseException(FAIL_EXISTS)
@@ -190,7 +198,10 @@ object NovelImporter {
 
             // 4) 目录 + 封面
             if (!NovelStore.saveToc(ctx, id, result.chapters)) throw NovelParseException(FAIL_WRITE)
-            val title = result.meta.title.trim().ifEmpty { titleFromFileName(name) }
+            val title = result.meta.title.trim().ifEmpty {
+                // 嗅探导入的通用文件名（如 旧书.bin）按普通后缀去扩展名；原本无扩展名保持原样
+                titleFromFileName(if (sniffedExt != null) name.substringBeforeLast('.', name) else name)
+            }
             val author = result.meta.author.trim()
             var coverOk = false
             val rawCover = result.coverBytes
@@ -228,6 +239,23 @@ object NovelImporter {
             if (t is NovelParseException) throw t
             throw NovelParseException(FAIL_BROKEN)
         }
+    }
+
+    /** R114：扩展名未知时读取源开头样本（最多 [NovelSniff.HEAD_BYTES] 字节）；打不开 / 读失败返回 null。 */
+    private fun readHeadSample(open: () -> InputStream?): ByteArray? {
+        val ins = runCatching { open() }.getOrNull() ?: return null
+        return runCatching {
+            ins.use { input ->
+                val buf = ByteArray(NovelSniff.HEAD_BYTES)
+                var off = 0
+                while (off < buf.size) {
+                    val n = input.read(buf, off, buf.size - off)
+                    if (n <= 0) break
+                    off += n
+                }
+                if (off > 0) buf.copyOf(off) else ByteArray(0)
+            }
+        }.getOrNull()
     }
 
     /** 内容指纹采样长度：头/尾各 32 KB（TXT 等大文件也只读固定量）。 */

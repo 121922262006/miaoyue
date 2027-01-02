@@ -2,6 +2,7 @@ package com.dsh.comic
 
 import com.dsh.comic.novel.NovelImporter
 import com.dsh.comic.novel.NovelParsers
+import com.dsh.comic.novel.NovelSniff
 
 /**
  * R109 / v0.14.72：外部「打开 / 分享」文件的统一去向判定（纯逻辑，无 Android 依赖，可 JVM 单测）。
@@ -41,6 +42,12 @@ object IncomingFileRoute {
         val ext = NovelParsers.extOf(name)
         if (ext == LEGACY_DOC_EXT) return Decision(Target.NOVEL, legacyDoc = true)
         if (ext in NovelImporter.SUPPORTED_EXTS) return Decision(Target.NOVEL)
+        // R114：无扩展名 / 通用 .bin 文件名先按文件头嗅探小说格式（FB2 / MOBI / 旧 DOC），再走漫画归档魔数
+        when (NovelSniff.sniff(head)) {
+            NovelSniff.Hint.LEGACY_DOC -> return Decision(Target.NOVEL, legacyDoc = true)
+            NovelSniff.Hint.FB2, NovelSniff.Hint.MOBI -> return Decision(Target.NOVEL)
+            null -> Unit
+        }
         val kind = ArchiveSniff.resolve(head, LibraryScanner.kindOf(name))
         return if (kind != null) Decision(Target.COMIC, kind) else Decision(Target.UNSUPPORTED)
     }

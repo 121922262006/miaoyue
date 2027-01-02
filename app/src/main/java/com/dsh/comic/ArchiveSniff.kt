@@ -21,12 +21,16 @@ object ArchiveSniff {
     private val ZIP_PREFIX = byteArrayOf(0x50, 0x4B, 0x03, 0x04)              // PK\003\004
     private val PDF_PREFIX = byteArrayOf(0x25, 0x50, 0x44, 0x46, 0x2D)        // %PDF-
 
-    /** 从输入流读取前 [HEAD_BYTES] 字节（处理短读）；空流或读取失败返回 null，不关闭调用方的流 */
-    fun readHead(ins: InputStream): ByteArray? {
-        val buf = ByteArray(HEAD_BYTES)
+    /**
+     * 从输入流读取前 [max] 字节（默认 [HEAD_BYTES]；处理短读）；空流或读取失败返回 null，不关闭调用方的流。
+     * R114：可选上限参数供小说头部嗅探一次读足 256 字节（MOBI `BOOKMOBI` 在 60..67、FB2 根元素在声明之后）。
+     */
+    fun readHead(ins: InputStream, max: Int = HEAD_BYTES): ByteArray? {
+        if (max <= 0) return null
+        val buf = ByteArray(max)
         var off = 0
-        while (off < HEAD_BYTES) {
-            val n = runCatching { ins.read(buf, off, HEAD_BYTES - off) }.getOrDefault(-1)
+        while (off < max) {
+            val n = runCatching { ins.read(buf, off, max - off) }.getOrDefault(-1)
             if (n <= 0) break
             off += n
         }

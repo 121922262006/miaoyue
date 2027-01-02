@@ -14,6 +14,7 @@ import androidx.lifecycle.lifecycleScope
 import com.dsh.comic.novel.Novel
 import com.dsh.comic.novel.NovelImporter
 import com.dsh.comic.novel.NovelParseException
+import com.dsh.comic.novel.NovelSniff
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -59,9 +60,12 @@ class OpenFileActivity : AppCompatActivity() {
 
         items = collectUris(intent).mapNotNull { u ->
             val name = displayName(u) ?: u.lastPathSegment?.substringAfterLast('/') ?: "未命名"
-            // 网盘 / 下载器常给无扩展名或 .bin 的通用文件名，补一次文件头魔数识别（只读前 16 字节）
+            // 网盘 / 下载器常给无扩展名或 .bin 的通用文件名，补一次文件头识别：
+            // 漫画归档 16 字节即可；R114 小说嗅探需读 MOBI 60..67 / FB2 根元素，统一读 256 字节
             val head = runCatching {
-                contentResolver.openInputStream(u)?.use { ArchiveSniff.readHead(it) }
+                contentResolver.openInputStream(u)?.use {
+                    ArchiveSniff.readHead(it, maxOf(ArchiveSniff.HEAD_BYTES, NovelSniff.HEAD_BYTES))
+                }
             }.getOrNull()
             val route = IncomingFileRoute.decide(name, head)
             H.log("uri=$u name=$name target=${route.target} kind=${route.kind} legacyDoc=${route.legacyDoc}")

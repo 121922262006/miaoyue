@@ -520,6 +520,48 @@ class NovelStoreImporterRobolectricTest {
         assertTrue(NovelStore.readChapter(ctx, novel, 0).contains("正文内容"))
     }
 
+    // ---- R114（v0.14.77）：无扩展名 / .bin 小说文件按文件头嗅探导入 ----
+
+    @Test
+    fun sniffedNovelImportWorksForExtensionlessAndBinFiles() {
+        val mobi = NovelImporter.import(ctx, "旧书.bin", "content://docs/mobi-bin") {
+            ByteArrayInputStream(minimalMobiBytes())
+        }
+        assertEquals(NovelFormat.MOBI, mobi.format)
+        assertEquals("旧书", mobi.title)
+        assertTrue(mobi.localFile.endsWith(".mobi"))
+        assertTrue(NovelStore.readChapter(ctx, mobi, 0).contains("正文内容"))
+
+        val fb2Text = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><FictionBook>" +
+            "<description><title-info><book-title>手稿</book-title></title-info></description>" +
+            "<body><section><title>第一章</title><p>嗅探正文。</p></section></body></FictionBook>"
+        val fb2 = NovelImporter.import(ctx, "手稿", "content://docs/fb2-noext") {
+            ByteArrayInputStream(fb2Text.toByteArray(Charsets.UTF_8))
+        }
+        assertEquals(NovelFormat.FB2, fb2.format)
+        assertEquals("手稿", fb2.title)
+        assertTrue(NovelStore.readChapter(ctx, fb2, 0).contains("嗅探正文"))
+
+        // 旧 Word 复合文档（OLE）给友好提示；内容不认识的 .bin 照旧不支持
+        try {
+            NovelImporter.import(ctx, "旧稿.bin", "content://docs/ole-bin") {
+                ByteArrayInputStream(byteArrayOf(0xD0.toByte(), 0xCF.toByte(), 0x11, 0xE0.toByte(), 0, 0, 0, 0))
+            }
+            fail("OLE .bin 应提示另存")
+        } catch (e: NovelParseException) {
+            assertEquals(NovelImporter.FAIL_LEGACY_DOC, e.message)
+        }
+        try {
+            NovelImporter.import(ctx, "杂项.bin", "content://docs/junk-bin") {
+                ByteArrayInputStream("随便一段文字".toByteArray())
+            }
+            fail("无法识别的 .bin 应拒绝")
+        } catch (e: NovelParseException) {
+            assertEquals(NovelImporter.FAIL_UNSUPPORTED, e.message)
+        }
+        assertEquals(2, NovelStore.list(ctx).size)
+    }
+
     // ---- R7（v0.13.472）：TOC 自愈 / 内容指纹去重 / 取消语义 / 封面缓存失效 / 索引并发 ----
 
     @Test

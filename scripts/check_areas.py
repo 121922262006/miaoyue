@@ -340,6 +340,8 @@ TEST_FILE_AREA = {
     "EpubStructureTest": "library",
     # R107：EPUB 封面候选挑选 + guide 封面页取图纯逻辑
     "EpubCoverTest": "library",
+    # R114：无扩展名 / .bin 小说文件头嗅探纯逻辑
+    "NovelSniffTest": "library",
 "ProofreadReviewTest": "translate",
 "TranslateStepTimingTest": "translate",
 "BookOverrideKeysTest": "core",
