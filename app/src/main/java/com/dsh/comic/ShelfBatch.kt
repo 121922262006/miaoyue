@@ -67,6 +67,7 @@ class ShelfBatch(
     private lateinit var btnC: MaterialButton
     private lateinit var btnD: MaterialButton
     private lateinit var btnE: MaterialButton
+    private lateinit var btnAll: MaterialButton
 
     /** Activity 在 onCreate 里调一次，绑定操作条的 5 个按钮 */
     fun bindBar(
@@ -76,7 +77,10 @@ class ShelfBatch(
     ) {
         this.bar = bar
         this.countText = count
-        all.setOnClickListener { selectAllVisible() }
+        btnAll = all
+        all.setOnClickListener { toggleAllVisible() }
+        all.setOnLongClickListener { invertVisible(); true }
+        androidx.appcompat.widget.TooltipCompat.setTooltipText(all, "点按全选/取消全选，长按反选")
         cancel.setOnClickListener { exit() }
         btnA = a; btnB = b; btnC = c; btnD = d; btnE = e
     }
@@ -128,12 +132,44 @@ class ShelfBatch(
 
     private fun refreshUi() {
         bar.visibility = if (selectMode) View.VISIBLE else View.GONE
-        val n = if (mode == MODE_COMIC) selectedComics.size else selected.size
-        countText.text = "已选 $n"
+        syncSelectionLabels()
         configureBar()
         if (mode == MODE_COMIC) host.applyFilter()
         else if (host.currentTab() == host.tabDiscover()) host.rebuildDiscover()
     }
+
+    /** 书架筛选变化时只同步计数与全选按钮文案，不触发列表重刷或改动作绑定。 */
+    fun syncFilterView() {
+        if (!selectMode || !::countText.isInitialized) return
+        syncSelectionLabels()
+    }
+
+    private fun syncSelectionLabels() {
+        val vis = currentVisibleKeys()
+        val sel = currentSelectedSet()
+        countText.text = ShelfSelection.countLabel(ShelfSelection.activeSelected(sel, vis).size)
+        if (::btnAll.isInitialized) {
+            btnAll.text = ShelfSelection.selectAllLabel(ShelfSelection.allVisibleSelected(sel, vis))
+        }
+    }
+
+    private fun currentVisibleKeys(): List<String> = when (mode) {
+        MODE_COMIC -> host.visibleComics().map { it.key }
+        MODE_SOURCE -> host.discoverUrls()
+        else -> emptyList()
+    }
+
+    private fun currentSelectedSet(): Set<String> = when (mode) {
+        MODE_COMIC -> selectedComics
+        MODE_SOURCE -> selected
+        else -> emptySet()
+    }
+
+    private fun activeComicKeys(): Set<String> =
+        ShelfSelection.activeSelected(selectedComics, host.visibleComics().map { it.key })
+
+    private fun activeSourceUrls(): Set<String> =
+        ShelfSelection.activeSelected(selected, host.discoverUrls())
 
     /** 同一条操作条，按当前模式换标签和动作 */
     private fun configureBar() {
@@ -156,8 +192,8 @@ class ShelfBatch(
             btnA.setOnClickListener { batchCacheComics(true) }
             btnB.setOnClickListener { batchCacheComics(false) }
             btnC.setOnClickListener { batchSwapSource() }
-            btnD.setOnClickListener { host.moreComics(selectedComics.toList()) }
-            btnE.setOnClickListener { host.moreComics(selectedComics.toList()) }
+            btnD.setOnClickListener { host.moreComics(activeComicKeys().toList()) }
+            btnE.setOnClickListener { host.moreComics(activeComicKeys().toList()) }
         } else {
             btnA.setOnClickListener { batchSetEnabled(true) }
             btnB.setOnClickListener { batchSetEnabled(false) }
@@ -166,37 +202,61 @@ class ShelfBatch(
         }
     }
 
-    fun selectAllVisible() {
-        if (mode == MODE_COMIC) selectedComics.addAll(host.visibleComics().map { it.key })
-        else selected.addAll(host.discoverUrls())
+    /** 兼容入口：与点按「全选」一致，已全选当前可见项时切换为取消全选。 */
+    fun selectAllVisible() = toggleAllVisible()
+
+    /** 全选 / 取消全选切换：只动当前可见项，屏外已选项保留。 */
+    fun toggleAllVisible() {
+        if (!selectMode) return
+        applyKeys(ShelfSelection.toggleAllVisible(currentSelectedSet(), currentVisibleKeys()))
         refreshUi()
+    }
+
+    /** 反选当前可见项（长按「全选」入口）；屏外已选项保留。 */
+    fun invertVisible() {
+        if (!selectMode) return
+        applyKeys(ShelfSelection.invertVisible(currentSelectedSet(), currentVisibleKeys()))
+        refreshUi()
+    }
+
+    private fun applyKeys(next: Set<String>) {
+        if (mode == MODE_COMIC) {
+            selectedComics.clear()
+            selectedComics.addAll(next)
+        } else if (mode == MODE_SOURCE) {
+            selected.clear()
+            selected.addAll(next)
+        }
     }
 
     // - ----- ---- 来源模式 - ----- ----
 
     private fun batchSetEnabled(on: Boolean) {
-        if (selected.isEmpty()) { host.warn("还没选中任何来源"); return }
-        val n = Prefs.setEnabled(ctx, selected.toList(), on)
+        val targets = activeSourceUrls()
+        if (targets.isEmpty()) { host.warn("还没选中任何来源"); return }
+        val n = Prefs.setEnabled(ctx, targets.toList(), on)
         host.toastOk(if (on) "已批量启用 $n 个" else "已批量禁用 $n 个")
         exit()
     }
 
     private fun batchToggleLock() {
-        if (selected.isEmpty()) { host.warn("还没选中任何来源"); return }
+        val targets = activeSourceUrls()
+        if (targets.isEmpty()) { host.warn("还没选中任何来源"); return }
         val list = Prefs.sources(ctx)
-        val lockedNow = selected.count { u -> list.firstOrNull { it.url == u }?.locked == true }
-        val target = lockedNow != selected.size      // 没全锁 -> 全锁；全锁 -> 解锁
-        val n = Prefs.setLock(ctx, selected.toList(), target)
+        val lockedNow = targets.count { u -> list.firstOrNull { it.url == u }?.locked == true }
+        val target = lockedNow != targets.size      // 没全锁 -> 全锁；全锁 -> 解锁
+        val n = Prefs.setLock(ctx, targets.toList(), target)
         host.toastOk(if (target) "已锁定 $n 个来源（批量删除会跳过）" else "已解锁 $n 个来源")
         exit()
     }
 
     private fun batchDelete() {
-        if (selected.isEmpty()) { host.warn("还没选中任何来源"); return }
-        val locked = Prefs.lockedAmong(ctx, selected)
-        val deletable = selected.size - locked
+        val targets = activeSourceUrls()
+        if (targets.isEmpty()) { host.warn("还没选中任何来源"); return }
+        val locked = Prefs.lockedAmong(ctx, targets)
+        val deletable = targets.size - locked
         if (deletable == 0) {
-            host.warn("选中的 ${selected.size} 个来源都被锁定了，先解锁再删")
+            host.warn("选中的 ${targets.size} 个来源都被锁定了，先解锁再删")
             return
         }
         val msg = buildString {
@@ -208,7 +268,7 @@ class ShelfBatch(
             .setTitle("批量删除")
             .setMessage(msg)
             .setPositiveButton("删除") { _, _ ->
-                val n = Prefs.deleteSources(ctx, selected.toList())
+                val n = Prefs.deleteSources(ctx, targets.toList())
                 host.toastOk("已删除 $n 个来源" + if (locked > 0) "，跳过 $locked 个锁定的" else "")
                 exit()
             }

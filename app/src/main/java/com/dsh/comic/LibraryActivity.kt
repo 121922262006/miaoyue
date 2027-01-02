@@ -2448,6 +2448,8 @@ class LibraryActivity : AppCompatActivity() {
             box.setText("")
             searchQuery = ""
             clear.visibility = View.GONE
+            searchFilterJob?.cancel()
+            applyFilter()
             Feedback.hideKeyboard(this)
         }
         // 长按放大镜 = 保存当前搜索 / 管理已保存。
@@ -3468,6 +3470,7 @@ class LibraryActivity : AppCompatActivity() {
         )
         visibleList = list
         adapter.submit(list)
+        if (::batch.isInitialized && batch.selectMode) batch.syncFilterView()
         showEmpty(list.isEmpty())
         if (list.isNotEmpty()) {
             // 合集筛选时标题要显示合集名，否则用户看到「全部 1 本」会以为书丢了
@@ -3487,21 +3490,33 @@ class LibraryActivity : AppCompatActivity() {
         updateContinueHint(continueComic)
     }
 
-    /** 筛选后为空：给一句解释 + 一个「看全部」的出口 */
+    /** 筛选后为空：说清是哪些条件没命中，并给一个真正清掉全部筛选的出口（R116）。 */
     private fun renderEmptyFiltered() {
-        if (empty.getTag(R.id.empty) == EmptyKind.FILTERED) return
+        val state = ShelfFilterEmpty.filteredCopy(shelfTab, searchQuery, shelfCollection)
+        if (empty.childCount > 0 && empty.getTag(R.id.empty) == state.renderKey) return
         empty.removeAllViews()
-        empty.setTag(R.id.empty, EmptyKind.FILTERED)
-        val title = ShelfUpdates.emptyTitle(shelfTab)
-        val sub = if (shelfTab == FILTER_UPDATED) "有新章的在线书还没在本地出现缓存章，或还没有待续的新章。"
-        else "换个标签看看，或者回到「全部」。"
+        empty.setTag(R.id.empty, state.renderKey)
         val card = UiKit.stateCard(
-            this, R.drawable.ic_shelf, title,
-            sub,
-            "看全部", R.drawable.ic_shelf
-        ) { setShelfTab(FILTER_ALL) }
+            this, R.drawable.ic_shelf, state.title,
+            state.subtitle,
+            state.actionLabel, R.drawable.ic_shelf
+        ) { clearShelfFilters() }
         empty.addView(card)
         Feedback.swapIn(card)
+    }
+
+    /** 一键清除搜索词、合集筛选与标签筛选，回到「全部」（R116）。 */
+    private fun clearShelfFilters() {
+        val target = ShelfFilterEmpty.resetTarget()
+        val box = findViewById<android.widget.EditText>(R.id.shelf_search)
+        val clear = findViewById<android.widget.ImageButton>(R.id.shelf_search_clear)
+        box.setText(target.query)
+        searchFilterJob?.cancel()
+        searchQuery = target.query
+        clear.visibility = View.GONE
+        shelfCollection = target.collection
+        Feedback.hideKeyboard(this)
+        setShelfTab(target.tab)
     }
 
     // ================= 继续阅读 =================

@@ -181,6 +181,8 @@ ROOT_FILE_AREA = {
     "ShelfSearch": "library",
     "ShelfSort": "library",
     "ShelfUpdates": "library",
+    "ShelfFilterEmpty": "library",
+    "ShelfSelection": "library",
     "ShelfSnapshot": "library",
     "ShelfBatch": "library",
     "ShelfGhosts": "library",
@@ -392,6 +394,9 @@ TEST_FILE_AREA = {
     "ShelfMetaRobolectricTest": "library",
     # R75 / E-01：书架「有更新」独立筛选纯判定（ShelfUpdates）
     "ShelfUpdatesTest": "library",
+    # R116：书架筛选空态复位口径 + 多选全选/反选/有效选中集纯逻辑
+    "ShelfFilterEmptyTest": "library",
+    "ShelfSelectionTest": "library",
     # R76 / C-11：翻页保持缩放快照（ZoomKeep）纯计算
     # R81 / C-12：阅读信息浮层配置模型 + 浮层视图
     "ReaderInfoSettingsTest": "reader",
