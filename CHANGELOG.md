@@ -2,7 +2,16 @@
 
 本文件记录喵阅面向用户的变更（从 v0.13.343 起）。面向新用户的下载与上手说明见 [Release 说明模板](.github/RELEASE_NOTES.md)。
 
-## [v0.14.94] - 2027-01-02
+## [v0.14.95] - 2027-01-02
+
+### 追更日历弹窗卡片化视觉升级（R132 · 开源参考清单）
+
+- 「追更日历 · 未来 7 天」弹窗去 `setMessage` 全角空格文本墙：改 `ScrollView` + `bg_page` 底圆角卡片视图，与 R130 统计 / R131 同步弹窗风格一致；顶部概览卡用 `ic_schedule` +「未来 7 天预计更新 N 部」主文案与 `warn` 圆角胶囊「逾期 X 部」徽标突出核心信息
+- 按天分组圆角卡只列有排期的日期：「今天 / 明天」用 `accent_soft`+`accent_deep` 胶囊高亮、「后天」用 `accent_deep` 字色强调，卡头右侧「N 部」；卡内每本书左侧清洗书名（`LibraryA11y.displayTitle`，最多 2 行省略）右侧 `HH:mm` 与 `bg_chip` 节奏胶囊，行间 `hairline` 细分隔线（末行无线）
+- 「已过预计时间（还没见到新章）」独立 `warn` 系圆角卡展示预计日期时间与节奏（保留最多 5 条与「…还有 N 部」截断）；`unpredicted > 0` 单独提示行 + 底部估算小字；真空态改居中淡色 `ic_schedule` 图标 +「还没有追更排期」标题 + 原引导文案圆角卡，底部保留「知道了」按钮
+- 新增零 Android 依赖纯规格 `FollowCalendarVisualSpec`（11 项纯 JVM 单测，已双登记 `check_areas.py` 与 `docs/区域划分.md`）；不改 `UpdateCalendar` 预测口径与私密书过滤逻辑，`followCalendarBrief` 原样保留，无匿名 View 子类化、无新增偏好键与第三方依赖
+
+
 
 ### WebDAV 进度同步弹窗表单视觉升级（R131 · 开源参考清单）
 

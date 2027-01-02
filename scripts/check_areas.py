@@ -103,6 +103,7 @@ ROOT_FILE_AREA = {
     "OptionDialogVisualSpec": "core",
     "StatsDialogVisualSpec": "core",
     "SyncFormVisualSpec": "core",
+    "FollowCalendarVisualSpec": "core",
     "FirstUseCopy": "core",
     "Feedback": "core",
 
@@ -541,6 +542,7 @@ TEST_FILE_AREA = {
     "OptionDialogVisualSpecTest": "core",
     "StatsDialogVisualSpecTest": "core",
     "SyncFormVisualSpecTest": "core",
+    "FollowCalendarVisualSpecTest": "core",
     "WorkManagerInitTest": "core",
     # qa：跨域回归 / 通用契约
     "SecondRoundRegressionTest": "qa",

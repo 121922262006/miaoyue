@@ -4982,54 +4982,288 @@ object Pages {
     }
 
     /**
-     * 追更日历（缺项）：把在线书的「下次预计更新」按天排开。
+     * 追更日历（R132 卡片化视觉升级）：去 setMessage 文本墙，改为概览卡 + 按天分卡 + 逾期卡 + 底部浅提示。
      *
-     * 数据全部来自 [UpdateCalendar]/[UpdatePredictor]，这里只负责排版与文案——
-     * 预测口径（>12 小时地板、30 天兜底、记录不足不进日历）保持单点，不在 UI 里重算。
+     * 数据全部来自 [UpdateCalendar]/[UpdatePredictor]，展示模型集中在 [FollowCalendarVisualSpec]，
+     * 预测口径与私密书过滤逻辑保持不变；书籍行不绑详情跳转，避免跨页入口耦合与误触。
      */
     fun showFollowCalendar(a: LibraryActivity) {
         val now = System.currentTimeMillis()
+        val tz = java.util.TimeZone.getDefault()
         //）：锁定态不把私密书的书名排进日历
         val cal = UpdateCalendar.build(
-            OnlineBooks.list(a).filter { !PrivateShelf.isHidden(a, it.key) }, now
+            OnlineBooks.list(a).filter { !PrivateShelf.isHidden(a, it.key) }, now, tz = tz
         )
-        val fmtTime = java.text.SimpleDateFormat("M月d日 HH:mm", java.util.Locale.CHINA)
-        val fmtDay = java.text.SimpleDateFormat("M月d日", java.util.Locale.CHINA)
-        val msg = if (cal.isEmpty && cal.unpredicted == 0) {
-            "名单还是空的：去「在线漫画」里下载或打开任意一章，就会自动登记并开始学习这本书的更新节奏。"
-        } else buildString {
-            val todayStart = UpdateCalendar.dayStart(now)
-            for (d in cal.days) {
-                val label = when (d.startMs) {
-                    todayStart -> "今天"
-                    todayStart + UpdateCalendar.DAY_MS -> "明天"
-                    todayStart + 2 * UpdateCalendar.DAY_MS -> "后天"
-                    else -> fmtDay.format(d.startMs)
-                }
-                append("\n$label\n")
-                for (e in d.items) {
-                    append("　《${LibraryA11y.displayTitle(e.title)}》 ${fmtTime.format(e.expectedAt)} · ${UpdateCalendar.rhythmLabel(e.intervalMs)}\n")
-                }
-            }
-            if (cal.overdue.isNotEmpty()) {
-                append("\n已过预计时间（还没见到新章）\n")
-                for (e in cal.overdue.take(5)) {
-                    append("　《${LibraryA11y.displayTitle(e.title)}》 预计 ${fmtDay.format(e.expectedAt)} · ${UpdateCalendar.rhythmLabel(e.intervalMs)}\n")
-                }
-                if (cal.overdue.size > 5) append("　…还有 ${cal.overdue.size - 5} 部\n")
-            }
-            if (cal.unpredicted > 0) {
-                append("\n另有 ${cal.unpredicted} 部更新记录不足，暂无法预测（仍按时照常检查）。")
-            }
-            append("\n\n预测只是估算：节奏突变或多章连更都会让实际时间偏移。")
-        }.trimStart()
+        val model = FollowCalendarVisualSpec.build(cal, now, tz)
 
-        androidx.appcompat.app.AlertDialog.Builder(a)
+        val root = LinearLayout(a).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(ContextCompat.getColor(a, R.color.bg_page))
+            setPadding(UiKit.dp(a, 12), UiKit.dp(a, 4), UiKit.dp(a, 12), UiKit.dp(a, 8))
+        }
+
+        if (model.isEmptyState && model.empty != null) {
+            val emptyState = model.empty
+            val emptyCard = statsCardContainer(a, 0)
+            emptyCard.addView(ImageView(a).apply {
+                setImageResource(R.drawable.ic_schedule)
+                setColorFilter(UiKit.cValue(a))
+                alpha = 0.65f
+                scaleType = ImageView.ScaleType.CENTER_INSIDE
+                contentDescription = null
+                layoutParams = LinearLayout.LayoutParams(UiKit.dp(a, 40), UiKit.dp(a, 40)).apply {
+                    topMargin = UiKit.dp(a, 10)
+                    gravity = Gravity.CENTER_HORIZONTAL
+                }
+            })
+            emptyCard.addView(UiKit.text(a, emptyState.title, 16f, UiKit.cTitle(a), true).apply {
+                gravity = Gravity.CENTER
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = UiKit.dp(a, 12) }
+            })
+            emptyCard.addView(UiKit.text(a, emptyState.guide, 13f, UiKit.cValue(a)).apply {
+                gravity = Gravity.CENTER
+                setLineSpacing(0f, 1.25f)
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    topMargin = UiKit.dp(a, 8)
+                    bottomMargin = UiKit.dp(a, 8)
+                }
+            })
+            root.addView(emptyCard)
+        } else {
+            root.addView(buildFollowHeaderCard(a, model.header))
+            model.daySections.forEach { section ->
+                root.addView(buildFollowDayCard(a, section))
+            }
+            model.overdue?.let { section ->
+                root.addView(buildFollowOverdueCard(a, section))
+            }
+            model.footer.unpredictedLabel?.let { hint ->
+                root.addView(UiKit.text(a, hint, 12f, UiKit.cValue(a)).apply {
+                    setLineSpacing(0f, 1.2f)
+                    setPadding(UiKit.dp(a, 4), 0, UiKit.dp(a, 4), 0)
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { topMargin = UiKit.dp(a, 2) }
+                })
+            }
+        }
+        root.addView(UiKit.text(a, model.footer.disclaimer, 11.5f, UiKit.cValue(a)).apply {
+            alpha = 0.9f
+            setLineSpacing(0f, 1.2f)
+            setPadding(UiKit.dp(a, 4), 0, UiKit.dp(a, 4), 0)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = UiKit.dp(a, if (model.isEmptyState) 10 else 8) }
+        })
+
+        val scroll = android.widget.ScrollView(a).apply {
+            isVerticalScrollBarEnabled = false
+            addView(root)
+        }
+        val dlg = androidx.appcompat.app.AlertDialog.Builder(a)
             .setTitle("追更日历 · 未来 7 天")
-            .setMessage(msg)
-            .setNegativeButton("知道了", null)
-            .show()
+            .setView(scroll)
+            .setPositiveButton("知道了", null)
+            .create()
+        dlg.show()
+        dlg.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE)
+            ?.setTextColor(ContextCompat.getColor(a, R.color.accent_deep))
     }
+
+    private fun followTintAlpha(color: Int, alpha: Int): Int =
+        android.graphics.Color.argb(
+            alpha,
+            android.graphics.Color.red(color),
+            android.graphics.Color.green(color),
+            android.graphics.Color.blue(color),
+        )
+
+    private fun followPillText(
+        a: LibraryActivity,
+        label: String,
+        sizeSp: Float,
+        textColor: Int,
+        bold: Boolean,
+        fillColor: Int? = null,
+        strokeColor: Int? = null,
+        useChipDrawable: Boolean = false,
+        hPadDp: Int = 8,
+        vPadDp: Int = 3,
+    ): TextView = UiKit.text(a, label, sizeSp, textColor, bold).apply {
+        maxLines = 1
+        setPadding(UiKit.dp(a, hPadDp), UiKit.dp(a, vPadDp), UiKit.dp(a, hPadDp), UiKit.dp(a, vPadDp))
+        if (useChipDrawable) {
+            background = ContextCompat.getDrawable(a, R.drawable.bg_chip)
+        } else {
+            val radius = UiKit.dp(a, FollowCalendarVisualSpec.PILL_RADIUS_DP).toFloat()
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = radius
+                if (fillColor != null) setColor(fillColor)
+                if (strokeColor != null) setStroke(UiKit.dp(a, 1), strokeColor)
+            }
+            UiKit.roundedOutline(this, radius)
+        }
+    }
+
+    private fun addFollowHairline(a: LibraryActivity, card: LinearLayout) {
+        card.addView(View(a).apply {
+            setBackgroundColor(ContextCompat.getColor(a, R.color.hairline))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, UiKit.dp(a, 1))
+        })
+    }
+
+    private fun buildFollowHeaderCard(a: LibraryActivity, header: FollowCalendarVisualSpec.HeaderSummary): LinearLayout {
+        val card = statsCardContainer(a, FollowCalendarVisualSpec.CARD_GAP_DP)
+        val row = LinearLayout(a).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        row.addView(ImageView(a).apply {
+            setImageResource(R.drawable.ic_schedule)
+            setColorFilter(ContextCompat.getColor(a, R.color.accent_deep))
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            contentDescription = null
+            layoutParams = LinearLayout.LayoutParams(UiKit.dp(a, 22), UiKit.dp(a, 22)).apply {
+                marginEnd = UiKit.dp(a, 9)
+            }
+        })
+        row.addView(UiKit.text(a, header.title, 14.5f, UiKit.cTitle(a), true).apply {
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = UiKit.dp(a, 8)
+            }
+        })
+        header.overdueBadge?.let { badge ->
+            val warnColor = ContextCompat.getColor(a, R.color.warn)
+            row.addView(
+                followPillText(
+                    a, badge, 11f, warnColor, bold = true,
+                    fillColor = followTintAlpha(warnColor, 38),
+                    strokeColor = followTintAlpha(warnColor, 150),
+                )
+            )
+        }
+        card.addView(row)
+        return card
+    }
+
+    private fun buildFollowDayCard(a: LibraryActivity, section: FollowCalendarVisualSpec.DaySection): LinearLayout {
+        val card = statsCardContainer(a, FollowCalendarVisualSpec.CARD_GAP_DP)
+        val accentDeep = ContextCompat.getColor(a, R.color.accent_deep)
+        val header = LinearLayout(a).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        if (section.highlightPill) {
+            header.addView(
+                followPillText(
+                    a, section.dayLabel, 13f, accentDeep, bold = true,
+                    fillColor = ContextCompat.getColor(a, R.color.accent_soft),
+                    hPadDp = 9, vPadDp = 3,
+                )
+            )
+        } else {
+            header.addView(UiKit.text(a, section.dayLabel, 14.5f, if (section.isNearThreeDays) accentDeep else UiKit.cTitle(a), true).apply {
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+            })
+        }
+        header.addView(UiKit.text(a, section.countLabel, 12f, UiKit.cValue(a)).apply {
+            gravity = Gravity.END
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginStart = UiKit.dp(a, 8)
+            }
+        })
+        card.addView(header)
+        section.rows.forEachIndexed { index, row ->
+            if (index > 0) addFollowHairline(a, card)
+            card.addView(buildFollowBookRow(a, row))
+        }
+        return card
+    }
+
+    private fun buildFollowOverdueCard(a: LibraryActivity, section: FollowCalendarVisualSpec.OverdueSection): LinearLayout {
+        val card = statsCardContainer(a, FollowCalendarVisualSpec.CARD_GAP_DP)
+        val warnColor = ContextCompat.getColor(a, R.color.warn)
+        val header = LinearLayout(a).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        header.addView(ImageView(a).apply {
+            setImageResource(R.drawable.ic_warn)
+            setColorFilter(warnColor)
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            contentDescription = null
+            layoutParams = LinearLayout.LayoutParams(UiKit.dp(a, 16), UiKit.dp(a, 16)).apply {
+                marginEnd = UiKit.dp(a, 6)
+            }
+        })
+        header.addView(UiKit.text(a, section.title, 13.5f, warnColor, true).apply {
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = UiKit.dp(a, 6)
+            }
+        })
+        header.addView(UiKit.text(a, section.countLabel, 11.5f, warnColor))
+        card.addView(header)
+        card.addView(UiKit.text(a, section.subtitle, 11.5f, UiKit.cValue(a)).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = UiKit.dp(a, 4) }
+        })
+        section.rows.forEachIndexed { index, row ->
+            if (index > 0) addFollowHairline(a, card)
+            card.addView(buildFollowBookRow(a, row))
+        }
+        section.moreLabel?.let { more ->
+            card.addView(UiKit.text(a, more, 12f, UiKit.cValue(a)).apply {
+                gravity = Gravity.CENTER
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = UiKit.dp(a, 6) }
+            })
+        }
+        return card
+    }
+
+    private fun buildFollowBookRow(a: LibraryActivity, row: FollowCalendarVisualSpec.EntryRow): LinearLayout =
+        LinearLayout(a).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, UiKit.dp(a, 9), 0, UiKit.dp(a, 9))
+            contentDescription = "${row.title}，${row.timeLabel}，${row.rhythmLabel}"
+            addView(UiKit.text(a, row.title, 14f, UiKit.cTitle(a)).apply {
+                maxLines = 2
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                setLineSpacing(0f, 1.12f)
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = UiKit.dp(a, 8)
+                }
+            })
+            val right = LinearLayout(a).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+            }
+            right.addView(UiKit.text(a, row.timeLabel, 11.5f, UiKit.cValue(a)).apply {
+                maxLines = 1
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { marginEnd = UiKit.dp(a, 6) }
+            })
+            right.addView(
+                followPillText(a, row.rhythmLabel, 10.5f, UiKit.cValue(a), false, useChipDrawable = true, hPadDp = 7, vPadDp = 2)
+            )
+            addView(right)
+        }
 
     /** 立即跑一次在线书更新检查（交给 WorkManager，不占当前页面）。 */
     private fun checkOnlineNow(a: LibraryActivity) {
