@@ -111,6 +111,49 @@ class SyncFormVisualSpecTest {
     }
 
     @Test
+    fun urlErrorNullWhenUrlAndCleartextChecksPass() {
+        assertEquals(null, SyncFormVisualSpec.urlError("https://dav.example.com/dav/", null, null))
+        assertEquals(null, SyncFormVisualSpec.urlError("http://192.168.1.8:5244/dav/", null, null))
+    }
+
+    @Test
+    fun urlErrorPrioritizesValidateErrorOverCleartextHint() {
+        assertEquals(
+            "地址缺少主机名",
+            SyncFormVisualSpec.urlError("https://", "  地址缺少主机名  ", "公网明文提示"),
+        )
+    }
+
+    @Test
+    fun urlErrorUsesCleartextHintWhenValidateErrorNullOrBlank() {
+        assertEquals("公网 http 风险提示", SyncFormVisualSpec.urlError("http://example.com/dav", null, "公网 http 风险提示"))
+        assertEquals("公网 http 风险提示", SyncFormVisualSpec.urlError("http://example.com/dav", " \n ", "  公网 http 风险提示\n"))
+    }
+
+    @Test
+    fun urlErrorIgnoresBlankCleartextHint() {
+        assertEquals(null, SyncFormVisualSpec.urlError("https://dav.example.com/", " ", ""))
+        assertEquals(null, SyncFormVisualSpec.urlError("https://dav.example.com/", null, "\t  \n"))
+    }
+
+    @Test
+    fun urlErrorFallsBackToEmptyMessageForBlankRawUrl() {
+        assertEquals("WebDAV 地址不能为空", SyncFormVisualSpec.urlError("", null, null))
+        assertEquals("WebDAV 地址不能为空", SyncFormVisualSpec.urlError("  \t", "  ", null))
+    }
+
+    @Test
+    fun urlErrorKeepsExplicitValidateErrorBeforeBlankUrlFallback() {
+        assertEquals("明确格式错误", SyncFormVisualSpec.urlError("   ", "明确格式错误", null))
+    }
+
+    @Test
+    fun urlErrorPreservesMultilineCleartextHintBody() {
+        val msg = "第一行明文警告\n第二行局域网说明"
+        assertEquals(msg, SyncFormVisualSpec.urlError("http://example.com", null, msg))
+    }
+
+    @Test
     fun visualTokensStayInExpectedRanges() {
         assertEquals(14, SyncFormVisualSpec.FIELD_CARD_RADIUS_DP)
         assertTrue(SyncFormVisualSpec.INPUT_SP in 14f..15f)

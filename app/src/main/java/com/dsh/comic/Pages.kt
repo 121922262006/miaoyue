@@ -4823,30 +4823,55 @@ object Pages {
         val dlg = androidx.appcompat.app.AlertDialog.Builder(a)
             .setTitle("跨设备进度同步")
             .setView(scroll)
-            .setPositiveButton("保存并同步") { _, _ ->
-                val u = url.text.toString()
-                WebDav.Config(u, "", "").validate()?.let { Feedback.warn(a, it, 30); return@setPositiveButton }
-                CleartextPolicy.hint(u)?.let { Feedback.warn(a, it, 30); return@setPositiveButton }
-                Prefs.setSyncUrl(a, u)
-                Prefs.setSyncUser(a, user.text.toString())
-                Prefs.setSyncPass(a, pass.text.toString())
-                Prefs.setSyncDir(a, dir.text.toString().ifBlank { SyncFormVisualSpec.DEFAULT_DIR })
-                runSync(a)
-            }
-            .setNeutralButton("测试连接") { _, _ ->
-                val u = url.text.toString()
-                WebDav.Config(u, "", "").validate()?.let { Feedback.warn(a, it, 30); return@setNeutralButton }
-                CleartextPolicy.hint(u)?.let { Feedback.warn(a, it, 30); return@setNeutralButton }
-                Prefs.setSyncUrl(a, u)
-                Prefs.setSyncUser(a, user.text.toString())
-                Prefs.setSyncPass(a, pass.text.toString())
-                Prefs.setSyncDir(a, dir.text.toString().ifBlank { SyncFormVisualSpec.DEFAULT_DIR })
-                testSync(a)
-            }
+            // Builder 自带回调执行完会自动 dismiss；改在 show 后直接接管按钮监听以支持原位校验。
+            .setPositiveButton("保存并同步", null)
+            .setNeutralButton("测试连接", null)
             .setNegativeButton("关闭", null)
             .create()
         dlg.show()
         dlg.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        url.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                if (url.error != null) url.error = null
+            }
+        })
+
+        fun validateUrlField(): Boolean {
+            val u = url.text.toString()
+            val msg = SyncFormVisualSpec.urlError(
+                u,
+                WebDav.Config(u, "", "").validate(),
+                CleartextPolicy.hint(u),
+            )
+            if (msg == null) return true
+            url.error = msg
+            Feedback.warn(a, msg, 30)
+            return false
+        }
+
+        fun saveSyncForm() {
+            val u = url.text.toString()
+            Prefs.setSyncUrl(a, u)
+            Prefs.setSyncUser(a, user.text.toString())
+            Prefs.setSyncPass(a, pass.text.toString())
+            Prefs.setSyncDir(a, dir.text.toString().ifBlank { SyncFormVisualSpec.DEFAULT_DIR })
+        }
+
+        dlg.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE)?.setOnClickListener {
+            if (validateUrlField()) {
+                saveSyncForm()
+                dlg.dismiss()
+                runSync(a)
+            }
+        }
+        dlg.getButton(androidx.appcompat.app.AlertDialog.BUTTON_NEUTRAL)?.setOnClickListener {
+            if (validateUrlField()) {
+                saveSyncForm()
+                testSync(a)
+            }
+        }
         dlg.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE)
             ?.setTextColor(ContextCompat.getColor(a, R.color.accent_deep))
         dlg.getButton(androidx.appcompat.app.AlertDialog.BUTTON_NEUTRAL)

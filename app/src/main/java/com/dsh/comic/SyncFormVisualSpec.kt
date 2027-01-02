@@ -7,7 +7,8 @@ package com.dsh.comic
  * 供纯 JVM 单测 [SyncFormVisualSpecTest] 直接验证：
  * - 4 个字段行的标签、占位示例、是否密码字段与分组卡尺寸 token；
  * - 密码掩码/明文状态对应的 inputType flag、图标 res id 与按钮 contentDescription；
- * - 根据密码解不开 / 加密存储可用性生成置顶警示与底部常规安全说明。
+ * - 根据密码解不开 / 加密存储可用性生成置顶警示与底部常规安全说明；
+ * - 汇总地址形态与公网明文校验错误，供按钮原位拦截弹窗关闭时统一取值。
  */
 object SyncFormVisualSpec {
 
@@ -101,6 +102,17 @@ object SyncFormVisualSpec {
             )
         }
         return out
+    }
+
+    /**
+     * 地址校验错误归并：优先返回首个非空形态错误，其次空地址兜底，最后返回非空公网明文提示。
+     * 上游传入的空白错误串视为无错误并去除首尾空白；全部通过返回 null。
+     */
+    fun urlError(rawUrl: String, validateError: String?, cleartextError: String?): String? {
+        val formatError = validateError?.takeIf { it.isNotBlank() }?.trim()
+        if (formatError != null) return formatError
+        if (rawUrl.isBlank()) return "WebDAV 地址不能为空"
+        return cleartextError?.takeIf { it.isNotBlank() }?.trim()
     }
 
     /** 底部常规安全说明固定 4 条：http 风险、公网/局域网口径、目录预建、密码本机存储与备份边界。 */
