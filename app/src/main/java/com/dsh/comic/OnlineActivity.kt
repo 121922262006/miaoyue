@@ -406,21 +406,23 @@ class OnlineActivity : AppCompatActivity() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(12), dp(10), dp(12), dp(4))
         }
-        bar.addView(textButton("返回") { goBack() })
+        bar.addView(topBarButton("返回") { goBack() })
         titleView = TextView(this).apply {
             text = "在线漫画"
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
             setTextColor(UiKit.cTitle(this@OnlineActivity))
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            setPadding(dp(10), 0, dp(10), 0)
+            setPadding(dp(6), 0, dp(6), 0)
         }
         bar.addView(titleView)
-        subsBtn = textButton("订阅") { subsDialog() }
+        subsBtn = topBarButton("订阅") { subsDialog() }
         bar.addView(subsBtn)
-        bar.addView(textButton("导入") { importDialog() })
-        healthBtn = textButton("体检") { healthCheck() }
+        bar.addView(topBarButton("导入") { importDialog() })
+        healthBtn = topBarButton("体检") { healthCheck() }
         bar.addView(healthBtn)
-        manageBtn = textButton("管理") { showSources() }
+        manageBtn = topBarButton("管理", last = true) { showSources() }
         bar.addView(manageBtn)
         root.addView(bar)
 
@@ -440,6 +442,9 @@ class OnlineActivity : AppCompatActivity() {
         searchBtn = textButton("搜索") {
             if (taskJob?.isActive == true) stopTask() else doSearch(searchBox.text.toString().trim())
         }
+        searchBtn.layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { marginStart = dp(8) }
         searchRow.addView(searchBtn)
         root.addView(searchRow)
 
@@ -475,9 +480,30 @@ class OnlineActivity : AppCompatActivity() {
             text = label
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             setTextColor(ContextCompat.getColor(this@OnlineActivity, R.color.accent_deep))
-            setPadding(dp(10), dp(8), dp(10), dp(8))
+            gravity = Gravity.CENTER
+            minimumHeight = dp(OnlineVisualSpec.BUTTON_MIN_H_DP)
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = dp(OnlineVisualSpec.BUTTON_RADIUS_DP).toFloat()
+                setColor(ContextCompat.getColor(this@OnlineActivity, R.color.accent_soft))
+            }
+            setPadding(
+                dp(OnlineVisualSpec.BUTTON_H_PAD_DP), dp(OnlineVisualSpec.BUTTON_V_PAD_DP),
+                dp(OnlineVisualSpec.BUTTON_H_PAD_DP), dp(OnlineVisualSpec.BUTTON_V_PAD_DP),
+            )
             isClickable = true
             setOnClickListener { Feedback.pressEffect(this); onClick() }
+        }
+
+    /** 顶栏紧凑胶囊：内边距收窄给标题让位，相邻留 4dp 间距避免胶囊贴在一起。 */
+    private fun topBarButton(label: String, last: Boolean = false, onClick: () -> Unit): TextView =
+        textButton(label, onClick).apply {
+            setPadding(
+                dp(OnlineVisualSpec.TOP_BAR_BUTTON_H_PAD_DP), dp(OnlineVisualSpec.BUTTON_V_PAD_DP),
+                dp(OnlineVisualSpec.TOP_BAR_BUTTON_H_PAD_DP), dp(OnlineVisualSpec.BUTTON_V_PAD_DP),
+            )
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { marginEnd = dp(if (last) 0 else OnlineVisualSpec.TOP_BAR_SPACING_DP) }
         }
 
     private fun iconButton(res: Int, tint: Int, desc: String = "", onClick: () -> Unit): ImageButton =
@@ -1641,7 +1667,7 @@ class OnlineActivity : AppCompatActivity() {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
         setBackgroundColor(ContextCompat.getColor(this@OnlineActivity, R.color.bg_row))
-        setPadding(dp(14), dp(12), dp(10), dp(12))
+        setPadding(dp(14), dp(OnlineVisualSpec.ROW_V_PAD_DP), dp(10), dp(OnlineVisualSpec.ROW_V_PAD_DP))
     }
 
     private inner class Adapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
@@ -1670,11 +1696,13 @@ class OnlineActivity : AppCompatActivity() {
             val title = TextView(this@OnlineActivity).apply {
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
                 setTextColor(UiKit.cTitle(this@OnlineActivity))
+                setLineSpacing(dp(OnlineVisualSpec.LINE_SPACING_EXTRA_DP).toFloat(), OnlineVisualSpec.LINE_SPACING_MULT)
             }
             val sub = TextView(this@OnlineActivity).apply {
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                 setTextColor(UiKit.cValue(this@OnlineActivity))
-                setPadding(0, dp(2), 0, 0)
+                setPadding(0, dp(OnlineVisualSpec.SUB_TOP_PAD_DP), 0, 0)
+                setLineSpacing(dp(OnlineVisualSpec.LINE_SPACING_EXTRA_DP).toFloat(), OnlineVisualSpec.LINE_SPACING_MULT)
             }
             col.addView(title)
             col.addView(sub)
@@ -1688,6 +1716,9 @@ class OnlineActivity : AppCompatActivity() {
                     card.addView(avatar)
                     card.addView(col)
                     val browse = textButton("浏览") {}
+                    browse.layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { marginEnd = dp(6) }
                     card.addView(browse)
                     val sw = UiKit.tintSwitch(this@OnlineActivity, SwitchCompat(this@OnlineActivity))
                     card.addView(sw)
@@ -1710,7 +1741,7 @@ class OnlineActivity : AppCompatActivity() {
                     val bar = LinearLayout(this@OnlineActivity).apply {
                         orientation = LinearLayout.HORIZONTAL
                         gravity = Gravity.CENTER_VERTICAL
-                        setPadding(dp(10), dp(8), dp(10), dp(8))
+                        setPadding(0, dp(2), 0, dp(2))
                     }
                     val all = textButton("下载全部") {}
                     val missing = textButton("下载未读") {}
@@ -1722,12 +1753,12 @@ class OnlineActivity : AppCompatActivity() {
                     // (章, 页)，不再是"第几页"。有书级进度才显示 —— 没有记录时
                     // 这个按钮不该出现，用户点章节列表就是明确的"我要从这章开始"。
                     val resume = textButton("继续读") {}
-                    bar.addView(resume)
-                    bar.addView(all)
-                    bar.addView(pick)
-                    bar.addView(missing)
-                    bar.addView(stop)
-                    bar.addView(follow)
+                    val toolBtns = listOf(resume, all, pick, missing, stop, follow)
+                    toolBtns.forEachIndexed { i, b ->
+                        bar.addView(b, LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                        ).apply { marginEnd = dp(OnlineVisualSpec.toolSpacingEndDp(i, toolBtns.size)) })
+                    }
                     // R64：按钮变多后窄屏会挤掉，包一层横向滚动保持每个按钮可点
                     val hscroll = HorizontalScrollView(this@OnlineActivity).apply {
                         isHorizontalScrollBarEnabled = false
@@ -1751,13 +1782,33 @@ class OnlineActivity : AppCompatActivity() {
                         setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
                         setTextColor(ContextCompat.getColor(this@OnlineActivity, R.color.accent_deep))
                         gravity = Gravity.CENTER
-                        setPadding(dp(14), dp(14), dp(14), dp(14))
-                        layoutParams = RecyclerView.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                        minimumWidth = dp(OnlineVisualSpec.MORE_MIN_W_DP)
+                        background = android.graphics.drawable.GradientDrawable().apply {
+                            cornerRadius = dp(OnlineVisualSpec.MORE_CORNER_DP).toFloat()
+                            setColor(ContextCompat.getColor(this@OnlineActivity, R.color.bg_row))
+                            setStroke(
+                                dp(OnlineVisualSpec.MORE_STROKE_W_DP),
+                                ContextCompat.getColor(this@OnlineActivity, R.color.hairline),
+                            )
+                        }
+                        setPadding(
+                            dp(OnlineVisualSpec.MORE_H_PAD_DP), dp(OnlineVisualSpec.MORE_V_PAD_DP),
+                            dp(OnlineVisualSpec.MORE_H_PAD_DP), dp(OnlineVisualSpec.MORE_V_PAD_DP),
+                        )
+                        layoutParams = android.widget.FrameLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                            Gravity.CENTER,
                         )
                         isClickable = true
                     }
-                    MoreVH(more)
+                    val wrap = android.widget.FrameLayout(this@OnlineActivity).apply {
+                        setPadding(0, dp(10), 0, dp(12))
+                        layoutParams = RecyclerView.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                        )
+                        addView(more)
+                    }
+                    MoreVH(more, wrap)
                 }
                 else -> {
                     TextView(this@OnlineActivity).apply {
@@ -1880,6 +1931,9 @@ class OnlineActivity : AppCompatActivity() {
                     // ⇒ 这个按钮**永久灰着**，用户根本点不了。现在的下载都走全局队列，
                     // 所以要看"这个源在队列里还有没有活"。
                     h.stop.isEnabled = DownloadQueue.pendingCountOfSource(r.s.id) > 0
+                    h.all.alpha = OnlineVisualSpec.enabledAlpha(h.all.isEnabled)
+                    h.missing.alpha = OnlineVisualSpec.enabledAlpha(h.missing.isEnabled)
+                    h.stop.alpha = OnlineVisualSpec.enabledAlpha(h.stop.isEnabled)
                     h.all.setOnClickListener {
                         downloadChapters(r.s, r.b, detailChapters, onlyMissing = false)
                         adapter.notifyDataSetChanged()
@@ -1950,6 +2004,7 @@ class OnlineActivity : AppCompatActivity() {
         layoutParams = LinearLayout.LayoutParams(dp(44), dp(58)).apply { marginEnd = dp(10) }
         scaleType = ImageView.ScaleType.CENTER_CROP
         setBackgroundColor(ContextCompat.getColor(this@OnlineActivity, R.color.bg_cover_ph))
+        UiKit.roundedOutline(this, dp(OnlineVisualSpec.COVER_RADIUS_DP).toFloat())
     }
 
     /**
@@ -1981,7 +2036,7 @@ class OnlineActivity : AppCompatActivity() {
 
     private class EntryVH(v: View, val title: TextView, val sub: TextView) : RecyclerView.ViewHolder(v)
 
-    private class MoreVH(val view: TextView) : RecyclerView.ViewHolder(view)
+    private class MoreVH(val view: TextView, item: View) : RecyclerView.ViewHolder(item)
 
     private class BkVH(
         v: View, val cover: ImageView, val title: TextView, val sub: TextView,
