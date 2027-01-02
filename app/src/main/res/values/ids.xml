@@ -11,4 +11,6 @@
 <resources>
     <item name="tag_press_effect" type="id" />
     <item name="tag_uikit_base_row" type="id" />
+    <!-- R129：标记 ReaderSettings 的设置行（rowChoice / rowSwitch / rowSlider），供圆角分组包装识别 -->
+    <item name="reader_row_item_tag" type="id" />
 </resources>

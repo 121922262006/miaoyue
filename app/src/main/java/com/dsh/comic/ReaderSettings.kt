@@ -96,6 +96,8 @@ object ReaderSettings {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             setPadding(dp(ctx, 18), 0, dp(ctx, 18), dp(ctx, 10))
         })
+        // R129：两个连续开关行包成一张圆角分组卡；说明小字不带行标记，原样留在卡外下方。
+        wrapMarkedRowsInCards(ctx, col)
         return col
     }
 
@@ -429,6 +431,9 @@ object ReaderSettings {
             }
         }
 
+        // R129：连续 rowChoice / rowSwitch / rowSlider 各自成组包圆角卡；
+        // 小节标题、说明小字与下方占位 View 均未打行标记，原样留在卡片外。
+        wrapMarkedRowsInCards(ctx, box)
         box.addView(View(ctx).apply {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 18))
         })
@@ -568,11 +573,73 @@ object ReaderSettings {
     private fun sectionHeader(ctx: Activity, text: String): View = TextView(ctx).apply {
         this.text = text
         setTextColor(UiKit.cValue(ctx))
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-        setPadding(dp(ctx, 18), dp(ctx, 14), dp(ctx, 18), dp(ctx, 4))
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+        setPadding(
+            dp(ctx, ReaderVisualSpec.SECTION_HEADER_H_PAD_DP), dp(ctx, 12),
+            dp(ctx, ReaderVisualSpec.SECTION_HEADER_H_PAD_DP), dp(ctx, 6)
+        )
     }
 
-    /** 「标题 —— 当前值 >」行，点击弹出单选列表 */
+    /** 行标记：只给 rowChoice / rowSwitch / rowSlider 根 View 打，说明小字 / 标题 / 占位 View 不打。 */
+    private fun View.markSettingRow(): View = apply { setTag(R.id.reader_row_item_tag, true) }
+
+    /** 独立使用时的实底 + 涟漪行底；包进圆角组卡后由 [UiKit.styleCardRow] 换成纯涟漪底让卡底透出。 */
+    private fun rowItemBackground(ctx: Activity): android.graphics.drawable.Drawable {
+        val tv = TypedValue()
+        val ripple = if (ctx.theme.resolveAttribute(android.R.attr.selectableItemBackground, tv, true) && tv.resourceId != 0) {
+            runCatching { ContextCompat.getDrawable(ctx, tv.resourceId) }.getOrNull()
+        } else {
+            null
+        }
+        return if (ripple != null) {
+            android.graphics.drawable.LayerDrawable(arrayOf(ColorDrawable(UiKit.cRow(ctx)), ripple))
+        } else {
+            ColorDrawable(UiKit.cRow(ctx))
+        }
+    }
+
+    /**
+     * R129：把 [box] 直接子级里连续打了 `reader_row_item_tag` 的设置行段包进 `bg_card_round` 圆角卡。
+     *
+     * 分组边界完全交给纯函数 [ReaderVisualSpec.groupRuns]：遇 `sectionHeader`、说明小字
+     * TextView、尾部占位 View 等任何非标记 View 就结束当前分组，说明文字与设置行绝不混进同一张卡。
+     * 卡内行间补左缩进 18dp 的 1dp `divider` 细线，末行不画线；圆角卡 `clipToOutline` 裁剪、下方留 8dp 间距。
+     */
+    private fun wrapMarkedRowsInCards(ctx: Activity, box: LinearLayout) {
+        val children = (0 until box.childCount).map { box.getChildAt(it) }
+        val flags = children.map { it.getTag(R.id.reader_row_item_tag) == true }
+        val runs = ReaderVisualSpec.groupRuns(flags)
+        if (runs.isEmpty()) return
+        val runByStart = runs.associateBy { it.first }
+        box.removeAllViews()
+        var i = 0
+        while (i < children.size) {
+            val run = runByStart[i]
+            if (run == null) {
+                box.addView(children[i])
+                i++
+            } else {
+                val card = UiKit.cardGroupContainer(
+                    ctx,
+                    marginHDp = ReaderVisualSpec.GROUP_CARD_MARGIN_H_DP,
+                    bottomMarginDp = ReaderVisualSpec.GROUP_CARD_BOTTOM_MARGIN_DP,
+                )
+                val count = run.count()
+                for (r in run) {
+                    val row = children[r]
+                    UiKit.styleCardRow(row)
+                    card.addView(row)
+                    if (ReaderVisualSpec.hasDividerAfter(r - run.first, count)) {
+                        UiKit.addCardDivider(card, marginStartDp = ReaderVisualSpec.GROUP_DIVIDER_MARGIN_START_DP)
+                    }
+                }
+                box.addView(card)
+                i = run.last + 1
+            }
+        }
+    }
+
+    /** 「标题 —— 当前值」行，点击弹出单选列表 */
     private fun rowChoice(
         ctx: Activity, title: String, curValue: String,
         options: Array<String>, onPick: (Int) -> Unit
@@ -580,14 +647,13 @@ object ReaderSettings {
         val row = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(ctx, 18), 0, dp(ctx, 14), 0)
+            minimumHeight = dp(ctx, ReaderVisualSpec.ROW_MIN_H_DP)
+            setPadding(dp(ctx, 18), dp(ctx, 8), dp(ctx, 14), dp(ctx, 8))
             layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 52))
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
             isClickable = true
-            val tv = TypedValue()
-            ctx.theme.resolveAttribute(android.R.attr.selectableItemBackground, tv, true)
-            background = ContextCompat.getDrawable(ctx, tv.resourceId)
-                ?: ColorDrawable(UiKit.cRow(ctx))
+            background = rowItemBackground(ctx)
+            markSettingRow()
             setOnClickListener {
                 val cur = options.indexOf(curValue).coerceAtLeast(0)
                 android.app.AlertDialog.Builder(ctx)
@@ -600,16 +666,26 @@ object ReaderSettings {
                     .show()
             }
         }
+        row.contentDescription = LibraryA11y.rowDescription(title, curValue)
         row.addView(TextView(ctx).apply {
             text = title
             setTextColor(UiKit.cTitle(ctx))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+            maxLines = 2
+            ellipsize = android.text.TextUtils.TruncateAt.END
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         })
         row.addView(TextView(ctx).apply {
             text = curValue
             setTextColor(UiKit.cValue(ctx))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            gravity = Gravity.END
+            maxWidth = (ctx.resources.displayMetrics.widthPixels * 0.42f).toInt()
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { marginStart = dp(ctx, ReaderVisualSpec.ROW_VALUE_MARGIN_START_DP) }
         })
         return row
     }
@@ -623,12 +699,19 @@ object ReaderSettings {
     ): View {
         val col = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(ctx, 18), dp(ctx, 6), dp(ctx, 18), dp(ctx, 4))
+            setPadding(dp(ctx, 18), dp(ctx, 10), dp(ctx, 14), dp(ctx, 10))
+            background = rowItemBackground(ctx)
+            markSettingRow()
         }
         val valueTv = TextView(ctx).apply {
             text = labels.getOrElse(progress) { labels.first() }
             setTextColor(UiKit.cValue(ctx))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { marginStart = dp(ctx, ReaderVisualSpec.ROW_VALUE_MARGIN_START_DP) }
         }
         col.addView(LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -637,6 +720,8 @@ object ReaderSettings {
                 text = title
                 setTextColor(UiKit.cTitle(ctx))
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+                maxLines = 2
+                ellipsize = android.text.TextUtils.TruncateAt.END
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             })
             addView(valueTv)
@@ -662,19 +747,20 @@ object ReaderSettings {
         val row = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(ctx, 18), 0, dp(ctx, 14), 0)
+            minimumHeight = dp(ctx, ReaderVisualSpec.ROW_MIN_H_DP)
+            setPadding(dp(ctx, 18), dp(ctx, 8), dp(ctx, 14), dp(ctx, 8))
             layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 52))
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
             isClickable = true
-            val tv = TypedValue()
-            ctx.theme.resolveAttribute(android.R.attr.selectableItemBackground, tv, true)
-            background = ContextCompat.getDrawable(ctx, tv.resourceId)
-                ?: ColorDrawable(UiKit.cRow(ctx))
+            background = rowItemBackground(ctx)
+            markSettingRow()
         }
         row.addView(TextView(ctx).apply {
             text = title
             setTextColor(UiKit.cTitle(ctx))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+            maxLines = 2
+            ellipsize = android.text.TextUtils.TruncateAt.END
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         })
         val sw = UiKit.tintSwitch(ctx, androidx.appcompat.widget.SwitchCompat(ctx).apply {

@@ -114,6 +114,7 @@ ROOT_FILE_AREA = {
     "ReaderPresets": "reader",
     "ReaderScene": "reader",
     "ReaderSettings": "reader",
+    "ReaderVisualSpec": "reader",
     # R81 / C-12：阅读信息浮层（纯配置模型 + 展示视图）
     "ReaderInfoSettings": "reader",
     "ReaderInfoOverlayView": "reader",
@@ -347,6 +348,7 @@ TEST_FILE_AREA = {
 "AutoScrollAdvanceTest": "core",
 "AutoPageTurnTest": "reader",
 "ReaderBackPolicyTest": "reader",
+    "ReaderVisualSpecTest": "reader",
 "NovelShelfFilterTest": "library",
     # R102：TXT 分章标题容错 + 前言书名/作者提取
     "NovelTxtStructureTest": "library",

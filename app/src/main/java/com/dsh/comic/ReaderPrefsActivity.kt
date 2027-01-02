@@ -61,8 +61,8 @@ class ReaderPrefsActivity : AppCompatActivity() {
 
         val root = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
-            // 与行同色（bg_row）：行是透明底 + 按压涟漪，视觉与设置列表一致
-            setBackgroundColor(UiKit.cRow(ctx))
+            // R129：页面底色改暖米白 bg_page，白色 bg_card_round 圆角分组卡与 bg_row_card 行在日夜都有层次
+            setBackgroundColor(ContextCompat.getColor(ctx, R.color.bg_page))
         }
 
         // ---- 标题栏：返回 + 标题（视觉沿用阅读器顶部栏） ----
