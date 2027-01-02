@@ -2827,11 +2827,32 @@ object Pages {
             }
         }
         val searchWrap = LinearLayout(a).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
             setPadding(UiKit.dp(a, 12), 0, UiKit.dp(a, 12), UiKit.dp(a, 4))
         }
         searchWrap.addView(search, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, UiKit.dp(a, 42)
+            0, UiKit.dp(a, 42), 1f
         ))
+        val clearSearch = TextView(a).apply {
+            text = "清空"
+            contentDescription = "清空订阅源搜索词"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setTextColor(ContextCompat.getColor(a, R.color.accent_deep))
+            gravity = Gravity.CENTER
+            visibility = if (search.text.isEmpty()) View.GONE else View.VISIBLE
+            setOnClickListener {
+                search.setText("")
+                search.setSelection(0)
+                search.clearFocus()
+                val imm = a.getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as? android.view.inputmethod.InputMethodManager
+                imm?.hideSoftInputFromWindow(search.windowToken, 0)
+            }
+        }
+        Feedback.pressEffect(clearSearch)
+        searchWrap.addView(clearSearch, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT, UiKit.dp(a, 40)
+        ).apply { marginStart = UiKit.dp(a, 6) })
 
         // - ----- ---- 先建容器与函数，再创建视图 - ----- ----
         // 这里**不再**快照 `Prefs.sources(a)`。
@@ -2847,6 +2868,11 @@ object Pages {
         val chips = LinearLayout(a).apply { orientation = LinearLayout.HORIZONTAL }
         val chipViews = ArrayList<TextView>()
         val listBox = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL }
+        val hsv = android.widget.HorizontalScrollView(a).apply {
+            isHorizontalScrollBarEnabled = false
+            setPadding(UiKit.dp(a, 12), 0, UiKit.dp(a, 12), UiKit.dp(a, 6))
+            addView(chips)
+        }
 
         fun styleChips() {
             for (tv in chipViews) {
@@ -2859,6 +2885,28 @@ object Pages {
                 tv.background = chipBg(a, on)
             }
         }
+
+        // R121：选中 chip 未完整露出时才滚动（点击平滑、初始/展开直接定位）
+        fun scrollSelectedChip(animate: Boolean) {
+            val idx = chipViews.indexOfFirst { it.text.toString() == a.discCat }
+            if (idx < 0) return
+            val tv = chipViews[idx]
+            val viewW = hsv.width
+            val contentW = chips.width + UiKit.dp(a, 8)
+            if (viewW <= 0 || contentW <= 0) return
+            val target = DiscoverManageModel.chipScrollTarget(
+                currentScrollX = hsv.scrollX,
+                itemLeft = tv.left,
+                itemRight = tv.right,
+                viewportWidth = viewW,
+                contentWidth = contentW,
+                horizontalPadding = UiKit.dp(a, 12),
+            )
+            if (target == hsv.scrollX) return
+            if (animate) hsv.smoothScrollTo(target, 0) else hsv.scrollTo(target, 0)
+        }
+
+        var resetFilterAction: () -> Unit = {}
 
         fun rebuildList() {
             listBox.removeAllViews()
@@ -2873,24 +2921,57 @@ object Pages {
             sum.setPadding(UiKit.dp(a, 16), UiKit.dp(a, 4), UiKit.dp(a, 16), UiKit.dp(a, 6))
             listBox.addView(sum)
 
-            if (list.isEmpty()) {
-                val t = UiKit.text(a, "没有匹配的来源。换个关键词，或点「+ 添加订阅」。", 13f, UiKit.cValue(a))
-                t.setPadding(UiKit.dp(a, 18), UiKit.dp(a, 10), UiKit.dp(a, 18), UiKit.dp(a, 10))
+            val empty = DiscoverManageModel.emptyState(all.size, list.size, a.discCat, a.discQuery)
+            if (empty != null) {
+                val t = UiKit.text(a, empty.message, 13f, UiKit.cValue(a))
+                t.setPadding(
+                    UiKit.dp(a, 18), UiKit.dp(a, 12), UiKit.dp(a, 18),
+                    if (empty.actionLabel != null) UiKit.dp(a, 4) else UiKit.dp(a, 12),
+                )
                 listBox.addView(t)
+                val actionLabel = empty.actionLabel
+                if (actionLabel != null) {
+                    val btn = TextView(a).apply {
+                        text = actionLabel
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                        setTextColor(ContextCompat.getColor(a, R.color.accent_deep))
+                        setPadding(UiKit.dp(a, 14), UiKit.dp(a, 8), UiKit.dp(a, 14), UiKit.dp(a, 8))
+                        background = chipBg(a, false)
+                        minHeight = UiKit.dp(a, 38)
+                        gravity = Gravity.CENTER
+                        setOnClickListener { resetFilterAction() }
+                    }
+                    Feedback.pressEffect(btn)
+                    val wrap = LinearLayout(a).apply {
+                        setPadding(UiKit.dp(a, 18), 0, UiKit.dp(a, 18), UiKit.dp(a, 12))
+                    }
+                    wrap.addView(btn)
+                    listBox.addView(wrap)
+                }
                 return
             }
             for (s in list) listBox.addView(sourceCard(a, s) { rebuildList() })
         }
 
+        resetFilterAction = {
+            val (cat, q) = DiscoverManageModel.resetFilter()
+            a.discCat = cat
+            a.discQuery = q
+            if (search.text.toString() != q) {
+                search.setText(q)
+                search.setSelection(0)
+            }
+            search.clearFocus()
+            val imm = a.getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as? android.view.inputmethod.InputMethodManager
+            imm?.hideSoftInputFromWindow(search.windowToken, 0)
+            styleChips()
+            rebuildList()
+            scrollSelectedChip(animate = false)
+        }
+
         // - ----- ---- 按顺序装配（全部进 manageBox，默认收起） ----- -----
         manageBox.addView(bar)
         manageBox.addView(searchWrap)
-
-        val hsv = android.widget.HorizontalScrollView(a).apply {
-            isHorizontalScrollBarEnabled = false
-            setPadding(UiKit.dp(a, 12), 0, UiKit.dp(a, 12), UiKit.dp(a, 6))
-            addView(chips)
-        }
         manageBox.addView(hsv)
         for (c in cats) {
             val tv = TextView(a).apply {
@@ -2901,6 +2982,7 @@ object Pages {
                     a.discCat = c
                     styleChips()
                     rebuildList()
+                    scrollSelectedChip(animate = true)
                 }
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
@@ -2913,23 +2995,35 @@ object Pages {
         manageBox.addView(listBox)
         styleChips()
         rebuildList()
+        hsv.post { scrollSelectedChip(animate = false) }
 
         search.addTextChangedListener(object : android.text.TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, a1: Int, b: Int, c: Int) {}
             override fun onTextChanged(s: CharSequence?, a1: Int, b: Int, c: Int) {}
             override fun afterTextChanged(s: android.text.Editable?) {
                 a.discQuery = s?.toString() ?: ""
+                clearSearch.visibility = if (s.isNullOrEmpty()) View.GONE else View.VISIBLE
                 rebuildList()
             }
         })
 
         // - ----- ---- 我的订阅源（默认收起，点开才看长列表） ----- -----
-        box.addView(UiKit.rowChevron(
-            a, R.drawable.ic_discover, "我的订阅源", "${Prefs.sources(a).size} 个 · 点击展开"
+        lateinit var manageHeaderRow: View
+        lateinit var manageHeaderValue: TextView
+        val headerPair = UiKit.rowChevronPair(
+            a, R.drawable.ic_discover, "我的订阅源",
+            DiscoverManageModel.headerValue(Prefs.sources(a).size, manageBox.visibility == View.VISIBLE)
         ) {
-            manageBox.visibility =
-                if (manageBox.visibility == View.VISIBLE) View.GONE else View.VISIBLE
-        })
+            val expand = manageBox.visibility != View.VISIBLE
+            manageBox.visibility = if (expand) View.VISIBLE else View.GONE
+            val hv = DiscoverManageModel.headerValue(Prefs.sources(a).size, expand)
+            manageHeaderValue.text = hv
+            manageHeaderRow.contentDescription = LibraryA11y.rowDescription("我的订阅源", hv)
+            if (expand) hsv.post { scrollSelectedChip(animate = false) }
+        }
+        manageHeaderRow = headerPair.first
+        manageHeaderValue = headerPair.second
+        box.addView(manageHeaderRow)
         box.addView(manageBox)
     }
 

@@ -236,6 +236,8 @@ ROOT_FILE_AREA = {
     "DiscoverSourceSignature": "library",
     # R67：发现页搜漫画聚合搜索 + 常用源优先（纯逻辑）
     "DiscoverSearchModel": "library",
+    # R121：发现页「我的订阅源」空态/展开文案/chip 滚动纯逻辑
+    "DiscoverManageModel": "library",
     # 小说模式（v0.13.461）：书架/导入归 library；阅读页与分页视图归 reader
     "NovelShelfActivity": "library",
     "NovelShelfAdapter": "library",
@@ -387,6 +389,7 @@ TEST_FILE_AREA = {
     "DiscoverHintTextTest": "library",
     # R67：聚合搜索 / 常用源优先纯逻辑单测
     "DiscoverSearchModelTest": "library",
+    "DiscoverManageModelTest": "library",
     "ComicCacheRobolectricTest": "library",
     "ComicMetaTagsTest": "library",
     "ComicMetaTitleTest": "library",
