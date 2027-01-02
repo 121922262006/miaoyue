@@ -4164,23 +4164,32 @@ class ReaderActivity : AppCompatActivity() {
                     if (list.isEmpty()) {
                         Toast.makeText(this@ReaderActivity, "还没有云端配置，请去设置里添加", Toast.LENGTH_SHORT).show()
                     } else {
-                        val labels = list.mapIndexed { i, p ->
-                            (if (i == Prefs.cloudProfileIndex(this@ReaderActivity)) "✓ " else "　 ") +
-                                p.name + "  ·  " + p.model
+                        val activeIdx = Prefs.cloudProfileIndex(this@ReaderActivity)
+                        val profileOptions = list.mapIndexed { i, p ->
+                            UiKit.OptionRowData(
+                                label = OptionDialogVisualSpec.cloudProfileLabel(p.name, p.model),
+                                iconRes = R.drawable.ic_source,
+                                selected = OptionDialogVisualSpec.cloudProfileSelected(i, activeIdx),
+                            )
                         }
-                        androidx.appcompat.app.AlertDialog.Builder(this@ReaderActivity)
+                        lateinit var cloudDlg: androidx.appcompat.app.AlertDialog
+                        val cloudView = UiKit.optionCardView(this@ReaderActivity, profileOptions) { which ->
+                            cloudDlg.dismiss()
+                            Prefs.setCloudProfileIndex(this@ReaderActivity, which)
+                            Prefs.setCloudLlmOn(this@ReaderActivity, true)
+                            Toast.makeText(
+                                this@ReaderActivity,
+                                "已切换到「${list[which].name}」",
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        }
+                        cloudDlg = androidx.appcompat.app.AlertDialog.Builder(this@ReaderActivity)
                             .setTitle("切换云端配置")
-                            .setItems(labels.toTypedArray()) { _, which ->
-                                Prefs.setCloudProfileIndex(this@ReaderActivity, which)
-                                Prefs.setCloudLlmOn(this@ReaderActivity, true)
-                                Toast.makeText(
-                                    this@ReaderActivity,
-                                    "已切换到「${list[which].name}」",
-                                    Toast.LENGTH_SHORT,
-                                ).show()
-                            }
+                            .setView(cloudView)
                             .setNegativeButton("取消", null)
-                            .show()
+                            .create()
+                        cloudDlg.show()
+                        UiKit.padBottom(cloudView, this@ReaderActivity)
                     }
                 }
             }
@@ -4200,14 +4209,44 @@ class ReaderActivity : AppCompatActivity() {
                     )
                 }
             }
-            val menu = androidx.appcompat.app.AlertDialog.Builder(this@ReaderActivity)
+            val menuOptions = items.map { (label, _) ->
+                UiKit.OptionRowData(label = label, iconRes = readerLongPressIconRes(label))
+            }
+            lateinit var menu: androidx.appcompat.app.AlertDialog
+            val optionView = UiKit.optionCardView(this@ReaderActivity, menuOptions) { which ->
+                menu.dismiss()
+                items[which].second()
+            }
+            menu = androidx.appcompat.app.AlertDialog.Builder(this@ReaderActivity)
                 .setTitle("第 ${current + 1} / $total 页")
-                .setItems(items.map { it.first }.toTypedArray()) { _, which -> items[which].second() }
+                .setView(optionView)
                 .setNegativeButton("取消", null)
-                .show()
-            UiKit.padBottom(menu.listView, this@ReaderActivity)
+                .create()
+            menu.show()
+            UiKit.padBottom(optionView, this@ReaderActivity)
         }
     }
+
+    private fun readerLongPressIconRes(label: String): Int =
+        when (OptionDialogVisualSpec.longPressIconKey(label)) {
+            OptionDialogVisualSpec.ICON_BOOKMARK_OFF -> R.drawable.ic_bookmark
+            OptionDialogVisualSpec.ICON_BOOKMARK_ON -> R.drawable.ic_bookmark_on
+            OptionDialogVisualSpec.ICON_SAVE -> R.drawable.ic_download
+            OptionDialogVisualSpec.ICON_PALETTE -> R.drawable.ic_palette
+            OptionDialogVisualSpec.ICON_JUMP -> R.drawable.ic_cross_page
+            OptionDialogVisualSpec.ICON_PAUSE -> R.drawable.ic_pause
+            OptionDialogVisualSpec.ICON_PLAY -> R.drawable.ic_play
+            OptionDialogVisualSpec.ICON_EYE -> R.drawable.ic_eye
+            OptionDialogVisualSpec.ICON_PAIRING -> R.drawable.ic_list
+            OptionDialogVisualSpec.ICON_DUPLICATE -> R.drawable.ic_duplicate
+            OptionDialogVisualSpec.ICON_TRANSLATE -> R.drawable.ic_translate
+            OptionDialogVisualSpec.ICON_EXPORT -> R.drawable.ic_archive
+            OptionDialogVisualSpec.ICON_IMPORT -> R.drawable.ic_folder
+            OptionDialogVisualSpec.ICON_DELETE -> R.drawable.ic_delete
+            OptionDialogVisualSpec.ICON_CLOUD -> R.drawable.ic_source
+            OptionDialogVisualSpec.ICON_PROOFREAD -> R.drawable.ic_list
+            else -> R.drawable.ic_more
+        }
 
     // ================= AI 上色预览 =================
 
@@ -4447,17 +4486,25 @@ class ReaderActivity : AppCompatActivity() {
             Feedback.info(this, "这本书还没有书签：长按页面即可添加", 26)
             return
         }
-        val labels = entries.map { e ->
-            val pct = kotlin.math.round(e.fraction * 100).toInt()
-            if (pct > 0) "第 ${e.page + 1} 页 · 约 $pct%" else "第 ${e.page + 1} 页"
-        }.toTypedArray()
-        androidx.appcompat.app.AlertDialog.Builder(this)
+        val currentPage = current
+        val bmOptions = entries.map { e ->
+            val isCur = OptionDialogVisualSpec.isCurrentBookmark(e.page, currentPage)
+            UiKit.OptionRowData(
+                label = OptionDialogVisualSpec.bookmarkLabel(e.page, e.fraction, currentPage),
+                iconRes = if (isCur) R.drawable.ic_bookmark_on else R.drawable.ic_bookmark,
+                selected = isCur,
+            )
+        }
+        lateinit var bmDlg: androidx.appcompat.app.AlertDialog
+        val bmView = UiKit.optionCardView(this, bmOptions) { which ->
+            bmDlg.dismiss()
+            val e = entries[which]
+            // goTo 的 ratio 直接驱动 scrollToPositionWithOffset；条漫回到页内该屏位置
+            goTo(e.page, e.fraction)
+        }
+        bmDlg = androidx.appcompat.app.AlertDialog.Builder(this)
             .setTitle("页级书签 · ${entries.size} 个")
-            .setItems(labels) { _, which ->
-                val e = entries[which]
-                // goTo 的 ratio 直接驱动 scrollToPositionWithOffset；条漫回到页内该屏位置
-                goTo(e.page, e.fraction)
-            }
+            .setView(bmView)
             .setNeutralButton("清空书签") { _, _ ->
                 androidx.appcompat.app.AlertDialog.Builder(this)
                     .setTitle("清空本书书签？")
@@ -4470,7 +4517,9 @@ class ReaderActivity : AppCompatActivity() {
                     .show()
             }
             .setNegativeButton("关闭", null)
-            .show()
+            .create()
+        bmDlg.show()
+        UiKit.padBottom(bmView, this)
     }
 
     /**

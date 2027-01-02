@@ -1304,57 +1304,90 @@ class LibraryActivity : AppCompatActivity() {
         // 但在 1080px 机器上操作条装不下（见 ShelfBatch.configureBar 的注释），
         // 合集属于低频动作，挪进这里。菜单项顺序变了，下面的 when 分支跟着改。
         val actions = arrayOf("归入合集", privacyLabel, "刮削元数据", "导出为 CBZ（批量）")
-        androidx.appcompat.app.AlertDialog.Builder(this)
-            .setTitle("已选 ${keys.size} 本")
-            .setItems(actions) { _, which ->
-                when (which) {
-                    0 -> assignCollection(keys.toList())
-                    1 -> {
-                        if (willHide && !PrivateShelfLock.isConfigured(this)) {
-                            androidx.appcompat.app.AlertDialog.Builder(this)
-                                .setTitle("先设置 PIN")
-                                .setMessage("私密书架需要 PIN 才能解锁。标记只隐藏书架条目，不加密漫画文件。")
-                                .setPositiveButton("设置 PIN") { _, _ -> managePrivacy() }
-                                .setNegativeButton("取消", null)
-                                .show()
-                        } else {
-                            ShelfMeta.setPrivate(this, keys, willHide)
-                            applyFilter()
-                            Feedback.ok(this, if (willHide) "已移入私密库" else "已移出私密库", 78)
-                            exitSelect()
-                        }
+        val batchOptions = actions.mapIndexed { index, label ->
+            UiKit.OptionRowData(
+                label = label,
+                iconRes = shelfOptionIconRes(OptionDialogVisualSpec.batchMoreIconKey(index, willHide)),
+            )
+        }
+        lateinit var moreDlg: androidx.appcompat.app.AlertDialog
+        val moreView = UiKit.optionCardView(this, batchOptions) { which ->
+            moreDlg.dismiss()
+            when (which) {
+                0 -> assignCollection(keys.toList())
+                1 -> {
+                    if (willHide && !PrivateShelfLock.isConfigured(this)) {
+                        androidx.appcompat.app.AlertDialog.Builder(this)
+                            .setTitle("先设置 PIN")
+                            .setMessage("私密书架需要 PIN 才能解锁。标记只隐藏书架条目，不加密漫画文件。")
+                            .setPositiveButton("设置 PIN") { _, _ -> managePrivacy() }
+                            .setNegativeButton("取消", null)
+                            .show()
+                    } else {
+                        ShelfMeta.setPrivate(this, keys, willHide)
+                        applyFilter()
+                        Feedback.ok(this, if (willHide) "已移入私密库" else "已移出私密库", 78)
+                        exitSelect()
                     }
-                    2 -> scrapes.scrapeComics(keys)
-                    3 -> {
-                        // PDF 没有原始图片字节：先剔掉再问格式/目录；全被剔光就直说
-                        val chosen = all.filter { it.key in keys && it.kind != Comic.Kind.PDF }
-                        if (chosen.isEmpty()) {
-                            toastErr(getString(R.string.export_pdf_unsupported))
-                        } else {
-                            val fmts = arrayOf(
-                                getString(R.string.export_fmt_cbz),
-                                getString(R.string.export_fmt_zip),
-                                getString(R.string.export_fmt_folder),
+                }
+                2 -> scrapes.scrapeComics(keys)
+                3 -> {
+                    // PDF 没有原始图片字节：先剔掉再问格式/目录；全被剔光就直说
+                    val chosen = all.filter { it.key in keys && it.kind != Comic.Kind.PDF }
+                    if (chosen.isEmpty()) {
+                        toastErr(getString(R.string.export_pdf_unsupported))
+                    } else {
+                        val fmts = arrayOf(
+                            getString(R.string.export_fmt_cbz),
+                            getString(R.string.export_fmt_zip),
+                            getString(R.string.export_fmt_folder),
+                        )
+                        val fmtOptions = fmts.mapIndexed { index, fmt ->
+                            UiKit.OptionRowData(
+                                label = fmt,
+                                iconRes = shelfOptionIconRes(OptionDialogVisualSpec.exportFormatIconKey(index)),
                             )
-                            androidx.appcompat.app.AlertDialog.Builder(this)
-                                .setTitle(R.string.export_batch_format_title)
-                                .setItems(fmts) { _, which ->
-                                    pendingExportList = chosen
-                                    pendingBatchFormat = when (which) {
-                                        0 -> ComicExport.Format.CBZ
-                                        1 -> ComicExport.Format.ZIP
-                                        else -> ComicExport.Format.FOLDER
-                                    }
-                                    pickExportDir.launch(null)
-                                }
-                                .setNegativeButton("取消", null)
-                                .show()
                         }
+                        lateinit var fmtDlg: androidx.appcompat.app.AlertDialog
+                        val fmtView = UiKit.optionCardView(this@LibraryActivity, fmtOptions) { fmtWhich ->
+                            fmtDlg.dismiss()
+                            pendingExportList = chosen
+                            pendingBatchFormat = when (fmtWhich) {
+                                0 -> ComicExport.Format.CBZ
+                                1 -> ComicExport.Format.ZIP
+                                else -> ComicExport.Format.FOLDER
+                            }
+                            pickExportDir.launch(null)
+                        }
+                        fmtDlg = androidx.appcompat.app.AlertDialog.Builder(this@LibraryActivity)
+                            .setTitle(R.string.export_batch_format_title)
+                            .setView(fmtView)
+                            .setNegativeButton("取消", null)
+                            .create()
+                        fmtDlg.show()
+                        UiKit.padBottom(fmtView, this@LibraryActivity)
                     }
                 }
             }
+        }
+        moreDlg = androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("已选 ${keys.size} 本")
+            .setView(moreView)
             .setNegativeButton("取消", null)
-            .show()
+            .create()
+        moreDlg.show()
+        UiKit.padBottom(moreView, this)
+    }
+
+    private fun shelfOptionIconRes(key: String): Int = when (key) {
+        OptionDialogVisualSpec.ICON_COLLECTION -> R.drawable.ic_folder
+        OptionDialogVisualSpec.ICON_LOCK -> R.drawable.ic_lock
+        OptionDialogVisualSpec.ICON_LOCK_OPEN -> R.drawable.ic_lock_open
+        OptionDialogVisualSpec.ICON_SCRAPE -> R.drawable.ic_search
+        OptionDialogVisualSpec.ICON_EXPORT, OptionDialogVisualSpec.ICON_ARCHIVE -> R.drawable.ic_archive
+        OptionDialogVisualSpec.ICON_FOLDER -> R.drawable.ic_folder
+        OptionDialogVisualSpec.ICON_SHARE -> R.drawable.ic_open_in_browser
+        else -> R.drawable.ic_more
     }
 
     /** 私密库设置入口：设置/修改 PIN、解锁、手动上锁。 */
@@ -2014,28 +2047,39 @@ class LibraryActivity : AppCompatActivity() {
             getString(R.string.export_opt_zip),
             getString(R.string.export_opt_folder),
         )
-        androidx.appcompat.app.AlertDialog.Builder(this)
-            .setTitle(getString(R.string.export_title, comic.title.take(16)))
-            .setItems(opts) { _, which ->
-                when (which) {
-                    0 -> exportShareTemp(comic)
-                    1 -> {
-                        pendingCbzComic = comic
-                        pendingExportFormat = ComicExport.Format.CBZ
-                        createCbz.launch(exportName(comic, ComicExport.Format.CBZ))
-                    }
-                    2 -> {
-                        pendingCbzComic = comic
-                        createZip.launch(exportName(comic, ComicExport.Format.ZIP))
-                    }
-                    else -> {
-                        pendingFolderComic = comic
-                        pickExportDir.launch(null)
-                    }
+        val exportOptions = opts.mapIndexed { index, label ->
+            UiKit.OptionRowData(
+                label = label,
+                iconRes = shelfOptionIconRes(OptionDialogVisualSpec.exportTargetIconKey(index)),
+            )
+        }
+        lateinit var exportDlg: androidx.appcompat.app.AlertDialog
+        val exportView = UiKit.optionCardView(this, exportOptions) { which ->
+            exportDlg.dismiss()
+            when (which) {
+                0 -> exportShareTemp(comic)
+                1 -> {
+                    pendingCbzComic = comic
+                    pendingExportFormat = ComicExport.Format.CBZ
+                    createCbz.launch(exportName(comic, ComicExport.Format.CBZ))
                 }
-            }
+                2 -> {
+                    pendingCbzComic = comic
+                    createZip.launch(exportName(comic, ComicExport.Format.ZIP))
+                }
+                else -> {
+                    pendingFolderComic = comic
+                    pickExportDir.launch(null)
+                }
+        }
+    }
+        exportDlg = androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle(getString(R.string.export_title, comic.title.take(16)))
+            .setView(exportView)
             .setNegativeButton("取消", null)
-            .show()
+            .create()
+        exportDlg.show()
+        UiKit.padBottom(exportView, this)
     }
 
     /** 单本写到 SAF 目标（CBZ / ZIP 同一包结构，仅后缀 / MIME 不同）。 */

@@ -100,6 +100,7 @@ ROOT_FILE_AREA = {
     "UiKit": "core",
     "SettingsVisualSpec": "core",
     "MenuVisualSpec": "core",
+    "OptionDialogVisualSpec": "core",
     "FirstUseCopy": "core",
     "Feedback": "core",
 
@@ -531,6 +532,7 @@ TEST_FILE_AREA = {
     "UiKitStateCardTest": "core",
     "SettingsVisualSpecTest": "core",
     "MenuVisualSpecTest": "core",
+    "OptionDialogVisualSpecTest": "core",
     "WorkManagerInitTest": "core",
     # qa：跨域回归 / 通用契约
     "SecondRoundRegressionTest": "qa",
