@@ -250,6 +250,7 @@
     <string name="onboarding_tip">小贴士：书架页顶部那张大黑图就是「继续阅读」，点一下直接回到上次看到的地方。</string>
     <string name="comic_private">私密</string>
     <string name="page_load_failed_retry">这一页加载失败\n点按重试</string>
+    <string name="page_loading_hint">这一页正在加载…</string>
     <!-- R17 / v0.13.482：漫画书架角标/继续阅读横幅文案资源化，角标底改用静态 pill drawable + tint -->
     <string name="shelf_badge_finished">已读</string>
     <string name="shelf_badge_reading">%1$d/%2$d</string>

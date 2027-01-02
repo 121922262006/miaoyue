@@ -397,6 +397,10 @@ class ReaderActivity : AppCompatActivity() {
     /** 遮光层（夜间调光）。 */
     private var dimView: View? = null
 
+    /** R117：边缘滑动调亮度的顶部实时百分比提示（不拦截触摸，停止滑动后自动隐藏）。 */
+    private var brightnessHint: TextView? = null
+    private val hideBrightnessHint = Runnable { brightnessHint?.visibility = View.GONE }
+
     // 单页翻译失败后的页内提示卡（v0.13.459）：失败文案 + 重试 / 关闭，成功或翻页即清除。
     private val translateFailure = TranslateFailureState()
     private var translateFailView: View? = null
@@ -1531,6 +1535,31 @@ class ReaderActivity : AppCompatActivity() {
             Prefs.setDimLevel(ctx, v)
             applyDim()   // 即时生效：拖到哪压到哪
         })
+
+        // R117：屏幕亮度滑杆 + 一键恢复跟随系统（原来左缘调亮度无读数、无复位入口，调过之后永远覆盖）
+        val brightLabels = ReaderBrightness.SLIDER_PCTS.map { "${it}%" }.toTypedArray()
+        val brightStart = if (brightnessOverride >= 0f) brightnessOverride else ReaderBrightness.FALLBACK_BRIGHTNESS
+        lateinit var brightStatus: TextView
+        col.addView(slider(
+            "屏幕亮度（只调本 App）", brightLabels,
+            ReaderBrightness.sliderLevelFor(brightStart),
+        ) { idx ->
+            val pct = ReaderBrightness.sliderPctForLevel(idx)
+            applyManualBrightness(pct)
+            brightStatus.text = ReaderBrightness.tuneStatusText(brightnessOverride)
+        })
+        brightStatus = TextView(ctx).apply {
+            text = ReaderBrightness.tuneStatusText(brightnessOverride)
+            textSize = 12.5f
+            setTextColor(androidx.core.content.ContextCompat.getColor(ctx, R.color.accent))
+            setPadding(0, UiKit.dp(ctx, 2), 0, UiKit.dp(ctx, 8))
+            setOnClickListener {
+                if (brightnessOverride < 0f) return@setOnClickListener
+                applyFollowSystemBrightness()
+                text = ReaderBrightness.tuneStatusText(brightnessOverride)
+            }
+        }
+        col.addView(brightStatus)
         // R53 / C-05：锐化强度滑杆（0~100%，5% 步进，21 档）—— 拖动即刻推给当前屏页面实时预览；
         // 实际重算走 150ms 去抖（见 ZoomImageView.sharpenPct），停手后才算一次
         val pctLabels = Array(SuperRes.SHARPEN_PCT_MAX / SuperRes.SHARPEN_PCT_STEP + 1) { i ->
@@ -2723,6 +2752,27 @@ class ReaderActivity : AppCompatActivity() {
                 android.view.ViewGroup.LayoutParams.MATCH_PARENT
             )
         )
+        // R117：左缘调亮度实时百分比胶囊（加在 dimView 之后，夜间调光压暗时依然清晰可读）
+        brightnessHint = TextView(this).apply {
+            setBackgroundResource(R.drawable.page_badge_bg)
+            setTextColor(androidx.core.content.ContextCompat.getColor(this@ReaderActivity, R.color.reader_page_num))
+            textSize = 14f
+            val px = UiKit.dp(this@ReaderActivity, 14)
+            val py = UiKit.dp(this@ReaderActivity, 9)
+            setPadding(px, py, px, py)
+            visibility = View.GONE
+            isClickable = false
+            isFocusable = false
+        }
+        root.addView(
+            brightnessHint,
+            android.widget.FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+                topMargin = UiKit.dp(this@ReaderActivity, 72)
+            }
+        )
         setupReaderInfoOverlay()
     }
 
@@ -3778,6 +3828,9 @@ class ReaderActivity : AppCompatActivity() {
             val lp = window.attributes
             lp.screenBrightness = brightnessOverride
             window.attributes = lp
+        } else if (brightnessOverride >= 0f) {
+            // R117：已切回跟随系统时同步清掉窗口手动覆盖（原来只处理 >=0 分支，复位后旧覆盖仍挂在窗口上）
+            applyFollowSystemBrightnessWindowOnly()
         }
 
         btnMode.text = if (continuous) "滚动" else "翻页"
@@ -4573,10 +4626,43 @@ class ReaderActivity : AppCompatActivity() {
             // 还没覆盖过：优先窗口当前亮度，其次系统当前亮度，都拿不到再回退半亮
             ReaderBrightness.initialBrightness(window.attributes.screenBrightness, systemPct)
         } else brightnessOverride
-        val next = (cur + dy * 1.2f).coerceIn(0.02f, 1f)
+        val next = ReaderBrightness.step(cur, dy)
         brightnessOverride = next
         val lp = window.attributes
         lp.screenBrightness = next
+        window.attributes = lp
+        showBrightnessHint(next)
+    }
+
+    /** R117：显示亮度浮层并重置 900ms 自动隐藏计时（连续拖动期间常亮，停手后收起）。 */
+    private fun showBrightnessHint(value: Float) {
+        val hint = brightnessHint ?: return
+        uiHandler.removeCallbacks(hideBrightnessHint)
+        hint.text = ReaderBrightness.indicatorText(value)
+        hint.visibility = View.VISIBLE
+        uiHandler.postDelayed(hideBrightnessHint, ReaderBrightness.INDICATOR_AUTO_HIDE_MS)
+    }
+
+    /** R117：滑杆手动设定亮度，立即作用于窗口并落盘（不逐帧写盘的路径只用于边缘拖动）。 */
+    private fun applyManualBrightness(pct: Int) {
+        brightnessOverride = ReaderBrightness.floatFromPct(pct)
+        val lp = window.attributes
+        lp.screenBrightness = brightnessOverride
+        window.attributes = lp
+        Prefs.setReaderBrightnessOverride(this, ReaderBrightness.percentOf(brightnessOverride))
+    }
+
+    /** R117：清窗口覆盖 + 清持久化覆盖，恢复跟随系统。 */
+    private fun applyFollowSystemBrightness() {
+        applyFollowSystemBrightnessWindowOnly()
+        Prefs.setReaderBrightnessOverride(this, ReaderBrightness.FOLLOW_SYSTEM)
+        Feedback.info(this, "已恢复跟随系统亮度", bottomMarginDp = 70)
+    }
+
+    private fun applyFollowSystemBrightnessWindowOnly() {
+        brightnessOverride = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+        val lp = window.attributes
+        lp.screenBrightness = brightnessOverride
         window.attributes = lp
     }
 
@@ -4926,6 +5012,7 @@ class ReaderActivity : AppCompatActivity() {
         uiHandler.removeCallbacks(flushPendingRunnable)
         uiHandler.removeCallbacks(infoTicker)
         pager.removeCallbacks(autoTurnTick)
+        uiHandler.removeCallbacks(hideBrightnessHint)
         // 退出阅读器还原全局作用域，否则「本书覆盖」会污染下一次打开的书
         Prefs.setReaderScope(null)
         runCatching { session?.close() }

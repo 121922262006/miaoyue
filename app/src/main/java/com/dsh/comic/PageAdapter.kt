@@ -141,6 +141,9 @@ class PageAdapter(
      */
     private val slicePos = HashMap<Int, Int>()
 
+    /** R117：每页连续读取/解码失败计数（成功显示后清零），驱动失败占位文案升级。 */
+    private val failCounter = PageLoadFeedback.FailureCounter()
+
     /**
      * C-11：会话内最近一次缩放的快照（倍率 + 焦点）。翻页时交给新绑定的页还原；
      * 未放大 / 关开关 / 切段页时为 null。
@@ -342,6 +345,8 @@ class PageAdapter(
         iv.tag = position
 
         // 先清掉上一轮的失败态（视图回收后复用，不清理会留着重试提示）
+        cancelSlowHint(holder)
+        holder.loading.visibility = View.GONE
         holder.error.visibility = View.GONE
         holder.error.setOnClickListener(null)
 
@@ -443,6 +448,8 @@ class PageAdapter(
          * 避免同一次绑定里重复读 prefs；其余调用点（重试、动画页回退）走默认值现读。
          */
         srLevel: Int = Prefs.superResLevel(activity),
+        /** R117：点按重试触发时为 true——立即亮加载提示；普通翻页绑定走延迟提示避免闪字。 */
+        showLoadingNow: Boolean = false,
     ) {
         val iv = holder.iv
         // 动画 WebP：专用显示路径 —— 位图管线（超分/裁边/预览/切段）只认静态位图，
@@ -508,6 +515,9 @@ class PageAdapter(
             if (cached != null) {
                 holder.decodeJob?.cancel()
                 holder.loadToken.next()   // 本轮同步上屏；在途的旧解码结果一律作废
+                cancelSlowHint(holder)
+                holder.loading.visibility = View.GONE
+                failCounter.clear("$chPrefix$shown")
                 holder.error.visibility = View.GONE
                 iv.contentKey = "$superResNamespace#$chPrefix$shown"
                 iv.bitmap = cached
@@ -532,6 +542,12 @@ class PageAdapter(
         // 但回来后凭 token 判定丢弃，不会把旧图塞进新画面）。
         holder.decodeJob?.cancel()
         val token = holder.loadToken.next()
+        cancelSlowHint(holder)
+        holder.error.visibility = View.GONE
+        holder.error.setOnClickListener(null)
+        holder.loading.visibility = if (showLoadingNow) View.VISIBLE else View.GONE
+        if (showLoadingNow) holder.loading.text = PageLoadFeedback.loadingText(shown)
+        scheduleSlowHint(holder, position, shown, token, PageLoadFeedback.SLOW_HINT_DELAY_MS)
         val job = activity.lifecycleScope.launch {
             // **已翻译页优先**。
             //
@@ -547,6 +563,9 @@ class PageAdapter(
                     runCatching { l.decodeStored(shown, trFile) }.getOrNull()
                 }
                 if (iv.tag == position && holder.loadToken.isCurrent(token) && tb != null) {
+                    cancelSlowHint(holder)
+                    holder.loading.visibility = View.GONE
+                    failCounter.clear("$chPrefix$shown")
                     holder.error.visibility = View.GONE
                     iv.contentKey = null        // 译文页不参与在线超分缓存
                     iv.enhanceSuppressed = true // 别再增强一次（会把中文盖掉）
@@ -571,6 +590,9 @@ class PageAdapter(
                 }
                 if (iv.tag != position || !holder.loadToken.isCurrent(token)) return@launch
                 if (ob != null) {
+                    cancelSlowHint(holder)
+                    holder.loading.visibility = View.GONE
+                    failCounter.clear("$chPrefix$shown")
                     holder.error.visibility = View.GONE
                     iv.contentKey = null        // 已是增强结果：不参与在线超分缓存
                     iv.enhanceSuppressed = true // 别再实时增强一次
@@ -604,22 +626,36 @@ class PageAdapter(
                     iv.bitmap = pv
                     // 自愈（黑幕修复）：尺寸可能是解码时才学到的 —— 预览一到就按真实
                     // 高宽比把整屏占位收成图高，滚动途中黑幕当场消失，不等全清。
+                    // R117：低清预览已上屏，收起「加载中」提示，不在预览图上压字。
+                    cancelSlowHint(holder)
+                    holder.loading.visibility = View.GONE
                     applyItemHeight(holder, position, l, shown)
                 }
             }
             // 预览本身要花时间；回来时如果用户已经划走（本站位过期），
             // 就没必要再解全清了 —— 这才是"停稳后才解全清"的真实含义。
             if (iv.tag != position || !holder.loadToken.isCurrent(token)) return@launch
-            val bmp = withContext(DECODE_DISPATCHER) {
-                runCatching { l.get(shown) }.getOrNull()
+            val loadResult = withContext(DECODE_DISPATCHER) {
+                runCatching { l.get(shown) }
             }
+            val bmp = loadResult.getOrNull()
             // 视图已被回收/复用到别的槽位，或本站位又发起了更新的一轮：这次结果作废
             if (iv.tag != position || !holder.loadToken.isCurrent(token)) return@launch
+            cancelSlowHint(holder)
+            holder.loading.visibility = View.GONE
             if (bmp == null) {
+                val failKey = "$chPrefix$shown"
+                val fails = failCounter.record(failKey)
+                holder.error.text = PageLoadFeedback.failureText(
+                    PageLoadFeedback.classify(loadResult.exceptionOrNull()), fails
+                )
                 holder.error.visibility = View.VISIBLE
-                holder.error.setOnClickListener { loadInto(holder, position, l, shown, chPrefix, chPages) }
+                holder.error.setOnClickListener {
+                    loadInto(holder, position, l, shown, chPrefix, chPages, showLoadingNow = true)
+                }
                 return@launch
             }
+            failCounter.clear("$chPrefix$shown")
             holder.error.visibility = View.GONE
             // B1：全清到位，才把这一页的内容 key 挂上（参与超分结果缓存）
             iv.contentKey = "$superResNamespace#$chPrefix$shown"
@@ -697,6 +733,25 @@ class PageAdapter(
     }
 
 
+    /** R117：取消挂在 View 上的延迟加载提示（重绑/回收/结果到达时调用，不泄漏 Handler 回调）。 */
+    private fun cancelSlowHint(holder: VH) {
+        holder.slowHintRunnable?.let { holder.loading.removeCallbacks(it) }
+        holder.slowHintRunnable = null
+    }
+
+    /** R117：延迟展示「加载中」；只有到点时本槽位仍是最新请求才亮出来（切走/重绑不误亮）。 */
+    private fun scheduleSlowHint(holder: VH, position: Int, shown: Int, token: Long, delayMs: Long) {
+        cancelSlowHint(holder)
+        val r = Runnable {
+            if (holder.iv.tag == position && holder.loadToken.isCurrent(token)) {
+                holder.loading.text = PageLoadFeedback.loadingText(shown)
+                holder.loading.visibility = View.VISIBLE
+            }
+        }
+        holder.slowHintRunnable = r
+        holder.loading.postDelayed(r, delayMs)
+    }
+
     override fun onViewRecycled(holder: RecyclerView.ViewHolder) {
         super.onViewRecycled(holder)
         if (holder !is VH) return   // 分隔条没有解码任务
@@ -707,6 +762,8 @@ class PageAdapter(
         holder.iv.contentKey = null   // B1：这一槽位不再代表任何页
         holder.iv.bitmap = null
         holder.iv.animated = null     // 动画页：停掉播放（ZoomImageView 的 setter 会 stop）
+        cancelSlowHint(holder)
+        holder.loading.visibility = View.GONE
         holder.error.visibility = View.GONE
         holder.error.setOnClickListener(null)
     }
@@ -714,6 +771,8 @@ class PageAdapter(
     class VH(v: View) : RecyclerView.ViewHolder(v) {
         val iv: ZoomImageView = v.findViewById(R.id.page)
         val error: android.widget.TextView = v.findViewById(R.id.page_error)
+        val loading: android.widget.TextView = v.findViewById(R.id.page_loading)
+        var slowHintRunnable: Runnable? = null
         /** 本轮解码任务（F1）；重绑/回收时取消，避免过期解码继续排队。 */
         var decodeJob: Job? = null
         /** 本站位的「最新请求」代际闸门（F1），用于丢弃过期的解码结果。 */

@@ -88,4 +88,43 @@ class ReaderBrightnessTest {
         // 0f 落在有效亮度区间内，应按窗口亮度返回，不能被当成缺失值回退
         assertEquals(0f, ReaderBrightness.initialBrightness(0f, null), 0.0001f)
     }
+
+    @Test
+    fun stepAdjustsByGainAndClampsBothEnds() {
+        assertEquals(0.5f, ReaderBrightness.step(0.4f, 0.1f / 1.2f), 0.001f)
+        assertEquals(0.3f, ReaderBrightness.step(0.4f, -0.1f / 1.2f), 0.001f)
+        assertEquals(1f, ReaderBrightness.step(0.9f, 1f), 0f)
+        assertEquals(0.02f, ReaderBrightness.step(0.1f, -1f), 0f)
+        assertEquals(0.62f, ReaderBrightness.step(0.5f, 0.1f, gain = 1.2f), 0.001f)
+    }
+
+    @Test
+    fun percentOfAndIndicatorTextRoundAndClamp() {
+        assertEquals(62, ReaderBrightness.percentOf(0.62f))
+        assertEquals(0, ReaderBrightness.percentOf(0.001f))
+        assertEquals(2, ReaderBrightness.percentOf(ReaderBrightness.floatFromPct(0)))
+        assertEquals(100, ReaderBrightness.percentOf(1.5f))
+        assertEquals("屏幕亮度 62%", ReaderBrightness.indicatorText(0.62f))
+    }
+
+    @Test
+    fun tuneStatusTextSwitchesBetweenFollowAndManual() {
+        assertTrue(ReaderBrightness.tuneStatusText(-1f).contains("跟随系统"))
+        assertFalse(ReaderBrightness.tuneStatusText(-1f).contains("点此恢复"))
+        val manual = ReaderBrightness.tuneStatusText(0.42f)
+        assertTrue(manual.contains("42%"))
+        assertTrue(manual.contains("点此恢复跟随系统"))
+    }
+
+    @Test
+    fun sliderLevelRoundTripsAndSnapsNearest() {
+        for (i in ReaderBrightness.SLIDER_PCTS.indices) {
+            assertEquals(i, ReaderBrightness.sliderLevelFor(ReaderBrightness.sliderPctForLevel(i) / 100f))
+        }
+        assertEquals(0, ReaderBrightness.sliderLevelFor(0.01f))
+        assertEquals(ReaderBrightness.SLIDER_PCTS.lastIndex, ReaderBrightness.sliderLevelFor(2f))
+        assertEquals(20, ReaderBrightness.sliderPctForLevel(3))
+        assertEquals(5, ReaderBrightness.sliderPctForLevel(-4))
+        assertEquals(100, ReaderBrightness.sliderPctForLevel(999))
+    }
 }

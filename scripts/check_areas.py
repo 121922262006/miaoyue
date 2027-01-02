@@ -117,6 +117,7 @@ ROOT_FILE_AREA = {
     "PageAdapter": "reader",
     "PageBookmarks": "reader",
     "PageLoader": "reader",
+    "PageLoadFeedback": "reader",
     "PageProgress": "reader",
     "PageSave": "reader",
     "PageSizing": "reader",
@@ -479,6 +480,7 @@ TEST_FILE_AREA = {
     # reader
     "ComicSessionSizeWarmTest": "reader",
     "LoadTokenTest": "reader",
+    "PageLoadFeedbackTest": "reader",
     "ReaderDialogsSmokeTest": "reader",
     "ReaderSettingsResetTest": "reader",
     # v0.13.460 UI P0：阅读器顶/底栏系统栏避让纯计算（被测对象在 ReaderActivity）
