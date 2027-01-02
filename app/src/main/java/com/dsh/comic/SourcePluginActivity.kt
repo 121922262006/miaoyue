@@ -16,6 +16,7 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
@@ -41,6 +42,9 @@ import kotlinx.coroutines.withContext
  * R118：并发竞态与前端交互打磨——用 `SourcePluginModel.RequestGate` 代际 + `loadJob` 取消保证
  * 切 Tab 不被 loading 静默吞掉、慢回调不串台、下拉刷新绝不卡 refreshing；append 走增量行切片；
  * 选中 Tab 胶囊自动滚到可视区中央；补居中空态重试卡、下拉「正在刷新…」提示与 44dp 返回热区。
+ *
+ * R123：纯视觉精修——封面圆角裁剪 + `bg_cover_ph` 占位底 + 按实测列宽乘 `CoverVisualSpec.GRID_RATIO` 动态算高；
+ * 格子字级/留白重排；顶部刷新改浅底胶囊；加载/空态/错误卡统一走 `UiKit.card`（`bg_card_round`）。业务逻辑不变。
  */
 class SourcePluginActivity : AppCompatActivity() {
 
@@ -126,8 +130,17 @@ class SourcePluginActivity : AppCompatActivity() {
             text = "刷新"
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             setTextColor(ContextCompat.getColor(this@SourcePluginActivity, R.color.accent_deep))
-            setPadding(dp(10), dp(8), dp(10), dp(8))
+            gravity = Gravity.CENTER
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(999).toFloat()
+                setColor(ContextCompat.getColor(this@SourcePluginActivity, R.color.accent_soft))
+            }
+            Feedback.pressEffect(this)
             setOnClickListener { refreshFromUser(userRefresh = true) }
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            marginStart = dp(6)
+            gravity = Gravity.CENTER_VERTICAL
         })
         root.addView(head)
 
@@ -268,9 +281,7 @@ class SourcePluginActivity : AppCompatActivity() {
         books.clear()
         renderedCount = 0
         content.removeAllViews()
-        content.addView(UiKit.text(this, "正在搜索「$key」…", 12f, UiKit.cValue(this)).apply {
-            setPadding(dp(4), dp(20), dp(4), dp(20))
-        })
+        addLoadingCard("正在搜索「$key」…")
         loadJob = lifecycleScope.launch {
             try {
                 val res = withContext(Dispatchers.IO) { runCatching { SourceEngine.search(s, key) } }
@@ -327,7 +338,7 @@ class SourcePluginActivity : AppCompatActivity() {
                 )
                 setPadding(dp(13), dp(7), dp(13), dp(7))
                 background = GradientDrawable().apply {
-                    cornerRadius = dp(14).toFloat()
+                    cornerRadius = resources.getDimension(R.dimen.radius_pill)
                     setColor(
                         ContextCompat.getColor(
                             this@SourcePluginActivity,
@@ -425,9 +436,7 @@ class SourcePluginActivity : AppCompatActivity() {
             books.clear()
             renderedCount = 0
             content.removeAllViews()
-            content.addView(UiKit.text(this, "正在加载「${tab.label}」…", 12f, UiKit.cValue(this)).apply {
-                setPadding(dp(4), dp(20), dp(4), dp(20))
-            })
+            addLoadingCard("正在加载「${tab.label}」…")
         } else if (!append) {
             // 下拉刷新保留已显示封面，仅顶部轻提示，避免整屏闪白。
             renderFooter("正在刷新…", retry = false)
@@ -503,6 +512,25 @@ class SourcePluginActivity : AppCompatActivity() {
         exhausted = false
     }
 
+    private fun addLoadingCard(label: String) {
+        val card = UiKit.card(this).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(20), dp(24), dp(20), dp(24))
+            addView(ProgressBar(this@SourcePluginActivity).apply {
+                indeterminateTintList = android.content.res.ColorStateList.valueOf(
+                    ContextCompat.getColor(this@SourcePluginActivity, R.color.accent)
+                )
+            }, LinearLayout.LayoutParams(dp(28), dp(28)))
+            addView(UiKit.text(this@SourcePluginActivity, label, 12.5f, UiKit.cValue(this@SourcePluginActivity)).apply {
+                gravity = Gravity.CENTER
+                setPadding(0, dp(12), 0, 0)
+            })
+        }
+        content.addView(card, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(20); leftMargin = dp(4); rightMargin = dp(4) })
+    }
+
     private fun renderEmptyState(
         message: String,
         retryLabel: String,
@@ -512,36 +540,39 @@ class SourcePluginActivity : AppCompatActivity() {
     ) {
         content.removeAllViews()
         renderedCount = 0
-        val card = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
+        val card = UiKit.card(this).apply {
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(20), dp(28), dp(20), dp(24))
-            background = GradientDrawable().apply {
-                cornerRadius = dp(14).toFloat()
-                setColor(ContextCompat.getColor(this@SourcePluginActivity, R.color.bg_row))
-            }
+            setPadding(dp(20), dp(24), dp(20), dp(22))
         }
         card.addView(UiKit.text(this, message, 13f, UiKit.cValue(this)).apply {
             gravity = Gravity.CENTER
-            setPadding(0, 0, 0, dp(16))
+            setLineSpacing(dp(3).toFloat(), 1f)
         })
         card.addView(MaterialButton(this).apply {
             text = retryLabel
+            minWidth = 0
+            minimumWidth = 0
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setPadding(dp(24), 0, dp(24), 0)
             setOnClickListener { onRetry() }
-        })
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(44)).apply { topMargin = dp(18) })
         if (secondaryLabel != null && onSecondary != null) {
             card.addView(TextView(this).apply {
                 text = secondaryLabel
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
                 setTextColor(ContextCompat.getColor(this@SourcePluginActivity, R.color.accent_deep))
                 gravity = Gravity.CENTER
-                setPadding(dp(12), dp(10), dp(12), dp(4))
+                minimumHeight = dp(40)
+                setPadding(dp(12), dp(8), dp(12), 0)
+                Feedback.pressEffect(this)
                 setOnClickListener { onSecondary() }
+            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(4)
             })
         }
         content.addView(card, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
-        ).apply { topMargin = dp(24) })
+        ).apply { topMargin = dp(24); leftMargin = dp(4); rightMargin = dp(4) })
     }
 
     private fun renderError(msg: String, retry: () -> Unit) {
@@ -622,32 +653,50 @@ class SourcePluginActivity : AppCompatActivity() {
         val cell = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             isClickable = true
-            setPadding(dp(2), dp(2), dp(2), dp(6))
+            setPadding(dp(2), dp(4), dp(2), dp(12))
             contentDescription = buildString {
                 append(b.name.ifBlank { "无标题" })
                 if (b.author.isNotBlank()) append(" · ").append(b.author)
                 if (b.lastChapter.isNotBlank()) append(" · 最新 ").append(b.lastChapter)
             }
+            Feedback.pressEffect(this)
             setOnClickListener { openDetail(s, b) }
         }
         val cover = ImageView(this).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
-            setBackgroundColor(ContextCompat.getColor(this@SourcePluginActivity, R.color.bg_row))
+            setBackgroundColor(ContextCompat.getColor(this@SourcePluginActivity, R.color.bg_cover_ph))
+            UiKit.roundedOutline(this, resources.getDimension(R.dimen.radius_cover))
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
-        cell.addView(cover, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(136)))
-        cell.addView(UiKit.text(this, b.name.ifBlank { "（无标题）" }, 12f, UiKit.cTitle(this), true).apply {
+        val coverLp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(168))
+        // 首次布局拿到实测格宽后按统一高宽比更新一次高度（不子类化 View，避开 lint AppCompatCustomView）
+        cover.addOnLayoutChangeListener(object : View.OnLayoutChangeListener {
+            override fun onLayoutChange(
+                v: View, left: Int, top: Int, right: Int, bottom: Int,
+                oldLeft: Int, oldTop: Int, oldRight: Int, oldBottom: Int,
+            ) {
+                val h = CoverVisualSpec.heightForSlotWidth(right - left, CoverVisualSpec.GRID_RATIO)
+                if (h > 0) {
+                    if (coverLp.height != h) {
+                        coverLp.height = h
+                        v.layoutParams = coverLp
+                    }
+                    v.removeOnLayoutChangeListener(this)
+                }
+            }
+        })
+        cell.addView(cover, coverLp)
+        cell.addView(UiKit.text(this, b.name.ifBlank { "（无标题）" }, 12.5f, UiKit.cTitle(this), true).apply {
             maxLines = 2
             ellipsize = android.text.TextUtils.TruncateAt.END
-            setPadding(0, dp(4), 0, 0)
+            setPadding(0, dp(6), 0, 0)
         })
         val sub = b.lastChapter.ifBlank { b.author }
-        if (sub.isNotBlank()) {
-            cell.addView(UiKit.text(this, sub, 10f, UiKit.cValue(this)).apply {
-                maxLines = 1
-                ellipsize = android.text.TextUtils.TruncateAt.END
-            })
-        }
+        cell.addView(UiKit.text(this, sub, 10.5f, UiKit.cValue(this)).apply {
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            setPadding(0, dp(2), 0, 0)
+        })
         if (b.coverUrl.isNotBlank()) {
             lifecycleScope.launch {
                 val bmp = runCatching { OnlineCover.load(b.coverUrl) }.getOrNull()

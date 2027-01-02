@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /**
  * [CoverVisualSpec] 纯 JVM 单测（无 Robolectric）：封面比例、列宽公式、瀑布流夹紧与小封面尺寸一致性。
@@ -96,5 +97,50 @@ class CoverVisualSpecTest {
         assertTrue(abs(CoverVisualSpec.thumbHeightDp().toFloat() / CoverVisualSpec.THUMB_W_DP - CoverVisualSpec.GRID_RATIO) < 0.01f)
         assertEquals(151, CoverVisualSpec.thumbHeightDp(108))
         assertEquals(0, CoverVisualSpec.thumbHeightDp(0))
+    }
+
+    @Test
+    fun slotHeightScalesWithSlotWidthAndDefaultGridRatio() {
+        assertEquals(420, CoverVisualSpec.heightForSlotWidth(300))
+        assertEquals(280, CoverVisualSpec.heightForSlotWidth(200))
+        assertEquals(168, CoverVisualSpec.heightForSlotWidth(120))
+        assertEquals(150, CoverVisualSpec.heightForSlotWidth(100, ratio = 1.5f))
+    }
+
+    @Test
+    fun slotHeightReturnsZeroForNonPositiveWidth() {
+        assertEquals(0, CoverVisualSpec.heightForSlotWidth(0))
+        assertEquals(0, CoverVisualSpec.heightForSlotWidth(-1))
+        assertEquals(0, CoverVisualSpec.heightForSlotWidth(-320, ratio = 2.0f))
+        assertEquals(0, CoverVisualSpec.heightForSlotWidth(Int.MIN_VALUE))
+    }
+
+    @Test
+    fun slotHeightClampsUltraWideWidthAndExtremeRatios() {
+        assertEquals(2800, CoverVisualSpec.heightForSlotWidth(Int.MAX_VALUE))
+        assertEquals(CoverVisualSpec.MAX_COVER_H_PX, CoverVisualSpec.heightForSlotWidth(100_000, ratio = 2.4f))
+        assertEquals((CoverVisualSpec.MAX_RATIO * 100).roundToInt(), CoverVisualSpec.heightForSlotWidth(100, ratio = 99f))
+        assertEquals((CoverVisualSpec.MIN_RATIO * 100).roundToInt(), CoverVisualSpec.heightForSlotWidth(100, ratio = 0.1f))
+    }
+
+    @Test
+    fun slotHeightFallsBackToGridRatioForInvalidRatio() {
+        val expected = CoverVisualSpec.heightForSlotWidth(300, CoverVisualSpec.GRID_RATIO)
+        assertEquals(expected, CoverVisualSpec.heightForSlotWidth(300, ratio = Float.NaN))
+        assertEquals(expected, CoverVisualSpec.heightForSlotWidth(300, ratio = Float.POSITIVE_INFINITY))
+        assertEquals(expected, CoverVisualSpec.heightForSlotWidth(300, ratio = Float.NEGATIVE_INFINITY))
+        assertEquals(expected, CoverVisualSpec.heightForSlotWidth(300, ratio = 0f))
+        assertEquals(expected, CoverVisualSpec.heightForSlotWidth(300, ratio = -1.2f))
+    }
+
+    @Test
+    fun slotHeightConsistentWithCoverVisualSpecGridHeight() {
+        for (w in listOf(150, 240, 300, 320, 360)) {
+            assertEquals(
+                CoverVisualSpec.coverHeightPx(w, waterfall = false, bmpW = 10, bmpH = 10),
+                CoverVisualSpec.heightForSlotWidth(w, CoverVisualSpec.GRID_RATIO),
+            )
+        }
+        assertEquals(CoverVisualSpec.GRID_RATIO, 1.4f, 1e-5f)
     }
 }

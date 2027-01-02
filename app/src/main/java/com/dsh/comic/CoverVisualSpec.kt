@@ -1,5 +1,7 @@
 package com.dsh.comic
 
+import kotlin.math.roundToInt
+
 /**
  * 书架/列表封面与小封面的纯几何视觉口径（R122 / v0.14.85「UI 画的好看点」）。
  *
@@ -64,4 +66,27 @@ object CoverVisualSpec {
     /** 列表小封面高度（dp）：与网格封面同一高宽比，宽度仍是 [THUMB_W_DP]（54×1.4≈76）。 */
     fun thumbHeightDp(widthDp: Int = THUMB_W_DP): Int =
         Math.round(widthDp * GRID_RATIO)
+
+    /** R123 书源插件封面墙：单格宽上限（px，超出截断防极端大屏/异常测量值）。 */
+    const val MAX_SLOT_W_PX: Int = 2000
+
+    /** R123 书源插件封面墙：封面高度硬上限（px，兜底防溢出）。 */
+    const val MAX_COVER_H_PX: Int = 4800
+
+    /**
+     * R123 书源插件三列封面墙：按格子实测宽度 [slotWidthPx] 与封面高宽比 [ratio] 换算高度（px）。
+     *
+     * - 宽度为 0 或负数返回 0（未测量到有效宽度时不撑高）；
+     * - 非法比例（NaN / 无穷 / 非正数）回退 [GRID_RATIO]，有效比例夹紧在 [MIN_RATIO, MAX_RATIO]；
+     * - 超宽截断到 [MAX_SLOT_W_PX]，最终高度夹在 `[1, MAX_COVER_H_PX]` 内。
+     */
+    fun heightForSlotWidth(slotWidthPx: Int, ratio: Float = GRID_RATIO): Int {
+        if (slotWidthPx <= 0) return 0
+        val safeRatio = when {
+            ratio.isNaN() || ratio.isInfinite() || ratio <= 0f -> GRID_RATIO
+            else -> ratio.coerceIn(MIN_RATIO, MAX_RATIO)
+        }
+        val w = slotWidthPx.coerceAtMost(MAX_SLOT_W_PX)
+        return (w * safeRatio).roundToInt().coerceIn(1, MAX_COVER_H_PX)
+    }
 }
