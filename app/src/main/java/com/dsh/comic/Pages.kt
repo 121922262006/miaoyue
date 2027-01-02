@@ -3830,8 +3830,8 @@ object Pages {
             val slices = StorageOverview.scan(a)
             if (a.isFinishing || a.isDestroyed || domainHolder.parent !== box) return@launch
             domainHolder.removeAllViews()
-            for (s in slices) {
-                if (s.bytes <= 0 && s.files <= 0) continue
+            val visibleSlices = slices.filter { it.bytes > 0 || it.files > 0 }
+            for (s in visibleSlices) {
                 val icon = when (s.zone) {
                     StorageDomains.Zone.COMIC_COPIES -> R.drawable.ic_shelf
                     StorageDomains.Zone.NOVELS -> R.drawable.ic_book
@@ -3869,6 +3869,9 @@ object Pages {
                     })
                 }
             }
+            // R126：存储分域标准行收进圆角卡（空列表不摆空卡），配额说明留卡片下方小字。
+            UiKit.groupRowsInCards(domainHolder)
+            if (visibleSlices.isNotEmpty()) domainHolder.setPadding(0, 0, 0, UiKit.dp(a, 6))
             domainHolder.addView(UiKit.text(a, StorageDomains.quotaNote(), 12f, UiKit.cValue(a)).apply {
                 setPadding(UiKit.dp(a, 18), UiKit.dp(a, 4), UiKit.dp(a, 18), UiKit.dp(a, 6))
             })
@@ -4113,6 +4116,9 @@ object Pages {
                     }
                 }
             })
+            // R126：孤儿行单独收进圆角卡并留上下呼吸间距，避免三张卡紧贴。
+            orphanHolder.setPadding(0, UiKit.dp(a, 4), 0, UiKit.dp(a, 4))
+            UiKit.groupRowsInCards(orphanHolder)
         }
         // - ----- ---- 已下载副本：逐本管理（可删单本） ----- -----
         // ★ 之前只有上面那条「清空全部」，用户没法删其中某一本。
@@ -4124,7 +4130,9 @@ object Pages {
             box.addView(UiKit.text(a, "已下载的漫画 · 点一下阅读，右侧可删单本", 12f, UiKit.cValue(a)).apply {
                 setPadding(UiKit.dp(a, 18), UiKit.dp(a, 6), UiKit.dp(a, 18), UiKit.dp(a, 2))
             })
-            for (e in cachedBooks) {
+            val booksCard = UiKit.cardGroupContainer(a)
+            box.addView(booksCard)
+            for ((bookIdx, e) in cachedBooks.withIndex()) {
                 val row = LinearLayout(a).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
@@ -4315,7 +4323,13 @@ object Pages {
                     contentDescription = "删除这本的缓存"
                     setOnClickListener { doDelete() }
                 })
-                box.addView(row)
+                // R126：自定义逐本行同样收进一张圆角卡；封面真图裁 9dp 圆角对齐占位。
+                UiKit.styleCardRow(row)
+                UiKit.roundedOutline(thumb, UiKit.dp(a, MenuVisualSpec.CACHE_THUMB_RADIUS_DP).toFloat())
+                booksCard.addView(row)
+                if (SettingsVisualSpec.hasDividerAfter(bookIdx, cachedBooks.size)) {
+                    UiKit.addCardDivider(booksCard, MenuVisualSpec.CACHE_BOOK_DIVIDER_INSET_DP)
+                }
             }
             box.addView(UiKit.gap(a))
         }
@@ -4481,6 +4495,8 @@ object Pages {
                 "正文 ${fmt(ArticleCache.bytes(a))} · 封面 ${fmt(CoverLoader.bytes(a))} · " +
                 "来源 ${Prefs.enabledSources(a).size}/${Prefs.sources(a).size} 个在用"
         )
+        // R126：连续 baseRow 段统一收进圆角分组卡，说明卡与 groupTitle / gap 原位保留。
+        UiKit.groupRowsInCards(box)
     }
 
     // ==================================================================

@@ -464,14 +464,17 @@ object UiKit {
         row.background = rowRippleBackground(ctx) ?: ColorDrawable(cRow(ctx))
     }
 
-    /** 往圆角分组容器追加一条 1dp `divider` 分隔线（左缩进对齐标题文字起点、右缩进对齐行右内边距）。 */
-    fun addCardDivider(card: LinearLayout) {
+    /** 往圆角分组容器追加一条 1dp `divider` 分隔线（默认左缩进对齐标题文字起点、右缩进对齐行右内边距）。 */
+    fun addCardDivider(
+        card: LinearLayout,
+        marginStartDp: Int = SettingsVisualSpec.dividerInsetStartDp(),
+    ) {
         val ctx = card.context
         card.addView(View(ctx).apply {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(ctx, SettingsVisualSpec.GROUP_DIVIDER_H_DP)
             ).apply {
-                marginStart = dp(ctx, SettingsVisualSpec.dividerInsetStartDp())
+                marginStart = dp(ctx, marginStartDp.coerceAtLeast(0))
                 marginEnd = dp(ctx, SettingsVisualSpec.GROUP_DIVIDER_MARGIN_END_DP)
             }
             setBackgroundColor(ContextCompat.getColor(ctx, R.color.divider))
@@ -516,6 +519,101 @@ object UiKit {
                 box.addView(card)
                 i = run.last + 1
             }
+        }
+    }
+
+    /** 弹窗选项数据：标签、可选左侧图标与选中态（选中项显示浅珊瑚底 + 行尾 ✓）。 */
+    data class OptionRowData(val label: String, val iconRes: Int = 0, val selected: Boolean = false)
+
+    /**
+     * R126：弹窗选项列表（替代裸 `setItems`），外层带 `ScrollView` 防长列表顶出屏幕。
+     *
+     * 内部一张 `bg_card_round` 16dp 圆角卡（`cardGroupContainer`，圆角轮廓裁剪），
+     * 每行 ≥48dp、图标 + 15.5sp 标签；选中行 `accent_soft` 底 + `accent_deep` 加粗 + ✓，
+     * 相邻未选中行之间画缩进 1dp 分隔线（选中色带上下不画线）。点击回调拿到原下标，
+     * 由调用方决定先 dismiss 还是先执行动作；底部手势条避让由调用方 show 后调 [padBottom]。
+     * 全部用普通 LinearLayout/TextView/ImageView，不匿名子类化 Android View。
+     */
+    fun optionCardView(
+        ctx: Context,
+        options: List<OptionRowData>,
+        onSelect: (Int) -> Unit,
+    ): View {
+        val card = cardGroupContainer(ctx, marginHDp = 0, bottomMarginDp = 0)
+        val accentSoft = ContextCompat.getColor(ctx, R.color.accent_soft)
+        val accentDeep = ContextCompat.getColor(ctx, R.color.accent_deep)
+        options.forEachIndexed { index, opt ->
+            val selected = opt.selected
+            val row = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                minimumHeight = dp(ctx, MenuVisualSpec.MENU_OPTION_MIN_H_DP)
+                setPadding(
+                    dp(ctx, MenuVisualSpec.MENU_OPTION_H_PAD_DP),
+                    dp(ctx, MenuVisualSpec.MENU_OPTION_V_PAD_DP),
+                    dp(ctx, MenuVisualSpec.MENU_OPTION_H_PAD_DP),
+                    dp(ctx, MenuVisualSpec.MENU_OPTION_V_PAD_DP),
+                )
+            }
+            styleCardRow(row)
+            if (selected) row.setBackgroundColor(accentSoft)
+            row.isSelected = selected
+            row.contentDescription = MenuVisualSpec.optionContentDescription(opt.label, selected)
+            if (opt.iconRes != 0) {
+                row.addView(ImageView(ctx).apply {
+                    setImageResource(opt.iconRes)
+                    setColorFilter(if (selected) accentDeep else cIcon(ctx))
+                    layoutParams = LinearLayout.LayoutParams(
+                        dp(ctx, MenuVisualSpec.MENU_ICON_DP), dp(ctx, MenuVisualSpec.MENU_ICON_DP)
+                    ).apply { marginEnd = dp(ctx, MenuVisualSpec.MENU_ICON_MARGIN_END_DP) }
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                })
+            }
+            row.addView(TextView(ctx).apply {
+                text = opt.label
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, MenuVisualSpec.MENU_TEXT_SP)
+                setTextColor(if (selected) accentDeep else cTitle(ctx))
+                if (selected) setTypeface(typeface, Typeface.BOLD)
+                maxLines = 2
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                layoutParams = LinearLayout.LayoutParams(
+                    0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
+                )
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            })
+            if (selected) {
+                row.addView(TextView(ctx).apply {
+                    text = "✓"
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, MenuVisualSpec.MENU_CHECK_SP)
+                    setTypeface(typeface, Typeface.BOLD)
+                    setTextColor(accentDeep)
+                    setPadding(dp(ctx, 8), 0, 0, 0)
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                })
+            }
+            row.setOnClickListener { onSelect(index) }
+            Feedback.pressEffect(row)
+            card.addView(row)
+            if (SettingsVisualSpec.hasDividerAfter(index, options.size) &&
+                MenuVisualSpec.showOptionDivider(selected, options[index + 1].selected)
+            ) {
+                addCardDivider(
+                    card,
+                    MenuVisualSpec.optionDividerInsetStartDp(opt.iconRes != 0),
+                )
+            }
+        }
+        val padded = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(
+                dp(ctx, MenuVisualSpec.MENU_CARD_H_PAD_DP), 0,
+                dp(ctx, MenuVisualSpec.MENU_CARD_H_PAD_DP), dp(ctx, MenuVisualSpec.MENU_CARD_BOTTOM_PAD_DP),
+            )
+            addView(card)
+        }
+        return android.widget.ScrollView(ctx).apply {
+            isVerticalScrollBarEnabled = false
+            addView(padded)
         }
     }
 

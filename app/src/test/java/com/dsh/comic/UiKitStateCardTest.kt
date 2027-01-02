@@ -208,4 +208,28 @@ class UiKitStateCardTest {
         assertEquals("二次调用幂等，不再二次嵌套", 5, box.childCount)
         assertEquals(3, (box.getChildAt(1) as android.view.ViewGroup).childCount)
     }
+    @Test
+    fun optionCardViewBuildsRoundedCardSuppressesSelectedDividersAndDispatchesIndex() {
+        val opts = listOf(
+            UiKit.OptionRowData("继续阅读", R.drawable.ic_play),
+            UiKit.OptionRowData("当前合集", R.drawable.ic_folder, selected = true),
+            UiKit.OptionRowData("其他合集", R.drawable.ic_folder),
+        )
+        var clicked = -1
+        val view = UiKit.optionCardView(ctx, opts) { clicked = it }
+        assertTrue("长列表外包 ScrollView 防截断", view is android.widget.ScrollView)
+        val card = ((view as android.widget.ScrollView).getChildAt(0) as android.widget.LinearLayout).getChildAt(0) as android.widget.LinearLayout
+        assertTrue(card.clipToOutline)
+        // 3 行 + 仅第 2→3 行之间无分隔线（第 1→2 因下一行选中也不画）：共 3 个子 View
+        assertEquals(3, card.childCount)
+        val row0 = card.getChildAt(0)
+        val row1 = card.getChildAt(1)
+        assertTrue(row1.isSelected)
+        assertEquals("当前合集，已选中", row1.contentDescription)
+        assertEquals(ctx.resources.getDimensionPixelSize(R.dimen.touch_min), row0.minimumHeight)
+        row0.performClick()
+        assertEquals(0, clicked)
+        row1.performClick()
+        assertEquals(1, clicked)
+    }
 }

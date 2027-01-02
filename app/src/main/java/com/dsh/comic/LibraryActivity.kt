@@ -2778,12 +2778,39 @@ class LibraryActivity : AppCompatActivity() {
             items += "导出…" to { startExportCbz(c) }
         }
         items += "多选管理" to { enterComicSelect(c.key) }
-        val menu = android.app.AlertDialog.Builder(this)
+        // R126：裸 setItems 改为圆角分组卡选项列表（≥48dp 标准行 + 图标 + 涟漪），回调与「取消」不变。
+        val optionData = items.map { (label, _) ->
+            val icon = when (label) {
+                "继续阅读" -> R.drawable.ic_play
+                "置顶" -> R.drawable.ic_bookmark
+                "取消置顶" -> R.drawable.ic_bookmark_on
+                "重命名（只改显示名）" -> R.drawable.ic_book
+                "编辑标签" -> R.drawable.ic_tag
+                "归入合集" -> R.drawable.ic_folder
+                "标为私密" -> R.drawable.ic_lock
+                "取消私密标记" -> R.drawable.ic_lock_open
+                "刮削补信息" -> R.drawable.ic_search
+                "缓存到本地（离线可读）" -> R.drawable.ic_download
+                "删除离线副本（清这本书的缓存）" -> R.drawable.ic_cache
+                "去在线漫画重新获取" -> R.drawable.ic_source
+                "取消收藏（从书架移除）" -> R.drawable.ic_close
+                "导出…" -> R.drawable.ic_archive
+                else -> R.drawable.ic_check_all
+            }
+            UiKit.OptionRowData(label = label, iconRes = icon)
+        }
+        lateinit var menu: android.app.AlertDialog
+        val optionView = UiKit.optionCardView(this, optionData) { which ->
+            menu.dismiss()
+            items[which].second()
+        }
+        menu = android.app.AlertDialog.Builder(this)
             .setTitle(ChapterNav.ellipsis(displayTitle, 18))
-            .setItems(items.map { it.first }.toTypedArray()) { _, which -> items[which].second() }
+            .setView(optionView)
             .setNegativeButton("取消", null)
-            .show()
-        UiKit.padBottom(menu.listView, this)
+            .create()
+        menu.show()
+        UiKit.padBottom(optionView, this)
     }
 
     /** 让对话框里的输入框一出现就聚焦并弹键盘 */

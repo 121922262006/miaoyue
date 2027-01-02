@@ -70,43 +70,57 @@ class CollectionController(
             hint = "合集名"
             setText(if (keys.size == 1) ShelfMeta.get(ctx, keys.first()).collection else "")
         }
-        val items = (cols + "＋ 新建合集…").toTypedArray()
-        AlertDialog.Builder(ctx)
-            .setTitle("把 ${keys.size} 本放进合集")
-            .setItems(items) { _, which ->
-                if (which < cols.size) {
-                    ShelfMeta.assign(ctx, keys, cols[which])
-                    Feedback.ok(ctx, "已归入「${cols[which]}」", 20)
-                    host.collectionsChanged()
-                } else {
-                    val dlg = AlertDialog.Builder(ctx)
-                        .setTitle("新建合集")
-                        .setView(input)
-                        .setPositiveButton("创建") { _, _ ->
-                            val name = input.text.toString().trim()
-                            val err = ShelfMeta.collectionNameError(ShelfMeta.collections(ctx), name)
-                            if (err != null) {
-                                Feedback.warn(ctx, err, 20)
-                                return@setPositiveButton
-                            }
-                            ShelfMeta.assign(ctx, keys, name)
-                            Feedback.ok(ctx, "已归入「$name」", 20)
-                            host.collectionsChanged()
+        // R126：候选合集改圆角卡选项行，单本/多本共同合集用 accent_soft + ✓ 标出当前值。
+        val currentCol = MenuVisualSpec.commonCollection(
+            keys.map { ShelfMeta.get(ctx, it).collection }, ShelfMeta.NO_COLLECTION,
+        )
+        val selectedIdx = MenuVisualSpec.selectedIndex(cols, currentCol)
+        val options = ArrayList<UiKit.OptionRowData>(cols.size + 1)
+        cols.forEachIndexed { idx, name ->
+            options += UiKit.OptionRowData(name, iconRes = R.drawable.ic_folder, selected = idx == selectedIdx)
+        }
+        options += UiKit.OptionRowData(MenuVisualSpec.NEW_COLLECTION_LABEL, iconRes = R.drawable.ic_add_folder)
+        lateinit var dlg: AlertDialog
+        val optionView = UiKit.optionCardView(ctx, options) { which ->
+            dlg.dismiss()
+            if (!MenuVisualSpec.isNewCollectionOption(which, cols.size)) {
+                ShelfMeta.assign(ctx, keys, cols[which])
+                Feedback.ok(ctx, "已归入「${cols[which]}」", 20)
+                host.collectionsChanged()
+            } else {
+                val createDlg = AlertDialog.Builder(ctx)
+                    .setTitle("新建合集")
+                    .setView(input)
+                    .setPositiveButton("创建") { _, _ ->
+                        val name = input.text.toString().trim()
+                        val err = ShelfMeta.collectionNameError(ShelfMeta.collections(ctx), name)
+                        if (err != null) {
+                            Feedback.warn(ctx, err, 20)
+                            return@setPositiveButton
                         }
-                        .setNegativeButton("取消", null)
-                        .create()
-                    // 输入框自动聚焦 + 弹键盘：不然用户得先点一下才能打字（实测很容易被当成"点不动"）
-                    dlg.setOnShowListener { host.focusInput(input) }
-                    dlg.show()
-                }
+                        ShelfMeta.assign(ctx, keys, name)
+                        Feedback.ok(ctx, "已归入「$name」", 20)
+                        host.collectionsChanged()
+                    }
+                    .setNegativeButton("取消", null)
+                    .create()
+                // 输入框自动聚焦 + 弹键盘：不然用户得先点一下才能打字（实测很容易被当成"点不动"）
+                createDlg.setOnShowListener { host.focusInput(input) }
+                createDlg.show()
             }
+        }
+        dlg = AlertDialog.Builder(ctx)
+            .setTitle("把 ${keys.size} 本放进合集")
+            .setView(optionView)
             .setNeutralButton("移出合集") { _, _ ->
                 ShelfMeta.assign(ctx, keys, ShelfMeta.NO_COLLECTION)
                 Feedback.info(ctx, "已移出合集", 20)
                 host.collectionsChanged()
             }
             .setNegativeButton("取消", null)
-            .show()
+            .create()
+        dlg.show()
+        UiKit.padBottom(optionView, ctx)
     }
 
     /** 设置页入口：管理合集（重命名 / 解散） */
@@ -117,50 +131,70 @@ class CollectionController(
             return
         }
         // 第一项固定为「新建」：管理页里顺手建，不用回书架找「＋」
-        val labels = (listOf("＋ 新建合集…") + cols).toTypedArray()
-        AlertDialog.Builder(ctx)
-            .setTitle("管理合集")
-            .setItems(labels) { _, which ->
-                if (which == 0) {
-                    createEmpty()
-                    return@setItems
-                }
-                val current = cols[which - 1]
-                val n = PrivateShelf.visibleCountIn(ctx, current)
-                AlertDialog.Builder(ctx)
-                    .setTitle("$current（$n 本）")
-                    .setItems(arrayOf("重命名", "解散合集")) { _, op ->
-                        if (op == 0) {
-                            val input = EditText(ctx).apply { setText(current) }
-                            val dlg = AlertDialog.Builder(ctx)
-                                .setTitle("重命名合集")
-                                .setView(input)
-                                .setPositiveButton("保存") { _, _ ->
-                                    val target = input.text.toString().trim()
-                                    val err = ShelfMeta.collectionNameError(
-                                        ShelfMeta.collections(ctx), target, self = current,
-                                    )
-                                    if (err != null) {
-                                        Feedback.warn(ctx, err, 20)
-                                        return@setPositiveButton
-                                    }
-                                    if (ShelfMeta.renameCollection(ctx, current, target)) {
-                                        host.collectionsChanged()
-                                    }
-                                }
-                                .setNegativeButton("取消", null)
-                                .create()
-                            dlg.setOnShowListener { host.focusInput(input) }
-                            dlg.show()
-                        } else {
-                            ShelfMeta.deleteCollection(ctx, current)
-                            Feedback.ok(ctx, "已解散「$current」（书还在）", 22)
-                            host.collectionsChanged()
-                        }
-                    }
-                    .setNegativeButton("返回", null).show()
+        // R126：列表与二级动作弹窗都改圆角卡选项行；原「返回 / 关闭 / 取消」按钮与回调不变。
+        val options = ArrayList<UiKit.OptionRowData>(cols.size + 1)
+        options += UiKit.OptionRowData(MenuVisualSpec.NEW_COLLECTION_LABEL, iconRes = R.drawable.ic_add_folder)
+        cols.forEach { name ->
+            options += UiKit.OptionRowData(name, iconRes = R.drawable.ic_folder)
+        }
+        lateinit var dlg: AlertDialog
+        val optionView = UiKit.optionCardView(ctx, options) { which ->
+            dlg.dismiss()
+            if (which == 0) {
+                createEmpty()
+                return@optionCardView
             }
+            val current = cols[which - 1]
+            val n = PrivateShelf.visibleCountIn(ctx, current)
+            val subOptions = listOf(
+                UiKit.OptionRowData("重命名"),
+                UiKit.OptionRowData("解散合集"),
+            )
+            lateinit var subDlg: AlertDialog
+            val subView = UiKit.optionCardView(ctx, subOptions) { op ->
+                subDlg.dismiss()
+                if (op == 0) {
+                    val input = EditText(ctx).apply { setText(current) }
+                    val editDlg = AlertDialog.Builder(ctx)
+                        .setTitle("重命名合集")
+                        .setView(input)
+                        .setPositiveButton("保存") { _, _ ->
+                            val target = input.text.toString().trim()
+                            val err = ShelfMeta.collectionNameError(
+                                ShelfMeta.collections(ctx), target, self = current,
+                            )
+                            if (err != null) {
+                                Feedback.warn(ctx, err, 20)
+                                return@setPositiveButton
+                            }
+                            if (ShelfMeta.renameCollection(ctx, current, target)) {
+                                host.collectionsChanged()
+                            }
+                        }
+                        .setNegativeButton("取消", null)
+                        .create()
+                    editDlg.setOnShowListener { host.focusInput(input) }
+                    editDlg.show()
+                } else {
+                    ShelfMeta.deleteCollection(ctx, current)
+                    Feedback.ok(ctx, "已解散「$current」（书还在）", 22)
+                    host.collectionsChanged()
+                }
+            }
+            subDlg = AlertDialog.Builder(ctx)
+                .setTitle("$current（$n 本）")
+                .setView(subView)
+                .setNegativeButton("返回", null)
+                .create()
+            subDlg.show()
+            UiKit.padBottom(subView, ctx)
+        }
+        dlg = AlertDialog.Builder(ctx)
+            .setTitle("管理合集")
+            .setView(optionView)
             .setNegativeButton("关闭", null)
-            .show()
+            .create()
+        dlg.show()
+        UiKit.padBottom(optionView, ctx)
     }
 }

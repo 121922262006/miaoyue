@@ -99,6 +99,7 @@ ROOT_FILE_AREA = {
     "NotifyGate": "core",
     "UiKit": "core",
     "SettingsVisualSpec": "core",
+    "MenuVisualSpec": "core",
     "FirstUseCopy": "core",
     "Feedback": "core",
 
@@ -529,6 +530,7 @@ TEST_FILE_AREA = {
     # v0.13.462 UI P1：空态折叠/描边次级按钮/设置行高与分组标题（被测对象在 UiKit）
     "UiKitStateCardTest": "core",
     "SettingsVisualSpecTest": "core",
+    "MenuVisualSpecTest": "core",
     "WorkManagerInitTest": "core",
     # qa：跨域回归 / 通用契约
     "SecondRoundRegressionTest": "qa",
