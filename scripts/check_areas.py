@@ -107,6 +107,7 @@ ROOT_FILE_AREA = {
     "PageJumpVisualSpec": "core",
     "PairingVisualSpec": "core",
     "OnlineUpdatePanelSpec": "core",
+    "ReaderTuneVisualSpec": "core",
     "FirstUseCopy": "core",
     "Feedback": "core",
 
@@ -549,6 +550,7 @@ TEST_FILE_AREA = {
     "PageJumpVisualSpecTest": "core",
     "PairingVisualSpecTest": "core",
     "OnlineUpdatePanelSpecTest": "core",
+    "ReaderTuneVisualSpecTest": "core",
     "WorkManagerInitTest": "core",
     # qa：跨域回归 / 通用契约
     "SecondRoundRegressionTest": "qa",

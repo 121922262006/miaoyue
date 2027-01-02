@@ -1488,124 +1488,254 @@ class ReaderActivity : AppCompatActivity() {
     }
 
     /**
-     * 「阅读调节」浮层（长按底栏「自动」）：**自动滚动速度 + 夜间调光**两个滑杆，
-     * 拖动即时生效（不用点确定）。
-     *
-     * 为什么是这两项：条漫躺着看时最高频的微调就是"滚快点/慢点"和"压暗一点"，
-     * 原来一个藏在设置里翻两层、一个只有档位循环（0.13.13 的长按循环已被此浮层取代）。
-     * 滑杆按档位离散取值 —— 档位语义（很慢…很快 / 20%…80%）比连续百分比好选。
+     * 「阅读调节」浮层（长按底栏「自动」）：3 张圆角分组卡（滚动与调光 / 屏幕亮度 / 画质与原图对比）。
+     * 拖动即时生效（不用点确定）；亮度支持一键恢复跟随系统并同步复位滑块位置。
      */
     private fun showTunePanel() {
         val ctx = this
-        val col = LinearLayout(ctx).apply {
+        val accentDeep = androidx.core.content.ContextCompat.getColor(ctx, R.color.accent_deep)
+        val brightPcts = ReaderBrightness.SLIDER_PCTS.toList()
+        val root = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(UiKit.dp(ctx, 22), UiKit.dp(ctx, 4), UiKit.dp(ctx, 22), UiKit.dp(ctx, 4))
+            setBackgroundColor(UiKit.cPage(ctx))
+            setPadding(UiKit.dp(ctx, 20), UiKit.dp(ctx, 14), UiKit.dp(ctx, 20), UiKit.dp(ctx, 14))
         }
 
-        fun slider(title: String, labels: Array<String>, level: Int, onPick: (Int) -> Unit): LinearLayout {
-            val wrap = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+        fun hairline(): android.view.View = android.view.View(ctx).apply {
+            setBackgroundColor(androidx.core.content.ContextCompat.getColor(ctx, R.color.hairline))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, UiKit.dp(ctx, 1)
+            ).apply {
+                marginStart = UiKit.dp(ctx, 14)
+                marginEnd = UiKit.dp(ctx, 14)
+            }
+        }
+
+        fun valuePill(initial: String): TextView = TextView(ctx).apply {
+            text = initial
+            textSize = 12f
+            setTextColor(accentDeep)
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            maxLines = 1
+            gravity = Gravity.CENTER
+            setPadding(UiKit.dp(ctx, 10), UiKit.dp(ctx, 3), UiKit.dp(ctx, 10), UiKit.dp(ctx, 3))
+            val radius = UiKit.dp(ctx, ReaderTuneVisualSpec.PILL_RADIUS_DP).toFloat()
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = radius
+                setColor(androidx.core.content.ContextCompat.getColor(ctx, R.color.accent_soft))
+            }
+            UiKit.roundedOutline(this, radius)
+        }
+
+        fun sliderBlock(
+            title: String,
+            labels: List<String>,
+            level: Int,
+            pillText: (Int) -> String = { v -> ReaderTuneVisualSpec.labelAt(labels, v) },
+            ends: Pair<String, String> = ReaderTuneVisualSpec.endLabels(labels),
+            onPick: (Int) -> Unit,
+        ): Triple<LinearLayout, android.widget.SeekBar, TextView> {
+            val wrap = LinearLayout(ctx).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(UiKit.dp(ctx, 14), UiKit.dp(ctx, 12), UiKit.dp(ctx, 14), UiKit.dp(ctx, 12))
+            }
+            val maxLevel = (labels.size - 1).coerceAtLeast(0)
+            val startLevel = level.coerceIn(0, maxLevel)
+            val pill = valuePill(pillText(startLevel))
             wrap.addView(LinearLayout(ctx).apply {
                 orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
                 addView(TextView(ctx).apply {
                     text = title
                     setTextColor(UiKit.cTitle(ctx))
                     textSize = 15f
-                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = UiKit.dp(ctx, 8)
                 })
-                addView(TextView(ctx).apply {
-                    text = labels.getOrElse(level) { labels.first() }
-                    setTextColor(UiKit.cValue(ctx))
-                    textSize = 14f
-                    tag = "value"
-                })
+                addView(pill)
             })
             val sb = android.widget.SeekBar(ctx).apply {
-                max = labels.size - 1
-                progress = level.coerceIn(0, labels.size - 1)
+                max = maxLevel
+                progress = startLevel
             }
             sb.setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(s: android.widget.SeekBar?, v: Int, fromUser: Boolean) {
-                    (wrap.findViewWithTag<TextView>("value"))?.text = labels.getOrElse(v) { labels.first() }
+                    pill.text = pillText(v)
                     if (fromUser) onPick(v)
                 }
                 override fun onStartTrackingTouch(s: android.widget.SeekBar?) {}
                 override fun onStopTrackingTouch(s: android.widget.SeekBar?) {}
             })
             wrap.addView(sb)
-            return wrap
+            wrap.addView(LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                addView(TextView(ctx).apply {
+                    text = ends.first
+                    textSize = 11f
+                    maxLines = 1
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                    setTextColor(UiKit.cValue(ctx))
+                }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = UiKit.dp(ctx, 8)
+                })
+                addView(TextView(ctx).apply {
+                    text = ends.second
+                    textSize = 11f
+                    maxLines = 1
+                    gravity = Gravity.END
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                    setTextColor(UiKit.cValue(ctx))
+                })
+            })
+            return Triple(wrap, sb, pill)
         }
 
-        col.addView(slider("自动滚动速度", AutoScroll.LABELS, Prefs.autoScrollLevel(ctx)) { v ->
+        // 卡 1：滚动与调光（两个滑杆块 + hairline）
+        val card1 = UiKit.cardGroupContainer(ctx, marginHDp = 0, bottomMarginDp = ReaderTuneVisualSpec.CARD_GAP_DP)
+        card1.addView(sliderBlock(
+            "自动滚动速度", AutoScroll.LABELS.toList(), Prefs.autoScrollLevel(ctx),
+        ) { v ->
             Prefs.setAutoScrollLevel(ctx, v)
             // 正在滚：不用停起，下一拍 tick 直接用新速度
             if (autoScrollOn) lastTickMs = 0L
-        })
-        col.addView(slider("夜间调光（只压本 App 画面）", ReaderSettings.DIMS, Prefs.dimLevel(ctx)) { v ->
+        }.first)
+        card1.addView(hairline())
+        card1.addView(sliderBlock(
+            "夜间调光（只压本 App 画面）", ReaderSettings.DIMS.toList(), Prefs.dimLevel(ctx),
+        ) { v ->
             Prefs.setDimLevel(ctx, v)
             applyDim()   // 即时生效：拖到哪压到哪
-        })
+        }.first)
+        root.addView(card1)
 
-        // R117：屏幕亮度滑杆 + 一键恢复跟随系统（原来左缘调亮度无读数、无复位入口，调过之后永远覆盖）
-        val brightLabels = ReaderBrightness.SLIDER_PCTS.map { "${it}%" }.toTypedArray()
+        // 卡 2：屏幕亮度（滑杆 + 胶囊读数 + 跟随系统控制条）
+        val card2 = UiKit.cardGroupContainer(ctx, marginHDp = 0, bottomMarginDp = ReaderTuneVisualSpec.CARD_GAP_DP)
+        val brightLabels = brightPcts.map { "$it%" }
         val brightStart = if (brightnessOverride >= 0f) brightnessOverride else ReaderBrightness.FALLBACK_BRIGHTNESS
-        lateinit var brightStatus: TextView
-        col.addView(slider(
+        val brightBlock = sliderBlock(
             "屏幕亮度（只调本 App）", brightLabels,
             ReaderBrightness.sliderLevelFor(brightStart),
+            pillText = { v -> ReaderTuneVisualSpec.brightnessPillText(v, brightPcts) },
+            ends = ReaderTuneVisualSpec.endLabels(brightLabels),
         ) { idx ->
-            val pct = ReaderBrightness.sliderPctForLevel(idx)
-            applyManualBrightness(pct)
-            brightStatus.text = ReaderBrightness.tuneStatusText(brightnessOverride)
+            applyManualBrightness(ReaderBrightness.sliderPctForLevel(idx))
+        }
+        card2.addView(brightBlock.first)
+
+        val brightBar = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(UiKit.dp(ctx, 14), 0, UiKit.dp(ctx, 14), UiKit.dp(ctx, 12))
+        }
+        val brightStatusTv = UiKit.text(ctx, "", 12f, UiKit.cValue(ctx)).apply {
+            setLineSpacing(0f, 1.15f)
+        }
+        brightBar.addView(brightStatusTv, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+            marginEnd = UiKit.dp(ctx, 10)
         })
-        brightStatus = TextView(ctx).apply {
-            text = ReaderBrightness.tuneStatusText(brightnessOverride)
+        val resetBtn = TextView(ctx).apply {
             textSize = 12.5f
-            setTextColor(androidx.core.content.ContextCompat.getColor(ctx, R.color.accent))
-            setPadding(0, UiKit.dp(ctx, 2), 0, UiKit.dp(ctx, 8))
-            setOnClickListener {
-                if (brightnessOverride < 0f) return@setOnClickListener
-                applyFollowSystemBrightness()
-                text = ReaderBrightness.tuneStatusText(brightnessOverride)
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            gravity = Gravity.CENTER
+            maxLines = 1
+            setPadding(UiKit.dp(ctx, 12), UiKit.dp(ctx, 7), UiKit.dp(ctx, 12), UiKit.dp(ctx, 7))
+            UiKit.roundedOutline(this, UiKit.dp(ctx, ReaderTuneVisualSpec.PILL_RADIUS_DP).toFloat())
+        }
+        brightBar.addView(resetBtn)
+
+        fun renderBrightControls() {
+            brightStatusTv.text = ReaderTuneVisualSpec.brightnessStatusText(
+                brightnessOverride, ReaderBrightness.percentOf(brightnessOverride)
+            )
+            val model = ReaderTuneVisualSpec.resetButtonModel(brightnessOverride)
+            resetBtn.text = model.text
+            resetBtn.isEnabled = model.enabled
+            resetBtn.alpha = model.alpha
+            resetBtn.setTextColor(if (model.enabled) accentDeep else UiKit.cValue(ctx))
+            resetBtn.background = if (model.enabled) {
+                android.graphics.drawable.GradientDrawable().apply {
+                    cornerRadius = UiKit.dp(ctx, ReaderTuneVisualSpec.PILL_RADIUS_DP).toFloat()
+                    setColor(androidx.core.content.ContextCompat.getColor(ctx, R.color.accent_soft))
+                }
+            } else {
+                androidx.core.content.ContextCompat.getDrawable(ctx, R.drawable.bg_chip)
             }
         }
-        col.addView(brightStatus)
-        // R53 / C-05：锐化强度滑杆（0~100%，5% 步进，21 档）—— 拖动即刻推给当前屏页面实时预览；
-        // 实际重算走 150ms 去抖（见 ZoomImageView.sharpenPct），停手后才算一次
-        val pctLabels = Array(SuperRes.SHARPEN_PCT_MAX / SuperRes.SHARPEN_PCT_STEP + 1) { i ->
-            val pct = i * SuperRes.SHARPEN_PCT_STEP
-            if (pct == SuperRes.SHARPEN_PCT_DEFAULT) "$pct%（默认）" else "$pct%"
+        resetBtn.setOnClickListener {
+            if (brightnessOverride < 0f) return@setOnClickListener
+            val systemValue = runCatching {
+                val raw = android.provider.Settings.System.getInt(
+                    contentResolver, android.provider.Settings.System.SCREEN_BRIGHTNESS, -1
+                )
+                if (raw >= 0) ReaderBrightness.pctFromSystemBrightness(raw) / 100f
+                else ReaderBrightness.FALLBACK_BRIGHTNESS
+            }.getOrDefault(ReaderBrightness.FALLBACK_BRIGHTNESS)
+            applyFollowSystemBrightness()
+            // 编程式 progress 赋值 fromUser=false：只刷新值胶囊，不触发 applyManualBrightness
+            brightBlock.second.progress = ReaderTuneVisualSpec.resetSliderLevel(
+                systemValue, brightPcts, ReaderBrightness.FALLBACK_BRIGHTNESS
+            )
+            renderBrightControls()
         }
-        col.addView(slider(
+        renderBrightControls()
+        card2.addView(brightBar)
+        root.addView(card2)
+
+        // 卡 3：画质与原图对比（锐化 21 档滑杆 + hairline + 原图对比开关行）
+        val card3 = UiKit.cardGroupContainer(ctx, marginHDp = 0, bottomMarginDp = 0)
+        val pctLabels = ReaderTuneVisualSpec.sharpenLabels(
+            SuperRes.SHARPEN_PCT_MAX, SuperRes.SHARPEN_PCT_STEP, SuperRes.SHARPEN_PCT_DEFAULT
+        )
+        card3.addView(sliderBlock(
             "锐化强度（画质增强）", pctLabels,
-            Prefs.sharpenPct(ctx) / SuperRes.SHARPEN_PCT_STEP,
+            ReaderTuneVisualSpec.sharpenIndexForPct(
+                Prefs.sharpenPct(ctx), SuperRes.SHARPEN_PCT_MAX, SuperRes.SHARPEN_PCT_STEP
+            ),
         ) { v ->
             val pct = SuperRes.normalizeSharpenPct(v * SuperRes.SHARPEN_PCT_STEP)
             Prefs.setSharpenPct(ctx, pct)
             applySharpenPctLive(pct)
-        })
-        // R53 / C-05：原图对比（临时旁路增强）—— 打开即看未增强原图，取消恢复
+        }.first)
+        card3.addView(hairline())
         val cmpRow = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, UiKit.dp(ctx, 8), 0, 0)
+            setPadding(UiKit.dp(ctx, 14), UiKit.dp(ctx, 12), UiKit.dp(ctx, 14), UiKit.dp(ctx, 12))
         }
-        cmpRow.addView(TextView(ctx).apply {
+        val cmpTexts = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+        cmpTexts.addView(TextView(ctx).apply {
             text = getString(R.string.tune_compare_label)
             setTextColor(UiKit.cTitle(ctx))
             textSize = 15f
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        cmpTexts.addView(TextView(ctx).apply {
+            text = "临时关闭画质增强对比效果"
+            setTextColor(UiKit.cValue(ctx))
+            textSize = 12f
+            setPadding(0, UiKit.dp(ctx, 3), 0, 0)
+        })
+        cmpRow.addView(cmpTexts, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+            marginEnd = UiKit.dp(ctx, 10)
         })
         cmpRow.addView(UiKit.tintSwitch(ctx, androidx.appcompat.widget.SwitchCompat(ctx).apply {
             isChecked = compareOriginal
             setOnCheckedChangeListener { _, v -> if (compareOriginal != v) toggleCompareOriginal() }
         }))
-        col.addView(cmpRow)
+        card3.addView(cmpRow)
+        root.addView(card3)
 
-        androidx.appcompat.app.AlertDialog.Builder(ctx)
+        val scroll = android.widget.ScrollView(ctx).apply {
+            isVerticalScrollBarEnabled = false
+            addView(root)
+        }
+        val dlg = androidx.appcompat.app.AlertDialog.Builder(ctx)
             .setTitle("阅读调节")
-            .setView(col)
+            .setView(scroll)
             .setPositiveButton("完成", null)
-            .show()
+            .create()
+        dlg.show()
+        UiKit.padBottom(root, ctx)
+        dlg.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE)?.setTextColor(accentDeep)
     }
 
     /**
