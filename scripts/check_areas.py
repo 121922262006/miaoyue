@@ -342,6 +342,8 @@ TEST_FILE_AREA = {
     "EpubCoverTest": "library",
     # R114：无扩展名 / .bin 小说文件头嗅探纯逻辑
     "NovelSniffTest": "library",
+    # R115：DOCX core.xml 元数据 + MOBI EXTH 作者提取纯逻辑
+    "NovelMetaTest": "library",
 "ProofreadReviewTest": "translate",
 "TranslateStepTimingTest": "translate",
 "BookOverrideKeysTest": "core",

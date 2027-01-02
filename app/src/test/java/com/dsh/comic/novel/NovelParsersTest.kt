@@ -536,10 +536,15 @@ $binary
 
     // ================= DOCX =================
 
-    private fun docxBytes(documentXml: String, media: Pair<String, ByteArray>? = null): ByteArray {
+    private fun docxBytes(
+        documentXml: String,
+        media: Pair<String, ByteArray>? = null,
+        coreXml: ByteArray? = null,
+    ): ByteArray {
         val entries = ArrayList<Pair<String, ByteArray>>()
         entries.add("[Content_Types].xml" to "<Types/>".toByteArray())
         entries.add("word/document.xml" to documentXml.toByteArray(Charsets.UTF_8))
+        if (coreXml != null) entries.add("docProps/core.xml" to coreXml)
         if (media != null) entries.add(media)
         return zipOf(entries)
     }
@@ -582,6 +587,23 @@ $binary
     }
 
     @Test
+    fun docxReadsCorePropertiesTitleAndAuthor() {
+        val xml = """<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
+<w:p><w:r><w:t>正文段落</w:t></w:r></w:p>
+</w:body></w:document>"""
+        val core = """<?xml version="1.0" encoding="UTF-8"?>
+<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/">
+<dc:title>长夜余烬</dc:title><dc:creator>示例作者</dc:creator><cp:keywords>忽略</cp:keywords>
+</cp:coreProperties>""".toByteArray(Charsets.UTF_8)
+        val withMeta = DocxNovelParser.parse(write("meta.docx", docxBytes(xml, coreXml = core)), CaptureSink())
+        assertEquals("长夜余烬", withMeta.meta.title)
+        assertEquals("示例作者", withMeta.meta.author)
+        val plain = DocxNovelParser.parse(write("nometa.docx", docxBytes(xml)), CaptureSink())
+        assertEquals("", plain.meta.title)
+        assertEquals("", plain.meta.author)
+    }
+
+    @Test
     fun docxMissingDocumentXmlOrEmptyFails() {
         val noDoc = write("nodoc.docx", zipOf(listOf("word/other.xml" to "<x/>".toByteArray())))
         try {
@@ -609,12 +631,14 @@ $binary
         encryption: Int = 0,
         cover: ByteArray? = null,
         payload: ByteArray? = null,
+        author: String? = null,
     ): ByteArray {
         val charset: Charset = MobiNovelParser.charsetForEncoding(encoding)
         val textBytes = payload ?: text.toByteArray(charset)
         val headerLen = 232
         val exthEntries = ArrayList<Pair<Int, ByteArray>>()
         if (cover != null) exthEntries.add(201 to le32(0L))
+        if (author != null) exthEntries.add(100 to author.toByteArray(Charsets.UTF_8))
         val exthSize = 12 + exthEntries.sumOf { 8 + it.second.size }
         val exthBase = 16 + headerLen
         val titleBytes = title.toByteArray(charset)
@@ -631,7 +655,7 @@ $binary
         putLe32(r0, 0x58, titleBytes.size.toLong())
         putLe32(r0, 0x6C, if (cover != null) 2L else 0xFFFFFFFFL)
         putLe32(r0, 0x80, 0x40L) // EXTH flags
-        if (cover != null) {
+        if (exthEntries.isNotEmpty()) {
             "EXTH".toByteArray(Charsets.US_ASCII).copyInto(r0, exthBase)
             putLe32(r0, exthBase + 4, exthSize.toLong())
             putLe32(r0, exthBase + 8, exthEntries.size.toLong())
@@ -684,6 +708,14 @@ $binary
         assertEquals("正文内容乙", sink.chapters[1])
         assertNotNull(r.coverBytes)
         assertArrayEquals(cover, r.coverBytes)
+    }
+
+    @Test
+    fun mobiReadsAuthorFromExthRecord() {
+        val f = write("author.mobi", buildMobi("第一章 开始\n正文内容", title = "三体", author = "刘慈欣"))
+        val r = MobiNovelParser(NovelFormat.MOBI).parse(f, CaptureSink())
+        assertEquals("三体", r.meta.title)
+        assertEquals("刘慈欣", r.meta.author)
     }
 
     @Test

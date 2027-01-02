@@ -9,7 +9,7 @@ import java.nio.charset.Charset
  * MOBI / AZW3(KF8) 解析器（自研纯 Kotlin：PalmDB 记录表 + PalmDOC LZ77 解压 + MOBI/EXTH 头）。
  *
  * 支持范围：
- * - MOBI 6/7：压缩类型 1（未压缩）与 2（PalmDOC LZ77）；EXTH 201 取封面记录；
+ * - MOBI 6/7：压缩类型 1（未压缩）与 2（PalmDOC LZ77）；EXTH 201 取封面记录、EXTH 100 取作者（R115）；
  * - AZW3 / KF8：按文本 records 解压取正文，HTML 子集用 jsoup 提纯文本（**实验支持**，不承诺复杂版式/目录完整）；
  * - DRM：只识别（加密类型 > 0）并拒绝，文案「文件已加密，暂不支持 DRM 电子书」，不做任何解密；
  * - Huffman(178) 等其它压缩：按「文件已损坏，或该压缩格式暂不支持」拒绝。
@@ -78,24 +78,14 @@ class MobiNovelParser(private val fmt: NovelFormat = NovelFormat.MOBI) : NovelPa
             val firstImage = if (r0.size >= 0x70) le32(r0, 0x6C).toInt() else -1
             val exthFlags = if (r0.size >= 0x84) le32(r0, 0x80) else 0L
 
-            // EXTH 里取封面记录偏移（type 201）
-            var coverOffset = -1
-            val exthBase = 16 + headerLen.toInt()
-            if ((exthFlags and 0x40L) != 0L && exthBase >= 0 && exthBase + 12 <= r0.size &&
-                String(r0, exthBase, 4, Charsets.US_ASCII) == "EXTH"
-            ) {
-                val count = le32(r0, exthBase + 8).toInt()
-                var p = exthBase + 12
-                var n = 0
-                while (n < count && p + 8 <= r0.size) {
-                    val type = le32(r0, p).toInt()
-                    val len = le32(r0, p + 4).toInt()
-                    if (len < 8 || p + len > r0.size) break
-                    if (type == 201 && len >= 12) coverOffset = le32(r0, p + 8).toInt()
-                    p += len
-                    n++
-                }
-            }
+            // R115：EXTH 里取封面记录偏移（type 201）与作者（type 100），解析抽到 [MobiExth]
+            val exth = MobiExth.parse(
+                r0 = r0,
+                headerLen = if (headerLen in 1L..r0.size.toLong()) headerLen.toInt() else 0,
+                exthFlags = exthFlags,
+                fallbackCharset = charset,
+            )
+            val coverOffset = exth.coverOffset
 
             // 解压正文 record
             val maxRecords = minOf(recordCount, numRecords - 1)
@@ -137,7 +127,7 @@ class MobiNovelParser(private val fmt: NovelFormat = NovelFormat.MOBI) : NovelPa
             return NovelParseResult(
                 meta = NovelMeta(
                     title = title,
-                    author = "",
+                    author = exth.author,
                     format = fmt,
                     sizeBytes = length,
                     chapterCount = chapters.size,

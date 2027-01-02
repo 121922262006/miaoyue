@@ -11,6 +11,7 @@ import java.io.File
  * 段落 `<w:p>` → 文本（`<w:t>` 拼接、`<w:tab/>`、`<w:br/>`、`<w:drawing>/<w:pict>/<w:object>` → `[图片]`，
  * 修订删除 `<w:del>` 不进正文）。标题识别：段落样式（Heading1/2…、标题 1、值 "1"）→ 大纲级别 `<w:outlineLvl>`。
  * 无标题时按段落数降级切块（每 300 段一章，低于阈值整本单章「正文」）。
+ * 元数据：R115 起读取 `docProps/core.xml` 的 `dc:title` / `dc:creator`（见 [DocxMeta]），缺失保持空串。
  */
 object DocxNovelParser : NovelParser {
 
@@ -85,11 +86,13 @@ object DocxNovelParser : NovelParser {
             }
 
             val cover = findCover(z)
+            // R115：文档属性（docProps/core.xml）里的书名 / 作者，缺失或损坏时保持空串（导入器再退回文件名）
+            val coreMeta = DocxMeta.parse(z.read(DocxMeta.CORE_PATH))
             val total = chapters.sumOf { it.charCount }
             return NovelParseResult(
                 meta = NovelMeta(
-                    title = "",
-                    author = "",
+                    title = coreMeta.title,
+                    author = coreMeta.author,
                     format = NovelFormat.DOCX,
                     sizeBytes = file.length(),
                     chapterCount = chapters.size,
