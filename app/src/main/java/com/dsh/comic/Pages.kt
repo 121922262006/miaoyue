@@ -4644,47 +4644,185 @@ object Pages {
      * 多台设备各写自己那份 `progress-<设备>.json`，读的时候按最后阅读时间合并。
      */
     fun showSyncDialog(a: LibraryActivity) {
-        val box = LinearLayout(a).apply {
+        val root = LinearLayout(a).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(a, 20), dp(a, 8), dp(a, 20), 0)
+            setBackgroundColor(ContextCompat.getColor(a, R.color.bg_page))
+            setPadding(UiKit.dp(a, 12), UiKit.dp(a, 4), UiKit.dp(a, 12), UiKit.dp(a, 8))
         }
-        val url = android.widget.EditText(a).apply {
-            hint = "WebDAV 地址，如 https://dav.jianguoyun.com/dav/"
-            setText(Prefs.syncUrl(a)); maxLines = 1
-        }
-        val user = android.widget.EditText(a).apply {
-            hint = "账号"; setText(Prefs.syncUser(a)); maxLines = 1
-        }
-        val pass = android.widget.EditText(a).apply {
-            hint = "密码 / 应用密码"; setText(Prefs.syncPass(a)); maxLines = 1
-            inputType = android.text.InputType.TYPE_CLASS_TEXT or
-                android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
-        }
-        val dir = android.widget.EditText(a).apply {
-            hint = "子目录（默认 miaoyue）"; setText(Prefs.syncDir(a)); maxLines = 1
-        }
-        listOf(url, user, pass, dir).forEach { box.addView(it) }
         val unreadable = Prefs.syncPassUnreadable(a)
-        box.addView(TextView(a).apply {
-            text = buildString {
-                if (unreadable) {
-                    append("⚠ 存储里的密码在当前设备上解不开（换机或恢复过备份），请重新填写。\n")
+        val secretSupported = SecretStore.supported
+        val warnings = SyncFormVisualSpec.securityWarnings(unreadable, secretSupported)
+        if (warnings.isNotEmpty()) {
+            val dangerColor = ContextCompat.getColor(a, R.color.danger)
+            val warnRadius = UiKit.dp(a, SyncFormVisualSpec.FIELD_CARD_RADIUS_DP).toFloat()
+            val warnCard = LinearLayout(a).apply {
+                orientation = LinearLayout.VERTICAL
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    cornerRadius = warnRadius
+                    setColor(ContextCompat.getColor(a, R.color.bg_row))
+                    setStroke(UiKit.dp(a, 1), ContextCompat.getColor(a, R.color.warn))
                 }
-                if (!SecretStore.supported) {
-                    append("⚠ 这台设备系统过旧（低于 Android 6），密码只能明文保存。\n")
-                }
-                append("提示：http:// 是明文传输，账号密码会被同一网络的人看到；能开 https 就用 https。")
-                append("公网地址现在只允许 https（局域网/本机的 192.168.x.x、10.x.x.x 仍可用 http）。")
-                append("目录需要你事先在网盘里建好。密码本身在本机是加密存储的，且不会随备份离开本机。")
+                UiKit.roundedOutline(this, warnRadius)
+                setPadding(
+                    UiKit.dp(a, SyncFormVisualSpec.CARD_PAD_H_DP), UiKit.dp(a, 10),
+                    UiKit.dp(a, SyncFormVisualSpec.CARD_PAD_H_DP), UiKit.dp(a, 11),
+                )
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = UiKit.dp(a, 10) }
             }
-            textSize = 11f
-            setPadding(0, dp(a, 8), 0, 0)
-            setTextColor(androidx.core.content.ContextCompat.getColor(a, R.color.text_value))
+            val warnHeader = LinearLayout(a).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            warnHeader.addView(ImageView(a).apply {
+                setImageResource(R.drawable.ic_lock)
+                setColorFilter(dangerColor)
+                layoutParams = LinearLayout.LayoutParams(UiKit.dp(a, 16), UiKit.dp(a, 16)).apply {
+                    marginEnd = UiKit.dp(a, 6)
+                }
+            })
+            warnHeader.addView(UiKit.text(a, "安全提醒", 13f, dangerColor, true))
+            warnCard.addView(warnHeader)
+            warnings.forEachIndexed { index, item ->
+                warnCard.addView(UiKit.text(a, item.title, 12.5f, dangerColor, true).apply {
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { topMargin = UiKit.dp(a, if (index == 0) 7 else 8) }
+                })
+                warnCard.addView(UiKit.text(a, item.detail, 12f, UiKit.cValue(a)).apply {
+                    setLineSpacing(0f, 1.15f)
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { topMargin = UiKit.dp(a, 2) }
+                })
+            }
+            root.addView(warnCard)
+        }
+
+        val formCard = LinearLayout(a).apply {
+            orientation = LinearLayout.VERTICAL
+            background = ContextCompat.getDrawable(a, R.drawable.bg_field_card)
+            UiKit.roundedOutline(this, UiKit.dp(a, SyncFormVisualSpec.FIELD_CARD_RADIUS_DP).toFloat())
+        }
+        val editByKey = HashMap<String, EditText>()
+        var passVisible = false
+        SyncFormVisualSpec.fields().forEachIndexed { index, field ->
+            if (index > 0) {
+                formCard.addView(View(a).apply {
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, UiKit.dp(a, 1)
+                    ).apply {
+                        marginStart = UiKit.dp(a, SyncFormVisualSpec.CARD_PAD_H_DP)
+                        marginEnd = UiKit.dp(a, SyncFormVisualSpec.CARD_PAD_H_DP)
+                    }
+                    setBackgroundColor(ContextCompat.getColor(a, R.color.hairline))
+                })
+            }
+            val row = LinearLayout(a).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(
+                    UiKit.dp(a, SyncFormVisualSpec.CARD_PAD_H_DP), UiKit.dp(a, SyncFormVisualSpec.FIELD_TOP_PAD_DP),
+                    UiKit.dp(a, SyncFormVisualSpec.CARD_PAD_H_DP), UiKit.dp(a, SyncFormVisualSpec.FIELD_BOTTOM_PAD_DP),
+                )
+            }
+            row.addView(UiKit.text(a, field.label, SyncFormVisualSpec.LABEL_SP, UiKit.cValue(a)))
+            val inputLine = LinearLayout(a).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            val input = EditText(a).apply {
+                hint = field.hint
+                setText(
+                    when (field.key) {
+                        SyncFormVisualSpec.FIELD_URL -> Prefs.syncUrl(a)
+                        SyncFormVisualSpec.FIELD_USER -> Prefs.syncUser(a)
+                        SyncFormVisualSpec.FIELD_PASS -> Prefs.syncPass(a)
+                        else -> Prefs.syncDir(a)
+                    }
+                )
+                maxLines = 1
+                background = null
+                textSize = SyncFormVisualSpec.INPUT_SP
+                setTextColor(UiKit.cTitle(a))
+                setHintTextColor(UiKit.cValue(a))
+                setPadding(0, UiKit.dp(a, 4), UiKit.dp(a, 4), UiKit.dp(a, 4))
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            inputLine.addView(input)
+            editByKey[field.key] = input
+            if (field.isPassword) {
+                val toggle = ImageView(a).apply {
+                    scaleType = ImageView.ScaleType.CENTER_INSIDE
+                    setPadding(UiKit.dp(a, 8), UiKit.dp(a, 8), UiKit.dp(a, 8), UiKit.dp(a, 8))
+                    setColorFilter(UiKit.cValue(a))
+                    layoutParams = LinearLayout.LayoutParams(
+                        UiKit.dp(a, SyncFormVisualSpec.EYE_BUTTON_DP), UiKit.dp(a, SyncFormVisualSpec.EYE_BUTTON_DP)
+                    )
+                    isClickable = true
+                    isFocusable = true
+                }
+                applySyncPassVisual(input, toggle, passVisible)
+                toggle.setOnClickListener {
+                    passVisible = !passVisible
+                    applySyncPassVisual(input, toggle, passVisible)
+                }
+                inputLine.addView(toggle)
+            }
+            row.addView(inputLine)
+            formCard.addView(row)
+        }
+        root.addView(formCard)
+
+        // 「测试连接」沿用原行为：先保存当前填写配置再发起测试，明确提示避免误以为只测不落盘。
+        root.addView(UiKit.text(a, "「测试连接」会先保存当前填写的配置再测试", 11.5f, UiKit.cValue(a)).apply {
+            setPadding(UiKit.dp(a, 4), UiKit.dp(a, 6), 0, UiKit.dp(a, 2))
         })
 
+        val notesCard = UiKit.cardGroupContainer(a, marginHDp = 0, bottomMarginDp = 0).apply {
+            setPadding(UiKit.dp(a, 12), UiKit.dp(a, 10), UiKit.dp(a, 12), UiKit.dp(a, 10))
+        }
+        val notesHeader = LinearLayout(a).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        notesHeader.addView(ImageView(a).apply {
+            setImageResource(R.drawable.ic_lock)
+            setColorFilter(UiKit.cValue(a))
+            layoutParams = LinearLayout.LayoutParams(UiKit.dp(a, 14), UiKit.dp(a, 14)).apply {
+                marginEnd = UiKit.dp(a, 5)
+            }
+        })
+        notesHeader.addView(UiKit.text(a, "安全与使用说明", 12.5f, UiKit.cTitle(a), true))
+        notesCard.addView(notesHeader)
+        SyncFormVisualSpec.securityNotes(secretSupported).forEach { note ->
+            val line = LinearLayout(a).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = UiKit.dp(a, 6) }
+            }
+            line.addView(UiKit.text(a, "•", SyncFormVisualSpec.NOTE_SP, ContextCompat.getColor(a, R.color.accent_deep), true).apply {
+                layoutParams = LinearLayout.LayoutParams(UiKit.dp(a, 12), LinearLayout.LayoutParams.WRAP_CONTENT)
+            })
+            line.addView(UiKit.text(a, "${note.title}：${note.detail}", SyncFormVisualSpec.NOTE_SP, UiKit.cValue(a)).apply {
+                setLineSpacing(0f, 1.15f)
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            notesCard.addView(line)
+        }
+
+        val scroll = android.widget.ScrollView(a).apply {
+            isVerticalScrollBarEnabled = false
+            addView(root)
+        }
+        val url = editByKey.getValue(SyncFormVisualSpec.FIELD_URL)
+        val user = editByKey.getValue(SyncFormVisualSpec.FIELD_USER)
+        val pass = editByKey.getValue(SyncFormVisualSpec.FIELD_PASS)
+        val dir = editByKey.getValue(SyncFormVisualSpec.FIELD_DIR)
         val dlg = androidx.appcompat.app.AlertDialog.Builder(a)
             .setTitle("跨设备进度同步")
-            .setView(box)
+            .setView(scroll)
             .setPositiveButton("保存并同步") { _, _ ->
                 val u = url.text.toString()
                 WebDav.Config(u, "", "").validate()?.let { Feedback.warn(a, it, 30); return@setPositiveButton }
@@ -4692,7 +4830,7 @@ object Pages {
                 Prefs.setSyncUrl(a, u)
                 Prefs.setSyncUser(a, user.text.toString())
                 Prefs.setSyncPass(a, pass.text.toString())
-                Prefs.setSyncDir(a, dir.text.toString().ifBlank { "miaoyue" })
+                Prefs.setSyncDir(a, dir.text.toString().ifBlank { SyncFormVisualSpec.DEFAULT_DIR })
                 runSync(a)
             }
             .setNeutralButton("测试连接") { _, _ ->
@@ -4702,12 +4840,29 @@ object Pages {
                 Prefs.setSyncUrl(a, u)
                 Prefs.setSyncUser(a, user.text.toString())
                 Prefs.setSyncPass(a, pass.text.toString())
-                Prefs.setSyncDir(a, dir.text.toString().ifBlank { "miaoyue" })
+                Prefs.setSyncDir(a, dir.text.toString().ifBlank { SyncFormVisualSpec.DEFAULT_DIR })
                 testSync(a)
             }
             .setNegativeButton("关闭", null)
             .create()
         dlg.show()
+        dlg.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        dlg.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE)
+            ?.setTextColor(ContextCompat.getColor(a, R.color.accent_deep))
+        dlg.getButton(androidx.appcompat.app.AlertDialog.BUTTON_NEUTRAL)
+            ?.setTextColor(ContextCompat.getColor(a, R.color.accent_deep))
+        dlg.getButton(androidx.appcompat.app.AlertDialog.BUTTON_NEGATIVE)
+            ?.setTextColor(UiKit.cValue(a))
+    }
+
+    /** 切换密码显隐后恢复普通字体并把光标放回末尾，避免系统默认等宽/粗体与光标跳首。 */
+    private fun applySyncPassVisual(pass: EditText, toggle: ImageView, visible: Boolean) {
+        val state = SyncFormVisualSpec.passwordVisual(visible)
+        pass.inputType = state.inputType
+        pass.typeface = android.graphics.Typeface.DEFAULT
+        pass.setSelection(pass.text?.length ?: 0)
+        toggle.setImageResource(state.iconRes)
+        toggle.contentDescription = state.contentDescription
     }
 
     private fun testSync(a: LibraryActivity) {
