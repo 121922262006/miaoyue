@@ -5,9 +5,10 @@
   为什么需要它：`View.setTag(int, Object)` 要一个 id 资源当键，而这些键只出现在 Kotlin 里，
   没有对应的 XML 控件。放在这里由 aapt 生成 `R.id.xxx`。
 
-  目前只有一个：`tag_press_effect` —— 见 `Feedback.pressEffect`（用 tag 记住
-  "这个 View 已经装过按压反馈"，避免每次 bind 都新建一个 OnTouchListener）。
+  - `tag_press_effect`：见 `Feedback.pressEffect`（用 tag 记住「已装按压反馈」，避免重复挂监听）；
+  - `tag_uikit_base_row`：R125，标记 `UiKit.baseRow` 产出的设置行，供 `UiKit.groupRowsInCards` 识别分组。
 -->
 <resources>
     <item name="tag_press_effect" type="id" />
+    <item name="tag_uikit_base_row" type="id" />
 </resources>

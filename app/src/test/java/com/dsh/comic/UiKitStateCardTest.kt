@@ -181,4 +181,31 @@ class UiKitStateCardTest {
         val expectPx = 13f * ctx.resources.displayMetrics.scaledDensity
         assertEquals(expectPx, t.textSize, 0.5f)
     }
+
+    @Test
+    fun groupRowsInCardsWrapsRunsWithDividersAndIsIdempotent() {
+        val box = android.widget.LinearLayout(ctx).apply { orientation = android.widget.LinearLayout.VERTICAL }
+        box.addView(UiKit.groupTitle(ctx, "组一"))
+        box.addView(UiKit.rowSwitch(ctx, R.drawable.ic_settings, "行一", false) {})
+        box.addView(UiKit.rowSwitch(ctx, R.drawable.ic_settings, "行二", true) {})
+        box.addView(UiKit.gap(ctx))
+        box.addView(UiKit.groupTitle(ctx, "组二"))
+        box.addView(UiKit.rowValue(ctx, R.drawable.ic_settings, "行三", "值") {})
+        box.addView(UiKit.rowSwitch(ctx, R.drawable.ic_settings, "行四", false) {})
+
+        UiKit.groupRowsInCards(box)
+        // 顶层 = 标题、卡1、gap、标题、卡2（5 个子 View），不再是 7 个裸行平铺
+        assertEquals(5, box.childCount)
+        val card1 = box.getChildAt(1) as android.view.ViewGroup
+        val card2 = box.getChildAt(4) as android.view.ViewGroup
+        // 卡1：2 行 + 1 条 divider；卡2：2 行 + 1 条 divider，末行后无尾巴线
+        assertEquals(3, card1.childCount)
+        assertEquals(3, card2.childCount)
+        assertTrue(card1.clipToOutline && card2.clipToOutline)
+        assertEquals(UiKit.dp(ctx, 56), card1.getChildAt(0).minimumHeight)
+
+        UiKit.groupRowsInCards(box)
+        assertEquals("二次调用幂等，不再二次嵌套", 5, box.childCount)
+        assertEquals(3, (box.getChildAt(1) as android.view.ViewGroup).childCount)
+    }
 }

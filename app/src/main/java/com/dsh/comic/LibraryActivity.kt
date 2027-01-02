@@ -3250,66 +3250,141 @@ class LibraryActivity : AppCompatActivity() {
         )
         val cur = Prefs.sortMode(this).coerceIn(0, modes.size - 1)
         val curIdx = modes.indexOf(cur).coerceAtLeast(0)
-        val list = android.widget.ListView(this).apply {
-            choiceMode = android.widget.ListView.CHOICE_MODE_SINGLE
-            adapter = android.widget.ArrayAdapter(
-                this@LibraryActivity,
-                android.R.layout.simple_list_item_single_choice,
-                labels,
+        val accentSoft = androidx.core.content.ContextCompat.getColor(this, R.color.accent_soft)
+        val accentDeep = androidx.core.content.ContextCompat.getColor(this, R.color.accent_deep)
+        val titleColor = androidx.core.content.ContextCompat.getColor(this, R.color.text_title)
+
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(
+                dp(SettingsVisualSpec.SORT_ROOT_H_PAD_DP), dp(SettingsVisualSpec.SORT_ROOT_TOP_PAD_DP),
+                dp(SettingsVisualSpec.SORT_ROOT_H_PAD_DP), dp(SettingsVisualSpec.SORT_ROOT_BOTTOM_PAD_DP),
             )
-            setOnItemClickListener { _, _, which, _ ->
-                Prefs.setSortMode(this@LibraryActivity, modes[which])
+        }
+
+        // R125：排序选项由裸 simple_list_item_single_choice 改为 16dp 圆角分组卡 +
+        // 选中浅珊瑚高亮行（accent_soft 底 + accent_deep 加粗 ✓），相邻选中色带之间不画分隔线。
+        val optionCard = UiKit.cardGroupContainer(
+            this, marginHDp = 0, bottomMarginDp = SettingsVisualSpec.SORT_CARD_GAP_DP
+        )
+        labels.forEachIndexed { index, label ->
+            val selected = index == curIdx
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = android.view.Gravity.CENTER_VERTICAL
+                minimumHeight = dp(SettingsVisualSpec.SORT_OPTION_MIN_H_DP)
+                setPadding(
+                    dp(SettingsVisualSpec.SORT_OPTION_H_PAD_DP), dp(SettingsVisualSpec.SORT_OPTION_V_PAD_DP),
+                    dp(SettingsVisualSpec.SORT_OPTION_H_PAD_DP), dp(SettingsVisualSpec.SORT_OPTION_V_PAD_DP),
+                )
+            }
+            UiKit.styleCardRow(row)
+            if (selected) row.setBackgroundColor(accentSoft)
+            row.isSelected = selected
+            row.contentDescription = SettingsVisualSpec.sortOptionContentDescription(label, selected)
+            row.addView(TextView(this).apply {
+                text = label
+                textSize = 16f
+                setTextColor(if (selected) accentDeep else titleColor)
+                if (selected) setTypeface(typeface, android.graphics.Typeface.BOLD)
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                layoutParams = LinearLayout.LayoutParams(
+                    0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f
+                )
+                importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            })
+            if (selected) {
+                row.addView(TextView(this).apply {
+                    text = "✓"
+                    textSize = 16f
+                    setTypeface(typeface, android.graphics.Typeface.BOLD)
+                    setTextColor(accentDeep)
+                    setPadding(dp(8), 0, 0, 0)
+                    importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                })
+            }
+            row.setOnClickListener {
+                Prefs.setSortMode(this@LibraryActivity, modes[index])
                 applyFilter()
                 sortDialog?.dismiss()
             }
-            setItemChecked(curIdx, true)
-        }
-        val check = android.widget.CheckBox(this).apply {
-            text = "最近看过的书自动置顶（72 小时内）"
-            textSize = 14f
-            isChecked = Prefs.autoPinRecent(this@LibraryActivity)
-            setPadding(dp(12), dp(6), dp(12), dp(6))
-            setOnCheckedChangeListener { _, v ->
-                Prefs.setAutoPinRecent(this@LibraryActivity, v)
-                applyFilter()
+            Feedback.pressEffect(row)
+            optionCard.addView(row)
+            if (index < labels.lastIndex &&
+                SettingsVisualSpec.showSortDivider(selected, index + 1 == curIdx)
+            ) {
+                UiKit.addCardDivider(optionCard)
             }
         }
-        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        box.addView(list, LinearLayout.LayoutParams(
-            android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT))
-        box.addView(check, LinearLayout.LayoutParams(
-            android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply { setMargins(dp(18), 0, dp(18), dp(4)) })
+        box.addView(optionCard)
 
-        // 每行几本：原来在工具栏上是一个独立图标按钮，和这个弹窗里的排序完全同源。
-        // 工具条在 360dp 屏上挤不下 4 tab + 4 图标，所以把这条并进来 —— 一个入口，一个地方改。
+        // 底部偏好与列数合成第二张圆角分组卡：自动置顶改标准开关副标题行，每行本数改右侧值胶囊。
+        val prefCard = UiKit.cardGroupContainer(this, marginHDp = 0, bottomMarginDp = 0)
+        val pinRow = UiKit.rowSwitchSub(
+            this, R.drawable.ic_recent, "最近阅读自动置顶", "72 小时内看过的书排在前面",
+            Prefs.autoPinRecent(this),
+        ) { v ->
+            Prefs.setAutoPinRecent(this@LibraryActivity, v)
+            applyFilter()
+        }.first
+        UiKit.styleCardRow(pinRow)
+        prefCard.addView(pinRow)
+        UiKit.addCardDivider(prefCard)
+
+        // 每行本数：沿用原瀑布流 / 列数切换口径（cycleSpan 内会同步书架 subtitle），整行可点。
         val spanText = {
-            if (Prefs.waterfall(this)) "瀑布流 · 2 本" else "每行 ${Prefs.spanCount(this)} 本"
+            SettingsVisualSpec.spanSummaryText(Prefs.waterfall(this), Prefs.spanCount(this))
         }
-        val spanRow = LinearLayout(this).apply {
+        val spanRow = LinearLayout(this)
+        spanRow.apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = android.view.Gravity.CENTER_VERTICAL
-            setPadding(dp(18), dp(6), dp(18), dp(6))
+            minimumHeight = resources.getDimensionPixelSize(R.dimen.row_height)
+            setPadding(dp(SettingsVisualSpec.ROW_START_PAD_DP), dp(8), dp(14), dp(8))
         }
-        spanRow.addView(android.widget.TextView(this).apply {
+        UiKit.styleCardRow(spanRow)
+        spanRow.addView(TextView(this).apply {
             text = "每行本数"
-            textSize = 14f
-            setTextColor(androidx.core.content.ContextCompat.getColor(this@LibraryActivity, R.color.text_title))
-            layoutParams = LinearLayout.LayoutParams(0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            textSize = 16f
+            setTextColor(titleColor)
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            layoutParams = LinearLayout.LayoutParams(
+                0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f
+            )
+            importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO
         })
-        val spanValue = android.widget.TextView(this).apply {
+        val spanValue = TextView(this).apply {
             text = spanText()
             textSize = 14f
-            setTextColor(androidx.core.content.ContextCompat.getColor(this@LibraryActivity, R.color.accent))
-            setPadding(dp(12), dp(6), dp(2), dp(6))
-            // 瀑布流开着时点一下先退出瀑布流（沿用 cycleSpan 的既有口径），再切 2/3 列
-            setOnClickListener {
-                cycleSpan()
-                text = spanText()
-            }
+            gravity = android.view.Gravity.CENTER
+            minimumHeight = dp(SettingsVisualSpec.SORT_VALUE_PILL_MIN_H_DP)
+            setTextColor(accentDeep)
+            setPadding(
+                dp(SettingsVisualSpec.SORT_VALUE_PILL_H_PAD_DP), dp(SettingsVisualSpec.SORT_VALUE_PILL_V_PAD_DP),
+                dp(SettingsVisualSpec.SORT_VALUE_PILL_H_PAD_DP), dp(SettingsVisualSpec.SORT_VALUE_PILL_V_PAD_DP),
+            )
+            background = androidx.core.content.ContextCompat.getDrawable(
+                this@LibraryActivity, R.drawable.bg_chip_on
+            )
+            layoutParams = LinearLayout.LayoutParams(
+                android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
+                android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { marginStart = dp(SettingsVisualSpec.SORT_VALUE_PILL_MARGIN_START_DP) }
+            importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
         spanRow.addView(spanValue)
-        box.addView(spanRow)
+        spanRow.contentDescription = LibraryA11y.rowDescription("每行本数", spanValue.text.toString())
+        spanRow.setOnClickListener {
+            cycleSpan()
+            spanValue.text = spanText()
+            spanRow.contentDescription = LibraryA11y.rowDescription("每行本数", spanValue.text.toString())
+        }
+        Feedback.pressEffect(spanRow)
+        prefCard.addView(spanRow)
+        box.addView(prefCard)
+
         sortDialog = androidx.appcompat.app.AlertDialog.Builder(this)
             .setTitle("排序")
             .setView(box)

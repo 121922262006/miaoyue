@@ -174,6 +174,7 @@ object UiKit {
         // 单行行高下限 56dp（token `row_height`）；带副标题的行在 [rowSwitchSub] 里抬到 64dp
         minimumHeight = ctx.resources.getDimensionPixelSize(R.dimen.row_height)
         isClickable = true
+        setTag(R.id.tag_uikit_base_row, BASE_ROW_MARK)
         val tv = TypedValue()
         ctx.theme.resolveAttribute(android.R.attr.selectableItemBackground, tv, true)
         // 原来这里直接挂 selectableItemBackground（涟漪），
@@ -416,6 +417,106 @@ object UiKit {
             topMargin = dp(ctx, 8); bottomMargin = dp(ctx, 8)
         }
         setPadding(dp(ctx, 16), dp(ctx, 14), dp(ctx, 16), dp(ctx, 14))
+    }
+
+    private val BASE_ROW_MARK = Any()
+
+    /** 行内涟漪背景（组卡内行用）：只留按压涟漪，实底交给外层 `bg_card_round` 卡片。 */
+    private fun rowRippleBackground(ctx: Context): android.graphics.drawable.Drawable? {
+        val tv = TypedValue()
+        return if (ctx.theme.resolveAttribute(android.R.attr.selectableItemBackground, tv, true) && tv.resourceId != 0) {
+            runCatching { ContextCompat.getDrawable(ctx, tv.resourceId) }.getOrNull()
+        } else {
+            null
+        }
+    }
+
+    /**
+     * R125：设置 / 选项分组用的圆角容器（`bg_card_round` 16dp 圆角细描边 + 圆角轮廓裁剪）。
+     *
+     * 子行溢出部分会被 `clipToOutline` 裁进圆角里，首末行带色底也不会顶破卡片圆角；
+     * 普通 LinearLayout + 外部轮廓监听，不匿名子类化任何 Android View（规避 lint AppCompatCustomView）。
+     */
+    fun cardGroupContainer(
+        ctx: Context,
+        marginHDp: Int = SettingsVisualSpec.GROUP_CARD_MARGIN_H_DP,
+        bottomMarginDp: Int = 0,
+    ): LinearLayout = LinearLayout(ctx).apply {
+        orientation = LinearLayout.VERTICAL
+        background = runCatching { ContextCompat.getDrawable(ctx, R.drawable.bg_card_round) }
+            .getOrNull() ?: ColorDrawable(cRow(ctx))
+        roundedOutline(this, ctx.resources.getDimension(R.dimen.radius_card))
+        layoutParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply {
+            leftMargin = dp(ctx, marginHDp.coerceAtLeast(0))
+            rightMargin = dp(ctx, marginHDp.coerceAtLeast(0))
+            bottomMargin = dp(ctx, bottomMarginDp.coerceAtLeast(0))
+        }
+    }
+
+    /** 把已有行改造成圆角分组内的行：透明涟漪底、上下左右外边距清零（行高 minimumHeight 不变）。 */
+    fun styleCardRow(row: View) {
+        val ctx = row.context
+        row.layoutParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        )
+        row.background = rowRippleBackground(ctx) ?: ColorDrawable(cRow(ctx))
+    }
+
+    /** 往圆角分组容器追加一条 1dp `divider` 分隔线（左缩进对齐标题文字起点、右缩进对齐行右内边距）。 */
+    fun addCardDivider(card: LinearLayout) {
+        val ctx = card.context
+        card.addView(View(ctx).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(ctx, SettingsVisualSpec.GROUP_DIVIDER_H_DP)
+            ).apply {
+                marginStart = dp(ctx, SettingsVisualSpec.dividerInsetStartDp())
+                marginEnd = dp(ctx, SettingsVisualSpec.GROUP_DIVIDER_MARGIN_END_DP)
+            }
+            setBackgroundColor(ContextCompat.getColor(ctx, R.color.divider))
+        })
+    }
+
+    /**
+     * R125 设置页分组收口：把 `box` 直接子级里连续的 `baseRow` 行段各自包进一个圆角卡。
+     *
+     * - 组标题 `groupTitle`、组间 `gap`、页头 `pageHeader` 等非行元素原样留在原位：
+     *   组间仍走原「gap + 标题上留白」大层级，不破坏既有间距契约；
+     * - 只处理顶层行：调用后行被移进卡片子容器，再调一次没有顶层标记行会直接返回（幂等）；
+     * - `box.removeAllViews()` 整页重建路径不受影响（每次重建会重新构建行再调本函数）。
+     */
+    fun groupRowsInCards(box: LinearLayout) {
+        val children = (0 until box.childCount).map { box.getChildAt(it) }
+        val kinds = children.map {
+            if (it.getTag(R.id.tag_uikit_base_row) === BASE_ROW_MARK) SettingsVisualSpec.KIND_ROW
+            else SettingsVisualSpec.KIND_OTHER
+        }
+        val runs = SettingsVisualSpec.groupRuns(kinds)
+        if (runs.isEmpty()) return
+        val runByStart = runs.associateBy { it.first }
+        box.removeAllViews()
+        var i = 0
+        while (i < children.size) {
+            val run = runByStart[i]
+            if (run == null) {
+                box.addView(children[i])
+                i++
+            } else {
+                val card = cardGroupContainer(box.context)
+                val count = run.count()
+                for (r in run) {
+                    val row = children[r]
+                    styleCardRow(row)
+                    card.addView(row)
+                    if (SettingsVisualSpec.hasDividerAfter(r - run.first, count)) {
+                        addCardDivider(card)
+                    }
+                }
+                box.addView(card)
+                i = run.last + 1
+            }
+        }
     }
 
     fun text(ctx: Context, s: String, sizeSp: Float, color: Int, bold: Boolean = false): TextView =

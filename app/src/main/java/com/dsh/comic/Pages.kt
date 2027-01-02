@@ -1536,6 +1536,8 @@ object Pages {
         // 去掉「公开」这个修饰（RSS 本来就是公开订阅源，不是自备的）后约 508px，一行放得下。
         box.addView(UiKit.rowAction(a, R.drawable.ic_book, "内容来源",
             "本地文件 + RSS + 自备书源") {})
+        // R125：连续设置行统一收进 16dp 圆角分组卡（组内 1dp 细线、组间原 groupTitle + gap 大间隔不变）。
+        UiKit.groupRowsInCards(box)
     }
 
     private fun showReaderSettings(a: LibraryActivity) {
